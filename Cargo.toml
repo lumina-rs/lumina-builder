@@ -1,0 +1,22 @@
+[package]
+name = "lumina-builder"
+version = "0.1.0"
+edition = "2024"
+authors = ["Lumina Contributors"]
+description = "Visual UI builder for Lumina"
+license = "MIT OR Apache-2.0"
+keywords = ["ui", "gui", "lumina", "builder", "visual-editor"]
+categories = ["gui", "graphics", "development-tools"]
+rust-version = "1.88"
+
+[[bin]]
+name = "lumina-builder"
+path = "src/main.rs"
+
+[dependencies]
+lumina = { path = "../lumina" }
+lumina-ui = { path = "../lumina-ui" }
+
+# Serialization for UI description format
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
