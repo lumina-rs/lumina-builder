@@ -40,6 +40,7 @@ The builder separates visual design from behavioral logic. Users design visually
 - `canvas` — Pannable/zoomable workspace for placing/arranging widgets
 - `inspector` — Typed property editors bound to the description format
 - `palette` — Widget catalog sidebar with drag-to-canvas
+- `assets` — Image/icon asset management (file import, icon set browsing, project references)
 - `export` — Template-based Rust code generation (`ui.rs` + `app.rs` scaffold)
 - `workspace` — Top-level split-pane layout tying everything together
 

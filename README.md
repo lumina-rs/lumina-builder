@@ -45,12 +45,43 @@ The builder is a **consumer** of lumina-ui, not part of it. General-purpose widg
 | `canvas` | Pannable/zoomable workspace for placing and arranging widgets |
 | `inspector` | Typed property editors bound to the description format |
 | `palette` | Widget catalog sidebar with drag-to-canvas |
+| `assets` | Image and icon asset management for projects |
 | `export` | Template-based Rust code generation |
 | `workspace` | Top-level split-pane layout tying everything together |
 
+### Asset management (planned)
+
+The builder needs to let users work with images and icons as first-class design elements, built on lumina-ui's `Icon`, `Image`, and `IconSet` infrastructure.
+
+**Image placement:**
+- Drag images from the system file browser onto the canvas (PNG, JPEG, SVG)
+- Image properties in the inspector: fit mode (contain, cover, fill, scale-down), tint, corner radius, alt text
+- Images stored as project-relative paths in the description format; embedded as `include_bytes!` in exported code
+- Thumbnail preview in the inspector and on the canvas
+
+**Icon browsing:**
+- Icon picker panel — search and browse from registered `IconSet`s
+- Drag icons onto the canvas or assign to widget icon slots (menu items, buttons, tree nodes)
+- Icon properties in the inspector: size, color/tint
+- Support for bundled sets (e.g., Material Icons, Lucide) and user-provided SVG directories
+
+**Project asset management:**
+- Asset sidebar listing all images and icons used in the current project
+- Detect broken references (missing files) and offer re-link
+- Asset deduplication — same file referenced from multiple widgets shares one `include_bytes!` in export
+- Export produces an `assets/` directory alongside generated code with referenced files
+
 ## Status
 
-Early development. The prerequisite widget set in lumina-ui is complete (tabs, tree view, select, color picker, overlays). Next steps are drag-and-drop support in Lumina and context menus in lumina-ui, then builder infrastructure begins here.
+Early development. Core widget prerequisites in lumina-ui are complete (tabs, tree view, select, color picker, overlays). Remaining prerequisites before builder infrastructure begins:
+
+- **lumina-ui Phase 3.10**: Menu system (menu bar, nested dropdowns, context menus)
+- **lumina-ui Phase 3.11**: Icons & images (View::image(), SVG, Icon widget, IconSet)
+- **lumina-ui Phase 3.12**: Core widgets (toggle, radio, progress, text area, number input)
+- **lumina-ui Phase 3.13**: Compound widgets (split view, table, dialog)
+- **lumina**: Drag-and-drop primitive (events, hit-test, visual feedback)
+
+See `../lumina-ui/docs/IMPLEMENTATION_PLAN.md` for details on each phase.
 
 ## Building
 
