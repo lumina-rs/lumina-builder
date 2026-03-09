@@ -380,7 +380,7 @@ Studio Dark is not an inversion of Studio Light. It's independently designed.
 
 ### System Preference
 
-Studio respects the system color scheme preference by default. Users can override to lock light or dark mode in builder preferences.
+Studio respects the system color scheme preference by default. Users can override to lock light or dark mode in builder preferences (see [IMPLEMENTATION_PLAN.md §1.7](IMPLEMENTATION_PLAN.md#17-user-preferences) for the full preferences spec).
 
 ---
 
@@ -420,5 +420,5 @@ impl Theme for StudioTheme {
 All color values in this document are specified as tokens (`surface-1`, `text-primary`, `accent`). These map to `Signal`-backed values in the Studio theme, enabling:
 
 - Instant switching between Studio Light and Studio Dark
-- Future user customization (accent color override, contrast adjustment)
+- User customization via preferences (accent color override, size preset, contrast adjustment — see [IMPLEMENTATION_PLAN.md §1.7](IMPLEMENTATION_PLAN.md#17-user-preferences))
 - Design token tooling eating its own cooking — the builder's tokens work the same way as the tokens it helps users create

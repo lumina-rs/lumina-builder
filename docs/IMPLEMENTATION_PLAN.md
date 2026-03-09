@@ -83,6 +83,56 @@ The top-level application layout.
 - Undo/redo stack operating on description format diffs
 - Project save/load (JSON serialization of the full description tree + metadata)
 
+### 1.7 User Preferences
+
+Persistent settings that survive across sessions. The builder should feel like yours after the first launch.
+
+#### Storage
+
+- Platform-appropriate config directory via `dirs` crate:
+  - macOS: `~/Library/Application Support/lumina-builder/`
+  - Linux: `~/.config/lumina-builder/` (XDG)
+  - Windows: `%APPDATA%\lumina-builder\`
+- `settings.json` — human-readable, manually editable as a fallback
+- Schema-versioned from day one (same migration strategy as the description format)
+- Defaults baked into the binary — missing keys resolve to defaults, not errors
+
+#### Appearance
+
+- **Theme scheme**: Light, Dark, True Black, High Contrast, or System (follows OS preference)
+- **Size preset**: Compact, Default, Large, Extra Large
+- **Accent color override**: swap amber for a user-chosen accent (must pass contrast checks against all surface levels)
+- **Canvas background**: option to use a custom neutral or match the OS window background
+- Changes apply instantly via signal propagation — no restart required
+
+#### Projects
+
+- **Default save directory**: where new projects are created (defaults to `~/Documents/Lumina Projects/`)
+- **Recent projects list**: ordered by last-opened timestamp, shown in the File menu and a welcome screen
+- **Auto-save**: on by default, configurable interval (default 60s), writes to a `.lumina-autosave` sidecar file so the original is never corrupted mid-write
+- **Project templates**: remember the last-used theme and canvas size for new projects
+
+#### Editor
+
+- **Grid**: visible by default, dot style, configurable spacing (default 8px)
+- **Snap to grid**: on by default, hold modifier key to temporarily disable
+- **Rulers**: visible by default, togglable
+- **Default zoom**: 100%, remembered per-project
+- **Pan inertia**: on/off (some users prefer immediate stop on trackpad release)
+
+#### Keyboard Shortcuts
+
+- Rebindable shortcuts stored in `keybindings.json` alongside `settings.json`
+- Ship sensible defaults that match common design tools (Figma/Sketch muscle memory where possible)
+- Conflict detection: warn if a new binding collides with an existing one
+
+#### Preferences UI
+
+- Accessible via menu bar (Edit > Preferences on Linux/Windows, app menu > Settings on macOS) and Cmd/Ctrl+,
+- Modal dialog with sidebar categories: Appearance, Projects, Editor, Shortcuts
+- Every preference shows its current value and default — one-click "Reset to default" per field and a global "Reset all"
+- Search/filter bar for finding settings by name or keyword
+
 ---
 
 ## Phase 2: Asset Management
@@ -387,7 +437,7 @@ Rapid iteration on behavior without full recompilation.
 | Phase | Name | Key Deliverable |
 |-------|------|----------------|
 | 0 | Prerequisites | lumina-ui widgets + lumina drag-and-drop |
-| 1 | Core Builder | Description format, canvas, inspector, export, workspace shell |
+| 1 | Core Builder | Description format, canvas, inspector, export, workspace shell, user preferences |
 | 2 | Assets | Image/icon management, project asset sidebar |
 | 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens |
 | 4 | Live Connect | Runtime inspection of running Lumina apps |
