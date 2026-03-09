@@ -17,6 +17,14 @@ path = "src/main.rs"
 lumina = { path = "../lumina" }
 lumina-ui = { path = "../lumina-ui" }
 
+# Windowing and GPU
+winit = "0.30.12"
+wgpu = "27.0.1"
+pollster = "0.4"
+
+# Logging
+env_logger = "0.11"
+
 # Serialization for UI description format
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

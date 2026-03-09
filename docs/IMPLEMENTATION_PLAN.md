@@ -1,0 +1,400 @@
+# Lumina Builder Implementation Plan
+
+This document lays out the full roadmap for Lumina Builder, from foundational infrastructure through the long-term vision. Phases are roughly sequential but overlap where dependencies allow.
+
+---
+
+## Phase 0: Prerequisites (lumina-ui & lumina)
+
+Builder development is blocked on these upstream features. Work on Phase 1 can begin in parallel for non-visual modules (description format, export codegen).
+
+| Prerequisite | Crate | Status |
+|---|---|---|
+| Menu system (menu bar, nested dropdowns, context menus) | lumina-ui | Planned (Phase 3.10) |
+| Icons & images (View::image(), SVG, Icon widget, IconSet) | lumina-ui | Planned (Phase 3.11) |
+| Core widgets (toggle, radio, progress, text area, number input) | lumina-ui | Planned (Phase 3.12) |
+| Compound widgets (split view, table, dialog) | lumina-ui | Planned (Phase 3.13) |
+| Drag-and-drop primitive (events, hit-test, visual feedback) | lumina | Not started |
+
+---
+
+## Phase 1: Core Builder Infrastructure
+
+The minimum to load, edit, and export a UI design.
+
+### 1.1 Description Format
+
+The serializable UI tree that is the source of truth for every design.
+
+- Define `WidgetNode` enum covering all lumina-ui widget types
+- Each variant stores the widget's configurable properties (text, colors, spacing, constraints, theme overrides)
+- Tree structure: nodes have ordered children, layout containers (row, column, stack, spacer) are node types
+- Serde JSON round-trip: `WidgetNode` <-> JSON <-> live `View` tree
+- Schema versioning from day one (version field in project files, migration path for format changes)
+- Named event bindings stored per-node (widget + event name -> message variant name)
+
+### 1.2 Canvas
+
+The central workspace where widgets are placed and arranged.
+
+- Pannable, zoomable surface (scroll + pinch/cmd-scroll)
+- Render the live `View` tree from the description format — not a proxy representation, the actual Lumina views
+- Selection: click to select, shift-click for multi-select, drag for marquee selection
+- Selection handles: resize grips on selected widgets, snap-to-grid and snap-to-sibling guides
+- Drag to reorder children within containers
+- Drop zone highlighting when dragging from the palette
+
+### 1.3 Inspector
+
+Typed property editing for the selected widget.
+
+- Automatically generated from the `WidgetNode` variant's fields
+- Typed editors: text fields for strings, number inputs for dimensions, color pickers for colors, dropdowns for enums, toggles for booleans
+- Changes write back to the description format and the canvas updates in real time
+- Event wiring section: list available events for the widget type, text field for naming each one
+- Theme override section: per-widget style overrides layered on the active theme
+
+### 1.4 Palette
+
+Widget catalog sidebar.
+
+- Categorized list of all available widget types (inputs, containers, display, overlays)
+- Drag from palette onto canvas to instantiate with default properties
+- Search/filter bar
+- Thumbnail preview on hover
+
+### 1.5 Export / Code Generation
+
+Template-based Rust code generation.
+
+- Generate `ui.rs`: a `view()` function that constructs the widget tree, plus a `Message` enum with one variant per named event
+- Generate `app.rs` (first export only): scaffold with `AppState` struct, `update()` function, empty match arms
+- On re-export: regenerate `ui.rs`, detect new/removed message variants, warn user about `app.rs` changes needed
+- Generated code must be idiomatic, readable, and `cargo fmt`-clean
+- `include_bytes!` embedding for project assets
+
+### 1.6 Workspace Shell
+
+The top-level application layout.
+
+- Split-pane layout: palette (left) | canvas (center) | inspector (right)
+- Menu bar: File (new, open, save, export), Edit (undo, redo), View (zoom, theme switching)
+- Toolbar: selection mode, hand/pan mode, zoom controls, theme switcher, export button
+- Undo/redo stack operating on description format diffs
+- Project save/load (JSON serialization of the full description tree + metadata)
+
+---
+
+## Phase 2: Asset Management
+
+First-class support for images and icons in designs.
+
+### 2.1 Image Support
+
+- Drag images from the system file browser onto the canvas (PNG, JPEG, SVG)
+- Image properties in inspector: fit mode (contain, cover, fill, scale-down), tint, corner radius, alt text
+- Images stored as project-relative paths in the description format
+- Thumbnail preview in inspector and on canvas
+
+### 2.2 Icon Browsing
+
+- Icon picker panel: search and browse from registered `IconSet`s
+- Drag icons onto canvas or assign to widget icon slots (buttons, menu items, tree nodes)
+- Icon properties in inspector: size, color/tint
+- Support for bundled sets (Material Icons, Lucide) and user-provided SVG directories
+
+### 2.3 Project Asset Sidebar
+
+- Asset sidebar listing all images and icons used in the current project
+- Broken reference detection with re-link dialog
+- Asset deduplication: same file referenced from multiple widgets shares one `include_bytes!` in export
+- Export produces an `assets/` directory alongside generated code
+
+---
+
+## Phase 3: Design Tokens & Reactive Theming
+
+Themes aren't static files — they're reactive signals that propagate across the entire design.
+
+### 3.1 Token System
+
+- Define a design token vocabulary: colors, spacing, radii, typography, shadows, opacity
+- Tokens are named (`primary`, `surface-radius`, `body-text`) and resolved through the active theme
+- Widgets reference tokens, not raw values — changing a token updates every consumer
+- Token inspector: see all tokens in the active theme, edit values, see live propagation
+
+### 3.2 Custom Theme Builder
+
+- Visual theme editor: pick colors, adjust spacing scales, preview on a sample widget set
+- Create custom themes that implement the `Theme` trait
+- Export themes as standalone Rust modules usable without the builder
+- Theme diffing: compare two themes side-by-side on the same design
+
+### 3.3 Reactive Propagation
+
+- Token values are `Signal<T>` under the hood — changes propagate instantly
+- Designer tweaks a corner radius and every widget using that token updates across every screen
+- Batch token edits: "make all borders 1px thinner" as a single operation
+- Theme switching animates between token values using Lumina's transition system
+
+---
+
+## Phase 4: Live Connect
+
+Inspect and edit running Lumina applications from the builder.
+
+### 4.1 Inspector Protocol
+
+- `WidgetSnapshot`: serialized widget tree from a running app
+- `InspectorEvent`: incremental diffs as the app's UI changes
+- `InspectorCommand`: builder -> app commands (highlight, set property)
+- WebSocket transport via `lumina-devtools` crate
+
+### 4.2 Runtime Inspection
+
+- Connect to running app via `ws://localhost:9229`
+- Builder's tree view shows the live widget tree
+- Select in builder -> highlight in app; select in app -> highlight in builder
+- Property inspection: bounds, padding, margin, accessibility role, current state
+
+### 4.3 Live Editing
+
+- Edit property values in the builder's inspector for the connected app
+- Changes sent as `InspectorCommand::SetProperty` and applied in real time
+- Hot-patching of style values without app restart
+
+See [live-connect.md](live-connect.md) for the full protocol design.
+
+---
+
+## Phase 5: Live Collaboration
+
+Real-time multi-user editing on the same design.
+
+### 5.1 CRDT Foundation
+
+- Represent the description format as a CRDT (conflict-free replicated data type)
+- Each node and property is an individually addressable CRDT register
+- Tree structure operations (insert child, move node, delete node) use a tree-aware CRDT algorithm
+- Local-first: all edits are instant, sync happens in the background
+
+### 5.2 Presence & Awareness
+
+- Cursor sharing: see other users' selections and cursor positions on the canvas
+- Colored selection rings per collaborator
+- Avatar indicators on nodes being edited by others
+- Viewport sharing: "follow" another user's view
+
+### 5.3 Transport
+
+- Peer-to-peer for local network (mDNS discovery)
+- Relay server for remote collaboration
+- Offline support: edits queue locally and merge when reconnected
+- Conflict resolution is automatic (CRDT guarantee) — no manual merge required
+
+### 5.4 Designer + Developer Workflow
+
+The core use case: designer and developer working simultaneously.
+
+- Designer drags a panel, developer sees it appear in real time
+- Developer wires an event name, designer sees the interaction indicator appear
+- Split roles: design-mode (full canvas editing) and wire-mode (event naming + preview only)
+- Activity feed: "Alex added a Save button", "Jordan wired SaveClicked"
+
+---
+
+## Phase 6: AI-Assisted Wiring
+
+Context-aware code generation for callbacks, leveraging the builder's complete knowledge of the widget tree.
+
+### 6.1 Contextual Callback Generation
+
+- Select a widget and describe intent in natural language: "submit the form"
+- The AI has full context: every widget, every signal, every named field, all type information
+- Generates a complete `update()` match arm — not speculative AI, but constrained code generation with full type information
+- Diff preview before accepting: see exactly what will be inserted into `app.rs`
+
+### 6.2 Design-from-Description
+
+- Describe a screen in natural language: "a settings page with a theme picker, font size slider, and save button"
+- AI generates the description format nodes, placed and styled appropriately
+- User refines visually — AI gets you 80%, you polish the last 20%
+
+### 6.3 Accessibility Assistant
+
+- AI reviews the widget tree and flags accessibility issues: missing labels, broken focus order, insufficient contrast
+- Suggests fixes: "This button has no label — based on its position and icon, suggest 'Close dialog'"
+- Batch-fix mode: apply all suggested accessibility improvements in one action
+
+### 6.4 Integration Model
+
+- Local-first: runs against a local model or API with the project context
+- No data leaves the machine unless the user explicitly opts into a cloud model
+- Context window contains: description format JSON, message enum, existing `app.rs` logic, theme token definitions
+- Model-agnostic: works with any LLM that supports structured output (tool use / function calling)
+
+---
+
+## Phase 7: Visual State Machine Editor
+
+Complex interactions as drawable state machines.
+
+### 7.1 State Machine Graph
+
+- Node-and-edge editor: states are nodes, transitions are directed edges
+- Each state maps to a visual configuration (which widgets are visible, what values they display, which theme variant)
+- Each transition maps to a message variant (the trigger) and a callback (the logic)
+- Supports guards: conditional transitions based on app state
+
+### 7.2 Multi-Step Flow Design
+
+- Wizard/form flows: define step order, validation gates, back/forward navigation
+- Each step is a state with its own widget visibility and layout
+- Designer configures per-step visuals; developer fills in validation and submission logic
+- Progress indicator auto-generated from the state count
+
+### 7.3 Animation Choreography
+
+- Transitions between states can define animation sequences
+- Timeline editor: which properties animate, with what easing, in what order
+- Staggered animations: "these three cards enter one after another with 100ms delay"
+- Uses Lumina's `Transition` system under the hood — no custom animation runtime
+
+### 7.4 Code Generation
+
+- State machine exports as an `enum State` + transition function
+- Each state variant stores its associated data
+- Integrates with the message enum: transitions are triggered by messages
+- Generated code is readable and editable — not a black box runtime
+
+---
+
+## Phase 8: Component Marketplace
+
+Shareable, themed, accessible widget packages.
+
+### 8.1 Package Format
+
+- A component is a description format subtree + optional Rust logic module
+- Metadata: name, version, author, description, preview image, supported themes
+- Components declare their theme token dependencies (not hardcoded colors)
+- Distributed as `.lumina-component` archives (JSON + assets + optional `.rs`)
+
+### 8.2 Registry
+
+- Central registry: browse, search, and install components
+- `lumina add datepicker` from the command line
+- In-builder marketplace panel: search, preview, one-click install
+- Versioning and dependency resolution
+
+### 8.3 Community Ecosystem
+
+- Publish from the builder: right-click a subtree -> "Publish as component"
+- Automatic theme adaptation: components use tokens, so they work with any theme
+- Accessibility requirements enforced: components must pass the accessibility audit to publish
+- Rating and review system
+
+---
+
+## Phase 9: Target-Agnostic Export
+
+Same design, native output per platform.
+
+### 9.1 Export Target Abstraction
+
+- The description format is the universal intermediate representation
+- Each export target is a code generator plugin
+- Core target: Lumina/Rust (the primary, highest-fidelity target)
+- Export targets can declare unsupported features (graceful degradation, not silent breakage)
+
+### 9.2 Web Target (HTML/CSS/JS)
+
+- Generate semantic HTML with CSS custom properties mapped from theme tokens
+- Event wiring generates JavaScript event listeners or framework bindings (React, Svelte, Vue)
+- Responsive layout mapped from Lumina's flexbox model
+- Accessibility attributes (ARIA) generated from the description format's roles and labels
+
+### 9.3 Native Mobile Targets
+
+- **SwiftUI**: generate `View` structs, `@State` properties, theme mapped to SwiftUI modifiers
+- **Jetpack Compose**: generate `@Composable` functions, `MutableState`, Material theme mapping
+- Both targets respect platform conventions (navigation patterns, system UI integration)
+
+### 9.4 Fidelity Reporting
+
+- Before export, show a fidelity report: which features map 1:1, which degrade, which are unsupported
+- Per-widget compatibility matrix across targets
+- Suggested alternatives for unsupported features
+
+---
+
+## Phase 10: Accessibility Auditing
+
+Built-in, live, visual accessibility verification.
+
+### 10.1 Live Overlay
+
+- Toggle an accessibility overlay on the canvas
+- Shows focus order as numbered badges on focusable widgets
+- Visualizes focus ring paths between widgets
+- Screen reader announcement preview: see what a screen reader would say for each widget
+
+### 10.2 Automated Checks
+
+- Missing role or label detection (flagged as you place widgets, not after the fact)
+- Color contrast checking against WCAG AA/AAA thresholds
+- Touch target size validation (minimum 44x44pt for interactive elements)
+- Keyboard navigation completeness: flag widgets reachable by mouse but not by keyboard
+
+### 10.3 Simulation Modes
+
+- Screen reader simulation: navigate the design with keyboard only, hear announcements
+- Reduced motion preview: see the design with all animations disabled
+- High contrast preview: see the design with system high contrast applied
+- Large text preview: see the design at 200% font scale
+
+### 10.4 Audit Reports
+
+- Generate an accessibility audit report for the current design
+- Per-widget pass/fail/warning with specific remediation steps
+- Export report as HTML or PDF for stakeholder review
+- CI integration: run audits headlessly and fail the build on regressions
+
+---
+
+## Phase 11: Hot Reload & Scripting
+
+Rapid iteration on behavior without full recompilation.
+
+### 11.1 Callback Scripting Layer
+
+- Embed a lightweight scripting runtime (Rhai or Lua) for callback prototyping
+- Write callbacks in script during development — instant feedback, no compile wait
+- Full access to app state and widget signals from script
+- "Promote to Rust" button: export script callback as a native Rust match arm
+
+### 11.2 Hot Reload Pipeline
+
+- Watch `app.rs` for changes, recompile incrementally, hot-swap the `update()` function
+- Visual diff: highlight which widgets' behavior changed after a reload
+- Error overlay: compilation errors shown inline on the canvas near the affected widget
+- Fallback: if hot reload fails, graceful restart with state preservation
+
+---
+
+## Milestones Summary
+
+| Phase | Name | Key Deliverable |
+|-------|------|----------------|
+| 0 | Prerequisites | lumina-ui widgets + lumina drag-and-drop |
+| 1 | Core Builder | Description format, canvas, inspector, export, workspace shell |
+| 2 | Assets | Image/icon management, project asset sidebar |
+| 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens |
+| 4 | Live Connect | Runtime inspection of running Lumina apps |
+| 5 | Collaboration | Real-time multi-user editing via CRDT |
+| 6 | AI Wiring | Context-aware callback generation, design-from-description |
+| 7 | State Machines | Visual flow editor, animation choreography |
+| 8 | Marketplace | Component registry, community sharing |
+| 9 | Multi-Target | Export to SwiftUI, Compose, HTML/CSS |
+| 10 | Accessibility | Live auditing overlay, simulation modes |
+| 11 | Hot Reload | Scripting layer, incremental recompilation |

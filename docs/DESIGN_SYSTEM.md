@@ -1,0 +1,422 @@
+# Lumina Builder Design System
+
+The visual language of the builder application itself — not the widgets it produces, but the tool you work in.
+
+---
+
+## Philosophy
+
+Lumina Builder is a workshop. The chrome is the workbench; the canvas is the work surface. Three principles guide every visual decision:
+
+1. **The canvas is the hero.** The builder's job is to disappear. Chrome should be quiet and recessive so the user's design commands attention. When you're looking at the builder, you should be looking at your work, not at the tool.
+
+2. **Precision without coldness.** Design tools need density — inspectors, tree views, palettes pack a lot of information into tight spaces. But density doesn't have to feel clinical. Warm neutrals, considered spacing, and subtle material effects make it feel crafted rather than sterile.
+
+3. **Long sessions, low fatigue.** Designers and developers spend hours in this tool. Every surface, contrast ratio, and animation duration is chosen for sustained comfort, not screenshot impact.
+
+---
+
+## Identity
+
+### Name
+
+The builder's own theme is called **Studio** — as in an artist's studio, a workshop, a place where things are made. Studio Light and Studio Dark.
+
+### Signature
+
+The word "Lumina" means light. The builder's accent color is **amber** — warm, golden light. It appears sparingly: the selected tab underline, the primary action button, a focused input ring, the active tool indicator. Everything else stays neutral. The amber is the beacon; the rest is the workbench.
+
+---
+
+## Color
+
+### Palette
+
+The builder uses **warm stone neutrals** — not the blue-gray that every developer tool defaults to, and not pure gray which feels flat. A subtle warm undertone (stone/sand) makes the chrome feel intentional and crafted.
+
+#### Studio Light
+
+| Token | Value | Usage |
+|-------|-------|-------|
+| `canvas` | `#FFFFFF` | The design canvas — pure white, clean work surface |
+| `surface-0` | `#EEE9E8` | Top-level chrome background (toolbar, status bar) |
+| `surface-1` | `#FCFBF9` | Panel backgrounds — lifted with shadow above surface-0 |
+| `surface-2` | `#ECE9E5` | Recessed areas (input fields, wells, code blocks) |
+| `surface-3` | `#E0DED8` | Hover backgrounds, subtle highlights |
+| `border` | `#CAC8C1` | Panel dividers, input borders |
+| `border-subtle` | `#E0DED8` | Lighter borders within panels |
+| `text-primary` | `#1C1B19` | Headlines, labels, primary content |
+| `text-secondary` | `#55524D` | Descriptions, secondary labels — 7:1 contrast |
+| `text-tertiary` | `#7A7670` | Placeholders, disabled text — 4.6:1 contrast |
+| `accent` | `#C27D1A` | Primary actions, selected states, focus rings |
+| `accent-hover` | `#A86A14` | Hovered accent elements |
+| `accent-subtle` | `#FDF5E8` | Accent background tint (selected sidebar item, active tab bg) |
+| `accent-text` | `#FFFFFF` | Text on accent-colored backgrounds |
+| `danger` | `#C4442D` | Destructive actions, error states |
+| `danger-subtle` | `#FDF0EE` | Error background tint |
+| `success` | `#3D7C3F` | Validation passed, success states |
+| `success-subtle` | `#EEF6EE` | Success background tint |
+| `warning` | `#B8860B` | Warnings, caution states |
+
+#### Studio Dark
+
+| Token | Value | Usage |
+|-------|-------|-------|
+| `canvas` | `#1E1D1B` | The design canvas — warm near-black |
+| `surface-0` | `#171613` | Top-level chrome background |
+| `surface-1` | `#222120` | Panel backgrounds |
+| `surface-2` | `#2C2B28` | Recessed areas, input fields |
+| `surface-3` | `#38362F` | Hover backgrounds |
+| `border` | `#3D3B35` | Panel dividers |
+| `border-subtle` | `#2C2B28` | Lighter borders within panels |
+| `text-primary` | `#EDECEA` | Primary content |
+| `text-secondary` | `#9C9891` | Secondary labels |
+| `text-tertiary` | `#6B6862` | Placeholders, disabled text |
+| `accent` | `#E0A03F` | Primary actions, selected states, focus rings |
+| `accent-hover` | `#EBB45A` | Hovered accent elements |
+| `accent-subtle` | `#2C2517` | Accent background tint |
+| `accent-text` | `#171613` | Text on accent-colored backgrounds |
+| `danger` | `#E05B43` | Destructive actions, error states |
+| `danger-subtle` | `#2C1D1A` | Error background tint |
+| `success` | `#5CA05E` | Success states |
+| `success-subtle` | `#1A2C1A` | Success background tint |
+| `warning` | `#D4A017` | Warnings |
+
+### Chrome vs Canvas
+
+The most important color distinction in the builder: the canvas (where the user's design lives) is visually separated from the chrome (palette, inspector, toolbar). In light mode the canvas is pure white while the chrome is warm off-white. In dark mode the canvas is slightly warmer and lighter than the chrome. This separation is always perceptible without being jarring — you should always know where the tool ends and the work begins.
+
+### Accent Usage Rules
+
+Amber is used **sparingly** and only for interactive states:
+- Active/selected tab or sidebar item
+- Primary action buttons (Export, Save)
+- Focus rings on inputs and widgets
+- Toggle/switch active state
+- The cursor position indicator on the canvas
+
+Never use amber for decoration, illustrations, or large background areas. Its power comes from scarcity.
+
+---
+
+## Typography
+
+### Font Stack
+
+| Role | Font | Fallback |
+|------|------|----------|
+| UI | Inter | system-ui, sans-serif |
+| Code | JetBrains Mono | ui-monospace, monospace |
+
+Inter is already bundled with Lumina via the `default-fonts` feature. It was designed for computer interfaces and is highly legible at small sizes — exactly what a dense builder UI needs.
+
+JetBrains Mono is used in the export preview panel and anywhere code is displayed.
+
+### Type Scale
+
+Builder UIs are dense. The type scale is compact, using pixel-snapped sizes for sharpness on screen.
+
+| Token | Size | Weight | Line Height | Usage |
+|-------|------|--------|-------------|-------|
+| `heading-lg` | 18px | 600 | 24px | Panel titles (rare — the builder is mostly chrome, not content) |
+| `heading-sm` | 13px | 600 | 18px | Section headings in inspector, palette categories |
+| `body` | 12px | 400 | 18px | Inspector labels, tree view items, palette entries |
+| `body-strong` | 12px | 600 | 18px | Selected tree items, active labels |
+| `caption` | 11px | 400 | 16px | Metadata, dimensions, coordinates, keyboard shortcuts |
+| `code` | 12px | 400 | 18px | Code preview, property values with code semantics |
+
+### Type Rules
+
+- All text is `text-primary` or `text-secondary`. Never use raw gray values.
+- Labels next to inputs use `body` at `text-secondary`. The input value itself is `body` at `text-primary`.
+- Panel headers use `heading-sm` at `text-primary`, uppercase tracking +0.5px.
+- No text larger than 18px anywhere in the builder chrome. The canvas content can be any size — that's the user's design.
+
+---
+
+## Spacing
+
+### Base Unit
+
+**4px.** Every margin, padding, gap, and dimension is a multiple of 4.
+
+### Scale
+
+| Token | Value | Usage |
+|-------|-------|-------|
+| `space-1` | 4px | Tight gaps (icon-to-label in compact buttons) |
+| `space-2` | 8px | Standard inline spacing, input padding |
+| `space-3` | 12px | Panel internal padding, gap between form fields |
+| `space-4` | 16px | Section spacing within panels |
+| `space-5` | 20px | Gap between major sections |
+| `space-6` | 24px | Panel outer margin |
+| `space-8` | 32px | Large section breaks |
+| `space-10` | 40px | Toolbar height, major gutters |
+
+### Density
+
+The builder is denser than a consumer app but less dense than a code editor. Specific guidelines:
+
+- **Tree view items**: 28px row height, `space-2` indent per level
+- **Inspector rows**: 32px row height (label + input side by side)
+- **Palette items**: 36px row height (icon + label + drag handle)
+- **Toolbar buttons**: 32px square, `space-2` gap
+- **Panel dividers**: 1px border, 0px margin (panels sit flush against dividers)
+
+---
+
+## Layout
+
+### Panel Structure
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  Toolbar (surface-0, 40px)                               [  ]  │
+├────────┬──────────────────────────────────────────┬─────────────┤
+│        │                                          │             │
+│ Palette│              Canvas                      │  Inspector  │
+│  (220) │            (flexible)                    │    (300)    │
+│        │                                          │             │
+│ surface│              canvas                      │   surface   │
+│   -1   │                                          │     -1      │
+│        │                                          │             │
+├────────┴──────────────────────────────────────────┴─────────────┤
+│  Status Bar (surface-0, 24px)                                   │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+- **Palette**: 220px default width, collapsible, left edge. Widget categories with disclosure triangles.
+- **Canvas**: Flexible center, fills remaining space. Has its own background color distinct from chrome.
+- **Inspector**: 300px default width, collapsible, right edge. Scrollable, sections for properties, events, theme overrides.
+- **Toolbar**: Full width, 40px height. Tools left-aligned, project actions right-aligned.
+- **Status bar**: Full width, 24px height. Selection info, coordinates, zoom level.
+
+Panel dividers are draggable for resize. Double-click a divider to collapse/expand that panel.
+
+### Canvas Chrome
+
+The canvas itself has minimal chrome:
+
+- **Rulers** along top and left edges (togglable), using `text-tertiary` tick marks and labels
+- **Zoom indicator** in the bottom-right corner of the canvas area, `caption` size
+- **Grid** (togglable), rendered as dots at grid intersections using `border-subtle` color
+- **Artboard label** above each artboard/screen in `caption` at `text-secondary`
+
+---
+
+## Elevation & Layering
+
+The builder uses **tonal elevation plus soft shadows**. Panels are lifted above the page with a subtle drop shadow (6px blur, 8% black in light mode; 8px blur, 25% black in dark mode) combined with a lighter surface color. The shadow provides the depth cue that pure tonal shifts can't deliver at close values. Heavier shadows are reserved for floating elements (popovers, modals).
+
+### Layers
+
+| Layer | Z-order | Shadow | Example |
+|-------|---------|--------|---------|
+| Base chrome | 0 | Soft shadow (0 2px 6px, 8% black) | Panels, toolbar, status bar |
+| Canvas content | 0 | None | The user's design |
+| Popovers | 1 | Soft shadow (0 4px 16px, 12% black) | Color picker, dropdown menus |
+| Tooltips | 2 | Subtle shadow (0 2px 8px, 8% black) | Hover hints, keyboard shortcut labels |
+| Modals | 3 | Strong shadow (0 8px 32px, 20% black) + backdrop dim | Export dialog, project settings |
+| Toasts | 4 | Soft shadow | Notifications, auto-save confirmations |
+
+### Panel Separation
+
+Panels are separated by 1px borders (`border` color), not shadows or gaps. This keeps the layout tight and avoids wasting space on visual separation.
+
+---
+
+## Borders & Radii
+
+| Token | Value | Usage |
+|-------|-------|-------|
+| `radius-sm` | 4px | Input fields, small buttons, tags |
+| `radius-md` | 6px | Panels, cards, dialogs |
+| `radius-lg` | 8px | Modals, large popovers |
+| `radius-full` | 9999px | Circular buttons, avatar badges, pills |
+
+Border width is always 1px. No 2px borders in the chrome. The focus ring (amber accent) is 2px with a 1px offset.
+
+---
+
+## Iconography
+
+### Style
+
+- **Outlined**, 1.5px stroke weight
+- **20px** optical size for toolbar and palette icons
+- **16px** optical size for inline icons (inspector, tree view)
+- **Rounded** line caps and joins
+- Drawn on a 24px grid (20px content area + 2px padding per side)
+
+### Color Rules
+
+- Default state: `text-secondary`
+- Hover: `text-primary`
+- Active/selected: `accent`
+- Disabled: `text-tertiary`
+
+Icons never carry meaning alone — always paired with a label or tooltip.
+
+---
+
+## Interactive States
+
+### Buttons
+
+#### Primary (accent-colored, used sparingly — one per visible context)
+
+| State | Background | Text | Border |
+|-------|-----------|------|--------|
+| Default | `accent` | `accent-text` | none |
+| Hover | `accent-hover` | `accent-text` | none |
+| Pressed | `accent-hover`, 1px inward shift | `accent-text` | none |
+| Disabled | `accent` at 40% opacity | `accent-text` at 40% opacity | none |
+
+#### Secondary (most buttons in the builder)
+
+| State | Background | Text | Border |
+|-------|-----------|------|--------|
+| Default | transparent | `text-secondary` | `border` |
+| Hover | `surface-3` | `text-primary` | `border` |
+| Pressed | `surface-2` | `text-primary` | `border` |
+| Disabled | transparent | `text-tertiary` | `border` at 40% opacity |
+
+#### Ghost (toolbar buttons, inline actions)
+
+| State | Background | Text | Border |
+|-------|-----------|------|--------|
+| Default | transparent | `text-secondary` | none |
+| Hover | `surface-3` | `text-primary` | none |
+| Pressed | `surface-2` | `text-primary` | none |
+
+### Inputs
+
+| State | Background | Border | Ring |
+|-------|-----------|--------|------|
+| Default | `surface-2` | `border` | none |
+| Hover | `surface-2` | `text-tertiary` | none |
+| Focused | `surface-2` | `accent` | 2px `accent` at 30% opacity |
+| Error | `surface-2` | `danger` | 2px `danger` at 30% opacity |
+
+### Selection
+
+| Context | Style |
+|---------|-------|
+| Tree view item (hover) | `surface-3` background, full row |
+| Tree view item (selected) | `accent-subtle` background, full row, `text-primary` text |
+| Sidebar item (active) | `accent-subtle` background, `accent` left edge indicator (2px) |
+| Canvas widget (selected) | Amber selection ring (2px solid `accent`) with 4px square resize handles at corners and edge midpoints |
+| Canvas widget (hover, not selected) | Dashed `accent` outline at 50% opacity |
+
+---
+
+## Motion
+
+### Principles
+
+- **Functional, not decorative.** Every animation communicates something — a panel expanding, a value changing, a state transitioning. No animation exists purely for delight.
+- **Fast.** Most transitions are 120-150ms. Nothing exceeds 300ms. This is a productivity tool.
+- **Interruptible.** All animations can be interrupted by user input without visual glitching.
+
+### Durations
+
+| Token | Value | Usage |
+|-------|-------|-------|
+| `duration-instant` | 80ms | Hover highlights, button press feedback |
+| `duration-fast` | 120ms | Input focus rings, tab switches, tooltip appearance |
+| `duration-normal` | 180ms | Panel collapse/expand, popover open/close |
+| `duration-slow` | 300ms | Modal entrance, canvas zoom animation |
+
+### Easing
+
+- **Entrances**: ease-out (fast start, gentle stop) — elements arrive and settle
+- **Exits**: ease-in (gentle start, fast finish) — elements leave without lingering
+- **State changes**: ease-in-out — smooth for things that transform in place (color, size)
+
+### What Doesn't Animate
+
+- Text content changes (labels, values) — instant swap
+- Selection state in tree views — instant highlight
+- Canvas widget position during drag — follows cursor with no interpolation
+- Typing in input fields — zero latency between keypress and character
+
+---
+
+## The Canvas
+
+The canvas deserves special attention because it's the interface between the builder's design language and the user's design language.
+
+### Visual Boundary
+
+The canvas area has a clearly distinct background from the chrome panels. A 1px border separates canvas from panel on each edge. This is the most important visual boundary in the entire application — the user must always know "am I looking at my work or at the tool?"
+
+### Canvas Background
+
+- Light mode: `#FFFFFF` (pure white) with optional dot grid in `#E8E6E1`
+- Dark mode: `#1E1D1B` (warm dark) with optional dot grid in `#2C2B28`
+- The canvas background is always uniform — no gradients, no textures
+
+### Selection & Guides
+
+Selection and alignment guides use the amber accent color, ensuring they're visually distinct from any user content. Guide lines are 1px solid; snap indicators are small triangular arrows.
+
+### Zoom
+
+The canvas zooms in discrete steps: 25%, 33%, 50%, 67%, 75%, 100%, 125%, 150%, 200%, 300%, 400%. The active zoom level is shown in the status bar and as a small label at the bottom-right of the canvas area.
+
+---
+
+## Dark Mode Specifics
+
+Studio Dark is not an inversion of Studio Light. It's independently designed.
+
+- **Contrast**: Dark mode uses slightly lower contrast than light mode to reduce eye strain in dim environments. `text-primary` is `#EDECEA` (not pure white).
+- **Accent**: Amber shifts slightly warmer and brighter (`#E0A03F` vs `#C27D1A`) to maintain visibility against dark surfaces.
+- **Borders**: Borders are lighter (relatively) in dark mode because the surfaces are darker. They still use the same visual weight.
+- **Canvas**: The dark canvas (`#1E1D1B`) is intentionally warmer and slightly lighter than the chrome (`#171613`), maintaining the "work surface vs workbench" distinction.
+- **Shadows**: Floating elements use stronger shadow opacity (20-30%) in dark mode since subtle shadows disappear against dark backgrounds.
+
+### System Preference
+
+Studio respects the system color scheme preference by default. Users can override to lock light or dark mode in builder preferences.
+
+---
+
+## Accessibility
+
+The Studio design language is built to be accessible, not retrofitted.
+
+- All text meets WCAG AA contrast ratios (4.5:1 for body text, 3:1 for large text) in both light and dark modes
+- Focus rings are always visible and never obscured — 2px amber ring with 1px offset
+- No information is conveyed by color alone — icons, labels, or patterns accompany every color signal
+- Interactive targets are minimum 24x24px (builder chrome) — smaller than consumer apps but appropriate for precision tools used with a mouse
+- Keyboard navigation follows a logical panel order: toolbar -> palette -> canvas -> inspector
+- All panels, actions, and controls have accessible labels
+
+---
+
+## Implementation Notes
+
+### As a Lumina-UI Theme
+
+Studio Light and Studio Dark will be implemented as custom `Theme` trait implementations in the builder crate, following the same pattern as `FrostedTheme` and `ObsidianTheme` but with the builder's own palette and metrics. They are not intended for use outside the builder.
+
+```rust
+pub struct StudioTheme {
+    scheme: ColorScheme, // Light or Dark
+}
+
+impl Theme for StudioTheme {
+    fn button(&self) -> ButtonTheme { /* Studio button styling */ }
+    fn slider(&self) -> SliderTheme { /* ... */ }
+    // ... all widget sub-themes use Studio tokens
+}
+```
+
+### Token Resolution
+
+All color values in this document are specified as tokens (`surface-1`, `text-primary`, `accent`). These map to `Signal`-backed values in the Studio theme, enabling:
+
+- Instant switching between Studio Light and Studio Dark
+- Future user customization (accent color override, contrast adjustment)
+- Design token tooling eating its own cooking — the builder's tokens work the same way as the tokens it helps users create

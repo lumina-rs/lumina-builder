@@ -1,29 +1,50 @@
 # Lumina Builder
 
-A visual UI builder for [Lumina](https://github.com/example/lumina), built entirely with [Lumina UI](https://github.com/example/lumina-ui).
+**The art of writing callbacks.**
 
-Lumina Builder is the flagship application for the Lumina ecosystem. It proves the toolkit by being the most complex thing built with it — a fully interactive design tool where every panel, button, and canvas is a Lumina UI widget.
+Lumina Builder is a visual application builder for the [Lumina](https://github.com/example/lumina) ecosystem. It unifies the designer's experience with the programmer's — the designer builds the real UI, not a mockup, and the developer wires up behavior. Nothing gets lost in translation because there is no translation.
 
-## What it does
+Built entirely with [Lumina UI](https://github.com/example/lumina-ui), the builder is also the flagship proof of the toolkit: every panel, canvas, and inspector widget is a Lumina UI component.
+
+## The Idea
+
+Traditional tools create a handoff gap. Designers produce mockups in one tool; developers reimplement the vision in another. The mockup drifts from reality. Details are lost. Time is wasted.
+
+Lumina Builder eliminates the gap. The designer's canvas produces the actual `View` tree that ships. The developer's only job is to fill in the logic — match arms on a message enum, one per interaction. The visual artifact IS the production UI.
+
+App building becomes the art of writing callbacks.
+
+## What It Does
+
+### Today (Foundation)
 
 - Design UIs visually with drag-and-drop widget placement
 - Edit properties (colors, spacing, text, enums) in a live inspector
-- Preview designs in real time — there's no separate "preview mode" because the canvas IS Lumina rendering
+- Preview in real time — the canvas IS Lumina rendering, there's no separate "preview mode"
 - Switch between Frosted, Obsidian, and custom themes instantly
 - Export clean, idiomatic Lumina UI Rust code from any design
 - Save and load projects as portable JSON files
 
+### Tomorrow (Vision)
+
+- **Live collaboration** — designer and developer on the same tree simultaneously
+- **Design tokens as reactive signals** — tweak a corner radius, every widget updates live
+- **AI-assisted wiring** — select a button, describe what it should do, get the callback
+- **Visual state machine editor** — draw interaction flows, fill in transition logic
+- **Component marketplace** — `lumina add datepicker` for themed, accessible, ready-to-use widgets
+- **Target-agnostic export** — same design outputs to native Lumina, SwiftUI, Compose, or HTML
+- **Built-in accessibility auditing** — live overlay showing focus order, screen reader output, missing labels
+- **Live Connect** — inspect and edit running Lumina apps like browser DevTools
+
 ## Workflow
 
-Lumina Builder separates **visual design** from **behavioral logic** with a five-step workflow:
+Lumina Builder separates **visual design** from **behavioral logic**:
 
 1. **Design** — drag widgets onto the canvas, arrange layout, set properties, pick a theme
 2. **Name & Wire** — select widgets and name the events they emit (e.g., `SaveClicked`, `FilenameSubmitted`), building a message enum automatically
-3. **Export** — generate two files: `ui.rs` (regenerated every export, contains the view tree and message enum) and `app.rs` (scaffolded once, never overwritten, contains your logic)
-4. **Implement** — write handler logic in `app.rs` as match arms on the message enum
-5. **Iterate** — modify the design, re-export safely; your logic in `app.rs` is never touched
-
-Generated code uses the Elm-style message enum pattern (`Message` enum + `update()` function), keeping all logic in one place. The generated `ui.rs` is readable, idiomatic Lumina UI code.
+3. **Export** — generate `ui.rs` (regenerated every export) and `app.rs` (scaffolded once, never overwritten)
+4. **Implement** — write handler logic as match arms on the message enum
+5. **Iterate** — modify the design, re-export; your logic is never touched
 
 See [docs/workflow.md](docs/workflow.md) for the full workflow documentation.
 
@@ -31,13 +52,13 @@ See [docs/workflow.md](docs/workflow.md) for the full workflow documentation.
 
 ```
 lumina-builder (this crate — application binary)
-├── lumina-ui   (widget toolkit — buttons, inputs, panels, tabs, trees, …)
+├── lumina-ui   (widget toolkit — buttons, inputs, panels, tabs, trees, ...)
 └── lumina      (rendering, layout, events, accessibility)
 ```
 
 The builder is a **consumer** of lumina-ui, not part of it. General-purpose widgets live in lumina-ui; editor-specific infrastructure (description format, canvas, code export) lives here.
 
-### Key modules (planned)
+### Modules (planned)
 
 | Module | Purpose |
 |--------|---------|
@@ -47,41 +68,28 @@ The builder is a **consumer** of lumina-ui, not part of it. General-purpose widg
 | `palette` | Widget catalog sidebar with drag-to-canvas |
 | `assets` | Image and icon asset management for projects |
 | `export` | Template-based Rust code generation |
+| `collaboration` | Real-time multi-user editing via CRDT |
+| `marketplace` | Component registry browsing and installation |
+| `ai` | Context-aware callback generation and design assistance |
 | `workspace` | Top-level split-pane layout tying everything together |
 
-### Asset management (planned)
+## Design Language
 
-The builder needs to let users work with images and icons as first-class design elements, built on lumina-ui's `Icon`, `Image`, and `IconSet` infrastructure.
+The builder has its own visual identity called **Studio** — warm stone neutrals with an amber accent that echoes the "Lumina" name (light). Studio is independently designed for light and dark modes, not a vendor imitation, and optimized for the density and long-session comfort a design tool demands.
 
-**Image placement:**
-- Drag images from the system file browser onto the canvas (PNG, JPEG, SVG)
-- Image properties in the inspector: fit mode (contain, cover, fill, scale-down), tint, corner radius, alt text
-- Images stored as project-relative paths in the description format; embedded as `include_bytes!` in exported code
-- Thumbnail preview in the inspector and on the canvas
-
-**Icon browsing:**
-- Icon picker panel — search and browse from registered `IconSet`s
-- Drag icons onto the canvas or assign to widget icon slots (menu items, buttons, tree nodes)
-- Icon properties in the inspector: size, color/tint
-- Support for bundled sets (e.g., Material Icons, Lucide) and user-provided SVG directories
-
-**Project asset management:**
-- Asset sidebar listing all images and icons used in the current project
-- Detect broken references (missing files) and offer re-link
-- Asset deduplication — same file referenced from multiple widgets shares one `include_bytes!` in export
-- Export produces an `assets/` directory alongside generated code with referenced files
+See [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) for the full design system specification.
 
 ## Status
 
-Early development. Core widget prerequisites in lumina-ui are complete (tabs, tree view, select, color picker, overlays). Remaining prerequisites before builder infrastructure begins:
+Early development. See [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) for the full roadmap.
 
-- **lumina-ui Phase 3.10**: Menu system (menu bar, nested dropdowns, context menus)
-- **lumina-ui Phase 3.11**: Icons & images (View::image(), SVG, Icon widget, IconSet)
-- **lumina-ui Phase 3.12**: Core widgets (toggle, radio, progress, text area, number input)
-- **lumina-ui Phase 3.13**: Compound widgets (split view, table, dialog)
-- **lumina**: Drag-and-drop primitive (events, hit-test, visual feedback)
+Core widget prerequisites in lumina-ui are in progress:
 
-See `../lumina-ui/docs/IMPLEMENTATION_PLAN.md` for details on each phase.
+- **Phase 3.10**: Menu system (menu bar, nested dropdowns, context menus)
+- **Phase 3.11**: Icons & images (View::image(), SVG, Icon widget, IconSet)
+- **Phase 3.12**: Core widgets (toggle, radio, progress, text area, number input)
+- **Phase 3.13**: Compound widgets (split view, table, dialog)
+- **Lumina**: Drag-and-drop primitive (events, hit-test, visual feedback)
 
 ## Building
 
