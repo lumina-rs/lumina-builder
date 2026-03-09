@@ -13,6 +13,20 @@ Lumina Builder is the flagship application for the Lumina ecosystem. It proves t
 - Export clean, idiomatic Lumina UI Rust code from any design
 - Save and load projects as portable JSON files
 
+## Workflow
+
+Lumina Builder separates **visual design** from **behavioral logic** with a five-step workflow:
+
+1. **Design** — drag widgets onto the canvas, arrange layout, set properties, pick a theme
+2. **Name & Wire** — select widgets and name the events they emit (e.g., `SaveClicked`, `FilenameSubmitted`), building a message enum automatically
+3. **Export** — generate two files: `ui.rs` (regenerated every export, contains the view tree and message enum) and `app.rs` (scaffolded once, never overwritten, contains your logic)
+4. **Implement** — write handler logic in `app.rs` as match arms on the message enum
+5. **Iterate** — modify the design, re-export safely; your logic in `app.rs` is never touched
+
+Generated code uses the Elm-style message enum pattern (`Message` enum + `update()` function), keeping all logic in one place. The generated `ui.rs` is readable, idiomatic Lumina UI code.
+
+See [docs/workflow.md](docs/workflow.md) for the full workflow documentation.
+
 ## Architecture
 
 ```

@@ -1,0 +1,49 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project Overview
+
+Lumina Builder is a visual UI builder for the Lumina ecosystem — a drag-and-drop design tool where every UI element is itself a Lumina UI widget. It is the flagship consumer of `lumina-ui` and `lumina` (the rendering/layout engine).
+
+## Build & Run
+
+```bash
+cargo run          # build and run the app
+cargo build        # build only
+cargo test         # run tests
+cargo clippy       # lint
+cargo fmt --check  # check formatting
+```
+
+**Requires sibling checkouts** of `lumina` and `lumina-ui` at `../lumina` and `../lumina-ui` (referenced as path dependencies in Cargo.toml).
+
+Rust edition 2024, minimum toolchain version 1.88.
+
+## Architecture
+
+```
+lumina-builder (this crate — application binary)
+├── lumina-ui   (widget toolkit — ../lumina-ui, path dep)
+└── lumina      (rendering, layout, events — ../lumina, path dep)
+```
+
+The builder is a **consumer** of lumina-ui, not part of it. General-purpose widgets belong in lumina-ui; editor-specific infrastructure (description format, canvas, code export) lives here.
+
+### Design-to-code workflow
+
+The builder separates visual design from behavioral logic. Users design visually, name events on widgets (building an Elm-style `Message` enum), then export. Export produces `ui.rs` (generated, always safe to overwrite) and `app.rs` (user-owned, scaffolded once). User logic lives in `update()` match arms on the message enum. See `docs/workflow.md` for full details.
+
+### Planned modules (not yet implemented)
+
+- `description` — Serializable UI tree format (JSON), round-trips to live Views
+- `canvas` — Pannable/zoomable workspace for placing/arranging widgets
+- `inspector` — Typed property editors bound to the description format
+- `palette` — Widget catalog sidebar with drag-to-canvas
+- `export` — Template-based Rust code generation (`ui.rs` + `app.rs` scaffold)
+- `workspace` — Top-level split-pane layout tying everything together
+
+## Dependencies
+
+- `serde` / `serde_json` — serialization for the UI description format
+- `lumina` / `lumina-ui` — local path dependencies (not from crates.io)
