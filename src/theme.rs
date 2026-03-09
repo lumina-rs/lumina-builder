@@ -4,8 +4,9 @@
 //! during long design sessions — dense enough for a professional tool,
 //! warm enough to feel crafted rather than clinical.
 //!
-//! Two variants: **Studio Light** and **Studio Dark**, independently designed
-//! (dark is not an inversion of light).
+//! Three variants: **Studio Light**, **Studio Dark**, and **True Black** (OLED),
+//! each independently designed. True Black uses pure black (#000000) canvas
+//! for OLED energy savings, with borders as primary separation and zero shadows.
 //!
 //! Four size presets: **Compact**, **Default**, **Large**, **Extra Large** —
 //! scaling text and interactive targets for accessibility without changing
@@ -135,8 +136,108 @@ pub mod dark {
 }
 
 // =============================================================================
+// Studio True Black Palette (OLED)
+// =============================================================================
+
+/// Studio True Black color palette — pure black canvas for OLED energy savings.
+///
+/// Constraints vs Dark mode:
+/// - Canvas and Surface-0 are pure black (#000000) — OLED pixels fully off
+/// - Borders are brighter (primary separation mechanism, shadows are invisible)
+/// - Text is slightly dimmer to reduce harsh contrast on black
+/// - Shadows are zero or minimal (invisible against black)
+/// - Accent is the same amber, slightly pulled back in intensity
+#[allow(missing_docs)]
+pub mod trueblack {
+    use lumina::Color;
+
+    // Canvas — pure black, OLED pixels off
+    pub const CANVAS: Color = Color::from_rgb(0.0, 0.0, 0.0); // #000000
+
+    // Chrome surfaces — barely-above-black warm grays
+    pub const SURFACE_0: Color = Color::from_rgb(0.0, 0.0, 0.0);             // #000000 — same as canvas
+    pub const SURFACE_1: Color = Color::from_rgb(0.078, 0.075, 0.063);       // #141310 — panels
+    pub const SURFACE_2: Color = Color::from_rgb(0.110, 0.106, 0.094);       // #1C1B18 — input wells
+    pub const SURFACE_3: Color = Color::from_rgb(0.145, 0.141, 0.125);       // #252420 — hover
+
+    // Borders — brighter than dark mode (primary separation on black)
+    pub const BORDER: Color = Color::from_rgb(0.278, 0.267, 0.239);          // #474439 — stronger
+    pub const BORDER_SUBTLE: Color = Color::from_rgb(0.196, 0.188, 0.169);   // #32302B
+
+    // Text — dimmer than dark mode to reduce harsh contrast on pure black
+    pub const TEXT_PRIMARY: Color = Color::from_rgb(0.835, 0.831, 0.820);     // #D5D4D1
+    pub const TEXT_SECONDARY: Color = Color::from_rgb(0.533, 0.518, 0.494);   // #88847E
+    pub const TEXT_TERTIARY: Color = Color::from_rgb(0.373, 0.361, 0.341);    // #5F5C57
+
+    // Accent — same amber family, slightly less saturated for OLED
+    pub const ACCENT: Color = Color::from_rgb(0.835, 0.600, 0.247);          // #D5993F
+    pub const ACCENT_HOVER: Color = Color::from_rgb(0.878, 0.675, 0.333);    // #E0AC55
+    pub const ACCENT_PRESSED: Color = Color::from_rgb(0.741, 0.529, 0.188);  // #BD8730
+    pub const ACCENT_SUBTLE: Color = Color::from_rgb(0.114, 0.098, 0.055);   // #1D190E
+    pub const ACCENT_TEXT: Color = Color::from_rgb(0.0, 0.0, 0.0);           // #000000
+
+    // Semantic
+    pub const DANGER: Color = Color::from_rgb(0.835, 0.341, 0.251);          // #D55740
+    pub const DANGER_SUBTLE: Color = Color::from_rgb(0.133, 0.082, 0.067);   // #221511
+    pub const SUCCESS: Color = Color::from_rgb(0.341, 0.600, 0.349);         // #579959
+    pub const SUCCESS_SUBTLE: Color = Color::from_rgb(0.071, 0.133, 0.071);  // #122212
+    pub const WARNING: Color = Color::from_rgb(0.788, 0.600, 0.086);         // #C99916
+    pub const WARNING_SUBTLE: Color = Color::from_rgb(0.114, 0.098, 0.047);  // #1D190C
+
+    // Focus
+    pub const FOCUS_RING: Color = Color::from_rgba(0.835, 0.600, 0.247, 0.5);
+
+    // Selection
+    pub const SELECTION: Color = Color::from_rgba(0.835, 0.600, 0.247, 0.2);
+
+    // Overlays
+    pub const HOVER_OVERLAY: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.05);
+    pub const PRESS_OVERLAY: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.08);
+
+    // Disabled
+    pub const DISABLED_BG: Color = Color::from_rgb(0.094, 0.090, 0.078);     // #181714
+    pub const DISABLED_TEXT: Color = Color::from_rgb(0.373, 0.361, 0.341);    // #5F5C57
+}
+
+// =============================================================================
 // Size Presets
 // =============================================================================
+
+/// Color scheme variant for the Studio theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scheme {
+    /// Light mode — warm stone neutrals on white.
+    Light,
+    /// Dark mode — warm charcoal with bright amber.
+    Dark,
+    /// True Black — pure black canvas for OLED energy savings.
+    TrueBlack,
+}
+
+impl Scheme {
+    /// Returns true for Dark and TrueBlack schemes.
+    pub fn is_dark(self) -> bool {
+        matches!(self, Self::Dark | Self::TrueBlack)
+    }
+
+    /// Human-readable name for display.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Light => "Studio Light",
+            Self::Dark => "Studio Dark",
+            Self::TrueBlack => "True Black",
+        }
+    }
+
+    /// Cycles to the next scheme (Light → Dark → TrueBlack → Light).
+    pub fn next(self) -> Self {
+        match self {
+            Self::Light => Self::Dark,
+            Self::Dark => Self::TrueBlack,
+            Self::TrueBlack => Self::Light,
+        }
+    }
+}
 
 /// Size preset for the Studio theme.
 ///
@@ -350,25 +451,27 @@ impl SizeMetrics {
 
 /// The Studio theme — Lumina Builder's visual identity.
 ///
-/// Warm stone neutrals with an amber accent. Available in Light and Dark variants,
-/// each independently designed (dark is not an inversion of light).
-///
-/// Supports four size presets for accessibility scaling.
+/// Warm stone neutrals with an amber accent. Available in Light, Dark, and
+/// True Black (OLED) variants. Supports four size presets for accessibility.
 ///
 /// # Example
 ///
 /// ```ignore
-/// use lumina_builder::theme::{StudioTheme, SizePreset};
+/// use lumina_builder::theme::{StudioTheme, SizePreset, Scheme};
 ///
 /// let light = StudioTheme::light();
 /// let dark = StudioTheme::dark();
+/// let oled = StudioTheme::trueblack();
 ///
 /// // Accessible sizing
 /// let large_light = StudioTheme::light_with_size(SizePreset::Large);
+///
+/// // From scheme
+/// let theme = StudioTheme::from_scheme(Scheme::TrueBlack, SizePreset::Compact);
 /// ```
 #[derive(Debug, Clone)]
 pub struct StudioTheme {
-    is_dark: bool,
+    scheme: Scheme,
     size: SizePreset,
     colors: ThemeColors,
     spacing: ThemeSpacing,
@@ -392,27 +495,46 @@ pub struct StudioTheme {
 impl StudioTheme {
     /// Creates Studio Light at Compact size.
     pub fn light() -> Self {
-        Self::build(SizePreset::Compact, false)
+        Self::build(SizePreset::Compact, Scheme::Light)
     }
 
     /// Creates Studio Dark at Compact size.
     pub fn dark() -> Self {
-        Self::build(SizePreset::Compact, true)
+        Self::build(SizePreset::Compact, Scheme::Dark)
+    }
+
+    /// Creates Studio True Black (OLED) at Compact size.
+    pub fn trueblack() -> Self {
+        Self::build(SizePreset::Compact, Scheme::TrueBlack)
     }
 
     /// Creates Studio Light at the given size preset.
     pub fn light_with_size(size: SizePreset) -> Self {
-        Self::build(size, false)
+        Self::build(size, Scheme::Light)
     }
 
     /// Creates Studio Dark at the given size preset.
     pub fn dark_with_size(size: SizePreset) -> Self {
-        Self::build(size, true)
+        Self::build(size, Scheme::Dark)
+    }
+
+    /// Creates Studio True Black (OLED) at the given size preset.
+    pub fn trueblack_with_size(size: SizePreset) -> Self {
+        Self::build(size, Scheme::TrueBlack)
+    }
+
+    /// Creates a theme from a scheme and size preset.
+    pub fn from_scheme(scheme: Scheme, size: SizePreset) -> Self {
+        Self::build(size, scheme)
     }
 
     /// Returns the canvas background color for this theme variant.
     pub fn canvas_color(&self) -> Color {
-        if self.is_dark { dark::CANVAS } else { light::CANVAS }
+        match self.scheme {
+            Scheme::Light => light::CANVAS,
+            Scheme::Dark => dark::CANVAS,
+            Scheme::TrueBlack => trueblack::CANVAS,
+        }
     }
 
     /// Returns the chrome background color (surface-0).
@@ -425,25 +547,67 @@ impl StudioTheme {
         self.size
     }
 
-    /// Returns true if this is a dark theme variant.
+    /// Returns the color scheme of this theme.
+    pub fn scheme(&self) -> Scheme {
+        self.scheme
+    }
+
+    /// Returns true if this is a dark theme variant (Dark or TrueBlack).
     pub fn is_dark(&self) -> bool {
-        self.is_dark
+        self.scheme.is_dark()
     }
 
     // ── Private builder ──────────────────────────────────────────────────
 
-    fn build(size: SizePreset, is_dark: bool) -> Self {
+    fn build(size: SizePreset, scheme: Scheme) -> Self {
         let m = SizeMetrics::from_preset(size);
+        let is_dark = scheme.is_dark();
 
-        // Palette selector — picks light or dark constant by name.
+        // Palette selector — picks light, dark, or trueblack constant by name.
         macro_rules! pal {
             ($name:ident) => {
-                if is_dark { dark::$name } else { light::$name }
+                match scheme {
+                    Scheme::Light => light::$name,
+                    Scheme::Dark => dark::$name,
+                    Scheme::TrueBlack => trueblack::$name,
+                }
             };
         }
 
+        // True black: zero shadows (invisible on black), brighter borders
+        let panel_shadow = match scheme {
+            Scheme::Light => 6.0,
+            Scheme::Dark => 8.0,
+            Scheme::TrueBlack => 0.0,
+        };
+        let panel_shadow_alpha = match scheme {
+            Scheme::Light => 0.08,
+            Scheme::Dark => 0.25,
+            Scheme::TrueBlack => 0.0,
+        };
+        let toast_shadow = match scheme {
+            Scheme::Light => 12.0,
+            Scheme::Dark => 12.0,
+            Scheme::TrueBlack => 0.0,
+        };
+        let toast_shadow_alpha = match scheme {
+            Scheme::Light => 0.08,
+            Scheme::Dark => 0.25,
+            Scheme::TrueBlack => 0.0,
+        };
+        let select_shadow = match scheme {
+            Scheme::Light => 16.0,
+            Scheme::Dark => 16.0,
+            Scheme::TrueBlack => 0.0,
+        };
+        let select_shadow_alpha = match scheme {
+            Scheme::Light => 0.12,
+            Scheme::Dark => 0.25,
+            Scheme::TrueBlack => 0.0,
+        };
+
         Self {
-            is_dark,
+            scheme,
             size,
 
             colors: ThemeColors {
@@ -544,11 +708,19 @@ impl StudioTheme {
                 thumb: InteractionStates {
                     idle: ThumbVisuals {
                         size: m.thumb_size,
-                        color: if is_dark { dark::TEXT_PRIMARY } else { Color::WHITE },
+                        color: match scheme {
+                            Scheme::Light => Color::WHITE,
+                            Scheme::Dark => dark::TEXT_PRIMARY,
+                            Scheme::TrueBlack => trueblack::TEXT_PRIMARY,
+                        },
                         border_width: if is_dark { 0.0 } else { 0.5 },
                         border_color: if is_dark { Color::TRANSPARENT } else { light::BORDER },
-                        shadow_softness: 3.0,
-                        shadow_color: Color::from_rgba(0.0, 0.0, 0.0, if is_dark { 0.3 } else { 0.12 }),
+                        shadow_softness: if scheme == Scheme::TrueBlack { 0.0 } else { 3.0 },
+                        shadow_color: Color::from_rgba(0.0, 0.0, 0.0, match scheme {
+                            Scheme::Light => 0.12,
+                            Scheme::Dark => 0.3,
+                            Scheme::TrueBlack => 0.0,
+                        }),
                         shadow_offset: [0.0, 1.0],
                         material: ThumbMaterial::Solid,
                     },
@@ -569,7 +741,11 @@ impl StudioTheme {
                         border_width: 0.5,
                         border_color: pal!(BORDER),
                         shadow_softness: 1.0,
-                        shadow_color: Color::from_rgba(0.0, 0.0, 0.0, if is_dark { 0.15 } else { 0.06 }),
+                        shadow_color: Color::from_rgba(0.0, 0.0, 0.0, match scheme {
+                            Scheme::Light => 0.06,
+                            Scheme::Dark => 0.15,
+                            Scheme::TrueBlack => 0.0,
+                        }),
                         shadow_offset: [0.0, 0.5],
                         material: ThumbMaterial::Solid,
                     }),
@@ -595,8 +771,8 @@ impl StudioTheme {
                 border_width: 1.0,
                 background: Some(pal!(SURFACE_1)),
                 border_color: Some(pal!(BORDER)),
-                shadow: if is_dark { 8.0 } else { 6.0 },
-                shadow_color: Some(Color::from_rgba(0.0, 0.0, 0.0, if is_dark { 0.25 } else { 0.08 })),
+                shadow: panel_shadow,
+                shadow_color: Some(Color::from_rgba(0.0, 0.0, 0.0, panel_shadow_alpha)),
                 glass_blur: 0.0,
             },
 
@@ -618,9 +794,13 @@ impl StudioTheme {
                 menu_border_width: 1.0,
                 menu_padding: m.menu_padding,
                 menu_min_width: m.menu_min_width,
-                menu_shadow: 16.0,
-                menu_shadow_color: Color::from_rgba(0.0, 0.0, 0.0, if is_dark { 0.25 } else { 0.12 }),
-                menu_background: Some(if is_dark { dark::SURFACE_1 } else { light::CANVAS }),
+                menu_shadow: select_shadow,
+                menu_shadow_color: Color::from_rgba(0.0, 0.0, 0.0, select_shadow_alpha),
+                menu_background: Some(match scheme {
+                    Scheme::Light => light::CANVAS,
+                    Scheme::Dark => dark::SURFACE_1,
+                    Scheme::TrueBlack => trueblack::SURFACE_1,
+                }),
                 menu_border_color: Some(pal!(BORDER)),
             },
 
@@ -665,27 +845,27 @@ impl StudioTheme {
                 corner_radius: 6.0,
                 background: Some(pal!(SURFACE_1)),
                 text_color: Some(pal!(TEXT_PRIMARY)),
-                shadow: 12.0,
-                shadow_color: Some(Color::from_rgba(0.0, 0.0, 0.0, if is_dark { 0.25 } else { 0.08 })),
+                shadow: toast_shadow,
+                shadow_color: Some(Color::from_rgba(0.0, 0.0, 0.0, toast_shadow_alpha)),
                 font_size: m.body,
                 max_width: m.toast_max_width,
                 dismiss_placement: ControlPlacement::Inline,
                 dismiss_inset: 6.0,
                 info_background: Some(pal!(ACCENT_SUBTLE)),
-                success_background: Some(if is_dark {
-                    Color::from_rgb(0.133, 0.208, 0.133) // #223522
-                } else {
-                    Color::from_rgb(0.878, 0.949, 0.878) // #E0F2E0
+                success_background: Some(match scheme {
+                    Scheme::Light => Color::from_rgb(0.878, 0.949, 0.878),    // #E0F2E0
+                    Scheme::Dark => Color::from_rgb(0.133, 0.208, 0.133),     // #223522
+                    Scheme::TrueBlack => Color::from_rgb(0.059, 0.110, 0.059),// #0F1C0F
                 }),
-                warning_background: Some(if is_dark {
-                    Color::from_rgb(0.208, 0.180, 0.102) // #352E1A
-                } else {
-                    Color::from_rgb(0.996, 0.933, 0.820) // #FEED1
+                warning_background: Some(match scheme {
+                    Scheme::Light => Color::from_rgb(0.996, 0.933, 0.820),    // #FEED1
+                    Scheme::Dark => Color::from_rgb(0.208, 0.180, 0.102),     // #352E1A
+                    Scheme::TrueBlack => Color::from_rgb(0.110, 0.094, 0.039),// #1C180A
                 }),
-                error_background: Some(if is_dark {
-                    Color::from_rgb(0.231, 0.133, 0.114) // #3B221D
-                } else {
-                    Color::from_rgb(0.976, 0.839, 0.808) // #F9D6CE
+                error_background: Some(match scheme {
+                    Scheme::Light => Color::from_rgb(0.976, 0.839, 0.808),    // #F9D6CE
+                    Scheme::Dark => Color::from_rgb(0.231, 0.133, 0.114),     // #3B221D
+                    Scheme::TrueBlack => Color::from_rgb(0.133, 0.063, 0.047),// #221008
                 }),
             },
 

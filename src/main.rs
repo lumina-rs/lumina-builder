@@ -22,7 +22,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
-use crate::theme::{StudioTheme, SizePreset, light, dark};
+use crate::theme::{StudioTheme, SizePreset, Scheme, light, dark, trueblack};
 
 // =============================================================================
 // Application State
@@ -35,7 +35,7 @@ struct App {
     view_tree: Option<ViewTree>,
 
     // Theme
-    dark_mode: Signal<bool>,
+    scheme: Signal<Scheme>,
     manual_theme_override: Signal<bool>,
     last_system_dark: bool,
     size_preset: Signal<SizePreset>,
@@ -66,7 +66,7 @@ impl App {
             engine: Engine::new(240),
             view_tree: None,
 
-            dark_mode: Signal::new(system_dark),
+            scheme: Signal::new(if system_dark { Scheme::Dark } else { Scheme::Light }),
             manual_theme_override: Signal::new(false),
             last_system_dark: system_dark,
             size_preset: Signal::new(SizePreset::Compact),
@@ -89,17 +89,14 @@ impl App {
 
     fn theme(&self) -> StudioTheme {
         let size = self.size_preset.get_untracked();
-        if self.dark_mode.get_untracked() {
-            StudioTheme::dark_with_size(size)
-        } else {
-            StudioTheme::light_with_size(size)
-        }
+        let scheme = self.scheme.get_untracked();
+        StudioTheme::from_scheme(scheme, size)
     }
 
     fn build_ui(&self) -> View {
         let theme = self.theme();
         let tc = theme.colors();
-        let dark = self.dark_mode.get_untracked();
+        let scheme = self.scheme.get_untracked();
         let active_tab = self.active_tab.get_untracked();
 
         // ── Header ──────────────────────────────────────────────────────
@@ -117,16 +114,20 @@ impl App {
             .gap(2.0)
             .build();
 
-        let mode_label = if dark { "Light Mode" } else { "Dark Mode" };
-        let theme_btn = button(mode_label)
+        let next_scheme_label = match scheme.next() {
+            Scheme::Light => "Light Mode",
+            Scheme::Dark => "Dark Mode",
+            Scheme::TrueBlack => "True Black",
+        };
+        let theme_btn = button(next_scheme_label)
             .variant(ButtonVariant::Ghost)
             .theme(&theme)
             .build()
             .on_click({
-                let dark_mode = self.dark_mode.clone();
+                let scheme_sig = self.scheme.clone();
                 let manual = self.manual_theme_override.clone();
                 move |_: &PointerEvent| {
-                    dark_mode.update(|d| *d = !*d);
+                    scheme_sig.update(|s| *s = s.next());
                     manual.set(true);
                     EventResult::Consume
                 }
@@ -153,10 +154,10 @@ impl App {
         };
 
         // ── Status bar ──────────────────────────────────────────────────
-        let variant_name = if dark { "Studio Dark" } else { "Studio Light" };
+        let variant_name = scheme.name();
         let size_name = theme.size_preset().name();
         let status = label(&format!(
-            "{variant_name} \u{00B7} {size_name}  \u{00B7}  D toggle theme  \u{00B7}  [ ] size  \u{00B7}  1-4 tabs  \u{00B7}  Q quit"
+            "{variant_name} \u{00B7} {size_name}  \u{00B7}  D cycle theme  \u{00B7}  [ ] size  \u{00B7}  1-4 tabs  \u{00B7}  Q quit"
         ))
         .font_size(theme.small_size())
         .color(tc.text_secondary)
@@ -572,7 +573,7 @@ impl App {
 
     fn check_state_changes(&mut self) {
         let tab = self.active_tab.get_untracked();
-        let dark = self.dark_mode.get_untracked();
+        let scheme = self.scheme.get_untracked();
         let sa = self.slider_a.get_untracked();
         let sb = self.slider_b.get_untracked();
         let ca = self.check_a.get_untracked();
@@ -585,17 +586,24 @@ impl App {
         let sa_bits = (sa * 10.0) as u64;
         let sb_bits = (sb * 10.0) as u64;
 
-        type State = (usize, bool, u64, u64, bool, bool, bool, Option<usize>, bool, SizePreset);
+        // Scheme discriminant as u8 for the state tuple
+        let scheme_idx = match scheme {
+            Scheme::Light => 0u8,
+            Scheme::Dark => 1,
+            Scheme::TrueBlack => 2,
+        };
+
+        type State = (usize, u8, u64, u64, bool, bool, bool, Option<usize>, bool, SizePreset);
 
         use std::cell::Cell;
         thread_local! {
             static LAST: Cell<State> =
-                Cell::new((999, false, 0, 0, false, false, false, None, false, SizePreset::Compact));
+                Cell::new((999, 0, 0, 0, false, false, false, None, false, SizePreset::Compact));
         }
 
         LAST.with(|last| {
             let prev = last.get();
-            let curr = (tab, dark, sa_bits, sb_bits, ca, cb, cc, sel, sel_open, size);
+            let curr = (tab, scheme_idx, sa_bits, sb_bits, ca, cb, cc, sel, sel_open, size);
             if prev != curr {
                 last.set(curr);
                 self.needs_rebuild = true;
@@ -665,7 +673,7 @@ impl ApplicationHandler for App {
         println!("========================================");
         println!();
         println!("Controls:");
-        println!("  D: Toggle dark/light mode");
+        println!("  D: Cycle theme (Light \u{2192} Dark \u{2192} True Black)");
         println!("  [ / ]: Decrease / increase UI size");
         println!("  1-4: Switch tabs");
         println!("  Q/Escape: Quit");
@@ -680,13 +688,14 @@ impl ApplicationHandler for App {
             if system_dark != self.last_system_dark {
                 self.last_system_dark = system_dark;
                 self.manual_theme_override.set(false);
-                self.dark_mode.set(system_dark);
+                self.scheme.set(if system_dark { Scheme::Dark } else { Scheme::Light });
                 self.needs_rebuild = true;
-            } else if !self.manual_theme_override.get_untracked()
-                && self.dark_mode.get_untracked() != system_dark
-            {
-                self.dark_mode.set(system_dark);
-                self.needs_rebuild = true;
+            } else if !self.manual_theme_override.get_untracked() {
+                let current_dark = self.scheme.get_untracked().is_dark();
+                if current_dark != system_dark {
+                    self.scheme.set(if system_dark { Scheme::Dark } else { Scheme::Light });
+                    self.needs_rebuild = true;
+                }
             }
         }
 
@@ -704,7 +713,7 @@ impl ApplicationHandler for App {
                         event_loop.exit();
                     }
                     PhysicalKey::Code(KeyCode::KeyD) => {
-                        self.dark_mode.update(|d| *d = !*d);
+                        self.scheme.update(|s| *s = s.next());
                         self.manual_theme_override.set(true);
                         self.needs_rebuild = true;
                     }
@@ -757,10 +766,10 @@ impl ApplicationHandler for App {
                     tree.update_overlay_animations(self.engine.tick_rate().as_secs_f32());
                 }
 
-                let bg = if self.dark_mode.get_untracked() {
-                    dark::SURFACE_0
-                } else {
-                    light::SURFACE_0
+                let bg = match self.scheme.get_untracked() {
+                    Scheme::Light => light::SURFACE_0,
+                    Scheme::Dark => dark::SURFACE_0,
+                    Scheme::TrueBlack => trueblack::SURFACE_0,
                 };
                 let clear_color = wgpu::Color {
                     r: bg.r as f64,
