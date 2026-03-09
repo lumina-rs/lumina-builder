@@ -22,7 +22,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
-use crate::theme::{StudioTheme, light, dark};
+use crate::theme::{StudioTheme, SizePreset, light, dark};
 
 // =============================================================================
 // Application State
@@ -38,6 +38,7 @@ struct App {
     dark_mode: Signal<bool>,
     manual_theme_override: Signal<bool>,
     last_system_dark: bool,
+    size_preset: Signal<SizePreset>,
 
     // Widget state
     active_tab: Signal<usize>,
@@ -68,6 +69,7 @@ impl App {
             dark_mode: Signal::new(system_dark),
             manual_theme_override: Signal::new(false),
             last_system_dark: system_dark,
+            size_preset: Signal::new(SizePreset::Compact),
 
             active_tab: Signal::new(0),
             slider_a: Signal::new(65.0),
@@ -86,10 +88,11 @@ impl App {
     }
 
     fn theme(&self) -> StudioTheme {
+        let size = self.size_preset.get_untracked();
         if self.dark_mode.get_untracked() {
-            StudioTheme::dark()
+            StudioTheme::dark_with_size(size)
         } else {
-            StudioTheme::light()
+            StudioTheme::light_with_size(size)
         }
     }
 
@@ -101,12 +104,12 @@ impl App {
 
         // ── Header ──────────────────────────────────────────────────────
         let title = label("Lumina Builder")
-            .font_size(18.0)
+            .font_size(theme.heading_size())
             .color(tc.text)
             .build();
 
         let subtitle = label("Studio Theme Preview")
-            .font_size(11.0)
+            .font_size(theme.small_size())
             .color(tc.text_secondary)
             .build();
 
@@ -151,10 +154,11 @@ impl App {
 
         // ── Status bar ──────────────────────────────────────────────────
         let variant_name = if dark { "Studio Dark" } else { "Studio Light" };
+        let size_name = theme.size_preset().name();
         let status = label(&format!(
-            "{variant_name}  \u{00B7}  D to toggle  \u{00B7}  1-4 switch tabs  \u{00B7}  Q to quit"
+            "{variant_name} \u{00B7} {size_name}  \u{00B7}  D toggle theme  \u{00B7}  [ ] size  \u{00B7}  1-4 tabs  \u{00B7}  Q quit"
         ))
-        .font_size(11.0)
+        .font_size(theme.small_size())
         .color(tc.text_secondary)
         .build();
 
@@ -194,7 +198,7 @@ impl App {
             .build();
 
         let disabled_label = label("Disabled")
-            .font_size(11.0)
+            .font_size(theme.small_size())
             .color(tc.text_secondary)
             .build();
 
@@ -215,7 +219,7 @@ impl App {
             .build();
 
         let focused_label = label("Focused")
-            .font_size(11.0)
+            .font_size(theme.small_size())
             .color(tc.text_secondary)
             .build();
 
@@ -232,7 +236,7 @@ impl App {
         let variants_panel = panel()
             .theme(theme)
             .build(vec![
-                section_label("Button Variants", tc.text),
+                section_label("Button Variants", theme),
                 buttons_row,
                 disabled_row,
                 focused_row,
@@ -259,11 +263,11 @@ impl App {
         );
 
         let accent_labels = hstack([
-            label("Default").font_size(11.0).color(tc.text_secondary).build(),
+            label("Default").font_size(theme.small_size()).color(tc.text_secondary).build(),
             View::new().style(Style::new().width(20.0)),
-            label("Hover").font_size(11.0).color(tc.text_secondary).build(),
+            label("Hover").font_size(theme.small_size()).color(tc.text_secondary).build(),
             View::new().style(Style::new().width(26.0)),
-            label("Pressed").font_size(11.0).color(tc.text_secondary).build(),
+            label("Pressed").font_size(theme.small_size()).color(tc.text_secondary).build(),
         ])
         .build();
 
@@ -274,7 +278,7 @@ impl App {
         let accent_panel = panel()
             .theme(theme)
             .build(vec![
-                section_label("Amber Accent", tc.text),
+                section_label("Amber Accent", theme),
                 accent_swatches,
                 accent_labels,
             ]);
@@ -290,7 +294,7 @@ impl App {
 
         // Text inputs panel
         let search_label = label("Search")
-            .font_size(11.0)
+            .font_size(theme.small_size())
             .color(tc.text_secondary)
             .build();
         let search = text_input(&self.search_field)
@@ -299,7 +303,7 @@ impl App {
             .build();
 
         let name_label = label("Project Name")
-            .font_size(11.0)
+            .font_size(theme.small_size())
             .color(tc.text_secondary)
             .build();
         let name = text_input(&self.name_field)
@@ -309,7 +313,7 @@ impl App {
         let inputs_panel = panel()
             .theme(theme)
             .build(vec![
-                section_label("Text Inputs", tc.text),
+                section_label("Text Inputs", theme),
                 vstack([search_label, search]).gap(4.0).build(),
                 vstack([name_label, name]).gap(4.0).build(),
             ]);
@@ -353,14 +357,14 @@ impl App {
         let checks_panel = panel()
             .theme(theme)
             .build(vec![
-                section_label("Checkboxes", tc.text),
+                section_label("Checkboxes", theme),
                 cb_a, cb_b, cb_c,
             ]);
 
         // Sliders panel
         let slider_a_val = self.slider_a.get_untracked();
         let slider_a_label = label(&format!("Zoom: {:.0}%", slider_a_val))
-            .font_size(11.0)
+            .font_size(theme.small_size())
             .color(tc.text_secondary)
             .build();
         let slider_a = slider(&self.slider_a)
@@ -370,7 +374,7 @@ impl App {
 
         let slider_b_val = self.slider_b.get_untracked();
         let slider_b_label = label(&format!("Grid spacing: {:.0}px", slider_b_val))
-            .font_size(11.0)
+            .font_size(theme.small_size())
             .color(tc.text_secondary)
             .build();
         let slider_b = slider(&self.slider_b)
@@ -381,7 +385,7 @@ impl App {
         let sliders_panel = panel()
             .theme(theme)
             .build(vec![
-                section_label("Sliders", tc.text),
+                section_label("Sliders", theme),
                 vstack([slider_a_label, slider_a]).gap(4.0).build(),
                 vstack([slider_b_label, slider_b]).gap(4.0).build(),
             ]);
@@ -397,7 +401,7 @@ impl App {
 
         // Select panel
         let select_label = label("Export target")
-            .font_size(11.0)
+            .font_size(theme.small_size())
             .color(tc.text_secondary)
             .build();
 
@@ -412,7 +416,7 @@ impl App {
         let select_panel = panel()
             .theme(theme)
             .build(vec![
-                section_label("Select", tc.text),
+                section_label("Select", theme),
                 select_label,
                 target_select,
             ]);
@@ -421,9 +425,9 @@ impl App {
         let panel_a = panel()
             .theme(theme)
             .build(vec![
-                section_label("Inspector", tc.text),
+                section_label("Inspector", theme),
                 label("Properties for the selected widget appear here.")
-                    .font_size(12.0)
+                    .font_size(theme.font_size())
                     .color(tc.text_secondary)
                     .build(),
             ]);
@@ -431,9 +435,9 @@ impl App {
         let panel_b = panel()
             .theme(theme)
             .build(vec![
-                section_label("Palette", tc.text),
+                section_label("Palette", theme),
                 label("Drag widgets from here onto the canvas.")
-                    .font_size(12.0)
+                    .font_size(theme.font_size())
                     .color(tc.text_secondary)
                     .build(),
             ]);
@@ -448,11 +452,11 @@ impl App {
         // Surface swatches panel
         let canvas_bg = theme.canvas_color();
         let surfaces = hstack([
-            swatch_view("Canvas", canvas_bg, tc.text_secondary),
-            swatch_view("Sfc 0", tc.background, tc.text_secondary),
-            swatch_view("Sfc 1", tc.surface, tc.text_secondary),
-            swatch_view("Sfc 2", theme.text_input().background.unwrap_or(tc.surface), tc.text_secondary),
-            swatch_view("Border", tc.border, tc.text_secondary),
+            swatch_view("Canvas", canvas_bg, tc.text_secondary, theme.small_size()),
+            swatch_view("Sfc 0", tc.background, tc.text_secondary, theme.small_size()),
+            swatch_view("Sfc 1", tc.surface, tc.text_secondary, theme.small_size()),
+            swatch_view("Sfc 2", theme.text_input().background.unwrap_or(tc.surface), tc.text_secondary, theme.small_size()),
+            swatch_view("Border", tc.border, tc.text_secondary, theme.small_size()),
         ])
         .gap(8.0)
         .build();
@@ -460,7 +464,7 @@ impl App {
         let surfaces_panel = panel()
             .theme(theme)
             .build(vec![
-                section_label("Surface Hierarchy", tc.text),
+                section_label("Surface Hierarchy", theme),
                 surfaces,
             ]);
 
@@ -500,35 +504,39 @@ impl App {
         let toasts_panel = panel()
             .theme(theme)
             .build(vec![
-                section_label("Toast Notifications", tc.text),
+                section_label("Toast Notifications", theme),
                 info, success, warning, error,
             ]);
 
-        // Typography sample panel
-        let type_heading = label("Heading (18px)")
-            .font_size(18.0)
+        // Typography sample panel — sizes adapt to the current preset
+        let heading_size = theme.heading_size();
+        let body_size = theme.font_size();
+        let small_size = theme.small_size();
+
+        let type_heading = label(&format!("Heading ({heading_size:.0}px)"))
+            .font_size(heading_size)
             .color(tc.text)
             .build();
 
-        let type_body = label("Body text (12px) — the default size for builder chrome")
-            .font_size(12.0)
+        let type_body = label(&format!("Body text ({body_size:.0}px) \u{2014} the default size for builder chrome"))
+            .font_size(body_size)
             .color(tc.text)
             .build();
 
-        let type_secondary = label("Secondary text (12px) — descriptions, labels")
-            .font_size(12.0)
+        let type_secondary = label(&format!("Secondary text ({body_size:.0}px) \u{2014} descriptions, labels"))
+            .font_size(body_size)
             .color(tc.text_secondary)
             .build();
 
-        let type_caption = label("Caption (11px) — metadata, coordinates, shortcuts")
-            .font_size(11.0)
+        let type_caption = label(&format!("Caption ({small_size:.0}px) \u{2014} metadata, coordinates, shortcuts"))
+            .font_size(small_size)
             .color(tc.text_secondary)
             .build();
 
         let type_panel = panel()
             .theme(theme)
             .build(vec![
-                section_label("Typography Scale", tc.text),
+                section_label("Typography Scale", theme),
                 type_heading, type_body, type_secondary, type_caption,
             ]);
 
@@ -572,27 +580,29 @@ impl App {
         let cc = self.check_c.get_untracked();
         let sel = self.select_value.get_untracked();
         let sel_open = self.select_open.get_untracked();
+        let size = self.size_preset.get_untracked();
 
-        // Pack into comparable tuple
         let sa_bits = (sa * 10.0) as u64;
         let sb_bits = (sb * 10.0) as u64;
 
+        type State = (usize, bool, u64, u64, bool, bool, bool, Option<usize>, bool, SizePreset);
+
         use std::cell::Cell;
         thread_local! {
-            static LAST: Cell<(usize, bool, u64, u64, bool, bool, bool, Option<usize>, bool)> =
-                Cell::new((999, false, 0, 0, false, false, false, None, false));
+            static LAST: Cell<State> =
+                Cell::new((999, false, 0, 0, false, false, false, None, false, SizePreset::Compact));
         }
 
         LAST.with(|last| {
             let prev = last.get();
-            let curr = (tab, dark, sa_bits, sb_bits, ca, cb, cc, sel, sel_open);
+            let curr = (tab, dark, sa_bits, sb_bits, ca, cb, cc, sel, sel_open, size);
             if prev != curr {
                 last.set(curr);
                 self.needs_rebuild = true;
             }
         });
 
-        // Text field changes (blink_ms from theme)
+        // Text field changes
         let blink_ms = self.theme().text_input().cursor_blink_ms;
         if self.search_field.needs_redraw(blink_ms) || self.name_field.needs_redraw(blink_ms) {
             self.needs_rebuild = true;
@@ -604,15 +614,15 @@ impl App {
 // Helpers
 // =============================================================================
 
-/// Section header inside a panel — 13px, primary color.
-fn section_label(text: &str, color: Color) -> View {
+/// Section header inside a panel.
+fn section_label(text: &str, theme: &StudioTheme) -> View {
     label(text)
-        .font_size(13.0)
-        .color(color)
+        .font_size(theme.label().subheading_size)
+        .color(theme.colors().text)
         .build()
 }
 
-fn swatch_view(name: &str, color: Color, label_color: Color) -> View {
+fn swatch_view(name: &str, color: Color, label_color: Color, small_size: f32) -> View {
     let swatch = View::new().style(
         Style::new()
             .size(40.0, 40.0)
@@ -621,7 +631,7 @@ fn swatch_view(name: &str, color: Color, label_color: Color) -> View {
             .border(1.0, Color::from_rgba(0.5, 0.5, 0.5, 0.2)),
     );
     let name_view = label(name)
-        .font_size(10.0)
+        .font_size(small_size)
         .color(label_color)
         .build();
     vstack([swatch, name_view]).gap(4.0).build()
@@ -656,6 +666,7 @@ impl ApplicationHandler for App {
         println!();
         println!("Controls:");
         println!("  D: Toggle dark/light mode");
+        println!("  [ / ]: Decrease / increase UI size");
         println!("  1-4: Switch tabs");
         println!("  Q/Escape: Quit");
     }
@@ -696,6 +707,22 @@ impl ApplicationHandler for App {
                         self.dark_mode.update(|d| *d = !*d);
                         self.manual_theme_override.set(true);
                         self.needs_rebuild = true;
+                    }
+                    PhysicalKey::Code(KeyCode::BracketRight) => {
+                        let current = self.size_preset.get_untracked();
+                        let next = current.next();
+                        if next != current {
+                            self.size_preset.set(next);
+                            self.needs_rebuild = true;
+                        }
+                    }
+                    PhysicalKey::Code(KeyCode::BracketLeft) => {
+                        let current = self.size_preset.get_untracked();
+                        let prev = current.prev();
+                        if prev != current {
+                            self.size_preset.set(prev);
+                            self.needs_rebuild = true;
+                        }
                     }
                     PhysicalKey::Code(KeyCode::Digit1) => self.active_tab.set(0),
                     PhysicalKey::Code(KeyCode::Digit2) => self.active_tab.set(1),

@@ -6,6 +6,10 @@
 //!
 //! Two variants: **Studio Light** and **Studio Dark**, independently designed
 //! (dark is not an inversion of light).
+//!
+//! Four size presets: **Compact**, **Default**, **Large**, **Extra Large** —
+//! scaling text and interactive targets for accessibility without changing
+//! the design language.
 
 use lumina::Color;
 
@@ -131,6 +135,216 @@ pub mod dark {
 }
 
 // =============================================================================
+// Size Presets
+// =============================================================================
+
+/// Size preset for the Studio theme.
+///
+/// Controls text size and interactive target dimensions for accessibility.
+/// All presets maintain the Studio design language proportions.
+///
+/// | Preset | Body | Buttons | List Items | Use case |
+/// |--------|------|---------|------------|----------|
+/// | Compact | 12px | 32px | 28px | Dense builder default |
+/// | Default | 14px | 36px | 32px | Standard accessibility |
+/// | Large | 16px | 40px | 36px | Low vision, touch-friendly |
+/// | ExtraLarge | 18px | 44px | 40px | High accessibility need |
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SizePreset {
+    /// 12px body — dense builder default for power users.
+    #[default]
+    Compact,
+    /// 14px body — standard accessibility baseline.
+    Default,
+    /// 16px body — low vision and touch-friendly.
+    Large,
+    /// 18px body — high accessibility need.
+    ExtraLarge,
+}
+
+impl SizePreset {
+    /// Human-readable name for display.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Compact => "Compact",
+            Self::Default => "Default",
+            Self::Large => "Large",
+            Self::ExtraLarge => "Extra Large",
+        }
+    }
+
+    /// Next larger preset (saturates at ExtraLarge).
+    pub fn next(&self) -> Self {
+        match self {
+            Self::Compact => Self::Default,
+            Self::Default => Self::Large,
+            Self::Large => Self::ExtraLarge,
+            Self::ExtraLarge => Self::ExtraLarge,
+        }
+    }
+
+    /// Next smaller preset (saturates at Compact).
+    pub fn prev(&self) -> Self {
+        match self {
+            Self::Compact => Self::Compact,
+            Self::Default => Self::Compact,
+            Self::Large => Self::Default,
+            Self::ExtraLarge => Self::Large,
+        }
+    }
+}
+
+// =============================================================================
+// Size Metrics (internal)
+// =============================================================================
+
+/// All dimension values for a given size preset.
+/// Colors and fixed values (radii, borders, shadows) are handled separately.
+struct SizeMetrics {
+    // Typography
+    body: f32,
+    heading: f32,
+    subheading: f32,
+    small: f32,
+    // Controls (buttons, inputs)
+    control_height: f32,
+    control_padding_h: f32,
+    control_padding_v: f32,
+    input_padding_h: f32,
+    // Checkbox
+    checkbox_size: f32,
+    checkbox_radius: f32,
+    checkbox_border: f32,
+    checkbox_gap: f32,
+    // Slider
+    thumb_size: f32,
+    thumb_pressed: f32,
+    track_height: f32,
+    // List
+    item_height: f32,
+    item_padding: f32,
+    // Tabs
+    tab_height: f32,
+    tab_padding_h: f32,
+    tab_indicator: f32,
+    // Toast
+    toast_height: f32,
+    toast_padding_h: f32,
+    toast_padding_v: f32,
+    toast_max_width: f32,
+    // Panel
+    panel_padding: f32,
+    panel_gap: f32,
+    // Icon button
+    icon_visual: f32,
+    icon_glyph: f32,
+    // Scrollbar
+    scrollbar_width: f32,
+    scroll_min_thumb: f32,
+    // Select menu
+    menu_padding: f32,
+    menu_min_width: f32,
+    // Focus ring
+    focus_width: f32,
+    focus_offset: f32,
+}
+
+impl SizeMetrics {
+    fn from_preset(preset: SizePreset) -> Self {
+        match preset {
+            //                     body head  sub  small ctrl  cph  cpv  iph  cb   cbr  cbb  cbg  th   thp  trk  ih   ip   tabh tabp tabi tsth tsph tspv tsmw ppd  pgp  iv   ig   sw   smt  mp   mmw  fw   fo
+            SizePreset::Compact => Self::new(
+                12.0, 18.0, 13.0, 11.0,
+                32.0, 14.0, 6.0, 10.0,
+                16.0, 3.0, 1.5, 8.0,
+                16.0, 20.0, 3.0,
+                28.0, 8.0,
+                36.0, 14.0, 2.0,
+                36.0, 12.0, 8.0, 320.0,
+                12.0, 10.0,
+                24.0, 11.0,
+                6.0, 28.0,
+                4.0, 140.0,
+                2.0, 1.0,
+            ),
+            SizePreset::Default => Self::new(
+                14.0, 20.0, 15.0, 12.0,
+                36.0, 16.0, 8.0, 12.0,
+                18.0, 3.5, 1.5, 10.0,
+                18.0, 22.0, 4.0,
+                32.0, 10.0,
+                40.0, 16.0, 2.0,
+                40.0, 14.0, 10.0, 360.0,
+                14.0, 12.0,
+                28.0, 13.0,
+                7.0, 32.0,
+                5.0, 160.0,
+                2.0, 1.0,
+            ),
+            SizePreset::Large => Self::new(
+                16.0, 24.0, 17.0, 14.0,
+                40.0, 18.0, 10.0, 14.0,
+                22.0, 4.0, 2.0, 12.0,
+                22.0, 26.0, 5.0,
+                36.0, 12.0,
+                44.0, 18.0, 3.0,
+                44.0, 16.0, 12.0, 400.0,
+                16.0, 14.0,
+                32.0, 15.0,
+                8.0, 36.0,
+                6.0, 180.0,
+                3.0, 2.0,
+            ),
+            SizePreset::ExtraLarge => Self::new(
+                18.0, 28.0, 19.0, 16.0,
+                44.0, 20.0, 12.0, 16.0,
+                26.0, 4.5, 2.0, 14.0,
+                26.0, 30.0, 6.0,
+                40.0, 14.0,
+                48.0, 20.0, 3.0,
+                48.0, 18.0, 14.0, 440.0,
+                18.0, 16.0,
+                36.0, 17.0,
+                9.0, 40.0,
+                7.0, 200.0,
+                3.0, 2.0,
+            ),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        body: f32, heading: f32, subheading: f32, small: f32,
+        control_height: f32, control_padding_h: f32, control_padding_v: f32, input_padding_h: f32,
+        checkbox_size: f32, checkbox_radius: f32, checkbox_border: f32, checkbox_gap: f32,
+        thumb_size: f32, thumb_pressed: f32, track_height: f32,
+        item_height: f32, item_padding: f32,
+        tab_height: f32, tab_padding_h: f32, tab_indicator: f32,
+        toast_height: f32, toast_padding_h: f32, toast_padding_v: f32, toast_max_width: f32,
+        panel_padding: f32, panel_gap: f32,
+        icon_visual: f32, icon_glyph: f32,
+        scrollbar_width: f32, scroll_min_thumb: f32,
+        menu_padding: f32, menu_min_width: f32,
+        focus_width: f32, focus_offset: f32,
+    ) -> Self {
+        Self {
+            body, heading, subheading, small,
+            control_height, control_padding_h, control_padding_v, input_padding_h,
+            checkbox_size, checkbox_radius, checkbox_border, checkbox_gap,
+            thumb_size, thumb_pressed, track_height,
+            item_height, item_padding,
+            tab_height, tab_padding_h, tab_indicator,
+            toast_height, toast_padding_h, toast_padding_v, toast_max_width,
+            panel_padding, panel_gap,
+            icon_visual, icon_glyph,
+            scrollbar_width, scroll_min_thumb,
+            menu_padding, menu_min_width,
+            focus_width, focus_offset,
+        }
+    }
+}
+
+// =============================================================================
 // Studio Theme Implementation
 // =============================================================================
 
@@ -139,16 +353,23 @@ pub mod dark {
 /// Warm stone neutrals with an amber accent. Available in Light and Dark variants,
 /// each independently designed (dark is not an inversion of light).
 ///
+/// Supports four size presets for accessibility scaling.
+///
 /// # Example
 ///
 /// ```ignore
-/// use lumina_builder::theme::StudioTheme;
+/// use lumina_builder::theme::{StudioTheme, SizePreset};
 ///
 /// let light = StudioTheme::light();
 /// let dark = StudioTheme::dark();
+///
+/// // Accessible sizing
+/// let large_light = StudioTheme::light_with_size(SizePreset::Large);
 /// ```
 #[derive(Debug, Clone)]
 pub struct StudioTheme {
+    is_dark: bool,
+    size: SizePreset,
     colors: ThemeColors,
     spacing: ThemeSpacing,
     radii: ThemeRadii,
@@ -169,572 +390,339 @@ pub struct StudioTheme {
 }
 
 impl StudioTheme {
-    /// Creates Studio Light — warm off-white chrome, amber accent.
+    /// Creates Studio Light at Compact size.
     pub fn light() -> Self {
-        use light::*;
-
-        Self {
-            colors: ThemeColors {
-                primary: ACCENT,
-                secondary: TEXT_SECONDARY,
-                background: SURFACE_0,
-                surface: SURFACE_1,
-                text: TEXT_PRIMARY,
-                text_secondary: TEXT_SECONDARY,
-                disabled: DISABLED_BG,
-                error: DANGER,
-                success: SUCCESS,
-                warning: WARNING,
-                border: BORDER,
-                focus_ring: FOCUS_RING,
-                hover_overlay: HOVER_OVERLAY,
-                press_overlay: PRESS_OVERLAY,
-            },
-            spacing: ThemeSpacing {
-                xs: 2.0,
-                sm: 4.0,
-                md: 8.0,
-                lg: 16.0,
-                xl: 24.0,
-                xxl: 32.0,
-            },
-            radii: ThemeRadii {
-                none: 0.0,
-                sm: 4.0,
-                md: 6.0,
-                lg: 8.0,
-                xl: 12.0,
-                full: 9999.0,
-            },
-            animation: ThemeAnimation {
-                fast: 0.08,
-                normal: 0.12,
-                slow: 0.18,
-                spring_stiffness: 350.0,
-                spring_damping: 1.0,
-            },
-            focus_ring: FocusRingTheme {
-                style: FocusIndicatorStyle::Ring,
-                width: 2.0,
-                offset: 1.0,
-                color: FOCUS_RING,
-                corner_radius_offset: 2.0,
-                danger_color: DANGER.with_alpha(0.4),
-                keyboard_only: true,
-            },
-            button: ButtonTheme {
-                height: 32.0,
-                padding_horizontal: 14.0,
-                padding_vertical: 6.0,
-                corner_radius: 6.0,
-                border_width: 1.0,
-                primary_background: Some(ACCENT),
-                primary_hover: Some(ACCENT_HOVER),
-                primary_pressed: Some(ACCENT_PRESSED),
-                primary_text: Some(ACCENT_TEXT),
-                secondary_background: Some(Color::TRANSPARENT),
-                secondary_text: Some(TEXT_SECONDARY),
-                ghost_hover_background: Some(SURFACE_3),
-                disabled_background: Some(DISABLED_BG),
-                disabled_text: Some(DISABLED_TEXT),
-                font_size: 12.0,
-                gradient_strength: 0.0,
-            },
-            text_input: TextInputTheme {
-                height: 32.0,
-                padding_horizontal: 10.0,
-                padding_vertical: 6.0,
-                corner_radius: 4.0,
-                border_width: 1.0,
-                background: Some(SURFACE_2),
-                border_color: Some(BORDER),
-                focus_border_color: Some(ACCENT),
-                text_color: Some(TEXT_PRIMARY),
-                placeholder_color: Some(TEXT_TERTIARY),
-                selection_color: Some(SELECTION),
-                cursor_color: Some(ACCENT),
-                cursor_width: 1.5,
-                cursor_blink_ms: 530,
-                font_size: 12.0,
-            },
-            checkbox: CheckboxTheme {
-                size: 16.0,
-                corner_radius: 3.0,
-                border_width: 1.5,
-                label_gap: 8.0,
-                unchecked_background: Some(SURFACE_2),
-                unchecked_border: Some(BORDER),
-                checked_background: Some(ACCENT),
-                check_color: Some(ACCENT_TEXT),
-                hover_background: Some(HOVER_OVERLAY),
-                font_size: 12.0,
-            },
-            slider: SliderTheme {
-                track_height: 3.0,
-                track_radius: 1.5,
-                track_background: Some(SURFACE_3),
-                track_fill: Some(ACCENT),
-                thumb: InteractionStates {
-                    idle: ThumbVisuals {
-                        size: 16.0,
-                        color: Color::WHITE,
-                        border_width: 0.5,
-                        border_color: BORDER,
-                        shadow_softness: 3.0,
-                        shadow_color: Color::from_rgba(0.0, 0.0, 0.0, 0.12),
-                        shadow_offset: [0.0, 1.0],
-                        material: ThumbMaterial::Solid,
-                    },
-                    hover: None,
-                    pressed: Some(ThumbVisuals {
-                        size: 20.0,
-                        color: ACCENT,
-                        border_width: 0.0,
-                        border_color: Color::TRANSPARENT,
-                        shadow_softness: 4.0,
-                        shadow_color: ACCENT.with_alpha(0.3),
-                        shadow_offset: [0.0, 1.0],
-                        material: ThumbMaterial::Solid,
-                    }),
-                    disabled: Some(ThumbVisuals {
-                        size: 16.0,
-                        color: DISABLED_BG,
-                        border_width: 0.5,
-                        border_color: BORDER,
-                        shadow_softness: 1.0,
-                        shadow_color: Color::from_rgba(0.0, 0.0, 0.0, 0.06),
-                        shadow_offset: [0.0, 0.5],
-                        material: ThumbMaterial::Solid,
-                    }),
-                    focused: None,
-                },
-                show_tooltip: true,
-            },
-            label: LabelTheme {
-                font_size: 12.0,
-                heading_size: 18.0,
-                subheading_size: 13.0,
-                small_size: 11.0,
-                color: Some(TEXT_PRIMARY),
-                secondary_color: Some(TEXT_SECONDARY),
-                line_height: 1.5,
-            },
-            panel: PanelTheme {
-                padding: 12.0,
-                gap: 10.0,
-                corner_radius: 6.0,
-                border_width: 1.0,
-                background: Some(SURFACE_1),
-                border_color: Some(BORDER),
-                shadow: 6.0,
-                shadow_color: Some(Color::from_rgba(0.0, 0.0, 0.0, 0.08)),
-                glass_blur: 0.0,
-            },
-            list: ListTheme {
-                item_height: 28.0, // Dense for builder UI
-                item_padding: 8.0,
-                gap: 0.0,
-                item_radius: 4.0,
-                highlight_inset: 4.0,
-                hover_background: Some(SURFACE_3),
-                selected_background: Some(ACCENT_SUBTLE),
-                selected_text: Some(TEXT_PRIMARY),
-                striped: false,
-                stripe_color: None,
-            },
-            select: SelectTheme {
-                menu_corner_radius: 6.0,
-                menu_border_width: 1.0,
-                menu_padding: 4.0,
-                menu_min_width: 140.0,
-                menu_shadow: 16.0,
-                menu_shadow_color: Color::from_rgba(0.0, 0.0, 0.0, 0.12),
-                menu_background: Some(CANVAS),
-                menu_border_color: Some(BORDER),
-            },
-            scroll_view: ScrollViewTheme {
-                scrollbar_width: 6.0,
-                min_thumb_height: 28.0,
-                scrollbar_radius: 3.0,
-                track_color: Some(Color::TRANSPARENT),
-                thumb_color: Some(Color::from_rgba(0.0, 0.0, 0.0, 0.2)),
-                thumb_hover_color: Some(Color::from_rgba(0.0, 0.0, 0.0, 0.35)),
-                auto_hide: true,
-                fade_duration: 0.12,
-            },
-            tabs: TabsTheme {
-                height: 36.0,
-                padding_horizontal: 14.0,
-                gap: 0.0,
-                indicator_height: 2.0,
-                indicator_color: Some(ACCENT),
-                active_text: Some(TEXT_PRIMARY),
-                inactive_text: Some(TEXT_SECONDARY),
-                hover_background: Some(SURFACE_3),
-                border_width: 1.0,
-                border_color: Some(BORDER),
-                indicator_radius: 1.0,
-                font_size: 12.0,
-            },
-            toast: ToastTheme {
-                min_height: 36.0,
-                padding_horizontal: 12.0,
-                padding_vertical: 8.0,
-                corner_radius: 6.0,
-                background: Some(SURFACE_1),
-                text_color: Some(TEXT_PRIMARY),
-                shadow: 12.0,
-                shadow_color: Some(Color::from_rgba(0.0, 0.0, 0.0, 0.08)),
-                font_size: 12.0,
-                max_width: 320.0,
-                dismiss_placement: ControlPlacement::Inline,
-                dismiss_inset: 6.0,
-                // Toast backgrounds: stronger tints than -subtle tokens
-                // (small elements need more saturation to read clearly)
-                info_background: Some(ACCENT_SUBTLE),
-                success_background: Some(Color::from_rgb(0.878, 0.949, 0.878)), // #E0F2E0
-                warning_background: Some(Color::from_rgb(0.996, 0.933, 0.820)), // #FEED1
-                error_background: Some(Color::from_rgb(0.976, 0.839, 0.808)),   // #F9D6CE
-            },
-            icon_button: IconButtonMetrics {
-                visual_size: 24.0,
-                corner_radius: 4.0, // Rounded square, not circular
-                glyph_size: 11.0,
-                hover_opacity: 0.06,
-            },
-        }
+        Self::build(SizePreset::Compact, false)
     }
 
-    /// Creates Studio Dark — warm charcoal chrome, brighter amber accent.
+    /// Creates Studio Dark at Compact size.
     pub fn dark() -> Self {
-        use dark::*;
+        Self::build(SizePreset::Compact, true)
+    }
 
-        Self {
-            colors: ThemeColors {
-                primary: ACCENT,
-                secondary: TEXT_SECONDARY,
-                background: SURFACE_0,
-                surface: SURFACE_1,
-                text: TEXT_PRIMARY,
-                text_secondary: TEXT_SECONDARY,
-                disabled: DISABLED_BG,
-                error: DANGER,
-                success: SUCCESS,
-                warning: WARNING,
-                border: BORDER,
-                focus_ring: FOCUS_RING,
-                hover_overlay: HOVER_OVERLAY,
-                press_overlay: PRESS_OVERLAY,
-            },
-            spacing: ThemeSpacing {
-                xs: 2.0,
-                sm: 4.0,
-                md: 8.0,
-                lg: 16.0,
-                xl: 24.0,
-                xxl: 32.0,
-            },
-            radii: ThemeRadii {
-                none: 0.0,
-                sm: 4.0,
-                md: 6.0,
-                lg: 8.0,
-                xl: 12.0,
-                full: 9999.0,
-            },
-            animation: ThemeAnimation {
-                fast: 0.08,
-                normal: 0.12,
-                slow: 0.18,
-                spring_stiffness: 350.0,
-                spring_damping: 1.0,
-            },
-            focus_ring: FocusRingTheme {
-                style: FocusIndicatorStyle::Ring,
-                width: 2.0,
-                offset: 1.0,
-                color: FOCUS_RING,
-                corner_radius_offset: 2.0,
-                danger_color: DANGER.with_alpha(0.4),
-                keyboard_only: true,
-            },
-            button: ButtonTheme {
-                height: 32.0,
-                padding_horizontal: 14.0,
-                padding_vertical: 6.0,
-                corner_radius: 6.0,
-                border_width: 1.0,
-                primary_background: Some(ACCENT),
-                primary_hover: Some(ACCENT_HOVER),
-                primary_pressed: Some(ACCENT_PRESSED),
-                primary_text: Some(ACCENT_TEXT),
-                secondary_background: Some(Color::TRANSPARENT),
-                secondary_text: Some(TEXT_SECONDARY),
-                ghost_hover_background: Some(SURFACE_3),
-                disabled_background: Some(DISABLED_BG),
-                disabled_text: Some(DISABLED_TEXT),
-                font_size: 12.0,
-                gradient_strength: 0.0,
-            },
-            text_input: TextInputTheme {
-                height: 32.0,
-                padding_horizontal: 10.0,
-                padding_vertical: 6.0,
-                corner_radius: 4.0,
-                border_width: 1.0,
-                background: Some(SURFACE_2),
-                border_color: Some(BORDER),
-                focus_border_color: Some(ACCENT),
-                text_color: Some(TEXT_PRIMARY),
-                placeholder_color: Some(TEXT_TERTIARY),
-                selection_color: Some(SELECTION),
-                cursor_color: Some(ACCENT),
-                cursor_width: 1.5,
-                cursor_blink_ms: 530,
-                font_size: 12.0,
-            },
-            checkbox: CheckboxTheme {
-                size: 16.0,
-                corner_radius: 3.0,
-                border_width: 1.5,
-                label_gap: 8.0,
-                unchecked_background: Some(SURFACE_2),
-                unchecked_border: Some(BORDER),
-                checked_background: Some(ACCENT),
-                check_color: Some(ACCENT_TEXT),
-                hover_background: Some(HOVER_OVERLAY),
-                font_size: 12.0,
-            },
-            slider: SliderTheme {
-                track_height: 3.0,
-                track_radius: 1.5,
-                track_background: Some(SURFACE_3),
-                track_fill: Some(ACCENT),
-                thumb: InteractionStates {
-                    idle: ThumbVisuals {
-                        size: 16.0,
-                        color: TEXT_PRIMARY,
-                        border_width: 0.0,
-                        border_color: Color::TRANSPARENT,
-                        shadow_softness: 3.0,
-                        shadow_color: Color::from_rgba(0.0, 0.0, 0.0, 0.3),
-                        shadow_offset: [0.0, 1.0],
-                        material: ThumbMaterial::Solid,
-                    },
-                    hover: None,
-                    pressed: Some(ThumbVisuals {
-                        size: 20.0,
-                        color: ACCENT,
-                        border_width: 0.0,
-                        border_color: Color::TRANSPARENT,
-                        shadow_softness: 4.0,
-                        shadow_color: ACCENT.with_alpha(0.3),
-                        shadow_offset: [0.0, 1.0],
-                        material: ThumbMaterial::Solid,
-                    }),
-                    disabled: Some(ThumbVisuals {
-                        size: 16.0,
-                        color: DISABLED_BG,
-                        border_width: 0.5,
-                        border_color: BORDER,
-                        shadow_softness: 1.0,
-                        shadow_color: Color::from_rgba(0.0, 0.0, 0.0, 0.15),
-                        shadow_offset: [0.0, 0.5],
-                        material: ThumbMaterial::Solid,
-                    }),
-                    focused: None,
-                },
-                show_tooltip: true,
-            },
-            label: LabelTheme {
-                font_size: 12.0,
-                heading_size: 18.0,
-                subheading_size: 13.0,
-                small_size: 11.0,
-                color: Some(TEXT_PRIMARY),
-                secondary_color: Some(TEXT_SECONDARY),
-                line_height: 1.5,
-            },
-            panel: PanelTheme {
-                padding: 12.0,
-                gap: 10.0,
-                corner_radius: 6.0,
-                border_width: 1.0,
-                background: Some(SURFACE_1),
-                border_color: Some(BORDER),
-                shadow: 8.0,
-                shadow_color: Some(Color::from_rgba(0.0, 0.0, 0.0, 0.25)),
-                glass_blur: 0.0,
-            },
-            list: ListTheme {
-                item_height: 28.0,
-                item_padding: 8.0,
-                gap: 0.0,
-                item_radius: 4.0,
-                highlight_inset: 4.0,
-                hover_background: Some(SURFACE_3),
-                selected_background: Some(ACCENT_SUBTLE),
-                selected_text: Some(TEXT_PRIMARY),
-                striped: false,
-                stripe_color: None,
-            },
-            select: SelectTheme {
-                menu_corner_radius: 6.0,
-                menu_border_width: 1.0,
-                menu_padding: 4.0,
-                menu_min_width: 140.0,
-                menu_shadow: 16.0,
-                menu_shadow_color: Color::from_rgba(0.0, 0.0, 0.0, 0.25),
-                menu_background: Some(SURFACE_1),
-                menu_border_color: Some(BORDER),
-            },
-            scroll_view: ScrollViewTheme {
-                scrollbar_width: 6.0,
-                min_thumb_height: 28.0,
-                scrollbar_radius: 3.0,
-                track_color: Some(Color::TRANSPARENT),
-                thumb_color: Some(Color::from_rgba(1.0, 1.0, 1.0, 0.15)),
-                thumb_hover_color: Some(Color::from_rgba(1.0, 1.0, 1.0, 0.25)),
-                auto_hide: true,
-                fade_duration: 0.12,
-            },
-            tabs: TabsTheme {
-                height: 36.0,
-                padding_horizontal: 14.0,
-                gap: 0.0,
-                indicator_height: 2.0,
-                indicator_color: Some(ACCENT),
-                active_text: Some(TEXT_PRIMARY),
-                inactive_text: Some(TEXT_SECONDARY),
-                hover_background: Some(SURFACE_3),
-                border_width: 1.0,
-                border_color: Some(BORDER),
-                indicator_radius: 1.0,
-                font_size: 12.0,
-            },
-            toast: ToastTheme {
-                min_height: 36.0,
-                padding_horizontal: 12.0,
-                padding_vertical: 8.0,
-                corner_radius: 6.0,
-                background: Some(SURFACE_1),
-                text_color: Some(TEXT_PRIMARY),
-                shadow: 12.0,
-                shadow_color: Some(Color::from_rgba(0.0, 0.0, 0.0, 0.25)),
-                font_size: 12.0,
-                max_width: 320.0,
-                dismiss_placement: ControlPlacement::Inline,
-                dismiss_inset: 6.0,
-                info_background: Some(ACCENT_SUBTLE),
-                success_background: Some(Color::from_rgb(0.133, 0.208, 0.133)), // #223522
-                warning_background: Some(Color::from_rgb(0.208, 0.180, 0.102)), // #352E1A
-                error_background: Some(Color::from_rgb(0.231, 0.133, 0.114)),   // #3B221D
-            },
-            icon_button: IconButtonMetrics {
-                visual_size: 24.0,
-                corner_radius: 4.0,
-                glyph_size: 11.0,
-                hover_opacity: 0.08,
-            },
-        }
+    /// Creates Studio Light at the given size preset.
+    pub fn light_with_size(size: SizePreset) -> Self {
+        Self::build(size, false)
+    }
+
+    /// Creates Studio Dark at the given size preset.
+    pub fn dark_with_size(size: SizePreset) -> Self {
+        Self::build(size, true)
     }
 
     /// Returns the canvas background color for this theme variant.
     pub fn canvas_color(&self) -> Color {
-        // Light uses white canvas, dark uses warm near-black
-        // Distinguishable from chrome surface by being intentionally different
-        if self.colors.text.r > 0.5 {
-            // Dark mode (light text = dark theme)
-            dark::CANVAS
-        } else {
-            light::CANVAS
-        }
+        if self.is_dark { dark::CANVAS } else { light::CANVAS }
     }
 
     /// Returns the chrome background color (surface-0).
     pub fn chrome_color(&self) -> Color {
         self.colors.background
     }
+
+    /// Returns the size preset this theme was built with.
+    pub fn size_preset(&self) -> SizePreset {
+        self.size
+    }
+
+    /// Returns true if this is a dark theme variant.
+    pub fn is_dark(&self) -> bool {
+        self.is_dark
+    }
+
+    // ── Private builder ──────────────────────────────────────────────────
+
+    fn build(size: SizePreset, is_dark: bool) -> Self {
+        let m = SizeMetrics::from_preset(size);
+
+        // Palette selector — picks light or dark constant by name.
+        macro_rules! pal {
+            ($name:ident) => {
+                if is_dark { dark::$name } else { light::$name }
+            };
+        }
+
+        Self {
+            is_dark,
+            size,
+
+            colors: ThemeColors {
+                primary: pal!(ACCENT),
+                secondary: pal!(TEXT_SECONDARY),
+                background: pal!(SURFACE_0),
+                surface: pal!(SURFACE_1),
+                text: pal!(TEXT_PRIMARY),
+                text_secondary: pal!(TEXT_SECONDARY),
+                disabled: pal!(DISABLED_BG),
+                error: pal!(DANGER),
+                success: pal!(SUCCESS),
+                warning: pal!(WARNING),
+                border: pal!(BORDER),
+                focus_ring: pal!(FOCUS_RING),
+                hover_overlay: pal!(HOVER_OVERLAY),
+                press_overlay: pal!(PRESS_OVERLAY),
+            },
+
+            spacing: ThemeSpacing {
+                xs: 2.0, sm: 4.0, md: 8.0, lg: 16.0, xl: 24.0, xxl: 32.0,
+            },
+
+            radii: ThemeRadii {
+                none: 0.0, sm: 4.0, md: 6.0, lg: 8.0, xl: 12.0, full: 9999.0,
+            },
+
+            animation: ThemeAnimation {
+                fast: 0.08, normal: 0.12, slow: 0.18,
+                spring_stiffness: 350.0, spring_damping: 1.0,
+            },
+
+            focus_ring: FocusRingTheme {
+                style: FocusIndicatorStyle::Ring,
+                width: m.focus_width,
+                offset: m.focus_offset,
+                color: pal!(FOCUS_RING),
+                corner_radius_offset: 2.0,
+                danger_color: pal!(DANGER).with_alpha(0.4),
+                keyboard_only: true,
+            },
+
+            button: ButtonTheme {
+                height: m.control_height,
+                padding_horizontal: m.control_padding_h,
+                padding_vertical: m.control_padding_v,
+                corner_radius: 6.0,
+                border_width: 1.0,
+                primary_background: Some(pal!(ACCENT)),
+                primary_hover: Some(pal!(ACCENT_HOVER)),
+                primary_pressed: Some(pal!(ACCENT_PRESSED)),
+                primary_text: Some(pal!(ACCENT_TEXT)),
+                secondary_background: Some(Color::TRANSPARENT),
+                secondary_text: Some(pal!(TEXT_SECONDARY)),
+                ghost_hover_background: Some(pal!(SURFACE_3)),
+                disabled_background: Some(pal!(DISABLED_BG)),
+                disabled_text: Some(pal!(DISABLED_TEXT)),
+                font_size: m.body,
+                gradient_strength: 0.0,
+            },
+
+            text_input: TextInputTheme {
+                height: m.control_height,
+                padding_horizontal: m.input_padding_h,
+                padding_vertical: m.control_padding_v,
+                corner_radius: 4.0,
+                border_width: 1.0,
+                background: Some(pal!(SURFACE_2)),
+                border_color: Some(pal!(BORDER)),
+                focus_border_color: Some(pal!(ACCENT)),
+                text_color: Some(pal!(TEXT_PRIMARY)),
+                placeholder_color: Some(pal!(TEXT_TERTIARY)),
+                selection_color: Some(pal!(SELECTION)),
+                cursor_color: Some(pal!(ACCENT)),
+                cursor_width: 1.5,
+                cursor_blink_ms: 530,
+                font_size: m.body,
+            },
+
+            checkbox: CheckboxTheme {
+                size: m.checkbox_size,
+                corner_radius: m.checkbox_radius,
+                border_width: m.checkbox_border,
+                label_gap: m.checkbox_gap,
+                unchecked_background: Some(pal!(SURFACE_2)),
+                unchecked_border: Some(pal!(BORDER)),
+                checked_background: Some(pal!(ACCENT)),
+                check_color: Some(pal!(ACCENT_TEXT)),
+                hover_background: Some(pal!(HOVER_OVERLAY)),
+                font_size: m.body,
+            },
+
+            slider: SliderTheme {
+                track_height: m.track_height,
+                track_radius: m.track_height / 2.0,
+                track_background: Some(pal!(SURFACE_3)),
+                track_fill: Some(pal!(ACCENT)),
+                thumb: InteractionStates {
+                    idle: ThumbVisuals {
+                        size: m.thumb_size,
+                        color: if is_dark { dark::TEXT_PRIMARY } else { Color::WHITE },
+                        border_width: if is_dark { 0.0 } else { 0.5 },
+                        border_color: if is_dark { Color::TRANSPARENT } else { light::BORDER },
+                        shadow_softness: 3.0,
+                        shadow_color: Color::from_rgba(0.0, 0.0, 0.0, if is_dark { 0.3 } else { 0.12 }),
+                        shadow_offset: [0.0, 1.0],
+                        material: ThumbMaterial::Solid,
+                    },
+                    hover: None,
+                    pressed: Some(ThumbVisuals {
+                        size: m.thumb_pressed,
+                        color: pal!(ACCENT),
+                        border_width: 0.0,
+                        border_color: Color::TRANSPARENT,
+                        shadow_softness: 4.0,
+                        shadow_color: pal!(ACCENT).with_alpha(0.3),
+                        shadow_offset: [0.0, 1.0],
+                        material: ThumbMaterial::Solid,
+                    }),
+                    disabled: Some(ThumbVisuals {
+                        size: m.thumb_size,
+                        color: pal!(DISABLED_BG),
+                        border_width: 0.5,
+                        border_color: pal!(BORDER),
+                        shadow_softness: 1.0,
+                        shadow_color: Color::from_rgba(0.0, 0.0, 0.0, if is_dark { 0.15 } else { 0.06 }),
+                        shadow_offset: [0.0, 0.5],
+                        material: ThumbMaterial::Solid,
+                    }),
+                    focused: None,
+                },
+                show_tooltip: true,
+            },
+
+            label: LabelTheme {
+                font_size: m.body,
+                heading_size: m.heading,
+                subheading_size: m.subheading,
+                small_size: m.small,
+                color: Some(pal!(TEXT_PRIMARY)),
+                secondary_color: Some(pal!(TEXT_SECONDARY)),
+                line_height: 1.5,
+            },
+
+            panel: PanelTheme {
+                padding: m.panel_padding,
+                gap: m.panel_gap,
+                corner_radius: 6.0,
+                border_width: 1.0,
+                background: Some(pal!(SURFACE_1)),
+                border_color: Some(pal!(BORDER)),
+                shadow: if is_dark { 8.0 } else { 6.0 },
+                shadow_color: Some(Color::from_rgba(0.0, 0.0, 0.0, if is_dark { 0.25 } else { 0.08 })),
+                glass_blur: 0.0,
+            },
+
+            list: ListTheme {
+                item_height: m.item_height,
+                item_padding: m.item_padding,
+                gap: 0.0,
+                item_radius: 4.0,
+                highlight_inset: 4.0,
+                hover_background: Some(pal!(SURFACE_3)),
+                selected_background: Some(pal!(ACCENT_SUBTLE)),
+                selected_text: Some(pal!(TEXT_PRIMARY)),
+                striped: false,
+                stripe_color: None,
+            },
+
+            select: SelectTheme {
+                menu_corner_radius: 6.0,
+                menu_border_width: 1.0,
+                menu_padding: m.menu_padding,
+                menu_min_width: m.menu_min_width,
+                menu_shadow: 16.0,
+                menu_shadow_color: Color::from_rgba(0.0, 0.0, 0.0, if is_dark { 0.25 } else { 0.12 }),
+                menu_background: Some(if is_dark { dark::SURFACE_1 } else { light::CANVAS }),
+                menu_border_color: Some(pal!(BORDER)),
+            },
+
+            scroll_view: ScrollViewTheme {
+                scrollbar_width: m.scrollbar_width,
+                min_thumb_height: m.scroll_min_thumb,
+                scrollbar_radius: m.scrollbar_width / 2.0,
+                track_color: Some(Color::TRANSPARENT),
+                thumb_color: Some(if is_dark {
+                    Color::from_rgba(1.0, 1.0, 1.0, 0.15)
+                } else {
+                    Color::from_rgba(0.0, 0.0, 0.0, 0.2)
+                }),
+                thumb_hover_color: Some(if is_dark {
+                    Color::from_rgba(1.0, 1.0, 1.0, 0.25)
+                } else {
+                    Color::from_rgba(0.0, 0.0, 0.0, 0.35)
+                }),
+                auto_hide: true,
+                fade_duration: 0.12,
+            },
+
+            tabs: TabsTheme {
+                height: m.tab_height,
+                padding_horizontal: m.tab_padding_h,
+                gap: 0.0,
+                indicator_height: m.tab_indicator,
+                indicator_color: Some(pal!(ACCENT)),
+                active_text: Some(pal!(TEXT_PRIMARY)),
+                inactive_text: Some(pal!(TEXT_SECONDARY)),
+                hover_background: Some(pal!(SURFACE_3)),
+                border_width: 1.0,
+                border_color: Some(pal!(BORDER)),
+                indicator_radius: 1.0,
+                font_size: m.body,
+            },
+
+            toast: ToastTheme {
+                min_height: m.toast_height,
+                padding_horizontal: m.toast_padding_h,
+                padding_vertical: m.toast_padding_v,
+                corner_radius: 6.0,
+                background: Some(pal!(SURFACE_1)),
+                text_color: Some(pal!(TEXT_PRIMARY)),
+                shadow: 12.0,
+                shadow_color: Some(Color::from_rgba(0.0, 0.0, 0.0, if is_dark { 0.25 } else { 0.08 })),
+                font_size: m.body,
+                max_width: m.toast_max_width,
+                dismiss_placement: ControlPlacement::Inline,
+                dismiss_inset: 6.0,
+                info_background: Some(pal!(ACCENT_SUBTLE)),
+                success_background: Some(if is_dark {
+                    Color::from_rgb(0.133, 0.208, 0.133) // #223522
+                } else {
+                    Color::from_rgb(0.878, 0.949, 0.878) // #E0F2E0
+                }),
+                warning_background: Some(if is_dark {
+                    Color::from_rgb(0.208, 0.180, 0.102) // #352E1A
+                } else {
+                    Color::from_rgb(0.996, 0.933, 0.820) // #FEED1
+                }),
+                error_background: Some(if is_dark {
+                    Color::from_rgb(0.231, 0.133, 0.114) // #3B221D
+                } else {
+                    Color::from_rgb(0.976, 0.839, 0.808) // #F9D6CE
+                }),
+            },
+
+            icon_button: IconButtonMetrics {
+                visual_size: m.icon_visual,
+                corner_radius: 4.0,
+                glyph_size: m.icon_glyph,
+                hover_opacity: if is_dark { 0.08 } else { 0.06 },
+            },
+        }
+    }
 }
 
+// =============================================================================
+// Theme Trait Implementation
+// =============================================================================
+
 impl Theme for StudioTheme {
-    fn colors(&self) -> &ThemeColors {
-        &self.colors
-    }
+    fn colors(&self) -> &ThemeColors { &self.colors }
+    fn spacing(&self) -> &ThemeSpacing { &self.spacing }
+    fn radii(&self) -> &ThemeRadii { &self.radii }
+    fn animation(&self) -> &ThemeAnimation { &self.animation }
+    fn focus_ring(&self) -> &FocusRingTheme { &self.focus_ring }
+    fn button(&self) -> &ButtonTheme { &self.button }
+    fn text_input(&self) -> &TextInputTheme { &self.text_input }
+    fn checkbox(&self) -> &CheckboxTheme { &self.checkbox }
+    fn slider(&self) -> &SliderTheme { &self.slider }
+    fn label(&self) -> &LabelTheme { &self.label }
+    fn panel(&self) -> &PanelTheme { &self.panel }
+    fn list(&self) -> &ListTheme { &self.list }
+    fn select(&self) -> &SelectTheme { &self.select }
+    fn scroll_view(&self) -> &ScrollViewTheme { &self.scroll_view }
+    fn tabs(&self) -> &TabsTheme { &self.tabs }
+    fn toast(&self) -> &ToastTheme { &self.toast }
+    fn icon_button(&self) -> &IconButtonMetrics { &self.icon_button }
 
-    fn spacing(&self) -> &ThemeSpacing {
-        &self.spacing
-    }
-
-    fn radii(&self) -> &ThemeRadii {
-        &self.radii
-    }
-
-    fn animation(&self) -> &ThemeAnimation {
-        &self.animation
-    }
-
-    fn focus_ring(&self) -> &FocusRingTheme {
-        &self.focus_ring
-    }
-
-    fn button(&self) -> &ButtonTheme {
-        &self.button
-    }
-
-    fn text_input(&self) -> &TextInputTheme {
-        &self.text_input
-    }
-
-    fn checkbox(&self) -> &CheckboxTheme {
-        &self.checkbox
-    }
-
-    fn slider(&self) -> &SliderTheme {
-        &self.slider
-    }
-
-    fn label(&self) -> &LabelTheme {
-        &self.label
-    }
-
-    fn panel(&self) -> &PanelTheme {
-        &self.panel
-    }
-
-    fn list(&self) -> &ListTheme {
-        &self.list
-    }
-
-    fn select(&self) -> &SelectTheme {
-        &self.select
-    }
-
-    fn scroll_view(&self) -> &ScrollViewTheme {
-        &self.scroll_view
-    }
-
-    fn tabs(&self) -> &TabsTheme {
-        &self.tabs
-    }
-
-    fn toast(&self) -> &ToastTheme {
-        &self.toast
-    }
-
-    fn icon_button(&self) -> &IconButtonMetrics {
-        &self.icon_button
-    }
-
-    fn font_size(&self) -> f32 {
-        12.0 // Compact for dense builder UI
-    }
-
-    fn heading_size(&self) -> f32 {
-        18.0
-    }
-
-    fn small_size(&self) -> f32 {
-        11.0
-    }
+    fn font_size(&self) -> f32 { self.label.font_size }
+    fn heading_size(&self) -> f32 { self.label.heading_size }
+    fn small_size(&self) -> f32 { self.label.small_size }
 }
