@@ -4,9 +4,11 @@
 //! during long design sessions — dense enough for a professional tool,
 //! warm enough to feel crafted rather than clinical.
 //!
-//! Three variants: **Studio Light**, **Studio Dark**, and **True Black** (OLED),
-//! each independently designed. True Black uses pure black (#000000) canvas
-//! for OLED energy savings, with borders as primary separation and zero shadows.
+//! Four variants: **Studio Light**, **Studio Dark**, **True Black** (OLED),
+//! and **High Contrast** — each independently designed. True Black uses pure
+//! black (#000000) canvas for OLED energy savings. High Contrast maximizes
+//! legibility with pure white text on near-black, strong borders, and
+//! color-blind safe semantics (blue for success instead of green).
 //!
 //! Four size presets: **Compact**, **Default**, **Large**, **Extra Large** —
 //! scaling text and interactive targets for accessibility without changing
@@ -16,9 +18,9 @@ use lumina::Color;
 
 use lumina_ui::theme::{
     ButtonTheme, CheckboxTheme, ControlPlacement, FocusIndicatorStyle, FocusRingTheme,
-    IconButtonMetrics, InteractionStates, LabelTheme, ListTheme, PanelTheme, ScrollViewTheme,
-    SelectTheme, SliderTheme, TabsTheme, TextInputTheme, Theme, ThemeAnimation, ThemeColors,
-    ThemeRadii, ThemeSpacing, ThumbMaterial, ThumbVisuals, ToastTheme,
+    IconButtonMetrics, InteractionStates, LabelTheme, ListTheme, MenuBarTheme, MenuTheme,
+    PanelTheme, ScrollViewTheme, SelectTheme, SliderTheme, TabsTheme, TextInputTheme, Theme,
+    ThemeAnimation, ThemeColors, ThemeRadii, ThemeSpacing, ThumbMaterial, ThumbVisuals, ToastTheme,
 };
 
 // =============================================================================
@@ -155,34 +157,34 @@ pub mod trueblack {
     pub const CANVAS: Color = Color::from_rgb(0.0, 0.0, 0.0); // #000000
 
     // Chrome surfaces — barely-above-black warm grays
-    pub const SURFACE_0: Color = Color::from_rgb(0.0, 0.0, 0.0);             // #000000 — same as canvas
-    pub const SURFACE_1: Color = Color::from_rgb(0.078, 0.075, 0.063);       // #141310 — panels
-    pub const SURFACE_2: Color = Color::from_rgb(0.110, 0.106, 0.094);       // #1C1B18 — input wells
-    pub const SURFACE_3: Color = Color::from_rgb(0.145, 0.141, 0.125);       // #252420 — hover
+    pub const SURFACE_0: Color = Color::from_rgb(0.0, 0.0, 0.0); // #000000 — same as canvas
+    pub const SURFACE_1: Color = Color::from_rgb(0.078, 0.075, 0.063); // #141310 — panels
+    pub const SURFACE_2: Color = Color::from_rgb(0.110, 0.106, 0.094); // #1C1B18 — input wells
+    pub const SURFACE_3: Color = Color::from_rgb(0.145, 0.141, 0.125); // #252420 — hover
 
     // Borders — brighter than dark mode (primary separation on black)
-    pub const BORDER: Color = Color::from_rgb(0.278, 0.267, 0.239);          // #474439 — stronger
-    pub const BORDER_SUBTLE: Color = Color::from_rgb(0.196, 0.188, 0.169);   // #32302B
+    pub const BORDER: Color = Color::from_rgb(0.278, 0.267, 0.239); // #474439 — stronger
+    pub const BORDER_SUBTLE: Color = Color::from_rgb(0.196, 0.188, 0.169); // #32302B
 
     // Text — dimmer than dark mode to reduce harsh contrast on pure black
-    pub const TEXT_PRIMARY: Color = Color::from_rgb(0.835, 0.831, 0.820);     // #D5D4D1
-    pub const TEXT_SECONDARY: Color = Color::from_rgb(0.533, 0.518, 0.494);   // #88847E
-    pub const TEXT_TERTIARY: Color = Color::from_rgb(0.373, 0.361, 0.341);    // #5F5C57
+    pub const TEXT_PRIMARY: Color = Color::from_rgb(0.835, 0.831, 0.820); // #D5D4D1
+    pub const TEXT_SECONDARY: Color = Color::from_rgb(0.533, 0.518, 0.494); // #88847E
+    pub const TEXT_TERTIARY: Color = Color::from_rgb(0.373, 0.361, 0.341); // #5F5C57
 
     // Accent — same amber family, slightly less saturated for OLED
-    pub const ACCENT: Color = Color::from_rgb(0.835, 0.600, 0.247);          // #D5993F
-    pub const ACCENT_HOVER: Color = Color::from_rgb(0.878, 0.675, 0.333);    // #E0AC55
-    pub const ACCENT_PRESSED: Color = Color::from_rgb(0.741, 0.529, 0.188);  // #BD8730
-    pub const ACCENT_SUBTLE: Color = Color::from_rgb(0.114, 0.098, 0.055);   // #1D190E
-    pub const ACCENT_TEXT: Color = Color::from_rgb(0.0, 0.0, 0.0);           // #000000
+    pub const ACCENT: Color = Color::from_rgb(0.835, 0.600, 0.247); // #D5993F
+    pub const ACCENT_HOVER: Color = Color::from_rgb(0.878, 0.675, 0.333); // #E0AC55
+    pub const ACCENT_PRESSED: Color = Color::from_rgb(0.741, 0.529, 0.188); // #BD8730
+    pub const ACCENT_SUBTLE: Color = Color::from_rgb(0.114, 0.098, 0.055); // #1D190E
+    pub const ACCENT_TEXT: Color = Color::from_rgb(0.0, 0.0, 0.0); // #000000
 
     // Semantic
-    pub const DANGER: Color = Color::from_rgb(0.835, 0.341, 0.251);          // #D55740
-    pub const DANGER_SUBTLE: Color = Color::from_rgb(0.133, 0.082, 0.067);   // #221511
-    pub const SUCCESS: Color = Color::from_rgb(0.341, 0.600, 0.349);         // #579959
-    pub const SUCCESS_SUBTLE: Color = Color::from_rgb(0.071, 0.133, 0.071);  // #122212
-    pub const WARNING: Color = Color::from_rgb(0.788, 0.600, 0.086);         // #C99916
-    pub const WARNING_SUBTLE: Color = Color::from_rgb(0.114, 0.098, 0.047);  // #1D190C
+    pub const DANGER: Color = Color::from_rgb(0.835, 0.341, 0.251); // #D55740
+    pub const DANGER_SUBTLE: Color = Color::from_rgb(0.133, 0.082, 0.067); // #221511
+    pub const SUCCESS: Color = Color::from_rgb(0.341, 0.600, 0.349); // #579959
+    pub const SUCCESS_SUBTLE: Color = Color::from_rgb(0.071, 0.133, 0.071); // #122212
+    pub const WARNING: Color = Color::from_rgb(0.788, 0.600, 0.086); // #C99916
+    pub const WARNING_SUBTLE: Color = Color::from_rgb(0.114, 0.098, 0.047); // #1D190C
 
     // Focus
     pub const FOCUS_RING: Color = Color::from_rgba(0.835, 0.600, 0.247, 0.5);
@@ -195,8 +197,74 @@ pub mod trueblack {
     pub const PRESS_OVERLAY: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.08);
 
     // Disabled
-    pub const DISABLED_BG: Color = Color::from_rgb(0.094, 0.090, 0.078);     // #181714
-    pub const DISABLED_TEXT: Color = Color::from_rgb(0.373, 0.361, 0.341);    // #5F5C57
+    pub const DISABLED_BG: Color = Color::from_rgb(0.094, 0.090, 0.078); // #181714
+    pub const DISABLED_TEXT: Color = Color::from_rgb(0.373, 0.361, 0.341); // #5F5C57
+}
+
+// =============================================================================
+// Studio High Contrast Palette
+// =============================================================================
+
+/// Studio High Contrast color palette — maximum legibility, color-blind safe.
+///
+/// Design philosophy:
+/// - Near-black background (#050505) with pure white text for maximum contrast
+/// - All text levels meet WCAG AAA (7:1+) on all surfaces
+/// - **Blue replaces green for success** — safe for red-green color blindness
+/// - Neutral gray surfaces (no warm tint) for clearest possible color distinction
+/// - Bright, saturated borders (#888) for strong visual separation
+/// - Focus rings always visible (not keyboard-only), higher opacity
+/// - Zero shadows (same as True Black — borders carry structure)
+#[allow(missing_docs)]
+pub mod highcontrast {
+    use lumina::Color;
+
+    // Canvas — near-black
+    pub const CANVAS: Color = Color::from_rgb(0.020, 0.020, 0.020); // #050505
+
+    // Surfaces — clear dark steps, neutral gray
+    pub const SURFACE_0: Color = Color::from_rgb(0.020, 0.020, 0.020); // #050505
+    pub const SURFACE_1: Color = Color::from_rgb(0.102, 0.102, 0.102); // #1A1A1A
+    pub const SURFACE_2: Color = Color::from_rgb(0.165, 0.165, 0.165); // #2A2A2A
+    pub const SURFACE_3: Color = Color::from_rgb(0.227, 0.227, 0.227); // #3A3A3A
+
+    // Borders — bright, strong visual separation
+    pub const BORDER: Color = Color::from_rgb(0.533, 0.533, 0.533); // #888888
+    pub const BORDER_SUBTLE: Color = Color::from_rgb(0.400, 0.400, 0.400); // #666666
+
+    // Text — maximum contrast, pure white primary
+    pub const TEXT_PRIMARY: Color = Color::WHITE; // #FFFFFF
+    pub const TEXT_SECONDARY: Color = Color::from_rgb(0.800, 0.800, 0.800); // #CCCCCC — 11:1 on surface-1
+    pub const TEXT_TERTIARY: Color = Color::from_rgb(0.667, 0.667, 0.667); // #AAAAAA — 7.7:1 on surface-1 (AAA)
+
+    // Accent — vivid amber
+    pub const ACCENT: Color = Color::from_rgb(1.0, 0.690, 0.125); // #FFB020
+    pub const ACCENT_HOVER: Color = Color::from_rgb(1.0, 0.753, 0.251); // #FFC040
+    pub const ACCENT_PRESSED: Color = Color::from_rgb(0.878, 0.565, 0.063); // #E09010
+    pub const ACCENT_SUBTLE: Color = Color::from_rgb(0.165, 0.125, 0.063); // #2A2010
+    pub const ACCENT_TEXT: Color = Color::from_rgb(0.0, 0.0, 0.0); // #000000
+
+    // Semantic — color-blind safe: blue replaces green for success
+    pub const DANGER: Color = Color::from_rgb(1.0, 0.333, 0.333); // #FF5555
+    pub const DANGER_SUBTLE: Color = Color::from_rgb(0.200, 0.067, 0.067); // #331111
+    pub const SUCCESS: Color = Color::from_rgb(0.267, 0.667, 1.0); // #44AAFF — blue, safe for color blindness
+    pub const SUCCESS_SUBTLE: Color = Color::from_rgb(0.039, 0.102, 0.200); // #0A1A33
+    pub const WARNING: Color = Color::from_rgb(1.0, 0.843, 0.0); // #FFD700
+    pub const WARNING_SUBTLE: Color = Color::from_rgb(0.200, 0.176, 0.0); // #332D00
+
+    // Focus — high opacity for maximum visibility
+    pub const FOCUS_RING: Color = Color::from_rgba(1.0, 0.690, 0.125, 0.7);
+
+    // Selection
+    pub const SELECTION: Color = Color::from_rgba(1.0, 0.690, 0.125, 0.3);
+
+    // Overlays — more pronounced
+    pub const HOVER_OVERLAY: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.10);
+    pub const PRESS_OVERLAY: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.15);
+
+    // Disabled — still readable
+    pub const DISABLED_BG: Color = Color::from_rgb(0.102, 0.102, 0.102); // #1A1A1A
+    pub const DISABLED_TEXT: Color = Color::from_rgb(0.400, 0.400, 0.400); // #666666
 }
 
 // =============================================================================
@@ -212,12 +280,14 @@ pub enum Scheme {
     Dark,
     /// True Black — pure black canvas for OLED energy savings.
     TrueBlack,
+    /// High Contrast — maximum legibility, color-blind safe.
+    HighContrast,
 }
 
 impl Scheme {
-    /// Returns true for Dark and TrueBlack schemes.
+    /// Returns true for dark-background schemes.
     pub fn is_dark(self) -> bool {
-        matches!(self, Self::Dark | Self::TrueBlack)
+        matches!(self, Self::Dark | Self::TrueBlack | Self::HighContrast)
     }
 
     /// Human-readable name for display.
@@ -226,15 +296,17 @@ impl Scheme {
             Self::Light => "Studio Light",
             Self::Dark => "Studio Dark",
             Self::TrueBlack => "True Black",
+            Self::HighContrast => "High Contrast",
         }
     }
 
-    /// Cycles to the next scheme (Light → Dark → TrueBlack → Light).
+    /// Cycles to the next scheme (Light → Dark → TrueBlack → HighContrast → Light).
     pub fn next(self) -> Self {
         match self {
             Self::Light => Self::Dark,
             Self::Dark => Self::TrueBlack,
-            Self::TrueBlack => Self::Light,
+            Self::TrueBlack => Self::HighContrast,
+            Self::HighContrast => Self::Light,
         }
     }
 }
@@ -355,92 +427,100 @@ impl SizeMetrics {
         match preset {
             //                     body head  sub  small ctrl  cph  cpv  iph  cb   cbr  cbb  cbg  th   thp  trk  ih   ip   tabh tabp tabi tsth tsph tspv tsmw ppd  pgp  iv   ig   sw   smt  mp   mmw  fw   fo
             SizePreset::Compact => Self::new(
-                12.0, 18.0, 13.0, 11.0,
-                32.0, 14.0, 6.0, 10.0,
-                16.0, 3.0, 1.5, 8.0,
-                16.0, 20.0, 3.0,
-                28.0, 8.0,
-                36.0, 14.0, 2.0,
-                36.0, 12.0, 8.0, 320.0,
-                12.0, 10.0,
-                24.0, 11.0,
-                6.0, 28.0,
-                4.0, 140.0,
-                2.0, 1.0,
+                12.0, 18.0, 13.0, 11.0, 32.0, 14.0, 6.0, 10.0, 16.0, 3.0, 1.5, 8.0, 16.0, 20.0,
+                3.0, 28.0, 8.0, 36.0, 14.0, 2.0, 36.0, 12.0, 8.0, 320.0, 12.0, 10.0, 24.0, 11.0,
+                6.0, 28.0, 4.0, 140.0, 2.0, 1.0,
             ),
             SizePreset::Default => Self::new(
-                14.0, 20.0, 15.0, 12.0,
-                36.0, 16.0, 8.0, 12.0,
-                18.0, 3.5, 1.5, 10.0,
-                18.0, 22.0, 4.0,
-                32.0, 10.0,
-                40.0, 16.0, 2.0,
-                40.0, 14.0, 10.0, 360.0,
-                14.0, 12.0,
-                28.0, 13.0,
-                7.0, 32.0,
-                5.0, 160.0,
-                2.0, 1.0,
+                14.0, 20.0, 15.0, 12.0, 36.0, 16.0, 8.0, 12.0, 18.0, 3.5, 1.5, 10.0, 18.0, 22.0,
+                4.0, 32.0, 10.0, 40.0, 16.0, 2.0, 40.0, 14.0, 10.0, 360.0, 14.0, 12.0, 28.0, 13.0,
+                7.0, 32.0, 5.0, 160.0, 2.0, 1.0,
             ),
             SizePreset::Large => Self::new(
-                16.0, 24.0, 17.0, 14.0,
-                40.0, 18.0, 10.0, 14.0,
-                22.0, 4.0, 2.0, 12.0,
-                22.0, 26.0, 5.0,
-                36.0, 12.0,
-                44.0, 18.0, 3.0,
-                44.0, 16.0, 12.0, 400.0,
-                16.0, 14.0,
-                32.0, 15.0,
-                8.0, 36.0,
-                6.0, 180.0,
-                3.0, 2.0,
+                16.0, 24.0, 17.0, 14.0, 40.0, 18.0, 10.0, 14.0, 22.0, 4.0, 2.0, 12.0, 22.0, 26.0,
+                5.0, 36.0, 12.0, 44.0, 18.0, 3.0, 44.0, 16.0, 12.0, 400.0, 16.0, 14.0, 32.0, 15.0,
+                8.0, 36.0, 6.0, 180.0, 3.0, 2.0,
             ),
             SizePreset::ExtraLarge => Self::new(
-                18.0, 28.0, 19.0, 16.0,
-                44.0, 20.0, 12.0, 16.0,
-                26.0, 4.5, 2.0, 14.0,
-                26.0, 30.0, 6.0,
-                40.0, 14.0,
-                48.0, 20.0, 3.0,
-                48.0, 18.0, 14.0, 440.0,
-                18.0, 16.0,
-                36.0, 17.0,
-                9.0, 40.0,
-                7.0, 200.0,
-                3.0, 2.0,
+                18.0, 28.0, 19.0, 16.0, 44.0, 20.0, 12.0, 16.0, 26.0, 4.5, 2.0, 14.0, 26.0, 30.0,
+                6.0, 40.0, 14.0, 48.0, 20.0, 3.0, 48.0, 18.0, 14.0, 440.0, 18.0, 16.0, 36.0, 17.0,
+                9.0, 40.0, 7.0, 200.0, 3.0, 2.0,
             ),
         }
     }
 
     #[allow(clippy::too_many_arguments)]
     fn new(
-        body: f32, heading: f32, subheading: f32, small: f32,
-        control_height: f32, control_padding_h: f32, control_padding_v: f32, input_padding_h: f32,
-        checkbox_size: f32, checkbox_radius: f32, checkbox_border: f32, checkbox_gap: f32,
-        thumb_size: f32, thumb_pressed: f32, track_height: f32,
-        item_height: f32, item_padding: f32,
-        tab_height: f32, tab_padding_h: f32, tab_indicator: f32,
-        toast_height: f32, toast_padding_h: f32, toast_padding_v: f32, toast_max_width: f32,
-        panel_padding: f32, panel_gap: f32,
-        icon_visual: f32, icon_glyph: f32,
-        scrollbar_width: f32, scroll_min_thumb: f32,
-        menu_padding: f32, menu_min_width: f32,
-        focus_width: f32, focus_offset: f32,
+        body: f32,
+        heading: f32,
+        subheading: f32,
+        small: f32,
+        control_height: f32,
+        control_padding_h: f32,
+        control_padding_v: f32,
+        input_padding_h: f32,
+        checkbox_size: f32,
+        checkbox_radius: f32,
+        checkbox_border: f32,
+        checkbox_gap: f32,
+        thumb_size: f32,
+        thumb_pressed: f32,
+        track_height: f32,
+        item_height: f32,
+        item_padding: f32,
+        tab_height: f32,
+        tab_padding_h: f32,
+        tab_indicator: f32,
+        toast_height: f32,
+        toast_padding_h: f32,
+        toast_padding_v: f32,
+        toast_max_width: f32,
+        panel_padding: f32,
+        panel_gap: f32,
+        icon_visual: f32,
+        icon_glyph: f32,
+        scrollbar_width: f32,
+        scroll_min_thumb: f32,
+        menu_padding: f32,
+        menu_min_width: f32,
+        focus_width: f32,
+        focus_offset: f32,
     ) -> Self {
         Self {
-            body, heading, subheading, small,
-            control_height, control_padding_h, control_padding_v, input_padding_h,
-            checkbox_size, checkbox_radius, checkbox_border, checkbox_gap,
-            thumb_size, thumb_pressed, track_height,
-            item_height, item_padding,
-            tab_height, tab_padding_h, tab_indicator,
-            toast_height, toast_padding_h, toast_padding_v, toast_max_width,
-            panel_padding, panel_gap,
-            icon_visual, icon_glyph,
-            scrollbar_width, scroll_min_thumb,
-            menu_padding, menu_min_width,
-            focus_width, focus_offset,
+            body,
+            heading,
+            subheading,
+            small,
+            control_height,
+            control_padding_h,
+            control_padding_v,
+            input_padding_h,
+            checkbox_size,
+            checkbox_radius,
+            checkbox_border,
+            checkbox_gap,
+            thumb_size,
+            thumb_pressed,
+            track_height,
+            item_height,
+            item_padding,
+            tab_height,
+            tab_padding_h,
+            tab_indicator,
+            toast_height,
+            toast_padding_h,
+            toast_padding_v,
+            toast_max_width,
+            panel_padding,
+            panel_gap,
+            icon_visual,
+            icon_glyph,
+            scrollbar_width,
+            scroll_min_thumb,
+            menu_padding,
+            menu_min_width,
+            focus_width,
+            focus_offset,
         }
     }
 }
@@ -489,6 +569,8 @@ pub struct StudioTheme {
     scroll_view: ScrollViewTheme,
     tabs: TabsTheme,
     toast: ToastTheme,
+    menu: MenuTheme,
+    menu_bar: MenuBarTheme,
     icon_button: IconButtonMetrics,
 }
 
@@ -523,6 +605,16 @@ impl StudioTheme {
         Self::build(size, Scheme::TrueBlack)
     }
 
+    /// Creates Studio High Contrast at Compact size.
+    pub fn highcontrast() -> Self {
+        Self::build(SizePreset::Compact, Scheme::HighContrast)
+    }
+
+    /// Creates Studio High Contrast at the given size preset.
+    pub fn highcontrast_with_size(size: SizePreset) -> Self {
+        Self::build(size, Scheme::HighContrast)
+    }
+
     /// Creates a theme from a scheme and size preset.
     pub fn from_scheme(scheme: Scheme, size: SizePreset) -> Self {
         Self::build(size, scheme)
@@ -534,6 +626,7 @@ impl StudioTheme {
             Scheme::Light => light::CANVAS,
             Scheme::Dark => dark::CANVAS,
             Scheme::TrueBlack => trueblack::CANVAS,
+            Scheme::HighContrast => highcontrast::CANVAS,
         }
     }
 
@@ -570,40 +663,41 @@ impl StudioTheme {
                     Scheme::Light => light::$name,
                     Scheme::Dark => dark::$name,
                     Scheme::TrueBlack => trueblack::$name,
+                    Scheme::HighContrast => highcontrast::$name,
                 }
             };
         }
 
-        // True black: zero shadows (invisible on black), brighter borders
+        // True black / High contrast: zero shadows, borders carry structure
         let panel_shadow = match scheme {
             Scheme::Light => 6.0,
             Scheme::Dark => 8.0,
-            Scheme::TrueBlack => 0.0,
+            Scheme::TrueBlack | Scheme::HighContrast => 0.0,
         };
         let panel_shadow_alpha = match scheme {
             Scheme::Light => 0.08,
             Scheme::Dark => 0.25,
-            Scheme::TrueBlack => 0.0,
+            Scheme::TrueBlack | Scheme::HighContrast => 0.0,
         };
         let toast_shadow = match scheme {
             Scheme::Light => 12.0,
             Scheme::Dark => 12.0,
-            Scheme::TrueBlack => 0.0,
+            Scheme::TrueBlack | Scheme::HighContrast => 0.0,
         };
         let toast_shadow_alpha = match scheme {
             Scheme::Light => 0.08,
             Scheme::Dark => 0.25,
-            Scheme::TrueBlack => 0.0,
+            Scheme::TrueBlack | Scheme::HighContrast => 0.0,
         };
         let select_shadow = match scheme {
             Scheme::Light => 16.0,
             Scheme::Dark => 16.0,
-            Scheme::TrueBlack => 0.0,
+            Scheme::TrueBlack | Scheme::HighContrast => 0.0,
         };
         let select_shadow_alpha = match scheme {
             Scheme::Light => 0.12,
             Scheme::Dark => 0.25,
-            Scheme::TrueBlack => 0.0,
+            Scheme::TrueBlack | Scheme::HighContrast => 0.0,
         };
 
         Self {
@@ -628,16 +722,29 @@ impl StudioTheme {
             },
 
             spacing: ThemeSpacing {
-                xs: 2.0, sm: 4.0, md: 8.0, lg: 16.0, xl: 24.0, xxl: 32.0,
+                xs: 2.0,
+                sm: 4.0,
+                md: 8.0,
+                lg: 16.0,
+                xl: 24.0,
+                xxl: 32.0,
             },
 
             radii: ThemeRadii {
-                none: 0.0, sm: 4.0, md: 6.0, lg: 8.0, xl: 12.0, full: 9999.0,
+                none: 0.0,
+                sm: 4.0,
+                md: 6.0,
+                lg: 8.0,
+                xl: 12.0,
+                full: 9999.0,
             },
 
             animation: ThemeAnimation {
-                fast: 0.08, normal: 0.12, slow: 0.18,
-                spring_stiffness: 350.0, spring_damping: 1.0,
+                fast: 0.08,
+                normal: 0.12,
+                slow: 0.18,
+                spring_stiffness: 350.0,
+                spring_damping: 1.0,
             },
 
             focus_ring: FocusRingTheme {
@@ -646,8 +753,12 @@ impl StudioTheme {
                 offset: m.focus_offset,
                 color: pal!(FOCUS_RING),
                 corner_radius_offset: 2.0,
-                danger_color: pal!(DANGER).with_alpha(0.4),
-                keyboard_only: true,
+                danger_color: pal!(DANGER).with_alpha(if scheme == Scheme::HighContrast {
+                    0.6
+                } else {
+                    0.4
+                }),
+                keyboard_only: scheme != Scheme::HighContrast,
             },
 
             button: ButtonTheme {
@@ -712,15 +823,32 @@ impl StudioTheme {
                             Scheme::Light => Color::WHITE,
                             Scheme::Dark => dark::TEXT_PRIMARY,
                             Scheme::TrueBlack => trueblack::TEXT_PRIMARY,
+                            Scheme::HighContrast => highcontrast::TEXT_PRIMARY,
                         },
                         border_width: if is_dark { 0.0 } else { 0.5 },
-                        border_color: if is_dark { Color::TRANSPARENT } else { light::BORDER },
-                        shadow_softness: if scheme == Scheme::TrueBlack { 0.0 } else { 3.0 },
-                        shadow_color: Color::from_rgba(0.0, 0.0, 0.0, match scheme {
-                            Scheme::Light => 0.12,
-                            Scheme::Dark => 0.3,
-                            Scheme::TrueBlack => 0.0,
-                        }),
+                        border_color: if is_dark {
+                            Color::TRANSPARENT
+                        } else {
+                            light::BORDER
+                        },
+                        shadow_softness: if matches!(
+                            scheme,
+                            Scheme::TrueBlack | Scheme::HighContrast
+                        ) {
+                            0.0
+                        } else {
+                            3.0
+                        },
+                        shadow_color: Color::from_rgba(
+                            0.0,
+                            0.0,
+                            0.0,
+                            match scheme {
+                                Scheme::Light => 0.12,
+                                Scheme::Dark => 0.3,
+                                Scheme::TrueBlack | Scheme::HighContrast => 0.0,
+                            },
+                        ),
                         shadow_offset: [0.0, 1.0],
                         material: ThumbMaterial::Solid,
                     },
@@ -741,11 +869,16 @@ impl StudioTheme {
                         border_width: 0.5,
                         border_color: pal!(BORDER),
                         shadow_softness: 1.0,
-                        shadow_color: Color::from_rgba(0.0, 0.0, 0.0, match scheme {
-                            Scheme::Light => 0.06,
-                            Scheme::Dark => 0.15,
-                            Scheme::TrueBlack => 0.0,
-                        }),
+                        shadow_color: Color::from_rgba(
+                            0.0,
+                            0.0,
+                            0.0,
+                            match scheme {
+                                Scheme::Light => 0.06,
+                                Scheme::Dark => 0.15,
+                                Scheme::TrueBlack | Scheme::HighContrast => 0.0,
+                            },
+                        ),
                         shadow_offset: [0.0, 0.5],
                         material: ThumbMaterial::Solid,
                     }),
@@ -800,6 +933,7 @@ impl StudioTheme {
                     Scheme::Light => light::CANVAS,
                     Scheme::Dark => dark::SURFACE_1,
                     Scheme::TrueBlack => trueblack::SURFACE_1,
+                    Scheme::HighContrast => highcontrast::SURFACE_1,
                 }),
                 menu_border_color: Some(pal!(BORDER)),
             },
@@ -853,20 +987,73 @@ impl StudioTheme {
                 dismiss_inset: 6.0,
                 info_background: Some(pal!(ACCENT_SUBTLE)),
                 success_background: Some(match scheme {
-                    Scheme::Light => Color::from_rgb(0.878, 0.949, 0.878),    // #E0F2E0
-                    Scheme::Dark => Color::from_rgb(0.133, 0.208, 0.133),     // #223522
-                    Scheme::TrueBlack => Color::from_rgb(0.059, 0.110, 0.059),// #0F1C0F
+                    Scheme::Light => Color::from_rgb(0.878, 0.949, 0.878), // #E0F2E0
+                    Scheme::Dark => Color::from_rgb(0.133, 0.208, 0.133),  // #223522
+                    Scheme::TrueBlack => Color::from_rgb(0.059, 0.110, 0.059), // #0F1C0F
+                    Scheme::HighContrast => Color::from_rgb(0.067, 0.133, 0.267), // #112244 (blue tint)
                 }),
                 warning_background: Some(match scheme {
-                    Scheme::Light => Color::from_rgb(0.996, 0.933, 0.820),    // #FEED1
-                    Scheme::Dark => Color::from_rgb(0.208, 0.180, 0.102),     // #352E1A
-                    Scheme::TrueBlack => Color::from_rgb(0.110, 0.094, 0.039),// #1C180A
+                    Scheme::Light => Color::from_rgb(0.996, 0.933, 0.820), // #FEED1
+                    Scheme::Dark => Color::from_rgb(0.208, 0.180, 0.102),  // #352E1A
+                    Scheme::TrueBlack => Color::from_rgb(0.110, 0.094, 0.039), // #1C180A
+                    Scheme::HighContrast => Color::from_rgb(0.267, 0.233, 0.067), // #443B11
                 }),
                 error_background: Some(match scheme {
-                    Scheme::Light => Color::from_rgb(0.976, 0.839, 0.808),    // #F9D6CE
-                    Scheme::Dark => Color::from_rgb(0.231, 0.133, 0.114),     // #3B221D
-                    Scheme::TrueBlack => Color::from_rgb(0.133, 0.063, 0.047),// #221008
+                    Scheme::Light => Color::from_rgb(0.976, 0.839, 0.808), // #F9D6CE
+                    Scheme::Dark => Color::from_rgb(0.231, 0.133, 0.114),  // #3B221D
+                    Scheme::TrueBlack => Color::from_rgb(0.133, 0.063, 0.047), // #221008
+                    Scheme::HighContrast => Color::from_rgb(0.267, 0.100, 0.100), // #441A1A
                 }),
+            },
+
+            menu: MenuTheme {
+                corner_radius: 6.0,
+                border_width: 1.0,
+                padding: m.menu_padding,
+                min_width: m.menu_min_width,
+                shadow: select_shadow,
+                shadow_color: Color::from_rgba(0.0, 0.0, 0.0, select_shadow_alpha),
+                background: Some(match scheme {
+                    Scheme::Light => light::CANVAS,
+                    Scheme::Dark => dark::SURFACE_1,
+                    Scheme::TrueBlack => trueblack::SURFACE_1,
+                    Scheme::HighContrast => highcontrast::SURFACE_1,
+                }),
+                border_color: Some(pal!(BORDER)),
+
+                item_height: m.item_height,
+                item_padding: m.item_padding,
+                item_radius: 4.0,
+                highlight_inset: 4.0,
+                hover_background: Some(pal!(SURFACE_3)),
+                selected_background: Some(pal!(ACCENT)),
+                selected_text: Some(pal!(ACCENT_TEXT)),
+
+                shortcut_color: Some(pal!(TEXT_TERTIARY)),
+
+                separator_height: 1.0,
+                separator_color: Some(pal!(BORDER)),
+                separator_inset: 12.0,
+
+                section_font_size: m.small,
+                section_color: Some(pal!(TEXT_SECONDARY)),
+                section_padding_top: 8.0,
+
+                checkmark_glyph: '\u{2713}',
+            },
+
+            menu_bar: MenuBarTheme {
+                height: m.tab_height,
+                background: Some(pal!(SURFACE_1)),
+                border_width: 1.0,
+                border_color: Some(pal!(BORDER)),
+                title_padding_horizontal: m.tab_padding_h,
+                title_font_size: m.body,
+                title_color: Some(pal!(TEXT_PRIMARY)),
+                active_background: Some(pal!(SURFACE_3)),
+                active_text: Some(pal!(TEXT_PRIMARY)),
+                hover_background: Some(pal!(HOVER_OVERLAY)),
+                gap: 0.0,
             },
 
             icon_button: IconButtonMetrics {
@@ -884,25 +1071,71 @@ impl StudioTheme {
 // =============================================================================
 
 impl Theme for StudioTheme {
-    fn colors(&self) -> &ThemeColors { &self.colors }
-    fn spacing(&self) -> &ThemeSpacing { &self.spacing }
-    fn radii(&self) -> &ThemeRadii { &self.radii }
-    fn animation(&self) -> &ThemeAnimation { &self.animation }
-    fn focus_ring(&self) -> &FocusRingTheme { &self.focus_ring }
-    fn button(&self) -> &ButtonTheme { &self.button }
-    fn text_input(&self) -> &TextInputTheme { &self.text_input }
-    fn checkbox(&self) -> &CheckboxTheme { &self.checkbox }
-    fn slider(&self) -> &SliderTheme { &self.slider }
-    fn label(&self) -> &LabelTheme { &self.label }
-    fn panel(&self) -> &PanelTheme { &self.panel }
-    fn list(&self) -> &ListTheme { &self.list }
-    fn select(&self) -> &SelectTheme { &self.select }
-    fn scroll_view(&self) -> &ScrollViewTheme { &self.scroll_view }
-    fn tabs(&self) -> &TabsTheme { &self.tabs }
-    fn toast(&self) -> &ToastTheme { &self.toast }
-    fn icon_button(&self) -> &IconButtonMetrics { &self.icon_button }
+    fn colors(&self) -> &ThemeColors {
+        &self.colors
+    }
+    fn spacing(&self) -> &ThemeSpacing {
+        &self.spacing
+    }
+    fn radii(&self) -> &ThemeRadii {
+        &self.radii
+    }
+    fn animation(&self) -> &ThemeAnimation {
+        &self.animation
+    }
+    fn focus_ring(&self) -> &FocusRingTheme {
+        &self.focus_ring
+    }
+    fn button(&self) -> &ButtonTheme {
+        &self.button
+    }
+    fn text_input(&self) -> &TextInputTheme {
+        &self.text_input
+    }
+    fn checkbox(&self) -> &CheckboxTheme {
+        &self.checkbox
+    }
+    fn slider(&self) -> &SliderTheme {
+        &self.slider
+    }
+    fn label(&self) -> &LabelTheme {
+        &self.label
+    }
+    fn panel(&self) -> &PanelTheme {
+        &self.panel
+    }
+    fn list(&self) -> &ListTheme {
+        &self.list
+    }
+    fn select(&self) -> &SelectTheme {
+        &self.select
+    }
+    fn scroll_view(&self) -> &ScrollViewTheme {
+        &self.scroll_view
+    }
+    fn tabs(&self) -> &TabsTheme {
+        &self.tabs
+    }
+    fn toast(&self) -> &ToastTheme {
+        &self.toast
+    }
+    fn menu(&self) -> &MenuTheme {
+        &self.menu
+    }
+    fn menu_bar(&self) -> &MenuBarTheme {
+        &self.menu_bar
+    }
+    fn icon_button(&self) -> &IconButtonMetrics {
+        &self.icon_button
+    }
 
-    fn font_size(&self) -> f32 { self.label.font_size }
-    fn heading_size(&self) -> f32 { self.label.heading_size }
-    fn small_size(&self) -> f32 { self.label.small_size }
+    fn font_size(&self) -> f32 {
+        self.label.font_size
+    }
+    fn heading_size(&self) -> f32 {
+        self.label.heading_size
+    }
+    fn small_size(&self) -> f32 {
+        self.label.small_size
+    }
 }

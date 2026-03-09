@@ -7,13 +7,15 @@ mod theme;
 use std::sync::Arc;
 use std::time::Instant;
 
-use lumina::{Color, ColorScheme, Engine, EventResult, PointerEvent, Renderer, Signal, Style, View, ViewTree};
+use lumina::{
+    Color, ColorScheme, Engine, EventResult, PointerEvent, Renderer, Signal, Style, View, ViewTree,
+};
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::Theme;
-use lumina_ui::widgets::{
-    button, checkbox, panel, select, slider, tabs, text_input, toast, ButtonVariant, ToastVariant,
-};
 use lumina_ui::widgets::TextFieldState;
+use lumina_ui::widgets::{
+    ButtonVariant, ToastVariant, button, checkbox, panel, select, slider, tabs, text_input, toast,
+};
 
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -22,7 +24,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
-use crate::theme::{StudioTheme, SizePreset, Scheme, light, dark, trueblack};
+use crate::theme::{Scheme, SizePreset, StudioTheme, dark, highcontrast, light, trueblack};
 
 // =============================================================================
 // Application State
@@ -66,7 +68,11 @@ impl App {
             engine: Engine::new(240),
             view_tree: None,
 
-            scheme: Signal::new(if system_dark { Scheme::Dark } else { Scheme::Light }),
+            scheme: Signal::new(if system_dark {
+                Scheme::Dark
+            } else {
+                Scheme::Light
+            }),
             manual_theme_override: Signal::new(false),
             last_system_dark: system_dark,
             size_preset: Signal::new(SizePreset::Compact),
@@ -110,14 +116,13 @@ impl App {
             .color(tc.text_secondary)
             .build();
 
-        let title_stack = vstack([title, subtitle])
-            .gap(2.0)
-            .build();
+        let title_stack = vstack([title, subtitle]).gap(2.0).build();
 
         let next_scheme_label = match scheme.next() {
             Scheme::Light => "Light Mode",
             Scheme::Dark => "Dark Mode",
             Scheme::TrueBlack => "True Black",
+            Scheme::HighContrast => "High Contrast",
         };
         let theme_btn = button(next_scheme_label)
             .variant(ButtonVariant::Ghost)
@@ -133,16 +138,12 @@ impl App {
                 }
             });
 
-        let header = hstack([title_stack, spacer().into(), theme_btn])
-            .build();
+        let header = hstack([title_stack, spacer().into(), theme_btn]).build();
 
         // ── Tab bar ─────────────────────────────────────────────────────
-        let tab_bar = tabs(
-            &["Buttons", "Inputs", "Data", "Feedback"],
-            &self.active_tab,
-        )
-        .theme(&theme)
-        .build();
+        let tab_bar = tabs(&["Buttons", "Inputs", "Data", "Feedback"], &self.active_tab)
+            .theme(&theme)
+            .build();
 
         // ── Tab content ─────────────────────────────────────────────────
         let content = match active_tab {
@@ -194,9 +195,7 @@ impl App {
             .theme(theme)
             .build();
 
-        let buttons_row = hstack([primary, secondary, ghost, danger])
-            .gap(8.0)
-            .build();
+        let buttons_row = hstack([primary, secondary, ghost, danger]).gap(8.0).build();
 
         let disabled_label = label("Disabled")
             .font_size(theme.small_size())
@@ -230,18 +229,14 @@ impl App {
             .focused(true)
             .build();
 
-        let focused_row = hstack([focused_label, focused_btn])
-            .gap(8.0)
-            .build();
+        let focused_row = hstack([focused_label, focused_btn]).gap(8.0).build();
 
-        let variants_panel = panel()
-            .theme(theme)
-            .build(vec![
-                section_label("Button Variants", theme),
-                buttons_row,
-                disabled_row,
-                focused_row,
-            ]);
+        let variants_panel = panel().theme(theme).build(vec![
+            section_label("Button Variants", theme),
+            buttons_row,
+            disabled_row,
+            focused_row,
+        ]);
 
         // Accent swatches panel
         let accent_swatch = View::new().style(
@@ -264,11 +259,20 @@ impl App {
         );
 
         let accent_labels = hstack([
-            label("Default").font_size(theme.small_size()).color(tc.text_secondary).build(),
+            label("Default")
+                .font_size(theme.small_size())
+                .color(tc.text_secondary)
+                .build(),
             View::new().style(Style::new().width(20.0)),
-            label("Hover").font_size(theme.small_size()).color(tc.text_secondary).build(),
+            label("Hover")
+                .font_size(theme.small_size())
+                .color(tc.text_secondary)
+                .build(),
             View::new().style(Style::new().width(26.0)),
-            label("Pressed").font_size(theme.small_size()).color(tc.text_secondary).build(),
+            label("Pressed")
+                .font_size(theme.small_size())
+                .color(tc.text_secondary)
+                .build(),
         ])
         .build();
 
@@ -276,17 +280,13 @@ impl App {
             .gap(8.0)
             .build();
 
-        let accent_panel = panel()
-            .theme(theme)
-            .build(vec![
-                section_label("Amber Accent", theme),
-                accent_swatches,
-                accent_labels,
-            ]);
+        let accent_panel = panel().theme(theme).build(vec![
+            section_label("Amber Accent", theme),
+            accent_swatches,
+            accent_labels,
+        ]);
 
-        vstack([variants_panel, accent_panel])
-            .gap(12.0)
-            .build()
+        vstack([variants_panel, accent_panel]).gap(12.0).build()
     }
 
     // ── Tab: Inputs ─────────────────────────────────────────────────────
@@ -307,17 +307,13 @@ impl App {
             .font_size(theme.small_size())
             .color(tc.text_secondary)
             .build();
-        let name = text_input(&self.name_field)
-            .theme(theme)
-            .build();
+        let name = text_input(&self.name_field).theme(theme).build();
 
-        let inputs_panel = panel()
-            .theme(theme)
-            .build(vec![
-                section_label("Text Inputs", theme),
-                vstack([search_label, search]).gap(4.0).build(),
-                vstack([name_label, name]).gap(4.0).build(),
-            ]);
+        let inputs_panel = panel().theme(theme).build(vec![
+            section_label("Text Inputs", theme),
+            vstack([search_label, search]).gap(4.0).build(),
+            vstack([name_label, name]).gap(4.0).build(),
+        ]);
 
         // Checkboxes panel
         let check_a_val = self.check_a.get_untracked();
@@ -355,12 +351,10 @@ impl App {
                 }
             });
 
-        let checks_panel = panel()
-            .theme(theme)
-            .build(vec![
-                section_label("Checkboxes", theme),
-                cb_a, cb_b, cb_c,
-            ]);
+        let checks_panel =
+            panel()
+                .theme(theme)
+                .build(vec![section_label("Checkboxes", theme), cb_a, cb_b, cb_c]);
 
         // Sliders panel
         let slider_a_val = self.slider_a.get_untracked();
@@ -378,18 +372,13 @@ impl App {
             .font_size(theme.small_size())
             .color(tc.text_secondary)
             .build();
-        let slider_b = slider(&self.slider_b)
-            .range(4.0, 64.0)
-            .theme(theme)
-            .build();
+        let slider_b = slider(&self.slider_b).range(4.0, 64.0).theme(theme).build();
 
-        let sliders_panel = panel()
-            .theme(theme)
-            .build(vec![
-                section_label("Sliders", theme),
-                vstack([slider_a_label, slider_a]).gap(4.0).build(),
-                vstack([slider_b_label, slider_b]).gap(4.0).build(),
-            ]);
+        let sliders_panel = panel().theme(theme).build(vec![
+            section_label("Sliders", theme),
+            vstack([slider_a_label, slider_a]).gap(4.0).build(),
+            vstack([slider_b_label, slider_b]).gap(4.0).build(),
+        ]);
 
         vstack([inputs_panel, checks_panel, sliders_panel])
             .gap(12.0)
@@ -414,34 +403,28 @@ impl App {
         .theme(theme)
         .build();
 
-        let select_panel = panel()
-            .theme(theme)
-            .build(vec![
-                section_label("Select", theme),
-                select_label,
-                target_select,
-            ]);
+        let select_panel = panel().theme(theme).build(vec![
+            section_label("Select", theme),
+            select_label,
+            target_select,
+        ]);
 
         // Nested panels demo
-        let panel_a = panel()
-            .theme(theme)
-            .build(vec![
-                section_label("Inspector", theme),
-                label("Properties for the selected widget appear here.")
-                    .font_size(theme.font_size())
-                    .color(tc.text_secondary)
-                    .build(),
-            ]);
+        let panel_a = panel().theme(theme).build(vec![
+            section_label("Inspector", theme),
+            label("Properties for the selected widget appear here.")
+                .font_size(theme.font_size())
+                .color(tc.text_secondary)
+                .build(),
+        ]);
 
-        let panel_b = panel()
-            .theme(theme)
-            .build(vec![
-                section_label("Palette", theme),
-                label("Drag widgets from here onto the canvas.")
-                    .font_size(theme.font_size())
-                    .color(tc.text_secondary)
-                    .build(),
-            ]);
+        let panel_b = panel().theme(theme).build(vec![
+            section_label("Palette", theme),
+            label("Drag widgets from here onto the canvas.")
+                .font_size(theme.font_size())
+                .color(tc.text_secondary)
+                .build(),
+        ]);
 
         let panels_row = hstack([
             View::new().style(Style::new().width_fill()).child(panel_a),
@@ -454,9 +437,19 @@ impl App {
         let canvas_bg = theme.canvas_color();
         let surfaces = hstack([
             swatch_view("Canvas", canvas_bg, tc.text_secondary, theme.small_size()),
-            swatch_view("Sfc 0", tc.background, tc.text_secondary, theme.small_size()),
+            swatch_view(
+                "Sfc 0",
+                tc.background,
+                tc.text_secondary,
+                theme.small_size(),
+            ),
             swatch_view("Sfc 1", tc.surface, tc.text_secondary, theme.small_size()),
-            swatch_view("Sfc 2", theme.text_input().background.unwrap_or(tc.surface), tc.text_secondary, theme.small_size()),
+            swatch_view(
+                "Sfc 2",
+                theme.text_input().background.unwrap_or(tc.surface),
+                tc.text_secondary,
+                theme.small_size(),
+            ),
             swatch_view("Border", tc.border, tc.text_secondary, theme.small_size()),
         ])
         .gap(8.0)
@@ -464,10 +457,7 @@ impl App {
 
         let surfaces_panel = panel()
             .theme(theme)
-            .build(vec![
-                section_label("Surface Hierarchy", theme),
-                surfaces,
-            ]);
+            .build(vec![section_label("Surface Hierarchy", theme), surfaces]);
 
         vstack([select_panel, panels_row, surfaces_panel])
             .gap(12.0)
@@ -502,12 +492,13 @@ impl App {
             .dismissible(true)
             .build();
 
-        let toasts_panel = panel()
-            .theme(theme)
-            .build(vec![
-                section_label("Toast Notifications", theme),
-                info, success, warning, error,
-            ]);
+        let toasts_panel = panel().theme(theme).build(vec![
+            section_label("Toast Notifications", theme),
+            info,
+            success,
+            warning,
+            error,
+        ]);
 
         // Typography sample panel — sizes adapt to the current preset
         let heading_size = theme.heading_size();
@@ -519,31 +510,36 @@ impl App {
             .color(tc.text)
             .build();
 
-        let type_body = label(&format!("Body text ({body_size:.0}px) \u{2014} the default size for builder chrome"))
-            .font_size(body_size)
-            .color(tc.text)
-            .build();
+        let type_body = label(&format!(
+            "Body text ({body_size:.0}px) \u{2014} the default size for builder chrome"
+        ))
+        .font_size(body_size)
+        .color(tc.text)
+        .build();
 
-        let type_secondary = label(&format!("Secondary text ({body_size:.0}px) \u{2014} descriptions, labels"))
-            .font_size(body_size)
-            .color(tc.text_secondary)
-            .build();
+        let type_secondary = label(&format!(
+            "Secondary text ({body_size:.0}px) \u{2014} descriptions, labels"
+        ))
+        .font_size(body_size)
+        .color(tc.text_secondary)
+        .build();
 
-        let type_caption = label(&format!("Caption ({small_size:.0}px) \u{2014} metadata, coordinates, shortcuts"))
-            .font_size(small_size)
-            .color(tc.text_secondary)
-            .build();
+        let type_caption = label(&format!(
+            "Caption ({small_size:.0}px) \u{2014} metadata, coordinates, shortcuts"
+        ))
+        .font_size(small_size)
+        .color(tc.text_secondary)
+        .build();
 
-        let type_panel = panel()
-            .theme(theme)
-            .build(vec![
-                section_label("Typography Scale", theme),
-                type_heading, type_body, type_secondary, type_caption,
-            ]);
+        let type_panel = panel().theme(theme).build(vec![
+            section_label("Typography Scale", theme),
+            type_heading,
+            type_body,
+            type_secondary,
+            type_caption,
+        ]);
 
-        vstack([toasts_panel, type_panel])
-            .gap(12.0)
-            .build()
+        vstack([toasts_panel, type_panel]).gap(12.0).build()
     }
 
     fn rebuild_ui(&mut self) {
@@ -562,9 +558,8 @@ impl App {
                     return;
                 }
             };
-            new_tree.set_overlay_resolver(Some(Box::new(
-                lumina_ui::overlay::StandardResolver::new(),
-            )));
+            new_tree
+                .set_overlay_resolver(Some(Box::new(lumina_ui::overlay::StandardResolver::new())));
             self.view_tree = Some(new_tree);
         }
 
@@ -591,9 +586,21 @@ impl App {
             Scheme::Light => 0u8,
             Scheme::Dark => 1,
             Scheme::TrueBlack => 2,
+            Scheme::HighContrast => 3,
         };
 
-        type State = (usize, u8, u64, u64, bool, bool, bool, Option<usize>, bool, SizePreset);
+        type State = (
+            usize,
+            u8,
+            u64,
+            u64,
+            bool,
+            bool,
+            bool,
+            Option<usize>,
+            bool,
+            SizePreset,
+        );
 
         use std::cell::Cell;
         thread_local! {
@@ -603,7 +610,9 @@ impl App {
 
         LAST.with(|last| {
             let prev = last.get();
-            let curr = (tab, scheme_idx, sa_bits, sb_bits, ca, cb, cc, sel, sel_open, size);
+            let curr = (
+                tab, scheme_idx, sa_bits, sb_bits, ca, cb, cc, sel, sel_open, size,
+            );
             if prev != curr {
                 last.set(curr);
                 self.needs_rebuild = true;
@@ -638,10 +647,7 @@ fn swatch_view(name: &str, color: Color, label_color: Color, small_size: f32) ->
             .corner_radius(4.0)
             .border(1.0, Color::from_rgba(0.5, 0.5, 0.5, 0.2)),
     );
-    let name_view = label(name)
-        .font_size(small_size)
-        .color(label_color)
-        .build();
+    let name_view = label(name).font_size(small_size).color(label_color).build();
     vstack([swatch, name_view]).gap(4.0).build()
 }
 
@@ -673,7 +679,9 @@ impl ApplicationHandler for App {
         println!("========================================");
         println!();
         println!("Controls:");
-        println!("  D: Cycle theme (Light \u{2192} Dark \u{2192} True Black)");
+        println!(
+            "  D: Cycle theme (Light \u{2192} Dark \u{2192} True Black \u{2192} High Contrast)"
+        );
         println!("  [ / ]: Decrease / increase UI size");
         println!("  1-4: Switch tabs");
         println!("  Q/Escape: Quit");
@@ -688,12 +696,20 @@ impl ApplicationHandler for App {
             if system_dark != self.last_system_dark {
                 self.last_system_dark = system_dark;
                 self.manual_theme_override.set(false);
-                self.scheme.set(if system_dark { Scheme::Dark } else { Scheme::Light });
+                self.scheme.set(if system_dark {
+                    Scheme::Dark
+                } else {
+                    Scheme::Light
+                });
                 self.needs_rebuild = true;
             } else if !self.manual_theme_override.get_untracked() {
                 let current_dark = self.scheme.get_untracked().is_dark();
                 if current_dark != system_dark {
-                    self.scheme.set(if system_dark { Scheme::Dark } else { Scheme::Light });
+                    self.scheme.set(if system_dark {
+                        Scheme::Dark
+                    } else {
+                        Scheme::Light
+                    });
                     self.needs_rebuild = true;
                 }
             }
@@ -770,6 +786,7 @@ impl ApplicationHandler for App {
                     Scheme::Light => light::SURFACE_0,
                     Scheme::Dark => dark::SURFACE_0,
                     Scheme::TrueBlack => trueblack::SURFACE_0,
+                    Scheme::HighContrast => highcontrast::SURFACE_0,
                 };
                 let clear_color = wgpu::Color {
                     r: bg.r as f64,
