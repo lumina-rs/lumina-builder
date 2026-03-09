@@ -664,7 +664,7 @@ impl ApplicationHandler for App {
         let (renderer, window) = pollster::block_on(Renderer::create_window(
             Window::default_attributes()
                 .with_title("Lumina Builder \u{2014} Studio Theme")
-                .with_inner_size(LogicalSize::new(860, 640))
+                .with_maximized(true)
                 .with_min_inner_size(LogicalSize::new(500, 400)),
             event_loop,
         ))
