@@ -56,6 +56,7 @@ pub mod light {
     pub const SUCCESS: Color = Color::from_rgb(0.239, 0.486, 0.247); // #3D7C3F
     pub const SUCCESS_SUBTLE: Color = Color::from_rgb(0.933, 0.965, 0.933); // #EEF6EE
     pub const WARNING: Color = Color::from_rgb(0.722, 0.525, 0.043); // #B8860B
+    pub const WARNING_SUBTLE: Color = Color::from_rgb(0.992, 0.961, 0.898); // #FDF5E5
 
     // Focus
     pub const FOCUS_RING: Color = Color::from_rgba(0.761, 0.490, 0.102, 0.5);
@@ -112,6 +113,7 @@ pub mod dark {
     pub const SUCCESS: Color = Color::from_rgb(0.361, 0.627, 0.369); // #5CA05E
     pub const SUCCESS_SUBTLE: Color = Color::from_rgb(0.102, 0.173, 0.102); // #1A2C1A
     pub const WARNING: Color = Color::from_rgb(0.831, 0.627, 0.090); // #D4A017
+    pub const WARNING_SUBTLE: Color = Color::from_rgb(0.173, 0.145, 0.082); // #2C2515
 
     // Focus
     pub const FOCUS_RING: Color = Color::from_rgba(0.878, 0.627, 0.247, 0.5);
@@ -343,6 +345,7 @@ impl StudioTheme {
             select: SelectTheme {
                 menu_corner_radius: 6.0,
                 menu_border_width: 1.0,
+                menu_padding: 4.0,
                 menu_min_width: 140.0,
                 menu_shadow: 16.0,
                 menu_shadow_color: Color::from_rgba(0.0, 0.0, 0.0, 0.12),
@@ -378,14 +381,20 @@ impl StudioTheme {
                 padding_horizontal: 12.0,
                 padding_vertical: 8.0,
                 corner_radius: 6.0,
-                background: Some(CANVAS),
+                background: Some(SURFACE_1),
                 text_color: Some(TEXT_PRIMARY),
-                shadow: 16.0,
-                shadow_color: Some(Color::from_rgba(0.0, 0.0, 0.0, 0.12)),
+                shadow: 12.0,
+                shadow_color: Some(Color::from_rgba(0.0, 0.0, 0.0, 0.08)),
                 font_size: 12.0,
                 max_width: 320.0,
                 dismiss_placement: ControlPlacement::Inline,
                 dismiss_inset: 6.0,
+                // Toast backgrounds: stronger tints than -subtle tokens
+                // (small elements need more saturation to read clearly)
+                info_background: Some(ACCENT_SUBTLE),
+                success_background: Some(Color::from_rgb(0.878, 0.949, 0.878)), // #E0F2E0
+                warning_background: Some(Color::from_rgb(0.996, 0.933, 0.820)), // #FEED1
+                error_background: Some(Color::from_rgb(0.976, 0.839, 0.808)),   // #F9D6CE
             },
             icon_button: IconButtonMetrics {
                 visual_size: 24.0,
@@ -572,6 +581,7 @@ impl StudioTheme {
             select: SelectTheme {
                 menu_corner_radius: 6.0,
                 menu_border_width: 1.0,
+                menu_padding: 4.0,
                 menu_min_width: 140.0,
                 menu_shadow: 16.0,
                 menu_shadow_color: Color::from_rgba(0.0, 0.0, 0.0, 0.25),
@@ -609,12 +619,16 @@ impl StudioTheme {
                 corner_radius: 6.0,
                 background: Some(SURFACE_1),
                 text_color: Some(TEXT_PRIMARY),
-                shadow: 16.0,
+                shadow: 12.0,
                 shadow_color: Some(Color::from_rgba(0.0, 0.0, 0.0, 0.25)),
                 font_size: 12.0,
                 max_width: 320.0,
                 dismiss_placement: ControlPlacement::Inline,
                 dismiss_inset: 6.0,
+                info_background: Some(ACCENT_SUBTLE),
+                success_background: Some(Color::from_rgb(0.133, 0.208, 0.133)), // #223522
+                warning_background: Some(Color::from_rgb(0.208, 0.180, 0.102)), // #352E1A
+                error_background: Some(Color::from_rgb(0.231, 0.133, 0.114)),   // #3B221D
             },
             icon_button: IconButtonMetrics {
                 visual_size: 24.0,

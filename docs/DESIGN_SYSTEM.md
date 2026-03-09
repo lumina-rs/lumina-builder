@@ -57,6 +57,7 @@ The builder uses **warm stone neutrals** — not the blue-gray that every develo
 | `success` | `#3D7C3F` | Validation passed, success states |
 | `success-subtle` | `#EEF6EE` | Success background tint |
 | `warning` | `#B8860B` | Warnings, caution states |
+| `warning-subtle` | `#FDF5E5` | Warning background tint |
 
 #### Studio Dark
 
@@ -81,6 +82,7 @@ The builder uses **warm stone neutrals** — not the blue-gray that every develo
 | `success` | `#5CA05E` | Success states |
 | `success-subtle` | `#1A2C1A` | Success background tint |
 | `warning` | `#D4A017` | Warnings |
+| `warning-subtle` | `#2C2515` | Warning background tint |
 
 ### Chrome vs Canvas
 
