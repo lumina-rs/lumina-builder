@@ -319,6 +319,7 @@ impl StudioTheme {
             },
             panel: PanelTheme {
                 padding: 12.0,
+                gap: 10.0,
                 corner_radius: 6.0,
                 border_width: 1.0,
                 background: Some(SURFACE_1),
@@ -547,6 +548,7 @@ impl StudioTheme {
             },
             panel: PanelTheme {
                 padding: 12.0,
+                gap: 10.0,
                 corner_radius: 6.0,
                 border_width: 1.0,
                 background: Some(SURFACE_1),
