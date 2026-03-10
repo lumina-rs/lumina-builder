@@ -133,6 +133,53 @@ Persistent settings that survive across sessions. The builder should feel like y
 - Every preference shows its current value and default — one-click "Reset to default" per field and a global "Reset all"
 - Search/filter bar for finding settings by name or keyword
 
+### 1.8 Design Linting
+
+Real-time design quality feedback that catches common mistakes as users build — not after the fact. Amateur UI designers won't read WCAG guidelines, so the builder should gently surface problems the moment they appear.
+
+#### Contrast Checker
+
+- Compute contrast ratios for every text/background pair in the widget tree using the [WCAG 2.1 relative luminance formula](https://www.w3.org/TR/WCAG21/#dfn-relative-luminance)
+- Classify results against WCAG AA (4.5:1 body text, 3:1 large text / UI components) and AAA (7:1 / 4.5:1)
+- **Inline warnings in the color picker**: when the user picks a foreground color, show the computed contrast ratio against the current background in real time, with a pass/fail badge — green check for AA+, amber warning for AA-fail, red for below 3:1
+- **Canvas warning badges**: small amber triangle icon on any widget whose text fails AA contrast — unobtrusive but visible, click to see details
+- Check both light and dark theme variants simultaneously — a palette that works in dark mode may fail in light mode
+
+#### Theme Health
+
+- When editing themes (Phase 3), show a **theme health card**: a summary of how many token combinations pass/fail contrast across all surface levels
+- Flag problematic pairings: e.g., "`text-secondary` on `surface-3` fails AA at 3.8:1 — consider darkening `text-secondary` or lightening `surface-3`"
+- Provide a one-click "fix" that suggests the nearest color adjustment to reach the threshold
+- Score the theme overall: "14/16 pairings pass AA, 10/16 pass AAA"
+
+#### Layout Warnings
+
+- Flag text that will be clipped or truncated based on container constraints and font metrics
+- Warn when interactive elements are smaller than the minimum touch target (44x44pt mobile, 24x24px desktop)
+- Detect overlapping widgets that may obscure content
+
+#### Readability Hints
+
+- Warn when body text is below 11px or above 24px (outside typical readable range)
+- Flag line lengths exceeding ~80 characters (measure width / font size) — long lines are hard to read
+- Suggest spacing improvements when text is crammed against container edges (padding < 4px)
+
+#### Lint Panel
+
+- Dedicated **Design Lint** panel in the workspace (collapsible, like a compiler warnings panel)
+- Each issue shows: severity (error/warning/info), affected widget, description, and a "Fix" or "Show me" action
+- "Show me" navigates the canvas to the affected widget and selects it
+- Filter by severity, category (contrast, layout, readability), or widget
+- Issues update live as the user edits — no manual "run lint" step
+- Option to suppress individual warnings per widget (with a "suppressed" count in the panel header)
+
+#### Export Gate
+
+- Before export, show a summary of unresolved lint issues
+- Errors (e.g., text completely unreadable at 1.2:1 contrast) block export with a clear explanation
+- Warnings are shown but don't block — the user can proceed with acknowledgment
+- Export report includes a lint summary section so stakeholders can see the design quality status
+
 ---
 
 ## Phase 2: Asset Management
@@ -272,6 +319,8 @@ Context-aware code generation for callbacks, leveraging the builder's complete k
 
 ### 6.3 Accessibility Assistant
 
+Extends the rule-based design linting from [§1.8](#18-design-linting) with AI-powered contextual understanding:
+
 - AI reviews the widget tree and flags accessibility issues: missing labels, broken focus order, insufficient contrast
 - Suggests fixes: "This button has no label — based on its position and icon, suggest 'Close dialog'"
 - Batch-fix mode: apply all suggested accessibility improvements in one action
@@ -391,8 +440,10 @@ Built-in, live, visual accessibility verification.
 
 ### 10.2 Automated Checks
 
+Builds on the design linting foundation from [§1.8](#18-design-linting) with deeper, accessibility-specific analysis:
+
 - Missing role or label detection (flagged as you place widgets, not after the fact)
-- Color contrast checking against WCAG AA/AAA thresholds
+- Color contrast checking against WCAG AA/AAA thresholds (extends §1.8 contrast checker with color blindness simulation — deuteranopia, protanopia, tritanopia)
 - Touch target size validation (minimum 44x44pt for interactive elements)
 - Keyboard navigation completeness: flag widgets reachable by mouse but not by keyboard
 
@@ -437,7 +488,7 @@ Rapid iteration on behavior without full recompilation.
 | Phase | Name | Key Deliverable |
 |-------|------|----------------|
 | 0 | Prerequisites | lumina-ui widgets + lumina drag-and-drop |
-| 1 | Core Builder | Description format, canvas, inspector, export, workspace shell, user preferences |
+| 1 | Core Builder | Description format, canvas, inspector, export, workspace shell, user preferences, design linting |
 | 2 | Assets | Image/icon management, project asset sidebar |
 | 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens |
 | 4 | Live Connect | Runtime inspection of running Lumina apps |
