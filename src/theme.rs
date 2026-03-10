@@ -1034,6 +1034,7 @@ impl StudioTheme {
                 separator_height: 1.0,
                 separator_color: Some(pal!(BORDER)),
                 separator_inset: 12.0,
+                separator_padding: 4.0,
 
                 section_font_size: m.small,
                 section_color: Some(pal!(TEXT_SECONDARY)),
