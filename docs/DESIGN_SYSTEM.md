@@ -51,7 +51,7 @@ The builder uses **warm stone neutrals** — not the blue-gray that every develo
 | `accent` | `#C27D1A` | Primary actions, selected states, focus rings |
 | `accent-hover` | `#A86A14` | Hovered accent elements |
 | `accent-subtle` | `#FDF5E8` | Accent background tint (selected sidebar item, active tab bg) |
-| `accent-text` | `#FFFFFF` | Text on accent-colored backgrounds |
+| `accent-text` | `#1C1B19` | Text on accent-colored backgrounds — dark for AA contrast on amber |
 | `danger` | `#C4442D` | Destructive actions, error states |
 | `danger-subtle` | `#FDF0EE` | Error background tint |
 | `success` | `#3D7C3F` | Validation passed, success states |

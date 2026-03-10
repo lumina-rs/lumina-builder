@@ -55,7 +55,7 @@ pub mod light {
     pub const ACCENT_HOVER: Color = Color::from_rgb(0.659, 0.416, 0.078); // #A86A14
     pub const ACCENT_PRESSED: Color = Color::from_rgb(0.557, 0.345, 0.059); // #8E580F
     pub const ACCENT_SUBTLE: Color = Color::from_rgb(0.992, 0.961, 0.910); // #FDF5E8
-    pub const ACCENT_TEXT: Color = Color::WHITE;
+    pub const ACCENT_TEXT: Color = Color::from_rgb(0.110, 0.106, 0.098); // #1C1B19 — dark text for AA contrast on amber
 
     // Semantic
     pub const DANGER: Color = Color::from_rgb(0.769, 0.267, 0.176); // #C4442D
