@@ -180,6 +180,133 @@ Real-time design quality feedback that catches common mistakes as users build �
 - Warnings are shown but don't block — the user can proceed with acknowledgment
 - Export report includes a lint summary section so stakeholders can see the design quality status
 
+### 1.9 Build & Distribute
+
+Package exported projects into distributable artifacts without leaving the builder.
+
+This phase integrates [cargo-ship](https://github.com/example/cargo-ship) (`cargo_ship` crate) as a library dependency. cargo-ship is a framework-agnostic Rust packaging tool that handles the full compile → icons → bundle → sign → package pipeline. The builder wraps its programmatic API to provide a GUI-driven distribution workflow.
+
+#### Dependency
+
+```toml
+# In lumina-builder's Cargo.toml
+[dependencies]
+cargo-ship = { path = "../cargo-ship" }
+```
+
+#### Integration Architecture
+
+```
+Builder project state          cargo-ship library API
+─────────────────────          ──────────────────────
+app name, version        ──▶   ShipConfig (constructed in code, no Ship.toml needed)
+icon from asset manager  ──▶   IconConfig.source
+target platform checkboxes ──▶ Platform enum
+                               │
+                               ▼
+                         ShipPipeline::new(config)
+                           .project_dir(exported_project_path)
+                           .on_progress(|event| update_builder_ui(event))
+                           .run(platform)
+                               │
+                               ▼
+                         Vec<PackageOutput> { path, format, platform, size_bytes }
+                               │
+                               ▼
+                         Builder shows "Done! MyApp.dmg (42 MB)" with Open / Reveal actions
+```
+
+#### Distribute Panel
+
+- **Target selector**: checkboxes for macOS, Windows, Linux, Web — disabled targets show what's missing (e.g. "Windows: requires cross-compilation or Windows runner")
+- **Platform options**: macOS universal binary toggle, Linux format picker (deb/AppImage), Windows installer type (NSIS/MSI)
+- **Signing section**: optional fields for signing identity, Apple ID, certificate path — values stored in project settings, secrets resolved from env vars at build time
+- **Hooks section**: optional pre/post-build scripts (exposes cargo-ship's `[hooks]` config through the UI)
+- **Build button**: triggers `ShipPipeline::run()`, shows progress
+
+#### Progress UI
+
+- **Stage progress bar**: driven by `PipelineEvent::StageStarted` / `StageCompleted` — shows "Compiling... → Generating icons... → Bundling... → Signing... → Packaging..."
+- **Log panel**: collapsible, streams `PipelineEvent::Output` lines in a monospace scrollable area
+- **Hook indicators**: shows user hook names and pass/fail status inline
+- **Error dialog**: on `ShipError`, shows the structured error with actionable context (e.g. "Signing failed: SHIP_MACOS_SIGNING_IDENTITY not set — add it to your environment or leave blank to skip signing")
+- **Cancel button**: aborts the pipeline (graceful: waits for current subprocess to finish)
+
+#### Output Actions
+
+- **Reveal in Finder/Explorer**: open the directory containing the built artifact
+- **Open**: launch the built `.app` / run the installer (macOS/Windows only)
+- **Upload**: future integration point for GitHub Releases, S3, itch.io, etc.
+- **Build history**: list of recent builds with timestamps, sizes, and output paths
+
+#### Config Mapping
+
+The builder constructs `ShipConfig` from its own project state — the user never writes TOML:
+
+```rust
+use cargo_ship::config::*;
+use cargo_ship::pipeline::ShipPipeline;
+
+fn build_for_distribution(project: &BuilderProject, platform: Platform) -> Result<()> {
+    let config = ShipConfig {
+        package: PackageConfig {
+            name: project.name.clone(),
+            version: project.version.clone(),
+            identifier: Some(project.bundle_identifier()),
+            description: project.description.clone(),
+            authors: project.authors.clone(),
+            license: project.license.clone(),
+            homepage: project.homepage.clone(),
+            universal_binary: project.macos_universal,
+            formats: project.selected_formats(),
+        },
+        icons: IconConfig {
+            source: project.icon_source_path(),
+            ..Default::default()
+        },
+        macos: project.macos_config(),
+        windows: project.windows_config(),
+        linux: project.linux_config(),
+        web: project.web_config(),
+        assets: Some(AssetConfig {
+            files: project.asset_globs(),
+        }),
+        hooks: project.hooks_config(),
+    };
+
+    let pipeline = ShipPipeline::new(config)
+        .project_dir(&project.export_directory);
+
+    // Wire progress into builder UI
+    let ui_handle = ui.distribute_panel.progress_handle();
+    let pipeline = pipeline.on_progress(move |event| {
+        ui_handle.update(event);
+    });
+
+    let outputs = pipeline.run(platform)?;
+    ui.distribute_panel.show_results(outputs);
+    Ok(())
+}
+```
+
+#### What cargo-ship provides vs what the builder adds
+
+| Concern | cargo-ship | Builder |
+|---|---|---|
+| Compilation | `cargo build` orchestration | Triggers it, shows progress |
+| Icon generation | PNG → .icns/.ico/hicolor | Provides source PNG from asset manager |
+| Bundling | cargo-packager integration | Shows format options, platform selector |
+| Signing | codesign/signtool invocation | UI for credential entry, env var hints |
+| Hooks | Shell execution with env vars | Optional UI for configuring hooks |
+| Config | `ShipConfig` struct | Constructs programmatically from project state |
+| Progress | `PipelineEvent` callback | Drives progress bar, log panel, status text |
+| Errors | Structured `ShipError` enum | Shows actionable error dialogs |
+
+#### Prerequisites
+
+- Phase 1.5 (Export) must be complete — the builder needs to have exported a compilable Rust project before it can package it
+- cargo-ship Phase 8 (Library API) provides the `ShipPipeline` interface — but the config types and pipeline design are already defined, so builder UI work can proceed against the API contract
+
 ---
 
 ## Phase 2: Asset Management
@@ -488,7 +615,7 @@ Rapid iteration on behavior without full recompilation.
 | Phase | Name | Key Deliverable |
 |-------|------|----------------|
 | 0 | Prerequisites | lumina-ui widgets + lumina drag-and-drop |
-| 1 | Core Builder | Description format, canvas, inspector, export, workspace shell, user preferences, design linting |
+| 1 | Core Builder | Description format, canvas, inspector, export, workspace shell, user preferences, design linting, build & distribute (via cargo-ship) |
 | 2 | Assets | Image/icon management, project asset sidebar |
 | 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens |
 | 4 | Live Connect | Runtime inspection of running Lumina apps |
