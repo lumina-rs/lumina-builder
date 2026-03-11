@@ -48,3 +48,7 @@ The builder separates visual design from behavioral logic. Users design visually
 
 - `serde` / `serde_json` — serialization for the UI description format
 - `lumina` / `lumina-ui` — local path dependencies (not from crates.io)
+
+## Git Worktrees
+
+**Worktrees must be created in `<workspace>/` as siblings to the real project directories.** The lumina projects (`lumina`, `lumina-ui`, `lumina-devtools`, `lumina-bevy`, `lumina-builder`, `lumina-orbital`, etc.) depend on each other via relative `path = "../lumina"` style paths in their `Cargo.toml` files. If a worktree is created in a nested or unrelated directory, these relative paths will break and the project won't compile.
