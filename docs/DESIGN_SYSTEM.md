@@ -39,50 +39,50 @@ The builder uses **warm stone neutrals** — not the blue-gray that every develo
 | Token | Value | Usage |
 |-------|-------|-------|
 | `canvas` | `#FFFFFF` | The design canvas — pure white, clean work surface |
-| `surface-0` | `#EEE9E8` | Top-level chrome background (toolbar, status bar) |
-| `surface-1` | `#FCFBF9` | Panel backgrounds — lifted with shadow above surface-0 |
-| `surface-2` | `#ECE9E5` | Recessed areas (input fields, wells, code blocks) |
-| `surface-3` | `#E0DED8` | Hover backgrounds, subtle highlights |
-| `border` | `#CAC8C1` | Panel dividers, input borders |
-| `border-subtle` | `#E0DED8` | Lighter borders within panels |
+| `surface-0` | `#F7F6F5` | Top-level chrome background (toolbar, status bar) |
+| `surface-1` | `#FEFDFC` | Panel backgrounds — lifted with shadow above surface-0 |
+| `surface-2` | `#F0EEEA` | Recessed areas (input fields, wells, code blocks) |
+| `surface-3` | `#E8E6E1` | Hover backgrounds, subtle highlights |
+| `border` | `#D8D5CF` | Panel dividers, input borders |
+| `border-subtle` | `#E8E6E1` | Lighter borders within panels |
 | `text-primary` | `#1C1B19` | Headlines, labels, primary content |
-| `text-secondary` | `#55524D` | Descriptions, secondary labels — 7:1 contrast |
-| `text-tertiary` | `#7A7670` | Placeholders, disabled text — 4.6:1 contrast |
-| `accent` | `#C27D1A` | Primary actions, selected states, focus rings |
-| `accent-hover` | `#A86A14` | Hovered accent elements |
-| `accent-subtle` | `#FDF5E8` | Accent background tint (selected sidebar item, active tab bg) |
+| `text-secondary` | `#6B6862` | Descriptions, secondary labels — 5.5:1 contrast |
+| `text-tertiary` | `#9C9891` | Placeholders, hints — 3.5:1 contrast |
+| `accent` | `#E2BA5A` | Primary actions, selected states, focus rings |
+| `accent-hover` | `#D4AD4F` | Hovered accent elements |
+| `accent-subtle` | `#FEFBF5` | Accent background tint (selected sidebar item, active tab bg) |
 | `accent-text` | `#1C1B19` | Text on accent-colored backgrounds — dark for AA contrast on amber |
 | `danger` | `#C4442D` | Destructive actions, error states |
-| `danger-subtle` | `#FDF0EE` | Error background tint |
+| `danger-subtle` | `#FEF8F7` | Error background tint |
 | `success` | `#3D7C3F` | Validation passed, success states |
-| `success-subtle` | `#EEF6EE` | Success background tint |
+| `success-subtle` | `#F7FBF7` | Success background tint |
 | `warning` | `#B8860B` | Warnings, caution states |
-| `warning-subtle` | `#FDF5E5` | Warning background tint |
+| `warning-subtle` | `#FEFBF3` | Warning background tint |
 
 #### Studio Dark
 
 | Token | Value | Usage |
 |-------|-------|-------|
-| `canvas` | `#1E1D1B` | The design canvas — warm near-black |
-| `surface-0` | `#171613` | Top-level chrome background |
-| `surface-1` | `#222120` | Panel backgrounds |
-| `surface-2` | `#2C2B28` | Recessed areas, input fields |
-| `surface-3` | `#38362F` | Hover backgrounds |
-| `border` | `#3D3B35` | Panel dividers |
-| `border-subtle` | `#2C2B28` | Lighter borders within panels |
-| `text-primary` | `#EDECEA` | Primary content |
-| `text-secondary` | `#9C9891` | Secondary labels |
-| `text-tertiary` | `#6B6862` | Placeholders, disabled text |
-| `accent` | `#E0A03F` | Primary actions, selected states, focus rings |
-| `accent-hover` | `#EBB45A` | Hovered accent elements |
-| `accent-subtle` | `#2C2517` | Accent background tint |
+| `canvas` | `#605F5C` | The design canvas — warm charcoal |
+| `surface-0` | `#55534D` | Top-level chrome background |
+| `surface-1` | `#666563` | Panel backgrounds |
+| `surface-2` | `#73726E` | Recessed areas, input fields |
+| `surface-3` | `#817F77` | Hover backgrounds |
+| `border` | `#86847E` | Panel dividers |
+| `border-subtle` | `#73726E` | Lighter borders within panels |
+| `text-primary` | `#F7F6F6` | Primary content |
+| `text-secondary` | `#CDCBC7` | Secondary labels |
+| `text-tertiary` | `#ADABA7` | Placeholders, disabled text |
+| `accent` | `#F1CF88` | Primary actions, selected states, focus rings |
+| `accent-hover` | `#F6DBA0` | Hovered accent elements |
+| `accent-subtle` | `#736A55` | Accent background tint |
 | `accent-text` | `#171613` | Text on accent-colored backgrounds |
-| `danger` | `#E05B43` | Destructive actions, error states |
-| `danger-subtle` | `#2C1D1A` | Error background tint |
-| `success` | `#5CA05E` | Success states |
-| `success-subtle` | `#1A2C1A` | Success background tint |
-| `warning` | `#D4A017` | Warnings |
-| `warning-subtle` | `#2C2515` | Warning background tint |
+| `danger` | `#F1A18C` | Destructive actions, error states |
+| `danger-subtle` | `#735F5A` | Error background tint |
+| `success` | `#A2CFA4` | Success states |
+| `success-subtle` | `#5A735A` | Success background tint |
+| `warning` | `#EBCF55` | Warnings |
+| `warning-subtle` | `#736A51` | Warning background tint |
 
 ### Chrome vs Canvas
 
@@ -355,7 +355,7 @@ The canvas area has a clearly distinct background from the chrome panels. A 1px 
 ### Canvas Background
 
 - Light mode: `#FFFFFF` (pure white) with optional dot grid in `#E8E6E1`
-- Dark mode: `#1E1D1B` (warm dark) with optional dot grid in `#2C2B28`
+- Dark mode: `#605F5C` (warm charcoal) with optional dot grid in `#73726E`
 - The canvas background is always uniform — no gradients, no textures
 
 ### Selection & Guides
@@ -375,7 +375,7 @@ Studio Dark is not an inversion of Studio Light. It's independently designed.
 - **Contrast**: Dark mode uses slightly lower contrast than light mode to reduce eye strain in dim environments. `text-primary` is `#EDECEA` (not pure white).
 - **Accent**: Amber shifts slightly warmer and brighter (`#E0A03F` vs `#C27D1A`) to maintain visibility against dark surfaces.
 - **Borders**: Borders are lighter (relatively) in dark mode because the surfaces are darker. They still use the same visual weight.
-- **Canvas**: The dark canvas (`#1E1D1B`) is intentionally warmer and slightly lighter than the chrome (`#171613`), maintaining the "work surface vs workbench" distinction.
+- **Canvas**: The dark canvas (`#605F5C`) is intentionally warmer and slightly lighter than the chrome (`#55534D`), maintaining the "work surface vs workbench" distinction.
 - **Shadows**: Floating elements use stronger shadow opacity (20-30%) in dark mode since subtle shadows disappear against dark backgrounds.
 
 ### System Preference
