@@ -645,7 +645,7 @@ fn swatch_view(name: &str, color: Color, label_color: Color, small_size: f32) ->
             .size(40.0, 40.0)
             .background(color)
             .corner_radius(4.0)
-            .border(1.0, Color::from_rgba(0.5, 0.5, 0.5, 0.2)),
+            .border(1.0, Color::from_linear_rgba(0.5, 0.5, 0.5, 0.2)),
     );
     let name_view = label(name).font_size(small_size).color(label_color).build();
     vstack([swatch, name_view]).gap(4.0).build()

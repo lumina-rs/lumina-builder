@@ -36,48 +36,48 @@ pub mod light {
     pub const CANVAS: Color = Color::WHITE;
 
     // Chrome surfaces (warm off-white, stone undertone)
-    pub const SURFACE_0: Color = Color::from_rgb(0.933, 0.925, 0.910); // #EEE9E8 — page bg, noticeably darker
-    pub const SURFACE_1: Color = Color::from_rgb(0.988, 0.984, 0.976); // #FCFBF9 — panels, nearly white, lifted
-    pub const SURFACE_2: Color = Color::from_rgb(0.925, 0.918, 0.898); // #ECE9E5 — input wells
-    pub const SURFACE_3: Color = Color::from_rgb(0.878, 0.871, 0.847); // #E0DED8 — hover
+    pub const SURFACE_0: Color = Color::from_linear_rgb(0.933, 0.925, 0.910); // #EEE9E8 — page bg, noticeably darker
+    pub const SURFACE_1: Color = Color::from_linear_rgb(0.988, 0.984, 0.976); // #FCFBF9 — panels, nearly white, lifted
+    pub const SURFACE_2: Color = Color::from_linear_rgb(0.925, 0.918, 0.898); // #ECE9E5 — input wells
+    pub const SURFACE_3: Color = Color::from_linear_rgb(0.878, 0.871, 0.847); // #E0DED8 — hover
 
     // Borders
-    pub const BORDER: Color = Color::from_rgb(0.792, 0.784, 0.757); // #CAC8C1
-    pub const BORDER_SUBTLE: Color = Color::from_rgb(0.878, 0.871, 0.847); // #E0DED8
+    pub const BORDER: Color = Color::from_linear_rgb(0.792, 0.784, 0.757); // #CAC8C1
+    pub const BORDER_SUBTLE: Color = Color::from_linear_rgb(0.878, 0.871, 0.847); // #E0DED8
 
     // Text — darkened for legibility at small sizes
-    pub const TEXT_PRIMARY: Color = Color::from_rgb(0.110, 0.106, 0.098); // #1C1B19
-    pub const TEXT_SECONDARY: Color = Color::from_rgb(0.333, 0.322, 0.302); // #55524D — 7:1 on surface-1
-    pub const TEXT_TERTIARY: Color = Color::from_rgb(0.478, 0.463, 0.439); // #7A7670 — 4.6:1 on surface-1
+    pub const TEXT_PRIMARY: Color = Color::from_linear_rgb(0.110, 0.106, 0.098); // #1C1B19
+    pub const TEXT_SECONDARY: Color = Color::from_linear_rgb(0.333, 0.322, 0.302); // #55524D — 7:1 on surface-1
+    pub const TEXT_TERTIARY: Color = Color::from_linear_rgb(0.478, 0.463, 0.439); // #7A7670 — 4.6:1 on surface-1
 
     // Accent (amber / golden light)
-    pub const ACCENT: Color = Color::from_rgb(0.761, 0.490, 0.102); // #C27D1A
-    pub const ACCENT_HOVER: Color = Color::from_rgb(0.659, 0.416, 0.078); // #A86A14
-    pub const ACCENT_PRESSED: Color = Color::from_rgb(0.557, 0.345, 0.059); // #8E580F
-    pub const ACCENT_SUBTLE: Color = Color::from_rgb(0.992, 0.961, 0.910); // #FDF5E8
-    pub const ACCENT_TEXT: Color = Color::from_rgb(0.110, 0.106, 0.098); // #1C1B19 — dark text for AA contrast on amber
+    pub const ACCENT: Color = Color::from_linear_rgb(0.761, 0.490, 0.102); // #C27D1A
+    pub const ACCENT_HOVER: Color = Color::from_linear_rgb(0.659, 0.416, 0.078); // #A86A14
+    pub const ACCENT_PRESSED: Color = Color::from_linear_rgb(0.557, 0.345, 0.059); // #8E580F
+    pub const ACCENT_SUBTLE: Color = Color::from_linear_rgb(0.992, 0.961, 0.910); // #FDF5E8
+    pub const ACCENT_TEXT: Color = Color::from_linear_rgb(0.110, 0.106, 0.098); // #1C1B19 — dark text for AA contrast on amber
 
     // Semantic
-    pub const DANGER: Color = Color::from_rgb(0.769, 0.267, 0.176); // #C4442D
-    pub const DANGER_SUBTLE: Color = Color::from_rgb(0.992, 0.941, 0.933); // #FDF0EE
-    pub const SUCCESS: Color = Color::from_rgb(0.239, 0.486, 0.247); // #3D7C3F
-    pub const SUCCESS_SUBTLE: Color = Color::from_rgb(0.933, 0.965, 0.933); // #EEF6EE
-    pub const WARNING: Color = Color::from_rgb(0.722, 0.525, 0.043); // #B8860B
-    pub const WARNING_SUBTLE: Color = Color::from_rgb(0.992, 0.961, 0.898); // #FDF5E5
+    pub const DANGER: Color = Color::from_linear_rgb(0.769, 0.267, 0.176); // #C4442D
+    pub const DANGER_SUBTLE: Color = Color::from_linear_rgb(0.992, 0.941, 0.933); // #FDF0EE
+    pub const SUCCESS: Color = Color::from_linear_rgb(0.239, 0.486, 0.247); // #3D7C3F
+    pub const SUCCESS_SUBTLE: Color = Color::from_linear_rgb(0.933, 0.965, 0.933); // #EEF6EE
+    pub const WARNING: Color = Color::from_linear_rgb(0.722, 0.525, 0.043); // #B8860B
+    pub const WARNING_SUBTLE: Color = Color::from_linear_rgb(0.992, 0.961, 0.898); // #FDF5E5
 
     // Focus
-    pub const FOCUS_RING: Color = Color::from_rgba(0.761, 0.490, 0.102, 0.5);
+    pub const FOCUS_RING: Color = Color::from_linear_rgba(0.761, 0.490, 0.102, 0.5);
 
     // Selection
-    pub const SELECTION: Color = Color::from_rgba(0.761, 0.490, 0.102, 0.2);
+    pub const SELECTION: Color = Color::from_linear_rgba(0.761, 0.490, 0.102, 0.2);
 
     // Overlays
-    pub const HOVER_OVERLAY: Color = Color::from_rgba(0.0, 0.0, 0.0, 0.04);
-    pub const PRESS_OVERLAY: Color = Color::from_rgba(0.0, 0.0, 0.0, 0.08);
+    pub const HOVER_OVERLAY: Color = Color::from_linear_rgba(0.0, 0.0, 0.0, 0.04);
+    pub const PRESS_OVERLAY: Color = Color::from_linear_rgba(0.0, 0.0, 0.0, 0.08);
 
     // Disabled
-    pub const DISABLED_BG: Color = Color::from_rgb(0.925, 0.918, 0.898); // #ECE9E5
-    pub const DISABLED_TEXT: Color = Color::from_rgb(0.557, 0.541, 0.514); // #8E8A83
+    pub const DISABLED_BG: Color = Color::from_linear_rgb(0.925, 0.918, 0.898); // #ECE9E5
+    pub const DISABLED_TEXT: Color = Color::from_linear_rgb(0.557, 0.541, 0.514); // #8E8A83
 }
 
 // =============================================================================
@@ -90,51 +90,51 @@ pub mod dark {
     use lumina::Color;
 
     // Canvas (slightly warmer/lighter than chrome)
-    pub const CANVAS: Color = Color::from_rgb(0.118, 0.114, 0.106); // #1E1D1B
+    pub const CANVAS: Color = Color::from_linear_rgb(0.118, 0.114, 0.106); // #1E1D1B
 
     // Chrome surfaces (deep warm charcoal)
-    pub const SURFACE_0: Color = Color::from_rgb(0.090, 0.086, 0.075); // #171613
-    pub const SURFACE_1: Color = Color::from_rgb(0.133, 0.129, 0.125); // #222120
-    pub const SURFACE_2: Color = Color::from_rgb(0.173, 0.169, 0.157); // #2C2B28
-    pub const SURFACE_3: Color = Color::from_rgb(0.220, 0.212, 0.184); // #38362F
+    pub const SURFACE_0: Color = Color::from_linear_rgb(0.090, 0.086, 0.075); // #171613
+    pub const SURFACE_1: Color = Color::from_linear_rgb(0.133, 0.129, 0.125); // #222120
+    pub const SURFACE_2: Color = Color::from_linear_rgb(0.173, 0.169, 0.157); // #2C2B28
+    pub const SURFACE_3: Color = Color::from_linear_rgb(0.220, 0.212, 0.184); // #38362F
 
     // Borders
-    pub const BORDER: Color = Color::from_rgb(0.239, 0.231, 0.208); // #3D3B35
-    pub const BORDER_SUBTLE: Color = Color::from_rgb(0.173, 0.169, 0.157); // #2C2B28
+    pub const BORDER: Color = Color::from_linear_rgb(0.239, 0.231, 0.208); // #3D3B35
+    pub const BORDER_SUBTLE: Color = Color::from_linear_rgb(0.173, 0.169, 0.157); // #2C2B28
 
     // Text (not pure white — slightly warm for comfort)
-    pub const TEXT_PRIMARY: Color = Color::from_rgb(0.929, 0.925, 0.918); // #EDECEA
-    pub const TEXT_SECONDARY: Color = Color::from_rgb(0.612, 0.596, 0.569); // #9C9891
-    pub const TEXT_TERTIARY: Color = Color::from_rgb(0.420, 0.408, 0.384); // #6B6862
+    pub const TEXT_PRIMARY: Color = Color::from_linear_rgb(0.929, 0.925, 0.918); // #EDECEA
+    pub const TEXT_SECONDARY: Color = Color::from_linear_rgb(0.612, 0.596, 0.569); // #9C9891
+    pub const TEXT_TERTIARY: Color = Color::from_linear_rgb(0.420, 0.408, 0.384); // #6B6862
 
     // Accent (warmer/brighter amber for dark backgrounds)
-    pub const ACCENT: Color = Color::from_rgb(0.878, 0.627, 0.247); // #E0A03F
-    pub const ACCENT_HOVER: Color = Color::from_rgb(0.922, 0.706, 0.353); // #EBB45A
-    pub const ACCENT_PRESSED: Color = Color::from_rgb(0.780, 0.553, 0.196); // #C78D32
-    pub const ACCENT_SUBTLE: Color = Color::from_rgb(0.173, 0.145, 0.090); // #2C2517
-    pub const ACCENT_TEXT: Color = Color::from_rgb(0.090, 0.086, 0.075); // #171613
+    pub const ACCENT: Color = Color::from_linear_rgb(0.878, 0.627, 0.247); // #E0A03F
+    pub const ACCENT_HOVER: Color = Color::from_linear_rgb(0.922, 0.706, 0.353); // #EBB45A
+    pub const ACCENT_PRESSED: Color = Color::from_linear_rgb(0.780, 0.553, 0.196); // #C78D32
+    pub const ACCENT_SUBTLE: Color = Color::from_linear_rgb(0.173, 0.145, 0.090); // #2C2517
+    pub const ACCENT_TEXT: Color = Color::from_linear_rgb(0.090, 0.086, 0.075); // #171613
 
     // Semantic
-    pub const DANGER: Color = Color::from_rgb(0.878, 0.357, 0.263); // #E05B43
-    pub const DANGER_SUBTLE: Color = Color::from_rgb(0.173, 0.114, 0.102); // #2C1D1A
-    pub const SUCCESS: Color = Color::from_rgb(0.361, 0.627, 0.369); // #5CA05E
-    pub const SUCCESS_SUBTLE: Color = Color::from_rgb(0.102, 0.173, 0.102); // #1A2C1A
-    pub const WARNING: Color = Color::from_rgb(0.831, 0.627, 0.090); // #D4A017
-    pub const WARNING_SUBTLE: Color = Color::from_rgb(0.173, 0.145, 0.082); // #2C2515
+    pub const DANGER: Color = Color::from_linear_rgb(0.878, 0.357, 0.263); // #E05B43
+    pub const DANGER_SUBTLE: Color = Color::from_linear_rgb(0.173, 0.114, 0.102); // #2C1D1A
+    pub const SUCCESS: Color = Color::from_linear_rgb(0.361, 0.627, 0.369); // #5CA05E
+    pub const SUCCESS_SUBTLE: Color = Color::from_linear_rgb(0.102, 0.173, 0.102); // #1A2C1A
+    pub const WARNING: Color = Color::from_linear_rgb(0.831, 0.627, 0.090); // #D4A017
+    pub const WARNING_SUBTLE: Color = Color::from_linear_rgb(0.173, 0.145, 0.082); // #2C2515
 
     // Focus
-    pub const FOCUS_RING: Color = Color::from_rgba(0.878, 0.627, 0.247, 0.5);
+    pub const FOCUS_RING: Color = Color::from_linear_rgba(0.878, 0.627, 0.247, 0.5);
 
     // Selection
-    pub const SELECTION: Color = Color::from_rgba(0.878, 0.627, 0.247, 0.2);
+    pub const SELECTION: Color = Color::from_linear_rgba(0.878, 0.627, 0.247, 0.2);
 
     // Overlays
-    pub const HOVER_OVERLAY: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.06);
-    pub const PRESS_OVERLAY: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.10);
+    pub const HOVER_OVERLAY: Color = Color::from_linear_rgba(1.0, 1.0, 1.0, 0.06);
+    pub const PRESS_OVERLAY: Color = Color::from_linear_rgba(1.0, 1.0, 1.0, 0.10);
 
     // Disabled
-    pub const DISABLED_BG: Color = Color::from_rgb(0.153, 0.149, 0.137); // #272623
-    pub const DISABLED_TEXT: Color = Color::from_rgb(0.420, 0.408, 0.384); // #6B6862
+    pub const DISABLED_BG: Color = Color::from_linear_rgb(0.153, 0.149, 0.137); // #272623
+    pub const DISABLED_TEXT: Color = Color::from_linear_rgb(0.420, 0.408, 0.384); // #6B6862
 }
 
 // =============================================================================
@@ -154,51 +154,51 @@ pub mod trueblack {
     use lumina::Color;
 
     // Canvas — pure black, OLED pixels off
-    pub const CANVAS: Color = Color::from_rgb(0.0, 0.0, 0.0); // #000000
+    pub const CANVAS: Color = Color::from_linear_rgb(0.0, 0.0, 0.0); // #000000
 
     // Chrome surfaces — barely-above-black warm grays
-    pub const SURFACE_0: Color = Color::from_rgb(0.0, 0.0, 0.0); // #000000 — same as canvas
-    pub const SURFACE_1: Color = Color::from_rgb(0.078, 0.075, 0.063); // #141310 — panels
-    pub const SURFACE_2: Color = Color::from_rgb(0.110, 0.106, 0.094); // #1C1B18 — input wells
-    pub const SURFACE_3: Color = Color::from_rgb(0.145, 0.141, 0.125); // #252420 — hover
+    pub const SURFACE_0: Color = Color::from_linear_rgb(0.0, 0.0, 0.0); // #000000 — same as canvas
+    pub const SURFACE_1: Color = Color::from_linear_rgb(0.078, 0.075, 0.063); // #141310 — panels
+    pub const SURFACE_2: Color = Color::from_linear_rgb(0.110, 0.106, 0.094); // #1C1B18 — input wells
+    pub const SURFACE_3: Color = Color::from_linear_rgb(0.145, 0.141, 0.125); // #252420 — hover
 
     // Borders — brighter than dark mode (primary separation on black)
-    pub const BORDER: Color = Color::from_rgb(0.278, 0.267, 0.239); // #474439 — stronger
-    pub const BORDER_SUBTLE: Color = Color::from_rgb(0.196, 0.188, 0.169); // #32302B
+    pub const BORDER: Color = Color::from_linear_rgb(0.278, 0.267, 0.239); // #474439 — stronger
+    pub const BORDER_SUBTLE: Color = Color::from_linear_rgb(0.196, 0.188, 0.169); // #32302B
 
     // Text — dimmer than dark mode to reduce harsh contrast on pure black
-    pub const TEXT_PRIMARY: Color = Color::from_rgb(0.835, 0.831, 0.820); // #D5D4D1
-    pub const TEXT_SECONDARY: Color = Color::from_rgb(0.533, 0.518, 0.494); // #88847E
-    pub const TEXT_TERTIARY: Color = Color::from_rgb(0.373, 0.361, 0.341); // #5F5C57
+    pub const TEXT_PRIMARY: Color = Color::from_linear_rgb(0.835, 0.831, 0.820); // #D5D4D1
+    pub const TEXT_SECONDARY: Color = Color::from_linear_rgb(0.533, 0.518, 0.494); // #88847E
+    pub const TEXT_TERTIARY: Color = Color::from_linear_rgb(0.373, 0.361, 0.341); // #5F5C57
 
     // Accent — same amber family, slightly less saturated for OLED
-    pub const ACCENT: Color = Color::from_rgb(0.835, 0.600, 0.247); // #D5993F
-    pub const ACCENT_HOVER: Color = Color::from_rgb(0.878, 0.675, 0.333); // #E0AC55
-    pub const ACCENT_PRESSED: Color = Color::from_rgb(0.741, 0.529, 0.188); // #BD8730
-    pub const ACCENT_SUBTLE: Color = Color::from_rgb(0.114, 0.098, 0.055); // #1D190E
-    pub const ACCENT_TEXT: Color = Color::from_rgb(0.0, 0.0, 0.0); // #000000
+    pub const ACCENT: Color = Color::from_linear_rgb(0.835, 0.600, 0.247); // #D5993F
+    pub const ACCENT_HOVER: Color = Color::from_linear_rgb(0.878, 0.675, 0.333); // #E0AC55
+    pub const ACCENT_PRESSED: Color = Color::from_linear_rgb(0.741, 0.529, 0.188); // #BD8730
+    pub const ACCENT_SUBTLE: Color = Color::from_linear_rgb(0.114, 0.098, 0.055); // #1D190E
+    pub const ACCENT_TEXT: Color = Color::from_linear_rgb(0.0, 0.0, 0.0); // #000000
 
     // Semantic
-    pub const DANGER: Color = Color::from_rgb(0.835, 0.341, 0.251); // #D55740
-    pub const DANGER_SUBTLE: Color = Color::from_rgb(0.133, 0.082, 0.067); // #221511
-    pub const SUCCESS: Color = Color::from_rgb(0.341, 0.600, 0.349); // #579959
-    pub const SUCCESS_SUBTLE: Color = Color::from_rgb(0.071, 0.133, 0.071); // #122212
-    pub const WARNING: Color = Color::from_rgb(0.788, 0.600, 0.086); // #C99916
-    pub const WARNING_SUBTLE: Color = Color::from_rgb(0.114, 0.098, 0.047); // #1D190C
+    pub const DANGER: Color = Color::from_linear_rgb(0.835, 0.341, 0.251); // #D55740
+    pub const DANGER_SUBTLE: Color = Color::from_linear_rgb(0.133, 0.082, 0.067); // #221511
+    pub const SUCCESS: Color = Color::from_linear_rgb(0.341, 0.600, 0.349); // #579959
+    pub const SUCCESS_SUBTLE: Color = Color::from_linear_rgb(0.071, 0.133, 0.071); // #122212
+    pub const WARNING: Color = Color::from_linear_rgb(0.788, 0.600, 0.086); // #C99916
+    pub const WARNING_SUBTLE: Color = Color::from_linear_rgb(0.114, 0.098, 0.047); // #1D190C
 
     // Focus
-    pub const FOCUS_RING: Color = Color::from_rgba(0.835, 0.600, 0.247, 0.5);
+    pub const FOCUS_RING: Color = Color::from_linear_rgba(0.835, 0.600, 0.247, 0.5);
 
     // Selection
-    pub const SELECTION: Color = Color::from_rgba(0.835, 0.600, 0.247, 0.2);
+    pub const SELECTION: Color = Color::from_linear_rgba(0.835, 0.600, 0.247, 0.2);
 
     // Overlays
-    pub const HOVER_OVERLAY: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.05);
-    pub const PRESS_OVERLAY: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.08);
+    pub const HOVER_OVERLAY: Color = Color::from_linear_rgba(1.0, 1.0, 1.0, 0.05);
+    pub const PRESS_OVERLAY: Color = Color::from_linear_rgba(1.0, 1.0, 1.0, 0.08);
 
     // Disabled
-    pub const DISABLED_BG: Color = Color::from_rgb(0.094, 0.090, 0.078); // #181714
-    pub const DISABLED_TEXT: Color = Color::from_rgb(0.373, 0.361, 0.341); // #5F5C57
+    pub const DISABLED_BG: Color = Color::from_linear_rgb(0.094, 0.090, 0.078); // #181714
+    pub const DISABLED_TEXT: Color = Color::from_linear_rgb(0.373, 0.361, 0.341); // #5F5C57
 }
 
 // =============================================================================
@@ -220,51 +220,51 @@ pub mod highcontrast {
     use lumina::Color;
 
     // Canvas — near-black
-    pub const CANVAS: Color = Color::from_rgb(0.020, 0.020, 0.020); // #050505
+    pub const CANVAS: Color = Color::from_linear_rgb(0.020, 0.020, 0.020); // #050505
 
     // Surfaces — clear dark steps, neutral gray
-    pub const SURFACE_0: Color = Color::from_rgb(0.020, 0.020, 0.020); // #050505
-    pub const SURFACE_1: Color = Color::from_rgb(0.102, 0.102, 0.102); // #1A1A1A
-    pub const SURFACE_2: Color = Color::from_rgb(0.165, 0.165, 0.165); // #2A2A2A
-    pub const SURFACE_3: Color = Color::from_rgb(0.227, 0.227, 0.227); // #3A3A3A
+    pub const SURFACE_0: Color = Color::from_linear_rgb(0.020, 0.020, 0.020); // #050505
+    pub const SURFACE_1: Color = Color::from_linear_rgb(0.102, 0.102, 0.102); // #1A1A1A
+    pub const SURFACE_2: Color = Color::from_linear_rgb(0.165, 0.165, 0.165); // #2A2A2A
+    pub const SURFACE_3: Color = Color::from_linear_rgb(0.227, 0.227, 0.227); // #3A3A3A
 
     // Borders — bright, strong visual separation
-    pub const BORDER: Color = Color::from_rgb(0.533, 0.533, 0.533); // #888888
-    pub const BORDER_SUBTLE: Color = Color::from_rgb(0.400, 0.400, 0.400); // #666666
+    pub const BORDER: Color = Color::from_linear_rgb(0.533, 0.533, 0.533); // #888888
+    pub const BORDER_SUBTLE: Color = Color::from_linear_rgb(0.400, 0.400, 0.400); // #666666
 
     // Text — maximum contrast, pure white primary
     pub const TEXT_PRIMARY: Color = Color::WHITE; // #FFFFFF
-    pub const TEXT_SECONDARY: Color = Color::from_rgb(0.800, 0.800, 0.800); // #CCCCCC — 11:1 on surface-1
-    pub const TEXT_TERTIARY: Color = Color::from_rgb(0.667, 0.667, 0.667); // #AAAAAA — 7.7:1 on surface-1 (AAA)
+    pub const TEXT_SECONDARY: Color = Color::from_linear_rgb(0.800, 0.800, 0.800); // #CCCCCC — 11:1 on surface-1
+    pub const TEXT_TERTIARY: Color = Color::from_linear_rgb(0.667, 0.667, 0.667); // #AAAAAA — 7.7:1 on surface-1 (AAA)
 
     // Accent — vivid amber
-    pub const ACCENT: Color = Color::from_rgb(1.0, 0.690, 0.125); // #FFB020
-    pub const ACCENT_HOVER: Color = Color::from_rgb(1.0, 0.753, 0.251); // #FFC040
-    pub const ACCENT_PRESSED: Color = Color::from_rgb(0.878, 0.565, 0.063); // #E09010
-    pub const ACCENT_SUBTLE: Color = Color::from_rgb(0.165, 0.125, 0.063); // #2A2010
-    pub const ACCENT_TEXT: Color = Color::from_rgb(0.0, 0.0, 0.0); // #000000
+    pub const ACCENT: Color = Color::from_linear_rgb(1.0, 0.690, 0.125); // #FFB020
+    pub const ACCENT_HOVER: Color = Color::from_linear_rgb(1.0, 0.753, 0.251); // #FFC040
+    pub const ACCENT_PRESSED: Color = Color::from_linear_rgb(0.878, 0.565, 0.063); // #E09010
+    pub const ACCENT_SUBTLE: Color = Color::from_linear_rgb(0.165, 0.125, 0.063); // #2A2010
+    pub const ACCENT_TEXT: Color = Color::from_linear_rgb(0.0, 0.0, 0.0); // #000000
 
     // Semantic — color-blind safe: blue replaces green for success
-    pub const DANGER: Color = Color::from_rgb(1.0, 0.333, 0.333); // #FF5555
-    pub const DANGER_SUBTLE: Color = Color::from_rgb(0.200, 0.067, 0.067); // #331111
-    pub const SUCCESS: Color = Color::from_rgb(0.267, 0.667, 1.0); // #44AAFF — blue, safe for color blindness
-    pub const SUCCESS_SUBTLE: Color = Color::from_rgb(0.039, 0.102, 0.200); // #0A1A33
-    pub const WARNING: Color = Color::from_rgb(1.0, 0.843, 0.0); // #FFD700
-    pub const WARNING_SUBTLE: Color = Color::from_rgb(0.200, 0.176, 0.0); // #332D00
+    pub const DANGER: Color = Color::from_linear_rgb(1.0, 0.333, 0.333); // #FF5555
+    pub const DANGER_SUBTLE: Color = Color::from_linear_rgb(0.200, 0.067, 0.067); // #331111
+    pub const SUCCESS: Color = Color::from_linear_rgb(0.267, 0.667, 1.0); // #44AAFF — blue, safe for color blindness
+    pub const SUCCESS_SUBTLE: Color = Color::from_linear_rgb(0.039, 0.102, 0.200); // #0A1A33
+    pub const WARNING: Color = Color::from_linear_rgb(1.0, 0.843, 0.0); // #FFD700
+    pub const WARNING_SUBTLE: Color = Color::from_linear_rgb(0.200, 0.176, 0.0); // #332D00
 
     // Focus — high opacity for maximum visibility
-    pub const FOCUS_RING: Color = Color::from_rgba(1.0, 0.690, 0.125, 0.7);
+    pub const FOCUS_RING: Color = Color::from_linear_rgba(1.0, 0.690, 0.125, 0.7);
 
     // Selection
-    pub const SELECTION: Color = Color::from_rgba(1.0, 0.690, 0.125, 0.3);
+    pub const SELECTION: Color = Color::from_linear_rgba(1.0, 0.690, 0.125, 0.3);
 
     // Overlays — more pronounced
-    pub const HOVER_OVERLAY: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.10);
-    pub const PRESS_OVERLAY: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.15);
+    pub const HOVER_OVERLAY: Color = Color::from_linear_rgba(1.0, 1.0, 1.0, 0.10);
+    pub const PRESS_OVERLAY: Color = Color::from_linear_rgba(1.0, 1.0, 1.0, 0.15);
 
     // Disabled — still readable
-    pub const DISABLED_BG: Color = Color::from_rgb(0.102, 0.102, 0.102); // #1A1A1A
-    pub const DISABLED_TEXT: Color = Color::from_rgb(0.400, 0.400, 0.400); // #666666
+    pub const DISABLED_BG: Color = Color::from_linear_rgb(0.102, 0.102, 0.102); // #1A1A1A
+    pub const DISABLED_TEXT: Color = Color::from_linear_rgb(0.400, 0.400, 0.400); // #666666
 }
 
 // =============================================================================
@@ -848,7 +848,7 @@ impl StudioTheme {
                         } else {
                             3.0
                         },
-                        shadow_color: Color::from_rgba(
+                        shadow_color: Color::from_linear_rgba(
                             0.0,
                             0.0,
                             0.0,
@@ -878,7 +878,7 @@ impl StudioTheme {
                         border_width: 0.5,
                         border_color: pal!(BORDER),
                         shadow_softness: 1.0,
-                        shadow_color: Color::from_rgba(
+                        shadow_color: Color::from_linear_rgba(
                             0.0,
                             0.0,
                             0.0,
@@ -914,7 +914,7 @@ impl StudioTheme {
                 background: Some(pal!(SURFACE_1)),
                 border_color: Some(pal!(BORDER)),
                 shadow: panel_shadow,
-                shadow_color: Some(Color::from_rgba(0.0, 0.0, 0.0, panel_shadow_alpha)),
+                shadow_color: Some(Color::from_linear_rgba(0.0, 0.0, 0.0, panel_shadow_alpha)),
                 glass_blur: 0.0,
             },
 
@@ -937,7 +937,7 @@ impl StudioTheme {
                 menu_padding: m.menu_padding,
                 menu_min_width: m.menu_min_width,
                 menu_shadow: select_shadow,
-                menu_shadow_color: Color::from_rgba(0.0, 0.0, 0.0, select_shadow_alpha),
+                menu_shadow_color: Color::from_linear_rgba(0.0, 0.0, 0.0, select_shadow_alpha),
                 menu_background: Some(match scheme {
                     Scheme::Light => light::CANVAS,
                     Scheme::Dark => dark::SURFACE_1,
@@ -953,14 +953,14 @@ impl StudioTheme {
                 scrollbar_radius: m.scrollbar_width / 2.0,
                 track_color: Some(Color::TRANSPARENT),
                 thumb_color: Some(if is_dark {
-                    Color::from_rgba(1.0, 1.0, 1.0, 0.15)
+                    Color::from_linear_rgba(1.0, 1.0, 1.0, 0.15)
                 } else {
-                    Color::from_rgba(0.0, 0.0, 0.0, 0.2)
+                    Color::from_linear_rgba(0.0, 0.0, 0.0, 0.2)
                 }),
                 thumb_hover_color: Some(if is_dark {
-                    Color::from_rgba(1.0, 1.0, 1.0, 0.25)
+                    Color::from_linear_rgba(1.0, 1.0, 1.0, 0.25)
                 } else {
-                    Color::from_rgba(0.0, 0.0, 0.0, 0.35)
+                    Color::from_linear_rgba(0.0, 0.0, 0.0, 0.35)
                 }),
                 auto_hide: true,
                 fade_duration: 0.12,
@@ -989,29 +989,29 @@ impl StudioTheme {
                 background: Some(pal!(SURFACE_1)),
                 text_color: Some(pal!(TEXT_PRIMARY)),
                 shadow: toast_shadow,
-                shadow_color: Some(Color::from_rgba(0.0, 0.0, 0.0, toast_shadow_alpha)),
+                shadow_color: Some(Color::from_linear_rgba(0.0, 0.0, 0.0, toast_shadow_alpha)),
                 font_size: m.body,
                 max_width: m.toast_max_width,
                 dismiss_placement: ControlPlacement::Inline,
                 dismiss_inset: 6.0,
                 info_background: Some(pal!(ACCENT_SUBTLE)),
                 success_background: Some(match scheme {
-                    Scheme::Light => Color::from_rgb(0.878, 0.949, 0.878), // #E0F2E0
-                    Scheme::Dark => Color::from_rgb(0.133, 0.208, 0.133),  // #223522
-                    Scheme::TrueBlack => Color::from_rgb(0.059, 0.110, 0.059), // #0F1C0F
-                    Scheme::HighContrast => Color::from_rgb(0.067, 0.133, 0.267), // #112244 (blue tint)
+                    Scheme::Light => Color::from_linear_rgb(0.878, 0.949, 0.878), // #E0F2E0
+                    Scheme::Dark => Color::from_linear_rgb(0.133, 0.208, 0.133),  // #223522
+                    Scheme::TrueBlack => Color::from_linear_rgb(0.059, 0.110, 0.059), // #0F1C0F
+                    Scheme::HighContrast => Color::from_linear_rgb(0.067, 0.133, 0.267), // #112244 (blue tint)
                 }),
                 warning_background: Some(match scheme {
-                    Scheme::Light => Color::from_rgb(0.996, 0.933, 0.820), // #FEED1
-                    Scheme::Dark => Color::from_rgb(0.208, 0.180, 0.102),  // #352E1A
-                    Scheme::TrueBlack => Color::from_rgb(0.110, 0.094, 0.039), // #1C180A
-                    Scheme::HighContrast => Color::from_rgb(0.267, 0.233, 0.067), // #443B11
+                    Scheme::Light => Color::from_linear_rgb(0.996, 0.933, 0.820), // #FEED1
+                    Scheme::Dark => Color::from_linear_rgb(0.208, 0.180, 0.102),  // #352E1A
+                    Scheme::TrueBlack => Color::from_linear_rgb(0.110, 0.094, 0.039), // #1C180A
+                    Scheme::HighContrast => Color::from_linear_rgb(0.267, 0.233, 0.067), // #443B11
                 }),
                 error_background: Some(match scheme {
-                    Scheme::Light => Color::from_rgb(0.976, 0.839, 0.808), // #F9D6CE
-                    Scheme::Dark => Color::from_rgb(0.231, 0.133, 0.114),  // #3B221D
-                    Scheme::TrueBlack => Color::from_rgb(0.133, 0.063, 0.047), // #221008
-                    Scheme::HighContrast => Color::from_rgb(0.267, 0.100, 0.100), // #441A1A
+                    Scheme::Light => Color::from_linear_rgb(0.976, 0.839, 0.808), // #F9D6CE
+                    Scheme::Dark => Color::from_linear_rgb(0.231, 0.133, 0.114),  // #3B221D
+                    Scheme::TrueBlack => Color::from_linear_rgb(0.133, 0.063, 0.047), // #221008
+                    Scheme::HighContrast => Color::from_linear_rgb(0.267, 0.100, 0.100), // #441A1A
                 }),
             },
 
@@ -1021,7 +1021,7 @@ impl StudioTheme {
                 padding: m.menu_padding,
                 min_width: m.menu_min_width,
                 shadow: select_shadow,
-                shadow_color: Color::from_rgba(0.0, 0.0, 0.0, select_shadow_alpha),
+                shadow_color: Color::from_linear_rgba(0.0, 0.0, 0.0, select_shadow_alpha),
                 background: Some(match scheme {
                     Scheme::Light => light::CANVAS,
                     Scheme::Dark => dark::SURFACE_1,
