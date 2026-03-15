@@ -36,48 +36,48 @@ pub mod light {
     pub const CANVAS: Color = Color::WHITE;
 
     // Chrome surfaces (warm off-white, stone undertone)
-    pub const SURFACE_0: Color = Color::from_hex(0xF7F6F5); // #F7F6F5 — page bg, subtle warm white
-    pub const SURFACE_1: Color = Color::from_hex(0xFEFDFC); // #FEFDFC — panels, nearly white, lifted
-    pub const SURFACE_2: Color = Color::from_hex(0xF0EEEA); // #F0EEEA — input wells
-    pub const SURFACE_3: Color = Color::from_hex(0xE8E6E1); // #E8E6E1 — hover
+    pub const SURFACE_0: Color = Color::hex(0xF7F6F5); // #F7F6F5 — page bg, subtle warm white
+    pub const SURFACE_1: Color = Color::hex(0xFEFDFC); // #FEFDFC — panels, nearly white, lifted
+    pub const SURFACE_2: Color = Color::hex(0xF0EEEA); // #F0EEEA — input wells
+    pub const SURFACE_3: Color = Color::hex(0xE8E6E1); // #E8E6E1 — hover
 
     // Borders
-    pub const BORDER: Color = Color::from_hex(0xD8D5CF); // #D8D5CF
-    pub const BORDER_SUBTLE: Color = Color::from_hex(0xE8E6E1); // #E8E6E1
+    pub const BORDER: Color = Color::hex(0xD8D5CF); // #D8D5CF
+    pub const BORDER_SUBTLE: Color = Color::hex(0xE8E6E1); // #E8E6E1
 
     // Text
-    pub const TEXT_PRIMARY: Color = Color::from_hex(0x1C1B19); // #1C1B19
-    pub const TEXT_SECONDARY: Color = Color::from_hex(0x6B6862); // #6B6862 — 5.5:1 on white
-    pub const TEXT_TERTIARY: Color = Color::from_hex(0x9C9891); // #9C9891 — 3.5:1 on white
+    pub const TEXT_PRIMARY: Color = Color::hex(0x1C1B19); // #1C1B19
+    pub const TEXT_SECONDARY: Color = Color::hex(0x6B6862); // #6B6862 — 5.5:1 on white
+    pub const TEXT_TERTIARY: Color = Color::hex(0x9C9891); // #9C9891 — 3.5:1 on white
 
     // Accent (amber / golden light)
-    pub const ACCENT: Color = Color::from_hex(0xE2BA5A); // #E2BA5A — warm golden amber
-    pub const ACCENT_HOVER: Color = Color::from_hex(0xD4AD4F); // #D4AD4F
-    pub const ACCENT_PRESSED: Color = Color::from_hex(0xC59F45); // #C59F45
-    pub const ACCENT_SUBTLE: Color = Color::from_hex(0xFEFBF5); // #FEFBF5
-    pub const ACCENT_TEXT: Color = Color::from_hex(0x1C1B19); // #1C1B19 — dark text for AA contrast on amber
+    pub const ACCENT: Color = Color::hex(0xE2BA5A); // #E2BA5A — warm golden amber
+    pub const ACCENT_HOVER: Color = Color::hex(0xD4AD4F); // #D4AD4F
+    pub const ACCENT_PRESSED: Color = Color::hex(0xC59F45); // #C59F45
+    pub const ACCENT_SUBTLE: Color = Color::hex(0xFEFBF5); // #FEFBF5
+    pub const ACCENT_TEXT: Color = Color::hex(0x1C1B19); // #1C1B19 — dark text for AA contrast on amber
 
     // Semantic
-    pub const DANGER: Color = Color::from_hex(0xC4442D); // #C4442D
-    pub const DANGER_SUBTLE: Color = Color::from_hex(0xFEF8F7); // #FEF8F7
-    pub const SUCCESS: Color = Color::from_hex(0x3D7C3F); // #3D7C3F
-    pub const SUCCESS_SUBTLE: Color = Color::from_hex(0xF7FBF7); // #F7FBF7
-    pub const WARNING: Color = Color::from_hex(0xB8860B); // #B8860B
-    pub const WARNING_SUBTLE: Color = Color::from_hex(0xFEFBF3); // #FEFBF3
+    pub const DANGER: Color = Color::hex(0xC4442D); // #C4442D
+    pub const DANGER_SUBTLE: Color = Color::hex(0xFEF8F7); // #FEF8F7
+    pub const SUCCESS: Color = Color::hex(0x3D7C3F); // #3D7C3F
+    pub const SUCCESS_SUBTLE: Color = Color::hex(0xF7FBF7); // #F7FBF7
+    pub const WARNING: Color = Color::hex(0xB8860B); // #B8860B
+    pub const WARNING_SUBTLE: Color = Color::hex(0xFEFBF3); // #FEFBF3
 
     // Focus
-    pub const FOCUS_RING: Color = Color::from_hex(0xE2BA5A).with_alpha(0.5);
+    pub const FOCUS_RING: Color = Color::hex(0xE2BA5A).with_alpha(0.5);
 
     // Selection
-    pub const SELECTION: Color = Color::from_hex(0xE2BA5A).with_alpha(0.2);
+    pub const SELECTION: Color = Color::hex(0xE2BA5A).with_alpha(0.2);
 
     // Overlays
-    pub const HOVER_OVERLAY: Color = Color::from_hex(0x000000).with_alpha(0.04);
-    pub const PRESS_OVERLAY: Color = Color::from_hex(0x000000).with_alpha(0.08);
+    pub const HOVER_OVERLAY: Color = Color::hex(0x000000).with_alpha(0.04);
+    pub const PRESS_OVERLAY: Color = Color::hex(0x000000).with_alpha(0.08);
 
     // Disabled
-    pub const DISABLED_BG: Color = Color::from_hex(0xF0EEEA); // #F0EEEA
-    pub const DISABLED_TEXT: Color = Color::from_hex(0xB5B1AA); // #B5B1AA
+    pub const DISABLED_BG: Color = Color::hex(0xF0EEEA); // #F0EEEA
+    pub const DISABLED_TEXT: Color = Color::hex(0xB5B1AA); // #B5B1AA
 }
 
 // =============================================================================
@@ -90,51 +90,51 @@ pub mod dark {
     use lumina::Color;
 
     // Canvas (slightly warmer/lighter than chrome)
-    pub const CANVAS: Color = Color::from_hex(0x605F5C); // #605F5C
+    pub const CANVAS: Color = Color::hex(0x605F5C); // #605F5C
 
     // Chrome surfaces (warm charcoal)
-    pub const SURFACE_0: Color = Color::from_hex(0x55534D); // #55534D
-    pub const SURFACE_1: Color = Color::from_hex(0x666563); // #666563
-    pub const SURFACE_2: Color = Color::from_hex(0x73726E); // #73726E
-    pub const SURFACE_3: Color = Color::from_hex(0x817F77); // #817F77
+    pub const SURFACE_0: Color = Color::hex(0x55534D); // #55534D
+    pub const SURFACE_1: Color = Color::hex(0x666563); // #666563
+    pub const SURFACE_2: Color = Color::hex(0x73726E); // #73726E
+    pub const SURFACE_3: Color = Color::hex(0x817F77); // #817F77
 
     // Borders
-    pub const BORDER: Color = Color::from_hex(0x86847E); // #86847E
-    pub const BORDER_SUBTLE: Color = Color::from_hex(0x73726E); // #73726E
+    pub const BORDER: Color = Color::hex(0x86847E); // #86847E
+    pub const BORDER_SUBTLE: Color = Color::hex(0x73726E); // #73726E
 
     // Text (not pure white — slightly warm for comfort)
-    pub const TEXT_PRIMARY: Color = Color::from_hex(0xF7F6F6); // #F7F6F6
-    pub const TEXT_SECONDARY: Color = Color::from_hex(0xCDCBC7); // #CDCBC7
-    pub const TEXT_TERTIARY: Color = Color::from_hex(0xADABA7); // #ADABA7
+    pub const TEXT_PRIMARY: Color = Color::hex(0xF7F6F6); // #F7F6F6
+    pub const TEXT_SECONDARY: Color = Color::hex(0xCDCBC7); // #CDCBC7
+    pub const TEXT_TERTIARY: Color = Color::hex(0xADABA7); // #ADABA7
 
     // Accent (warmer/brighter amber for dark backgrounds)
-    pub const ACCENT: Color = Color::from_hex(0xF1CF88); // #F1CF88
-    pub const ACCENT_HOVER: Color = Color::from_hex(0xF6DBA0); // #F6DBA0
-    pub const ACCENT_PRESSED: Color = Color::from_hex(0xE5C47A); // #E5C47A
-    pub const ACCENT_SUBTLE: Color = Color::from_hex(0x736A55); // #736A55
-    pub const ACCENT_TEXT: Color = Color::from_hex(0x171613); // #171613 — dark for contrast on light amber
+    pub const ACCENT: Color = Color::hex(0xF1CF88); // #F1CF88
+    pub const ACCENT_HOVER: Color = Color::hex(0xF6DBA0); // #F6DBA0
+    pub const ACCENT_PRESSED: Color = Color::hex(0xE5C47A); // #E5C47A
+    pub const ACCENT_SUBTLE: Color = Color::hex(0x736A55); // #736A55
+    pub const ACCENT_TEXT: Color = Color::hex(0x171613); // #171613 — dark for contrast on light amber
 
     // Semantic
-    pub const DANGER: Color = Color::from_hex(0xF1A18C); // #F1A18C
-    pub const DANGER_SUBTLE: Color = Color::from_hex(0x735F5A); // #735F5A
-    pub const SUCCESS: Color = Color::from_hex(0xA2CFA4); // #A2CFA4
-    pub const SUCCESS_SUBTLE: Color = Color::from_hex(0x5A735A); // #5A735A
-    pub const WARNING: Color = Color::from_hex(0xEBCF55); // #EBCF55
-    pub const WARNING_SUBTLE: Color = Color::from_hex(0x736A51); // #736A51
+    pub const DANGER: Color = Color::hex(0xF1A18C); // #F1A18C
+    pub const DANGER_SUBTLE: Color = Color::hex(0x735F5A); // #735F5A
+    pub const SUCCESS: Color = Color::hex(0xA2CFA4); // #A2CFA4
+    pub const SUCCESS_SUBTLE: Color = Color::hex(0x5A735A); // #5A735A
+    pub const WARNING: Color = Color::hex(0xEBCF55); // #EBCF55
+    pub const WARNING_SUBTLE: Color = Color::hex(0x736A51); // #736A51
 
     // Focus
-    pub const FOCUS_RING: Color = Color::from_hex(0xF1CF88).with_alpha(0.5);
+    pub const FOCUS_RING: Color = Color::hex(0xF1CF88).with_alpha(0.5);
 
     // Selection
-    pub const SELECTION: Color = Color::from_hex(0xF1CF88).with_alpha(0.2);
+    pub const SELECTION: Color = Color::hex(0xF1CF88).with_alpha(0.2);
 
     // Overlays
-    pub const HOVER_OVERLAY: Color = Color::from_hex(0xFFFFFF).with_alpha(0.06);
-    pub const PRESS_OVERLAY: Color = Color::from_hex(0xFFFFFF).with_alpha(0.10);
+    pub const HOVER_OVERLAY: Color = Color::hex(0xFFFFFF).with_alpha(0.06);
+    pub const PRESS_OVERLAY: Color = Color::hex(0xFFFFFF).with_alpha(0.10);
 
     // Disabled
-    pub const DISABLED_BG: Color = Color::from_hex(0x6D6C67); // #6D6C67
-    pub const DISABLED_TEXT: Color = Color::from_hex(0xADABA7); // #ADABA7
+    pub const DISABLED_BG: Color = Color::hex(0x6D6C67); // #6D6C67
+    pub const DISABLED_TEXT: Color = Color::hex(0xADABA7); // #ADABA7
 }
 
 // =============================================================================
@@ -154,51 +154,51 @@ pub mod trueblack {
     use lumina::Color;
 
     // Canvas — pure black, OLED pixels off
-    pub const CANVAS: Color = Color::from_hex(0x000000); // #000000
+    pub const CANVAS: Color = Color::hex(0x000000); // #000000
 
     // Chrome surfaces — visible steps above black
-    pub const SURFACE_0: Color = Color::from_hex(0x000000); // #000000 — same as canvas
-    pub const SURFACE_1: Color = Color::from_hex(0x4F4D47); // #4F4D47 — panels
-    pub const SURFACE_2: Color = Color::from_hex(0x5D5C56); // #5D5C56 — input wells
-    pub const SURFACE_3: Color = Color::from_hex(0x6A6963); // #6A6963 — hover
+    pub const SURFACE_0: Color = Color::hex(0x000000); // #000000 — same as canvas
+    pub const SURFACE_1: Color = Color::hex(0x4F4D47); // #4F4D47 — panels
+    pub const SURFACE_2: Color = Color::hex(0x5D5C56); // #5D5C56 — input wells
+    pub const SURFACE_3: Color = Color::hex(0x6A6963); // #6A6963 — hover
 
     // Borders — brighter than dark mode (primary separation on black)
-    pub const BORDER: Color = Color::from_hex(0x908D86); // #908D86 — stronger
-    pub const BORDER_SUBTLE: Color = Color::from_hex(0x7A7872); // #7A7872
+    pub const BORDER: Color = Color::hex(0x908D86); // #908D86 — stronger
+    pub const BORDER_SUBTLE: Color = Color::hex(0x7A7872); // #7A7872
 
     // Text — dimmer than dark mode to reduce harsh contrast on pure black
-    pub const TEXT_PRIMARY: Color = Color::from_hex(0xECEBEA); // #ECEBEA
-    pub const TEXT_SECONDARY: Color = Color::from_hex(0xC1BFBB); // #C1BFBB
-    pub const TEXT_TERTIARY: Color = Color::from_hex(0xA4A29E); // #A4A29E
+    pub const TEXT_PRIMARY: Color = Color::hex(0xECEBEA); // #ECEBEA
+    pub const TEXT_SECONDARY: Color = Color::hex(0xC1BFBB); // #C1BFBB
+    pub const TEXT_TERTIARY: Color = Color::hex(0xA4A29E); // #A4A29E
 
     // Accent — same amber family, slightly less saturated for OLED
-    pub const ACCENT: Color = Color::from_hex(0xECCB88); // #ECCB88
-    pub const ACCENT_HOVER: Color = Color::from_hex(0xF1D69C); // #F1D69C
-    pub const ACCENT_PRESSED: Color = Color::from_hex(0xDFC07A); // #DFC07A
-    pub const ACCENT_SUBTLE: Color = Color::from_hex(0x5F5842); // #5F5842
-    pub const ACCENT_TEXT: Color = Color::from_hex(0x000000); // #000000
+    pub const ACCENT: Color = Color::hex(0xECCB88); // #ECCB88
+    pub const ACCENT_HOVER: Color = Color::hex(0xF1D69C); // #F1D69C
+    pub const ACCENT_PRESSED: Color = Color::hex(0xDFC07A); // #DFC07A
+    pub const ACCENT_SUBTLE: Color = Color::hex(0x5F5842); // #5F5842
+    pub const ACCENT_TEXT: Color = Color::hex(0x000000); // #000000
 
     // Semantic
-    pub const DANGER: Color = Color::from_hex(0xEC9E89); // #EC9E89
-    pub const DANGER_SUBTLE: Color = Color::from_hex(0x665149); // #665149
-    pub const SUCCESS: Color = Color::from_hex(0x9ECB9F); // #9ECB9F
-    pub const SUCCESS_SUBTLE: Color = Color::from_hex(0x4B664B); // #4B664B
-    pub const WARNING: Color = Color::from_hex(0xE6CB53); // #E6CB53
-    pub const WARNING_SUBTLE: Color = Color::from_hex(0x5F583D); // #5F583D
+    pub const DANGER: Color = Color::hex(0xEC9E89); // #EC9E89
+    pub const DANGER_SUBTLE: Color = Color::hex(0x665149); // #665149
+    pub const SUCCESS: Color = Color::hex(0x9ECB9F); // #9ECB9F
+    pub const SUCCESS_SUBTLE: Color = Color::hex(0x4B664B); // #4B664B
+    pub const WARNING: Color = Color::hex(0xE6CB53); // #E6CB53
+    pub const WARNING_SUBTLE: Color = Color::hex(0x5F583D); // #5F583D
 
     // Focus
-    pub const FOCUS_RING: Color = Color::from_hex(0xECCB88).with_alpha(0.5);
+    pub const FOCUS_RING: Color = Color::hex(0xECCB88).with_alpha(0.5);
 
     // Selection
-    pub const SELECTION: Color = Color::from_hex(0xECCB88).with_alpha(0.2);
+    pub const SELECTION: Color = Color::hex(0xECCB88).with_alpha(0.2);
 
     // Overlays
-    pub const HOVER_OVERLAY: Color = Color::from_hex(0xFFFFFF).with_alpha(0.05);
-    pub const PRESS_OVERLAY: Color = Color::from_hex(0xFFFFFF).with_alpha(0.08);
+    pub const HOVER_OVERLAY: Color = Color::hex(0xFFFFFF).with_alpha(0.05);
+    pub const PRESS_OVERLAY: Color = Color::hex(0xFFFFFF).with_alpha(0.08);
 
     // Disabled
-    pub const DISABLED_BG: Color = Color::from_hex(0x56554F); // #56554F
-    pub const DISABLED_TEXT: Color = Color::from_hex(0xA4A29E); // #A4A29E
+    pub const DISABLED_BG: Color = Color::hex(0x56554F); // #56554F
+    pub const DISABLED_TEXT: Color = Color::hex(0xA4A29E); // #A4A29E
 }
 
 // =============================================================================
@@ -220,51 +220,51 @@ pub mod highcontrast {
     use lumina::Color;
 
     // Canvas — near-black
-    pub const CANVAS: Color = Color::from_hex(0x272727); // #272727
+    pub const CANVAS: Color = Color::hex(0x272727); // #272727
 
     // Surfaces — clear dark steps, neutral gray
-    pub const SURFACE_0: Color = Color::from_hex(0x272727); // #272727
-    pub const SURFACE_1: Color = Color::from_hex(0x5A5A5A); // #5A5A5A
-    pub const SURFACE_2: Color = Color::from_hex(0x717171); // #717171
-    pub const SURFACE_3: Color = Color::from_hex(0x838383); // #838383
+    pub const SURFACE_0: Color = Color::hex(0x272727); // #272727
+    pub const SURFACE_1: Color = Color::hex(0x5A5A5A); // #5A5A5A
+    pub const SURFACE_2: Color = Color::hex(0x717171); // #717171
+    pub const SURFACE_3: Color = Color::hex(0x838383); // #838383
 
     // Borders — bright, strong visual separation
-    pub const BORDER: Color = Color::from_hex(0xC1C1C1); // #C1C1C1
-    pub const BORDER_SUBTLE: Color = Color::from_hex(0xAAAAAA); // #AAAAAA
+    pub const BORDER: Color = Color::hex(0xC1C1C1); // #C1C1C1
+    pub const BORDER_SUBTLE: Color = Color::hex(0xAAAAAA); // #AAAAAA
 
     // Text — maximum contrast, pure white primary
     pub const TEXT_PRIMARY: Color = Color::WHITE; // #FFFFFF
-    pub const TEXT_SECONDARY: Color = Color::from_hex(0xE7E7E7); // #E7E7E7
-    pub const TEXT_TERTIARY: Color = Color::from_hex(0xD5D5D5); // #D5D5D5
+    pub const TEXT_SECONDARY: Color = Color::hex(0xE7E7E7); // #E7E7E7
+    pub const TEXT_TERTIARY: Color = Color::hex(0xD5D5D5); // #D5D5D5
 
     // Accent — vivid amber
-    pub const ACCENT: Color = Color::from_hex(0xFFD863); // #FFD863
-    pub const ACCENT_HOVER: Color = Color::from_hex(0xFFE189); // #FFE189
-    pub const ACCENT_PRESSED: Color = Color::from_hex(0xF1C647); // #F1C647
-    pub const ACCENT_SUBTLE: Color = Color::from_hex(0x716347); // #716347
-    pub const ACCENT_TEXT: Color = Color::from_hex(0x000000); // #000000
+    pub const ACCENT: Color = Color::hex(0xFFD863); // #FFD863
+    pub const ACCENT_HOVER: Color = Color::hex(0xFFE189); // #FFE189
+    pub const ACCENT_PRESSED: Color = Color::hex(0xF1C647); // #F1C647
+    pub const ACCENT_SUBTLE: Color = Color::hex(0x716347); // #716347
+    pub const ACCENT_TEXT: Color = Color::hex(0x000000); // #000000
 
     // Semantic — color-blind safe: blue replaces green for success
-    pub const DANGER: Color = Color::from_hex(0xFF9C9C); // #FF9C9C
-    pub const DANGER_SUBTLE: Color = Color::from_hex(0x7C4949); // #7C4949
-    pub const SUCCESS: Color = Color::from_hex(0x8DD5FF); // #8DD5FF — blue, safe for color blindness
-    pub const SUCCESS_SUBTLE: Color = Color::from_hex(0x385A7C); // #385A7C
-    pub const WARNING: Color = Color::from_hex(0xFFED00); // #FFED00
-    pub const WARNING_SUBTLE: Color = Color::from_hex(0x7C7400); // #7C7400
+    pub const DANGER: Color = Color::hex(0xFF9C9C); // #FF9C9C
+    pub const DANGER_SUBTLE: Color = Color::hex(0x7C4949); // #7C4949
+    pub const SUCCESS: Color = Color::hex(0x8DD5FF); // #8DD5FF — blue, safe for color blindness
+    pub const SUCCESS_SUBTLE: Color = Color::hex(0x385A7C); // #385A7C
+    pub const WARNING: Color = Color::hex(0xFFED00); // #FFED00
+    pub const WARNING_SUBTLE: Color = Color::hex(0x7C7400); // #7C7400
 
     // Focus — high opacity for maximum visibility
-    pub const FOCUS_RING: Color = Color::from_hex(0xFFD863).with_alpha(0.7);
+    pub const FOCUS_RING: Color = Color::hex(0xFFD863).with_alpha(0.7);
 
     // Selection
-    pub const SELECTION: Color = Color::from_hex(0xFFD863).with_alpha(0.3);
+    pub const SELECTION: Color = Color::hex(0xFFD863).with_alpha(0.3);
 
     // Overlays — more pronounced
-    pub const HOVER_OVERLAY: Color = Color::from_hex(0xFFFFFF).with_alpha(0.10);
-    pub const PRESS_OVERLAY: Color = Color::from_hex(0xFFFFFF).with_alpha(0.15);
+    pub const HOVER_OVERLAY: Color = Color::hex(0xFFFFFF).with_alpha(0.10);
+    pub const PRESS_OVERLAY: Color = Color::hex(0xFFFFFF).with_alpha(0.15);
 
     // Disabled — still readable
-    pub const DISABLED_BG: Color = Color::from_hex(0x5A5A5A); // #5A5A5A
-    pub const DISABLED_TEXT: Color = Color::from_hex(0xAAAAAA); // #AAAAAA
+    pub const DISABLED_BG: Color = Color::hex(0x5A5A5A); // #5A5A5A
+    pub const DISABLED_TEXT: Color = Color::hex(0xAAAAAA); // #AAAAAA
 }
 
 // =============================================================================
@@ -848,7 +848,7 @@ impl StudioTheme {
                         } else {
                             3.0
                         },
-                        shadow_color: Color::from_linear_rgba(
+                        shadow_color: Color::linear(
                             0.0,
                             0.0,
                             0.0,
@@ -878,7 +878,7 @@ impl StudioTheme {
                         border_width: 0.5,
                         border_color: pal!(BORDER),
                         shadow_softness: 1.0,
-                        shadow_color: Color::from_linear_rgba(
+                        shadow_color: Color::linear(
                             0.0,
                             0.0,
                             0.0,
@@ -914,7 +914,7 @@ impl StudioTheme {
                 background: Some(pal!(SURFACE_1)),
                 border_color: Some(pal!(BORDER)),
                 shadow: panel_shadow,
-                shadow_color: Some(Color::from_linear_rgba(0.0, 0.0, 0.0, panel_shadow_alpha)),
+                shadow_color: Some(Color::linear(0.0, 0.0, 0.0, panel_shadow_alpha)),
                 glass_blur: 0.0,
             },
 
@@ -937,7 +937,7 @@ impl StudioTheme {
                 menu_padding: m.menu_padding,
                 menu_min_width: m.menu_min_width,
                 menu_shadow: select_shadow,
-                menu_shadow_color: Color::from_linear_rgba(0.0, 0.0, 0.0, select_shadow_alpha),
+                menu_shadow_color: Color::linear(0.0, 0.0, 0.0, select_shadow_alpha),
                 menu_background: Some(match scheme {
                     Scheme::Light => light::CANVAS,
                     Scheme::Dark => dark::SURFACE_1,
@@ -953,14 +953,14 @@ impl StudioTheme {
                 scrollbar_radius: m.scrollbar_width / 2.0,
                 track_color: Some(Color::TRANSPARENT),
                 thumb_color: Some(if is_dark {
-                    Color::from_hex(0xFFFFFF).with_alpha(0.15)
+                    Color::hex(0xFFFFFF).with_alpha(0.15)
                 } else {
-                    Color::from_hex(0x000000).with_alpha(0.2)
+                    Color::hex(0x000000).with_alpha(0.2)
                 }),
                 thumb_hover_color: Some(if is_dark {
-                    Color::from_hex(0xFFFFFF).with_alpha(0.25)
+                    Color::hex(0xFFFFFF).with_alpha(0.25)
                 } else {
-                    Color::from_hex(0x000000).with_alpha(0.35)
+                    Color::hex(0x000000).with_alpha(0.35)
                 }),
                 auto_hide: true,
                 fade_duration: 0.12,
@@ -989,29 +989,29 @@ impl StudioTheme {
                 background: Some(pal!(SURFACE_1)),
                 text_color: Some(pal!(TEXT_PRIMARY)),
                 shadow: toast_shadow,
-                shadow_color: Some(Color::from_linear_rgba(0.0, 0.0, 0.0, toast_shadow_alpha)),
+                shadow_color: Some(Color::linear(0.0, 0.0, 0.0, toast_shadow_alpha)),
                 font_size: m.body,
                 max_width: m.toast_max_width,
                 dismiss_placement: ControlPlacement::Inline,
                 dismiss_inset: 6.0,
                 info_background: Some(pal!(ACCENT_SUBTLE)),
                 success_background: Some(match scheme {
-                    Scheme::Light => Color::from_hex(0xE0F2E0), // #E0F2E0
-                    Scheme::Dark => Color::from_hex(0x223522),  // #223522
-                    Scheme::TrueBlack => Color::from_hex(0x0F1C0F), // #0F1C0F
-                    Scheme::HighContrast => Color::from_hex(0x112244), // #112244 (blue tint)
+                    Scheme::Light => Color::hex(0xE0F2E0), // #E0F2E0
+                    Scheme::Dark => Color::hex(0x223522),  // #223522
+                    Scheme::TrueBlack => Color::hex(0x0F1C0F), // #0F1C0F
+                    Scheme::HighContrast => Color::hex(0x112244), // #112244 (blue tint)
                 }),
                 warning_background: Some(match scheme {
-                    Scheme::Light => Color::from_hex(0xFEEED1), // #FEED1
-                    Scheme::Dark => Color::from_hex(0x352E1A),  // #352E1A
-                    Scheme::TrueBlack => Color::from_hex(0x1C180A), // #1C180A
-                    Scheme::HighContrast => Color::from_hex(0x443B11), // #443B11
+                    Scheme::Light => Color::hex(0xFEEED1), // #FEED1
+                    Scheme::Dark => Color::hex(0x352E1A),  // #352E1A
+                    Scheme::TrueBlack => Color::hex(0x1C180A), // #1C180A
+                    Scheme::HighContrast => Color::hex(0x443B11), // #443B11
                 }),
                 error_background: Some(match scheme {
-                    Scheme::Light => Color::from_hex(0xF9D6CE), // #F9D6CE
-                    Scheme::Dark => Color::from_hex(0x3B221D),  // #3B221D
-                    Scheme::TrueBlack => Color::from_hex(0x22100C), // #22100C
-                    Scheme::HighContrast => Color::from_hex(0x441A1A), // #441A1A
+                    Scheme::Light => Color::hex(0xF9D6CE), // #F9D6CE
+                    Scheme::Dark => Color::hex(0x3B221D),  // #3B221D
+                    Scheme::TrueBlack => Color::hex(0x22100C), // #22100C
+                    Scheme::HighContrast => Color::hex(0x441A1A), // #441A1A
                 }),
             },
 
@@ -1021,7 +1021,7 @@ impl StudioTheme {
                 padding: m.menu_padding,
                 min_width: m.menu_min_width,
                 shadow: select_shadow,
-                shadow_color: Color::from_linear_rgba(0.0, 0.0, 0.0, select_shadow_alpha),
+                shadow_color: Color::linear(0.0, 0.0, 0.0, select_shadow_alpha),
                 background: Some(match scheme {
                     Scheme::Light => light::CANVAS,
                     Scheme::Dark => dark::SURFACE_1,
