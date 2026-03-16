@@ -59,6 +59,44 @@ The builder separates visual design from behavioral logic. Users design visually
 - `lumina` / `lumina-ui` — local path dependencies (not from crates.io)
 - `cargo-ship` (`cargo_ship`) — library dependency for Build & Distribute (path dep `../cargo-ship`)
 
+## Visual Verification with MCP Server
+
+An MCP server is available in `lumina-devtools` (`<workspace>/lumina-devtools`) that enables AI agents to visually verify the builder UI. **When creating or modifying UI, use the MCP server to confirm it renders and behaves correctly.**
+
+### Setup
+
+Add to your MCP configuration:
+```json
+{
+  "mcpServers": {
+    "lumina": {
+      "command": "cargo",
+      "args": ["run", "--features", "mcp", "--bin", "lumina-mcp"],
+      "cwd": "<workspace>/lumina-devtools"
+    }
+  }
+}
+```
+
+### Workflow
+
+1. **`launch`** — start the builder or an example
+2. **`screenshot`** — capture what's on screen and visually inspect it
+3. **`list_elements`** — get the widget tree with IDs, types, labels, and bounds
+4. **`click`/`hover`/`type_text`/`press_key`/`scroll`** — interact with the UI by element ID, label, or coordinates
+5. **`wait_for_idle`** — wait for animations to settle before taking screenshots
+6. **`screenshot`** again — verify the result after interaction
+
+### Screenshot Discipline
+
+**Screenshots consume significant context window space.** Each image is thousands of tokens. Follow these rules to avoid exhausting context:
+
+- **Use `list_elements` first** for structural verification (layout, widget tree, bounds). It's text and nearly free.
+- **Limit screenshots to 2–3 per task.** One to verify initial state, one after changes. Not every interaction needs a screenshot.
+- **Use default settings** — the tool defaults to window-only capture at 800px/JPEG 75, which is compact. Only request `format: "png"` or `max_width: 0` when you genuinely need pixel-level detail.
+- **Never screenshot in a loop.** If iterating on visual tweaks, use `list_elements` between screenshots to check structure, and only screenshot at milestones.
+- **Describe what you see immediately** after viewing a screenshot, then move on. Don't take another screenshot to "double-check" unless something was ambiguous.
+
 ## Git Worktrees
 
 **Worktrees must be created in `<workspace>/` as siblings to the real project directories.** The lumina projects (`lumina`, `lumina-ui`, `lumina-devtools`, `lumina-bevy`, `lumina-builder`, `lumina-orbital`, etc.) depend on each other via relative `path = "../lumina"` style paths in their `Cargo.toml` files. If a worktree is created in a nested or unrelated directory, these relative paths will break and the project won't compile.
