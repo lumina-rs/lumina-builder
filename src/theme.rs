@@ -19,8 +19,9 @@ use lumina::Color;
 use lumina_ui::theme::{
     ButtonTheme, CheckboxTheme, ControlPlacement, FocusIndicatorStyle, FocusRingTheme,
     IconButtonMetrics, InteractionStates, LabelTheme, ListTheme, MenuBarTheme, MenuTheme,
-    PanelTheme, ScrollViewTheme, SelectTheme, SliderTheme, TabsTheme, TextInputTheme, Theme,
-    ThemeAnimation, ThemeColors, ThemeRadii, ThemeSpacing, ThumbMaterial, ThumbVisuals, ToastTheme,
+    PanelTheme, ProgressTheme, RadioTheme, ScrollViewTheme, SelectTheme, SliderTheme,
+    SplitViewTheme, TableTheme, TabsTheme, TextInputTheme, Theme, ThemeAnimation, ThemeColors,
+    ThemeRadii, ThemeSpacing, ThumbMaterial, ThumbVisuals, ToastTheme, ToggleTheme,
 };
 
 // =============================================================================
@@ -571,6 +572,11 @@ pub struct StudioTheme {
     toast: ToastTheme,
     menu: MenuTheme,
     menu_bar: MenuBarTheme,
+    toggle: ToggleTheme,
+    radio: RadioTheme,
+    progress: ProgressTheme,
+    split_view: SplitViewTheme,
+    table: TableTheme,
     icon_button: IconButtonMetrics,
 }
 
@@ -805,6 +811,8 @@ impl StudioTheme {
                 cursor_width: 1.5,
                 cursor_blink_ms: 530,
                 font_size: m.body,
+                line_height_multiplier: None,
+                stepper_width: 32.0,
             },
 
             checkbox: CheckboxTheme {
@@ -996,21 +1004,21 @@ impl StudioTheme {
                 dismiss_inset: 6.0,
                 info_background: Some(pal!(ACCENT_SUBTLE)),
                 success_background: Some(match scheme {
-                    Scheme::Light => Color::hex(0xE0F2E0), // #E0F2E0
-                    Scheme::Dark => Color::hex(0x223522),  // #223522
-                    Scheme::TrueBlack => Color::hex(0x0F1C0F), // #0F1C0F
+                    Scheme::Light => Color::hex(0xE0F2E0),        // #E0F2E0
+                    Scheme::Dark => Color::hex(0x223522),         // #223522
+                    Scheme::TrueBlack => Color::hex(0x0F1C0F),    // #0F1C0F
                     Scheme::HighContrast => Color::hex(0x112244), // #112244 (blue tint)
                 }),
                 warning_background: Some(match scheme {
-                    Scheme::Light => Color::hex(0xFEEED1), // #FEED1
-                    Scheme::Dark => Color::hex(0x352E1A),  // #352E1A
-                    Scheme::TrueBlack => Color::hex(0x1C180A), // #1C180A
+                    Scheme::Light => Color::hex(0xFEEED1),        // #FEED1
+                    Scheme::Dark => Color::hex(0x352E1A),         // #352E1A
+                    Scheme::TrueBlack => Color::hex(0x1C180A),    // #1C180A
                     Scheme::HighContrast => Color::hex(0x443B11), // #443B11
                 }),
                 error_background: Some(match scheme {
-                    Scheme::Light => Color::hex(0xF9D6CE), // #F9D6CE
-                    Scheme::Dark => Color::hex(0x3B221D),  // #3B221D
-                    Scheme::TrueBlack => Color::hex(0x22100C), // #22100C
+                    Scheme::Light => Color::hex(0xF9D6CE),        // #F9D6CE
+                    Scheme::Dark => Color::hex(0x3B221D),         // #3B221D
+                    Scheme::TrueBlack => Color::hex(0x22100C),    // #22100C
                     Scheme::HighContrast => Color::hex(0x441A1A), // #441A1A
                 }),
             },
@@ -1068,6 +1076,49 @@ impl StudioTheme {
                 active_text: Some(pal!(TEXT_PRIMARY)),
                 hover_background: Some(pal!(HOVER_OVERLAY)),
                 gap: 0.0,
+            },
+
+            toggle: ToggleTheme {
+                on_color: Some(pal!(ACCENT)),
+                on_hover_color: Some(pal!(ACCENT_HOVER)),
+                off_color: Some(pal!(SURFACE_3)),
+                off_hover_color: Some(pal!(HOVER_OVERLAY)),
+                knob_color: Some(Color::WHITE),
+                ..ToggleTheme::default()
+            },
+
+            radio: RadioTheme {
+                unchecked_border: Some(pal!(BORDER)),
+                checked_border: Some(pal!(ACCENT)),
+                dot_color: Some(pal!(ACCENT)),
+                hover_color: Some(pal!(HOVER_OVERLAY)),
+                font_size: m.body,
+                ..RadioTheme::default()
+            },
+
+            progress: ProgressTheme {
+                track_color: Some(pal!(SURFACE_3)),
+                fill_color: Some(pal!(ACCENT)),
+                spinner_color: Some(pal!(ACCENT)),
+                ..ProgressTheme::default()
+            },
+
+            split_view: SplitViewTheme {
+                divider_color: Some(pal!(BORDER)),
+                divider_hover_color: Some(pal!(ACCENT)),
+                handle_color: Some(pal!(TEXT_TERTIARY)),
+                ..SplitViewTheme::default()
+            },
+
+            table: TableTheme {
+                header_background: Some(pal!(SURFACE_1)),
+                header_text_color: Some(pal!(TEXT_SECONDARY)),
+                header_font_size: m.small,
+                border_color: Some(pal!(BORDER)),
+                stripe_color: Some(pal!(SURFACE_2)),
+                resize_handle_color: Some(pal!(BORDER)),
+                sort_indicator_color: Some(pal!(TEXT_TERTIARY)),
+                ..TableTheme::default()
             },
 
             icon_button: IconButtonMetrics {
@@ -1138,6 +1189,21 @@ impl Theme for StudioTheme {
     }
     fn menu_bar(&self) -> &MenuBarTheme {
         &self.menu_bar
+    }
+    fn toggle(&self) -> &ToggleTheme {
+        &self.toggle
+    }
+    fn radio(&self) -> &RadioTheme {
+        &self.radio
+    }
+    fn progress(&self) -> &ProgressTheme {
+        &self.progress
+    }
+    fn split_view(&self) -> &SplitViewTheme {
+        &self.split_view
+    }
+    fn table(&self) -> &TableTheme {
+        &self.table
     }
     fn icon_button(&self) -> &IconButtonMetrics {
         &self.icon_button

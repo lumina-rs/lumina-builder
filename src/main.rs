@@ -12,9 +12,7 @@ mod theme;
 use std::sync::Arc;
 use std::time::Instant;
 
-use lumina::{
-    Color, ColorScheme, Engine, EventResult, PointerEvent, Renderer, Signal, Style, View, ViewTree,
-};
+use lumina::{Color, ColorScheme, Engine, Renderer, Signal, Style, View, ViewTree};
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::Theme;
 use lumina_ui::widgets::TextFieldState;
@@ -136,10 +134,9 @@ impl App {
             .on_click({
                 let scheme_sig = self.scheme.clone();
                 let manual = self.manual_theme_override.clone();
-                move |_: &PointerEvent| {
+                move || {
                     scheme_sig.update(|s| *s = s.next());
                     manual.set(true);
-                    EventResult::Consume
                 }
             });
 
@@ -162,7 +159,7 @@ impl App {
         // ── Status bar ──────────────────────────────────────────────────
         let variant_name = scheme.name();
         let size_name = theme.size_preset().name();
-        let status = label(&format!(
+        let status = label(format!(
             "{variant_name} \u{00B7} {size_name}  \u{00B7}  D cycle theme  \u{00B7}  [ ] size  \u{00B7}  1-4 tabs  \u{00B7}  Q quit"
         ))
         .font_size(theme.small_size())
@@ -330,30 +327,21 @@ impl App {
             .build()
             .on_click({
                 let sig = self.check_a.clone();
-                move |_: &PointerEvent| {
-                    sig.update(|v| *v = !*v);
-                    EventResult::Consume
-                }
+                move || sig.update(|v| *v = !*v)
             });
         let cb_b = checkbox(check_b_val, "Snap to guides")
             .theme(theme)
             .build()
             .on_click({
                 let sig = self.check_b.clone();
-                move |_: &PointerEvent| {
-                    sig.update(|v| *v = !*v);
-                    EventResult::Consume
-                }
+                move || sig.update(|v| *v = !*v)
             });
         let cb_c = checkbox(check_c_val, "Auto-save")
             .theme(theme)
             .build()
             .on_click({
                 let sig = self.check_c.clone();
-                move |_: &PointerEvent| {
-                    sig.update(|v| *v = !*v);
-                    EventResult::Consume
-                }
+                move || sig.update(|v| *v = !*v)
             });
 
         let checks_panel =
@@ -363,7 +351,7 @@ impl App {
 
         // Sliders panel
         let slider_a_val = self.slider_a.get_untracked();
-        let slider_a_label = label(&format!("Zoom: {:.0}%", slider_a_val))
+        let slider_a_label = label(format!("Zoom: {:.0}%", slider_a_val))
             .font_size(theme.small_size())
             .color(tc.text_secondary)
             .build();
@@ -373,7 +361,7 @@ impl App {
             .build();
 
         let slider_b_val = self.slider_b.get_untracked();
-        let slider_b_label = label(&format!("Grid spacing: {:.0}px", slider_b_val))
+        let slider_b_label = label(format!("Grid spacing: {:.0}px", slider_b_val))
             .font_size(theme.small_size())
             .color(tc.text_secondary)
             .build();
@@ -510,26 +498,26 @@ impl App {
         let body_size = theme.font_size();
         let small_size = theme.small_size();
 
-        let type_heading = label(&format!("Heading ({heading_size:.0}px)"))
+        let type_heading = label(format!("Heading ({heading_size:.0}px)"))
             .font_size(heading_size)
             .color(tc.text)
             .build();
 
-        let type_body = label(&format!(
+        let type_body = label(format!(
             "Body text ({body_size:.0}px) \u{2014} the default size for builder chrome"
         ))
         .font_size(body_size)
         .color(tc.text)
         .build();
 
-        let type_secondary = label(&format!(
+        let type_secondary = label(format!(
             "Secondary text ({body_size:.0}px) \u{2014} descriptions, labels"
         ))
         .font_size(body_size)
         .color(tc.text_secondary)
         .build();
 
-        let type_caption = label(&format!(
+        let type_caption = label(format!(
             "Caption ({small_size:.0}px) \u{2014} metadata, coordinates, shortcuts"
         ))
         .font_size(small_size)
@@ -610,7 +598,7 @@ impl App {
         use std::cell::Cell;
         thread_local! {
             static LAST: Cell<State> =
-                Cell::new((999, 0, 0, 0, false, false, false, None, false, SizePreset::Compact));
+                const { Cell::new((999, 0, 0, 0, false, false, false, None, false, SizePreset::Compact)) };
         }
 
         LAST.with(|last| {

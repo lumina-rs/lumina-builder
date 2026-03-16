@@ -37,48 +37,47 @@ Previously had zero lint directives. Now enforces no unsafe, no panics.
 
 ---
 
-## Critical — Supply chain has no automated scanning
+## Completed — Supply chain scanning
 
 ### S1. Add `cargo-deny` with `deny.toml`
 
-- [ ] **Fix:** Create `deny.toml` at project root.
+- [x] **Fixed:** `deny.toml` at project root. `cargo deny check` passes (advisories, licenses, bans, sources all OK).
 
-Builder depends on lumina, lumina-ui, winit, wgpu, serde, serde_json with zero automated vulnerability checking.
+Ignores 10 unmaintained/unsound transitive GTK3 advisories from `tray-icon` (not fixable here).
 
 ### S2. Run `cargo-audit`
 
-- [ ] **Fix:** `cargo install cargo-audit && cargo audit`
+- [x] **Fixed:** Zero vulnerabilities. 11 allowed warnings (unmaintained GTK3 bindings, transitive deps).
 
 ---
 
-## High — Missing CI and tests
+## Completed — CI and compilation
 
 ### CI1. Add CI workflow
 
-- [ ] **Fix:** Create `.github/workflows/ci.yml`
+- [x] **Fixed:** `.github/workflows/ci.yml`
 
-No CI exists. Should include: `cargo check`, `cargo clippy -- -D warnings`, `cargo deny check`.
-
-### T1. Add tests
-
-- [ ] **Fix:** No tests exist for theme.rs (1155 lines) or any application logic.
-
-At minimum, property tests for theme color derivation and unit tests for `StudioTheme` builder methods.
-
----
-
-## High — Pre-existing compilation errors
+Jobs: `check` (cargo check + clippy), `fmt` (cargo fmt --check), `audit` (rustsec), `deny` (cargo-deny).
+Checks out sibling repos (`lumina`, `lumina-ui`, `cargo-ship`) for path dependencies.
 
 ### B1. Update to current lumina-ui API
 
-- [ ] **Fix:** `src/theme.rs` and `src/main.rs`
+- [x] **Fixed:** `src/theme.rs` and `src/main.rs`
 
-The codebase has 6 compilation errors against current `lumina-ui`:
-- Missing trait items: `toggle`, `radio`, `progress`, `split_view`, `table`
-- Missing struct fields: `line_height_multiplier`, `stepper_width`
-- Closure signature mismatch (4 sites)
+Resolved 6 compilation errors:
+- Added missing Theme trait items: `toggle`, `radio`, `progress`, `split_view`, `table`
+- Added missing `TextInputTheme` fields: `line_height_multiplier`, `stepper_width`
+- Fixed closure signatures: `on_click` now takes `Fn()` (4 sites)
 
-These must be fixed before any other work can proceed.
+---
+
+## Open — Tests
+
+### T1. Add tests
+
+- [ ] **TODO:** No tests exist for theme.rs (~1200 lines) or any application logic.
+
+At minimum, property tests for theme color derivation and unit tests for `StudioTheme` builder methods.
 
 ---
 
@@ -90,6 +89,9 @@ These must be fixed before any other work can proceed.
 | `#![deny(clippy::unwrap_used)]` | Enforced | Zero unwrap in code |
 | `#![deny(clippy::expect_used)]` | Enforced | Zero expect in code |
 | `#![deny(clippy::panic)]` | Enforced | Zero panic calls |
+| `cargo deny check` | Passes | Advisories, licenses, bans, sources |
+| `cargo audit` | Clean | Zero vulnerabilities |
+| CI workflow | Active | check, fmt, audit, deny |
 | No process execution | Clean | No `std::process::Command` |
 | No file I/O | Clean | No filesystem access yet |
 | Dependency pinning | Good | `Cargo.lock` committed |
@@ -101,7 +103,14 @@ These must be fixed before any other work can proceed.
 ## Verification
 
 ```bash
-# Confirm zero panic-related clippy violations (once compilation errors are fixed)
+# Confirm zero compilation errors
+cargo check
+
+# Confirm zero panic-related clippy violations
 cargo clippy 2>&1 | grep -E "unwrap_used|expect_used|clippy::panic"
 # (should produce no output)
+
+# Supply chain checks
+cargo audit
+cargo deny check
 ```

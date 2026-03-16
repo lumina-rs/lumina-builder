@@ -1,0 +1,48 @@
+# cargo-deny configuration for lumina-builder
+# https://embarkstudios.github.io/cargo-deny/
+
+[advisories]
+ignore = [
+    # GTK3 bindings — unmaintained but required by tray-icon (transitive dep via lumina).
+    { id = "RUSTSEC-2024-0412", reason = "gdk: transitive GTK3 dep from tray-icon" },
+    { id = "RUSTSEC-2024-0413", reason = "atk: transitive GTK3 dep from tray-icon" },
+    { id = "RUSTSEC-2024-0415", reason = "gtk: transitive GTK3 dep from tray-icon" },
+    { id = "RUSTSEC-2024-0416", reason = "atk-sys: transitive GTK3 dep from tray-icon" },
+    { id = "RUSTSEC-2024-0418", reason = "gdk-sys: transitive GTK3 dep from tray-icon" },
+    { id = "RUSTSEC-2024-0419", reason = "gtk3-macros: transitive GTK3 dep from tray-icon" },
+    { id = "RUSTSEC-2024-0420", reason = "gtk-sys: transitive GTK3 dep from tray-icon" },
+    { id = "RUSTSEC-2024-0429", reason = "glib VariantStrIter unsoundness — not exercised" },
+    { id = "RUSTSEC-2024-0436", reason = "paste: unmaintained, transitive via metal/wgpu" },
+    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error: unmaintained, transitive via gtk3-macros" },
+]
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "CC0-1.0",
+    "BSL-1.0",
+    "MPL-2.0",
+]
+confidence-threshold = 0.8
+exceptions = []
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
