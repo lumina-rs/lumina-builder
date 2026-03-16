@@ -2,31 +2,64 @@
 
 This document lays out the full roadmap for Lumina Builder, from foundational infrastructure through the long-term vision. Phases are roughly sequential but overlap where dependencies allow.
 
+**Last updated:** 2026-03-16
+
 ---
 
-## Phase 0: Prerequisites (lumina-ui & lumina)
+## Phase 0: Prerequisites (lumina-ui & lumina) ✅
 
-Builder development is blocked on these upstream features. Work on Phase 1 can begin in parallel for non-visual modules (description format, export codegen).
+All upstream prerequisites are complete. Builder development is fully unblocked.
 
 | Prerequisite | Crate | Status |
 |---|---|---|
-| Menu system (menu bar, nested dropdowns, context menus) | lumina-ui | Planned (Phase 3.10) |
-| Icons & images (View::image(), SVG, Icon widget, IconSet) | lumina-ui | Planned (Phase 3.11) |
-| Core widgets (toggle, radio, progress, text area, number input) | lumina-ui | Planned (Phase 3.12) |
-| Compound widgets (split view, table, dialog) | lumina-ui | Planned (Phase 3.13) |
-| Drag-and-drop primitive (events, hit-test, visual feedback) | lumina | Not started |
+| Menu system (menu bar, nested dropdowns, context menus) | lumina-ui | ✅ Complete (Phase 3.10) |
+| Icons & images (View::image(), SVG, Icon widget, IconSet) | lumina-ui | ✅ Complete (Phase 3.11) |
+| Core widgets (toggle, radio, progress, text area, number input) | lumina-ui | ✅ Complete (Phase 3.12) |
+| Compound widgets (split view, table, dialog) | lumina-ui | ✅ Complete (Phase 3.13) |
+| Drag-and-drop (events, hit-test, visual feedback, lumina-ui layer) | lumina + lumina-ui | ✅ Complete (Phase 4) |
+
+### Available lumina-ui widgets (27 total)
+
+Every widget the builder needs to both *use* in its chrome and *offer* on the palette is implemented:
+
+**Layout:** vstack, hstack, zstack, spacer, divider, label, section, field
+**Inputs:** button, checkbox, toggle, radio_group, slider, text_input, text_area, number_input, color_picker, select
+**Display:** panel, tabs, toast, rich_label, image, icon, progress_bar, spinner, table, tree_view, list_view
+**Compound:** split_view, dialog (confirm/alert/input), menu, menu_bar, context_menu
+**Infrastructure:** scroll_view, validation, draggable, drop_zone, drag_preview, overlay (tooltip/dropdown/modal)
+
+### Available lumina engine features
+
+- Drag-and-drop state machine with type-safe payloads, pointer capture, escape-to-cancel
+- Hit testing with render transform support
+- Pointer capture preserved across ViewTree rebuilds
+- OS file drop (separate from view-to-view drag)
+- Spring-based animations with transition presets
+- Full text editing: IME, clipboard, undo/redo, selection, platform-aware shortcuts
+- Accessibility: AccessKit integration, ARIA for WASM
+- Focus management: tab order, focus groups, focusable override
+
+---
+
+## Current State
+
+The builder currently has:
+- [x] **Studio theme** — 4 variants (Light, Dark, True Black, High Contrast) with 4 size presets
+- [x] **Theme demo app** — interactive preview of all widget variants, theme cycling, size scaling
+- [x] **Security hardening** — `#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]`, `main() -> Result`, cargo-deny, CI workflow
+- [ ] No builder functionality yet — Phase 1 has not started
 
 ---
 
 ## Phase 1: Core Builder Infrastructure
 
-The minimum to load, edit, and export a UI design.
+The minimum to load, edit, and export a UI design. All upstream dependencies are met — this phase can proceed immediately.
 
 ### 1.1 Description Format
 
 The serializable UI tree that is the source of truth for every design.
 
-- Define `WidgetNode` enum covering all lumina-ui widget types
+- Define `WidgetNode` enum covering all 27 lumina-ui widget types
 - Each variant stores the widget's configurable properties (text, colors, spacing, constraints, theme overrides)
 - Tree structure: nodes have ordered children, layout containers (row, column, stack, spacer) are node types
 - Serde JSON round-trip: `WidgetNode` <-> JSON <-> live `View` tree
@@ -37,19 +70,20 @@ The serializable UI tree that is the source of truth for every design.
 
 The central workspace where widgets are placed and arranged.
 
-- Pannable, zoomable surface (scroll + pinch/cmd-scroll)
+- Pannable, zoomable surface (scroll + pinch/cmd-scroll) — built on lumina-ui's `scroll_view` with custom zoom
 - Render the live `View` tree from the description format — not a proxy representation, the actual Lumina views
 - Selection: click to select, shift-click for multi-select, drag for marquee selection
 - Selection handles: resize grips on selected widgets, snap-to-grid and snap-to-sibling guides
-- Drag to reorder children within containers
-- Drop zone highlighting when dragging from the palette
+- Drag to reorder children within containers — uses lumina's `View::draggable()` + `View::drop_target()`
+- Drop zone highlighting when dragging from the palette — uses lumina-ui's `drop_zone()` with `drag_over_style`
 
 ### 1.3 Inspector
 
 Typed property editing for the selected widget.
 
 - Automatically generated from the `WidgetNode` variant's fields
-- Typed editors: text fields for strings, number inputs for dimensions, color pickers for colors, dropdowns for enums, toggles for booleans
+- Typed editors using existing widgets: `text_input` for strings, `number_input` for dimensions, `color_picker` for colors, `select` for enums, `toggle` for booleans, `slider` for ranges
+- Built as a `scroll_view` containing `panel` sections with `vstack` form layouts
 - Changes write back to the description format and the canvas updates in real time
 - Event wiring section: list available events for the widget type, text field for naming each one
 - Theme override section: per-widget style overrides layered on the active theme
@@ -58,10 +92,10 @@ Typed property editing for the selected widget.
 
 Widget catalog sidebar.
 
-- Categorized list of all available widget types (inputs, containers, display, overlays)
-- Drag from palette onto canvas to instantiate with default properties
-- Search/filter bar
-- Thumbnail preview on hover
+- `tree_view` of categorized widget types (inputs, containers, display, overlays)
+- `draggable()` items — drag from palette onto canvas to instantiate with default properties
+- `text_input` search/filter bar
+- `tooltip` preview on hover with widget thumbnail
 
 ### 1.5 Export / Code Generation
 
@@ -77,9 +111,9 @@ Template-based Rust code generation.
 
 The top-level application layout.
 
-- Split-pane layout: palette (left) | canvas (center) | inspector (right)
-- Menu bar: File (new, open, save, export), Edit (undo, redo), View (zoom, theme switching)
-- Toolbar: selection mode, hand/pan mode, zoom controls, theme switcher, export button
+- `split_view` layout: palette (left) | canvas (center) | inspector (right) — nested splits, collapsible dividers
+- `menu_bar` with File (new, open, save, export), Edit (undo, redo), View (zoom, theme switching) — full keyboard navigation via lumina-ui's armed-mode hover switching
+- Toolbar: `hstack` of `icon_button`s — selection mode, hand/pan mode, zoom controls, theme switcher, export button
 - Undo/redo stack operating on description format diffs
 - Project save/load (JSON serialization of the full description tree + metadata)
 
@@ -129,9 +163,9 @@ Persistent settings that survive across sessions. The builder should feel like y
 #### Preferences UI
 
 - Accessible via menu bar (Edit > Preferences on Linux/Windows, app menu > Settings on macOS) and Cmd/Ctrl+,
-- Modal dialog with sidebar categories: Appearance, Projects, Editor, Shortcuts
+- `dialog` with `split_view` sidebar categories: Appearance, Projects, Editor, Shortcuts
 - Every preference shows its current value and default — one-click "Reset to default" per field and a global "Reset all"
-- Search/filter bar for finding settings by name or keyword
+- `text_input` search/filter bar for finding settings by name or keyword
 
 ### 1.8 Design Linting
 
@@ -184,7 +218,7 @@ Real-time design quality feedback that catches common mistakes as users build �
 
 Package exported projects into distributable artifacts without leaving the builder.
 
-This phase integrates [cargo-ship](https://github.com/example/cargo-ship) (`cargo_ship` crate) as a library dependency. cargo-ship is a framework-agnostic Rust packaging tool that handles the full compile → icons → bundle → sign → package pipeline. The builder wraps its programmatic API to provide a GUI-driven distribution workflow.
+This phase integrates [cargo-ship](../cargo-ship) (`cargo_ship` crate) as a library dependency. cargo-ship is a framework-agnostic Rust packaging tool that handles the full compile -> icons -> bundle -> sign -> package pipeline. The builder wraps its programmatic API to provide a GUI-driven distribution workflow.
 
 #### Dependency
 
@@ -198,38 +232,38 @@ cargo-ship = { path = "../cargo-ship" }
 
 ```
 Builder project state          cargo-ship library API
-─────────────────────          ──────────────────────
-app name, version        ──▶   ShipConfig (constructed in code, no Ship.toml needed)
-icon from asset manager  ──▶   IconConfig.source
-target platform checkboxes ──▶ Platform enum
-                               │
-                               ▼
+---------------------          ----------------------
+app name, version        -->   ShipConfig (constructed in code, no Ship.toml needed)
+icon from asset manager  -->   IconConfig.source
+target platform checkboxes --> Platform enum
+                               |
+                               v
                          ShipPipeline::new(config)
                            .project_dir(exported_project_path)
                            .on_progress(|event| update_builder_ui(event))
                            .run(platform)
-                               │
-                               ▼
+                               |
+                               v
                          Vec<PackageOutput> { path, format, platform, size_bytes }
-                               │
-                               ▼
+                               |
+                               v
                          Builder shows "Done! MyApp.dmg (42 MB)" with Open / Reveal actions
 ```
 
 #### Distribute Panel
 
-- **Target selector**: checkboxes for macOS, Windows, Linux, Web — disabled targets show what's missing (e.g. "Windows: requires cross-compilation or Windows runner")
-- **Platform options**: macOS universal binary toggle, Linux format picker (deb/AppImage), Windows installer type (NSIS/MSI)
-- **Signing section**: optional fields for signing identity, Apple ID, certificate path — values stored in project settings, secrets resolved from env vars at build time
+- **Target selector**: `checkbox` per platform (macOS, Windows, Linux, Web) — disabled targets show what's missing
+- **Platform options**: `toggle` for macOS universal binary, `select` for Linux format (deb/AppImage), Windows installer type (NSIS/MSI)
+- **Signing section**: `text_input` fields for signing identity, Apple ID, certificate path — values stored in project settings
 - **Hooks section**: optional pre/post-build scripts (exposes cargo-ship's `[hooks]` config through the UI)
-- **Build button**: triggers `ShipPipeline::run()`, shows progress
+- **Build button**: `button` (Primary) triggers `ShipPipeline::run()`, shows progress
 
 #### Progress UI
 
-- **Stage progress bar**: driven by `PipelineEvent::StageStarted` / `StageCompleted` — shows "Compiling... → Generating icons... → Bundling... → Signing... → Packaging..."
-- **Log panel**: collapsible, streams `PipelineEvent::Output` lines in a monospace scrollable area
-- **Hook indicators**: shows user hook names and pass/fail status inline
-- **Error dialog**: on `ShipError`, shows the structured error with actionable context (e.g. "Signing failed: SHIP_MACOS_SIGNING_IDENTITY not set — add it to your environment or leave blank to skip signing")
+- **Stage `progress_bar`**: driven by `PipelineEvent::StageStarted` / `StageCompleted` — shows "Compiling... -> Generating icons... -> Bundling... -> Signing... -> Packaging..."
+- **Log panel**: collapsible `scroll_view` with `text_area`, streams `PipelineEvent::Output` lines
+- **Hook indicators**: shows user hook names and pass/fail status via `toast` notifications
+- **Error `dialog`**: on `ShipError`, shows the structured error with actionable context
 - **Cancel button**: aborts the pipeline (graceful: waits for current subprocess to finish)
 
 #### Output Actions
@@ -237,7 +271,7 @@ target platform checkboxes ──▶ Platform enum
 - **Reveal in Finder/Explorer**: open the directory containing the built artifact
 - **Open**: launch the built `.app` / run the installer (macOS/Windows only)
 - **Upload**: future integration point for GitHub Releases, S3, itch.io, etc.
-- **Build history**: list of recent builds with timestamps, sizes, and output paths
+- **Build history**: `list_view` of recent builds with timestamps, sizes, and output paths
 
 #### Config Mapping
 
@@ -294,7 +328,7 @@ fn build_for_distribution(project: &BuilderProject, platform: Platform) -> Resul
 | Concern | cargo-ship | Builder |
 |---|---|---|
 | Compilation | `cargo build` orchestration | Triggers it, shows progress |
-| Icon generation | PNG → .icns/.ico/hicolor | Provides source PNG from asset manager |
+| Icon generation | PNG -> .icns/.ico/hicolor | Provides source PNG from asset manager |
 | Bundling | cargo-packager integration | Shows format options, platform selector |
 | Signing | codesign/signtool invocation | UI for credential entry, env var hints |
 | Hooks | Shell execution with env vars | Optional UI for configuring hooks |
@@ -315,22 +349,22 @@ First-class support for images and icons in designs.
 
 ### 2.1 Image Support
 
-- Drag images from the system file browser onto the canvas (PNG, JPEG, SVG)
-- Image properties in inspector: fit mode (contain, cover, fill, scale-down), tint, corner radius, alt text
+- Drag images from the system file browser onto the canvas (PNG, JPEG, SVG) — uses lumina's OS file drop (`FileDropHandler`)
+- Image properties in inspector: `select` for fit mode (contain, cover, fill, scale-down), `color_picker` for tint, `number_input` for corner radius, `text_input` for alt text
 - Images stored as project-relative paths in the description format
-- Thumbnail preview in inspector and on canvas
+- Thumbnail preview in inspector and on canvas via lumina-ui's `image()` widget
 
 ### 2.2 Icon Browsing
 
-- Icon picker panel: search and browse from registered `IconSet`s
-- Drag icons onto canvas or assign to widget icon slots (buttons, menu items, tree nodes)
-- Icon properties in inspector: size, color/tint
+- Icon picker panel: `text_input` search + `list_view` browse from registered `IconSet`s (lumina-ui's `EmbeddedIconSet` trait)
+- `draggable` icons — drag onto canvas or assign to widget icon slots (buttons, menu items, tree nodes)
+- Icon properties in inspector: `number_input` for size, `color_picker` for tint
 - Support for bundled sets (Material Icons, Lucide) and user-provided SVG directories
 
 ### 2.3 Project Asset Sidebar
 
-- Asset sidebar listing all images and icons used in the current project
-- Broken reference detection with re-link dialog
+- `tree_view` listing all images and icons used in the current project
+- Broken reference detection with `dialog` re-link prompt
 - Asset deduplication: same file referenced from multiple widgets shares one `include_bytes!` in export
 - Export produces an `assets/` directory alongside generated code
 
@@ -345,14 +379,14 @@ Themes aren't static files — they're reactive signals that propagate across th
 - Define a design token vocabulary: colors, spacing, radii, typography, shadows, opacity
 - Tokens are named (`primary`, `surface-radius`, `body-text`) and resolved through the active theme
 - Widgets reference tokens, not raw values — changing a token updates every consumer
-- Token inspector: see all tokens in the active theme, edit values, see live propagation
+- Token inspector: `tree_view` of all tokens in the active theme, inline editors, live propagation preview
 
 ### 3.2 Custom Theme Builder
 
-- Visual theme editor: pick colors, adjust spacing scales, preview on a sample widget set
+- Visual theme editor: `color_picker` for colors, `slider` for spacing scales, live preview on a sample widget set
 - Create custom themes that implement the `Theme` trait
 - Export themes as standalone Rust modules usable without the builder
-- Theme diffing: compare two themes side-by-side on the same design
+- Theme diffing: `split_view` comparing two themes side-by-side on the same design
 
 ### 3.3 Reactive Propagation
 
@@ -377,7 +411,7 @@ Inspect and edit running Lumina applications from the builder.
 ### 4.2 Runtime Inspection
 
 - Connect to running app via `ws://localhost:9229`
-- Builder's tree view shows the live widget tree
+- Builder's `tree_view` shows the live widget tree
 - Select in builder -> highlight in app; select in app -> highlight in builder
 - Property inspection: bounds, padding, margin, accessibility role, current state
 
@@ -610,19 +644,37 @@ Rapid iteration on behavior without full recompilation.
 
 ---
 
+## Upstream Dependencies (lumina-ui Phase 5)
+
+These lumina-ui features are planned but not yet implemented. The builder can work around their absence but would benefit from them:
+
+| Feature | lumina-ui Phase | Builder Impact |
+|---|---|---|
+| Toolbar widget | 5.3 | Builder uses `hstack` + `icon_button` instead — works, but no overflow menu |
+| Status bar widget | 5.3 | Builder uses `hstack` + `label` instead — functional |
+| Breadcrumb widget | 5.3 | Nice-to-have for project path display; not blocking |
+| Badge / Chip widget | 5.3 | Useful for lint issue counts, filter tags; can use `label` with background |
+| Shared element transitions | 5.4 | Would improve canvas-to-inspector navigation feel; not blocking |
+| Tooltip enhancements (rich, interactive) | 5.6 | Would improve palette hover previews; plain tooltips work for now |
+| Shadow & elevation presets | 5.2 | Builder has its own shadow values in StudioTheme; not blocking |
+
+None of these block any builder phase. They're quality-of-life improvements that can be adopted as lumina-ui ships them.
+
+---
+
 ## Milestones Summary
 
-| Phase | Name | Key Deliverable |
-|-------|------|----------------|
-| 0 | Prerequisites | lumina-ui widgets + lumina drag-and-drop |
-| 1 | Core Builder | Description format, canvas, inspector, export, workspace shell, user preferences, design linting, build & distribute (via cargo-ship) |
-| 2 | Assets | Image/icon management, project asset sidebar |
-| 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens |
-| 4 | Live Connect | Runtime inspection of running Lumina apps |
-| 5 | Collaboration | Real-time multi-user editing via CRDT |
-| 6 | AI Wiring | Context-aware callback generation, design-from-description |
-| 7 | State Machines | Visual flow editor, animation choreography |
-| 8 | Marketplace | Component registry, community sharing |
-| 9 | Multi-Target | Export to SwiftUI, Compose, HTML/CSS |
-| 10 | Accessibility | Live auditing overlay, simulation modes |
-| 11 | Hot Reload | Scripting layer, incremental recompilation |
+| Phase | Name | Key Deliverable | Status |
+|-------|------|----------------|--------|
+| 0 | Prerequisites | lumina-ui widgets + lumina drag-and-drop | ✅ Complete |
+| 1 | Core Builder | Description format, canvas, inspector, export, workspace shell, user preferences, design linting, build & distribute (via cargo-ship) | Not started |
+| 2 | Assets | Image/icon management, project asset sidebar | Not started |
+| 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens | Not started |
+| 4 | Live Connect | Runtime inspection of running Lumina apps | Not started |
+| 5 | Collaboration | Real-time multi-user editing via CRDT | Not started |
+| 6 | AI Wiring | Context-aware callback generation, design-from-description | Not started |
+| 7 | State Machines | Visual flow editor, animation choreography | Not started |
+| 8 | Marketplace | Component registry, community sharing | Not started |
+| 9 | Multi-Target | Export to SwiftUI, Compose, HTML/CSS | Not started |
+| 10 | Accessibility | Live auditing overlay, simulation modes | Not started |
+| 11 | Hot Reload | Scripting layer, incremental recompilation | Not started |
