@@ -47,7 +47,8 @@ The builder currently has:
 - [x] **Studio theme** — 4 variants (Light, Dark, True Black, High Contrast) with 4 size presets
 - [x] **Theme demo app** — interactive preview of all widget variants, theme cycling, size scaling
 - [x] **Security hardening** — `#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]`, `main() -> Result`, cargo-deny, CI workflow
-- [ ] No builder functionality yet — Phase 1 has not started
+- [x] **User preferences (appearance)** — scheme preference (System / Fixed) and size preset persist across sessions via `settings.json` in platform config dir
+- [ ] No builder functionality yet — remaining Phase 1 work has not started
 
 ---
 
@@ -121,7 +122,7 @@ The top-level application layout.
 
 Persistent settings that survive across sessions. The builder should feel like yours after the first launch.
 
-#### Storage
+#### Storage ✅
 
 - Platform-appropriate config directory via `dirs` crate:
   - macOS: `~/Library/Application Support/lumina-builder/`
@@ -131,13 +132,13 @@ Persistent settings that survive across sessions. The builder should feel like y
 - Schema-versioned from day one (same migration strategy as the description format)
 - Defaults baked into the binary — missing keys resolve to defaults, not errors
 
-#### Appearance
+#### Appearance (partially complete)
 
-- **Theme scheme**: Light, Dark, True Black, High Contrast, or System (follows OS preference)
-- **Size preset**: Compact, Default, Large, Extra Large
+- ✅ **Theme scheme**: Light, Dark, True Black, High Contrast, or System (follows OS preference)
+- ✅ **Size preset**: Compact, Default, Large, Extra Large
 - **Accent color override**: swap amber for a user-chosen accent (must pass contrast checks against all surface levels)
 - **Canvas background**: option to use a custom neutral or match the OS window background
-- Changes apply instantly via signal propagation — no restart required
+- ✅ Changes apply instantly via signal propagation — no restart required
 
 #### Projects
 
@@ -667,7 +668,7 @@ None of these block any builder phase. They're quality-of-life improvements that
 | Phase | Name | Key Deliverable | Status |
 |-------|------|----------------|--------|
 | 0 | Prerequisites | lumina-ui widgets + lumina drag-and-drop | ✅ Complete |
-| 1 | Core Builder | Description format, canvas, inspector, export, workspace shell, user preferences, design linting, build & distribute (via cargo-ship) | Not started |
+| 1 | Core Builder | Description format, canvas, inspector, export, workspace shell, user preferences, design linting, build & distribute (via cargo-ship) | 1.7 appearance prefs complete |
 | 2 | Assets | Image/icon management, project asset sidebar | Not started |
 | 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens | Not started |
 | 4 | Live Connect | Runtime inspection of running Lumina apps | Not started |

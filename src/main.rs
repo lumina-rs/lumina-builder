@@ -7,6 +7,7 @@
 #![deny(clippy::expect_used)]
 #![deny(clippy::panic)]
 
+mod preferences;
 mod theme;
 
 use std::sync::Arc;
@@ -27,6 +28,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
+use crate::preferences::{SchemePreference, Settings};
 use crate::theme::{Scheme, SizePreset, StudioTheme, dark, highcontrast, light, trueblack};
 
 // =============================================================================
@@ -64,21 +66,27 @@ struct App {
 
 impl App {
     fn new() -> Self {
+        let settings = Settings::load();
         let system_dark = ColorScheme::detect().is_dark();
+
+        let (scheme, manual_override) = match settings.appearance.scheme {
+            SchemePreference::System => {
+                let s = if system_dark { Scheme::Dark } else { Scheme::Light };
+                (s, false)
+            }
+            SchemePreference::Fixed(s) => (s, true),
+        };
+
         Self {
             window: None,
             renderer: None,
             engine: Engine::new(240),
             view_tree: None,
 
-            scheme: Signal::new(if system_dark {
-                Scheme::Dark
-            } else {
-                Scheme::Light
-            }),
-            manual_theme_override: Signal::new(false),
+            scheme: Signal::new(scheme),
+            manual_theme_override: Signal::new(manual_override),
             last_system_dark: system_dark,
-            size_preset: Signal::new(SizePreset::Compact),
+            size_preset: Signal::new(settings.appearance.size_preset),
 
             active_tab: Signal::new(0),
             slider_a: Signal::new(65.0),
@@ -535,6 +543,23 @@ impl App {
         vstack([toasts_panel, type_panel]).gap(12.0).build()
     }
 
+    fn save_preferences(&self) {
+        let settings = Settings {
+            version: 1,
+            appearance: preferences::AppearanceSettings {
+                scheme: if self.manual_theme_override.get_untracked() {
+                    SchemePreference::Fixed(self.scheme.get_untracked())
+                } else {
+                    SchemePreference::System
+                },
+                size_preset: self.size_preset.get_untracked(),
+            },
+        };
+        if let Err(e) = settings.save() {
+            eprintln!("Failed to save preferences: {e}");
+        }
+    }
+
     fn rebuild_ui(&mut self) {
         let view = self.build_ui();
 
@@ -607,6 +632,10 @@ impl App {
                 tab, scheme_idx, sa_bits, sb_bits, ca, cb, cc, sel, sel_open, size,
             );
             if prev != curr {
+                // Save preferences when scheme or size changes
+                if prev.1 != curr.1 || prev.9 != curr.9 {
+                    self.save_preferences();
+                }
                 last.set(curr);
                 self.needs_rebuild = true;
             }

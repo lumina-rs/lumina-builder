@@ -273,7 +273,7 @@ pub mod highcontrast {
 // =============================================================================
 
 /// Color scheme variant for the Studio theme.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Scheme {
     /// Light mode — warm stone neutrals on white.
     Light,
@@ -323,7 +323,7 @@ impl Scheme {
 /// | Default | 14px | 36px | 32px | Standard accessibility |
 /// | Large | 16px | 40px | 36px | Low vision, touch-friendly |
 /// | ExtraLarge | 18px | 44px | 40px | High accessibility need |
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum SizePreset {
     /// 12px body — dense builder default for power users.
     #[default]
