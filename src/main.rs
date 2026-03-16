@@ -2,6 +2,11 @@
 //!
 //! This is the application entry point. Currently shows a demo of the Studio theme.
 
+#![deny(unsafe_code)]
+#![deny(clippy::unwrap_used)]
+#![deny(clippy::expect_used)]
+#![deny(clippy::panic)]
+
 mod theme;
 
 use std::sync::Arc;
@@ -661,14 +666,20 @@ impl ApplicationHandler for App {
             return;
         }
 
-        let (renderer, window) = pollster::block_on(Renderer::create_window(
+        let (renderer, window) = match pollster::block_on(Renderer::create_window(
             Window::default_attributes()
                 .with_title("Lumina Builder \u{2014} Studio Theme")
                 .with_maximized(true)
                 .with_min_inner_size(LogicalSize::new(500, 400)),
             event_loop,
-        ))
-        .expect("Failed to create renderer");
+        )) {
+            Ok(rw) => rw,
+            Err(e) => {
+                eprintln!("Failed to create renderer: {e}");
+                event_loop.exit();
+                return;
+            }
+        };
 
         self.window = Some(window);
         self.renderer = Some(renderer);
@@ -827,12 +838,13 @@ impl ApplicationHandler for App {
 // Entry Point
 // =============================================================================
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::init();
 
-    let event_loop = EventLoop::new().expect("Failed to create event loop");
+    let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
 
     let mut app = App::new();
-    event_loop.run_app(&mut app).expect("Event loop error");
+    event_loop.run_app(&mut app)?;
+    Ok(())
 }
