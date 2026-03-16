@@ -1081,8 +1081,7 @@ impl StudioTheme {
             toggle: ToggleTheme {
                 on_color: Some(pal!(ACCENT)),
                 on_hover_color: Some(pal!(ACCENT_HOVER)),
-                off_color: Some(pal!(SURFACE_3)),
-                off_hover_color: Some(pal!(HOVER_OVERLAY)),
+                off_color: Some(pal!(BORDER)),
                 knob_color: Some(Color::WHITE),
                 ..ToggleTheme::default()
             },
