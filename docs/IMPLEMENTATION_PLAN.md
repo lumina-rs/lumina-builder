@@ -398,25 +398,69 @@ Themes aren't static files — they're reactive signals that propagate across th
 
 ---
 
-## Phase 4: Live Connect
+## Phase 4: Accessibility Auditing
+
+Built-in, live, visual accessibility verification. A design tool that doesn't help you ship accessible UIs is shipping a footgun — this belongs right after the core tool is functional, not as an afterthought. Builds naturally on Phase 3's token system (contrast and theme health checks need token-level awareness).
+
+### 4.1 Live Overlay
+
+- Toggle an accessibility overlay on the canvas
+- Shows focus order as numbered badges on focusable widgets
+- Visualizes focus ring paths between widgets
+- Screen reader announcement preview: see what a screen reader would say for each widget
+
+### 4.2 Automated Checks
+
+Builds on the design linting foundation from [§1.8](#18-design-linting) with deeper, accessibility-specific analysis:
+
+- Missing role or label detection (flagged as you place widgets, not after the fact)
+- Color contrast checking against WCAG AA/AAA thresholds (extends §1.8 contrast checker with color blindness simulation — deuteranopia, protanopia, tritanopia)
+- Touch target size validation (minimum 44x44pt for interactive elements)
+- Keyboard navigation completeness: flag widgets reachable by mouse but not by keyboard
+
+### 4.3 Simulation Modes
+
+- Screen reader simulation: navigate the design with keyboard only, hear announcements
+- Reduced motion preview: see the design with all animations disabled
+- High contrast preview: see the design with system high contrast applied
+- Large text preview: see the design at 200% font scale
+
+### 4.4 Audit Reports
+
+- Generate an accessibility audit report for the current design
+- Per-widget pass/fail/warning with specific remediation steps
+- Export report as HTML or PDF for stakeholder review
+- CI integration: run audits headlessly and fail the build on regressions
+
+### 4.5 AI Accessibility Assistant
+
+Extends the rule-based checks above with AI-powered contextual understanding (depends on [§7.3](#73-integration-model) for the AI integration infrastructure):
+
+- AI reviews the widget tree and flags accessibility issues: missing labels, broken focus order, insufficient contrast
+- Suggests fixes: "This button has no label — based on its position and icon, suggest 'Close dialog'"
+- Batch-fix mode: apply all suggested accessibility improvements in one action
+
+---
+
+## Phase 5: Live Connect
 
 Inspect and edit running Lumina applications from the builder.
 
-### 4.1 Inspector Protocol
+### 5.1 Inspector Protocol
 
 - `WidgetSnapshot`: serialized widget tree from a running app
 - `InspectorEvent`: incremental diffs as the app's UI changes
 - `InspectorCommand`: builder -> app commands (highlight, set property)
 - WebSocket transport via `lumina-devtools` crate
 
-### 4.2 Runtime Inspection
+### 5.2 Runtime Inspection
 
 - Connect to running app via `ws://localhost:9229`
 - Builder's `tree_view` shows the live widget tree
 - Select in builder -> highlight in app; select in app -> highlight in builder
 - Property inspection: bounds, padding, margin, accessibility role, current state
 
-### 4.3 Live Editing
+### 5.3 Live Editing
 
 - Edit property values in the builder's inspector for the connected app
 - Changes sent as `InspectorCommand::SetProperty` and applied in real time
@@ -426,32 +470,112 @@ See [live-connect.md](live-connect.md) for the full protocol design.
 
 ---
 
-## Phase 5: Live Collaboration
+## Phase 6: Hot Reload & Scripting
+
+Rapid iteration on behavior without full recompilation.
+
+### 6.1 Callback Scripting Layer
+
+- Embed a lightweight scripting runtime (Rhai or Lua) for callback prototyping
+- Write callbacks in script during development — instant feedback, no compile wait
+- Full access to app state and widget signals from script
+- "Promote to Rust" button: export script callback as a native Rust match arm
+
+### 6.2 Hot Reload Pipeline
+
+- Watch `app.rs` for changes, recompile incrementally, hot-swap the `update()` function
+- Visual diff: highlight which widgets' behavior changed after a reload
+- Error overlay: compilation errors shown inline on the canvas near the affected widget
+- Fallback: if hot reload fails, graceful restart with state preservation
+
+---
+
+## Phase 7: AI-Assisted Wiring
+
+Context-aware code generation for callbacks, leveraging the builder's complete knowledge of the widget tree.
+
+### 7.1 Contextual Callback Generation
+
+- Select a widget and describe intent in natural language: "submit the form"
+- The AI has full context: every widget, every signal, every named field, all type information
+- Generates a complete `update()` match arm — not speculative AI, but constrained code generation with full type information
+- Diff preview before accepting: see exactly what will be inserted into `app.rs`
+
+### 7.2 Design-from-Description
+
+- Describe a screen in natural language: "a settings page with a theme picker, font size slider, and save button"
+- AI generates the description format nodes, placed and styled appropriately
+- User refines visually — AI gets you 80%, you polish the last 20%
+
+### 7.3 Integration Model
+
+- Local-first: runs against a local model or API with the project context
+- No data leaves the machine unless the user explicitly opts into a cloud model
+- Context window contains: description format JSON, message enum, existing `app.rs` logic, theme token definitions
+- Model-agnostic: works with any LLM that supports structured output (tool use / function calling)
+
+---
+
+## Phase 8: Visual State Machine Editor
+
+Complex interactions as drawable state machines.
+
+### 8.1 State Machine Graph
+
+- Node-and-edge editor: states are nodes, transitions are directed edges
+- Each state maps to a visual configuration (which widgets are visible, what values they display, which theme variant)
+- Each transition maps to a message variant (the trigger) and a callback (the logic)
+- Supports guards: conditional transitions based on app state
+
+### 8.2 Multi-Step Flow Design
+
+- Wizard/form flows: define step order, validation gates, back/forward navigation
+- Each step is a state with its own widget visibility and layout
+- Designer configures per-step visuals; developer fills in validation and submission logic
+- Progress indicator auto-generated from the state count
+
+### 8.3 Animation Choreography
+
+- Transitions between states can define animation sequences
+- Timeline editor: which properties animate, with what easing, in what order
+- Staggered animations: "these three cards enter one after another with 100ms delay"
+- Uses Lumina's `Transition` system under the hood — no custom animation runtime
+
+### 8.4 Code Generation
+
+- State machine exports as an `enum State` + transition function
+- Each state variant stores its associated data
+- Integrates with the message enum: transitions are triggered by messages
+- Generated code is readable and editable — not a black box runtime
+
+---
+
+## Phase 9: Live Collaboration
 
 Real-time multi-user editing on the same design.
 
-### 5.1 CRDT Foundation
+### 9.1 CRDT Foundation
 
 - Represent the description format as a CRDT (conflict-free replicated data type)
 - Each node and property is an individually addressable CRDT register
 - Tree structure operations (insert child, move node, delete node) use a tree-aware CRDT algorithm
 - Local-first: all edits are instant, sync happens in the background
 
-### 5.2 Presence & Awareness
+### 9.2 Presence & Awareness
 
 - Cursor sharing: see other users' selections and cursor positions on the canvas
 - Colored selection rings per collaborator
 - Avatar indicators on nodes being edited by others
 - Viewport sharing: "follow" another user's view
 
-### 5.3 Transport
+### 9.3 Transport
 
 - Peer-to-peer for local network (mDNS discovery)
 - Relay server for remote collaboration
 - Offline support: edits queue locally and merge when reconnected
 - Conflict resolution is automatic (CRDT guarantee) — no manual merge required
 
-### 5.4 Designer + Developer Workflow
+### 9.4 Designer + Developer Workflow
 
 The core use case: designer and developer working simultaneously.
 
@@ -462,93 +586,25 @@ The core use case: designer and developer working simultaneously.
 
 ---
 
-## Phase 6: AI-Assisted Wiring
-
-Context-aware code generation for callbacks, leveraging the builder's complete knowledge of the widget tree.
-
-### 6.1 Contextual Callback Generation
-
-- Select a widget and describe intent in natural language: "submit the form"
-- The AI has full context: every widget, every signal, every named field, all type information
-- Generates a complete `update()` match arm — not speculative AI, but constrained code generation with full type information
-- Diff preview before accepting: see exactly what will be inserted into `app.rs`
-
-### 6.2 Design-from-Description
-
-- Describe a screen in natural language: "a settings page with a theme picker, font size slider, and save button"
-- AI generates the description format nodes, placed and styled appropriately
-- User refines visually — AI gets you 80%, you polish the last 20%
-
-### 6.3 Accessibility Assistant
-
-Extends the rule-based design linting from [§1.8](#18-design-linting) with AI-powered contextual understanding:
-
-- AI reviews the widget tree and flags accessibility issues: missing labels, broken focus order, insufficient contrast
-- Suggests fixes: "This button has no label — based on its position and icon, suggest 'Close dialog'"
-- Batch-fix mode: apply all suggested accessibility improvements in one action
-
-### 6.4 Integration Model
-
-- Local-first: runs against a local model or API with the project context
-- No data leaves the machine unless the user explicitly opts into a cloud model
-- Context window contains: description format JSON, message enum, existing `app.rs` logic, theme token definitions
-- Model-agnostic: works with any LLM that supports structured output (tool use / function calling)
-
----
-
-## Phase 7: Visual State Machine Editor
-
-Complex interactions as drawable state machines.
-
-### 7.1 State Machine Graph
-
-- Node-and-edge editor: states are nodes, transitions are directed edges
-- Each state maps to a visual configuration (which widgets are visible, what values they display, which theme variant)
-- Each transition maps to a message variant (the trigger) and a callback (the logic)
-- Supports guards: conditional transitions based on app state
-
-### 7.2 Multi-Step Flow Design
-
-- Wizard/form flows: define step order, validation gates, back/forward navigation
-- Each step is a state with its own widget visibility and layout
-- Designer configures per-step visuals; developer fills in validation and submission logic
-- Progress indicator auto-generated from the state count
-
-### 7.3 Animation Choreography
-
-- Transitions between states can define animation sequences
-- Timeline editor: which properties animate, with what easing, in what order
-- Staggered animations: "these three cards enter one after another with 100ms delay"
-- Uses Lumina's `Transition` system under the hood — no custom animation runtime
-
-### 7.4 Code Generation
-
-- State machine exports as an `enum State` + transition function
-- Each state variant stores its associated data
-- Integrates with the message enum: transitions are triggered by messages
-- Generated code is readable and editable — not a black box runtime
-
----
-
-## Phase 8: Component Marketplace
+## Phase 10: Component Marketplace
 
 Shareable, themed, accessible widget packages.
 
-### 8.1 Package Format
+### 10.1 Package Format
 
 - A component is a description format subtree + optional Rust logic module
 - Metadata: name, version, author, description, preview image, supported themes
 - Components declare their theme token dependencies (not hardcoded colors)
 - Distributed as `.lumina-component` archives (JSON + assets + optional `.rs`)
 
-### 8.2 Registry
+### 10.2 Registry
 
 - Central registry: browse, search, and install components
 - `lumina add datepicker` from the command line
 - In-builder marketplace panel: search, preview, one-click install
 - Versioning and dependency resolution
 
-### 8.3 Community Ecosystem
+### 10.3 Community Ecosystem
 
 - Publish from the builder: right-click a subtree -> "Publish as component"
 - Automatic theme adaptation: components use tokens, so they work with any theme
@@ -557,91 +613,35 @@ Shareable, themed, accessible widget packages.
 
 ---
 
-## Phase 9: Target-Agnostic Export
+## Phase 11: Target-Agnostic Export
 
 Same design, native output per platform.
 
-### 9.1 Export Target Abstraction
+### 11.1 Export Target Abstraction
 
 - The description format is the universal intermediate representation
 - Each export target is a code generator plugin
 - Core target: Lumina/Rust (the primary, highest-fidelity target)
 - Export targets can declare unsupported features (graceful degradation, not silent breakage)
 
-### 9.2 Web Target (HTML/CSS/JS)
+### 11.2 Web Target (HTML/CSS/JS)
 
 - Generate semantic HTML with CSS custom properties mapped from theme tokens
 - Event wiring generates JavaScript event listeners or framework bindings (React, Svelte, Vue)
 - Responsive layout mapped from Lumina's flexbox model
 - Accessibility attributes (ARIA) generated from the description format's roles and labels
 
-### 9.3 Native Mobile Targets
+### 11.3 Native Mobile Targets
 
 - **SwiftUI**: generate `View` structs, `@State` properties, theme mapped to SwiftUI modifiers
 - **Jetpack Compose**: generate `@Composable` functions, `MutableState`, Material theme mapping
 - Both targets respect platform conventions (navigation patterns, system UI integration)
 
-### 9.4 Fidelity Reporting
+### 11.4 Fidelity Reporting
 
 - Before export, show a fidelity report: which features map 1:1, which degrade, which are unsupported
 - Per-widget compatibility matrix across targets
 - Suggested alternatives for unsupported features
-
----
-
-## Phase 10: Accessibility Auditing
-
-Built-in, live, visual accessibility verification.
-
-### 10.1 Live Overlay
-
-- Toggle an accessibility overlay on the canvas
-- Shows focus order as numbered badges on focusable widgets
-- Visualizes focus ring paths between widgets
-- Screen reader announcement preview: see what a screen reader would say for each widget
-
-### 10.2 Automated Checks
-
-Builds on the design linting foundation from [§1.8](#18-design-linting) with deeper, accessibility-specific analysis:
-
-- Missing role or label detection (flagged as you place widgets, not after the fact)
-- Color contrast checking against WCAG AA/AAA thresholds (extends §1.8 contrast checker with color blindness simulation — deuteranopia, protanopia, tritanopia)
-- Touch target size validation (minimum 44x44pt for interactive elements)
-- Keyboard navigation completeness: flag widgets reachable by mouse but not by keyboard
-
-### 10.3 Simulation Modes
-
-- Screen reader simulation: navigate the design with keyboard only, hear announcements
-- Reduced motion preview: see the design with all animations disabled
-- High contrast preview: see the design with system high contrast applied
-- Large text preview: see the design at 200% font scale
-
-### 10.4 Audit Reports
-
-- Generate an accessibility audit report for the current design
-- Per-widget pass/fail/warning with specific remediation steps
-- Export report as HTML or PDF for stakeholder review
-- CI integration: run audits headlessly and fail the build on regressions
-
----
-
-## Phase 11: Hot Reload & Scripting
-
-Rapid iteration on behavior without full recompilation.
-
-### 11.1 Callback Scripting Layer
-
-- Embed a lightweight scripting runtime (Rhai or Lua) for callback prototyping
-- Write callbacks in script during development — instant feedback, no compile wait
-- Full access to app state and widget signals from script
-- "Promote to Rust" button: export script callback as a native Rust match arm
-
-### 11.2 Hot Reload Pipeline
-
-- Watch `app.rs` for changes, recompile incrementally, hot-swap the `update()` function
-- Visual diff: highlight which widgets' behavior changed after a reload
-- Error overlay: compilation errors shown inline on the canvas near the affected widget
-- Fallback: if hot reload fails, graceful restart with state preservation
 
 ---
 
@@ -671,11 +671,11 @@ None of these block any builder phase. They're quality-of-life improvements that
 | 1 | Core Builder | Description format, canvas, inspector, export, workspace shell, user preferences, design linting, build & distribute (via cargo-ship) | 1.7 appearance prefs complete |
 | 2 | Assets | Image/icon management, project asset sidebar | Not started |
 | 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens | Not started |
-| 4 | Live Connect | Runtime inspection of running Lumina apps | Not started |
-| 5 | Collaboration | Real-time multi-user editing via CRDT | Not started |
-| 6 | AI Wiring | Context-aware callback generation, design-from-description | Not started |
-| 7 | State Machines | Visual flow editor, animation choreography | Not started |
-| 8 | Marketplace | Component registry, community sharing | Not started |
-| 9 | Multi-Target | Export to SwiftUI, Compose, HTML/CSS | Not started |
-| 10 | Accessibility | Live auditing overlay, simulation modes | Not started |
-| 11 | Hot Reload | Scripting layer, incremental recompilation | Not started |
+| 4 | Accessibility | Live auditing overlay, simulation modes, AI assistant | Not started |
+| 5 | Live Connect | Runtime inspection of running Lumina apps | Not started |
+| 6 | Hot Reload | Scripting layer, incremental recompilation | Not started |
+| 7 | AI Wiring | Context-aware callback generation, design-from-description | Not started |
+| 8 | State Machines | Visual flow editor, animation choreography | Not started |
+| 9 | Collaboration | Real-time multi-user editing via CRDT | Not started |
+| 10 | Marketplace | Component registry, community sharing | Not started |
+| 11 | Multi-Target | Export to SwiftUI, Compose, HTML/CSS | Not started |
