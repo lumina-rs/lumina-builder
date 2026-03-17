@@ -31,7 +31,7 @@ use lumina_ui::theme::{
 // =============================================================================
 
 /// Studio Light color palette — warm stone neutrals with amber accent.
-#[allow(missing_docs)]
+#[allow(missing_docs, dead_code)]
 pub mod light {
     use lumina::Color;
 
@@ -88,7 +88,7 @@ pub mod light {
 // =============================================================================
 
 /// Studio Dark color palette — warm charcoal with brighter amber accent.
-#[allow(missing_docs)]
+#[allow(missing_docs, dead_code)]
 pub mod dark {
     use lumina::Color;
 
@@ -152,7 +152,7 @@ pub mod dark {
 /// - Text is slightly dimmer to reduce harsh contrast on black
 /// - Shadows are zero or minimal (invisible against black)
 /// - Accent is the same amber, slightly pulled back in intensity
-#[allow(missing_docs)]
+#[allow(missing_docs, dead_code)]
 pub mod trueblack {
     use lumina::Color;
 
@@ -218,7 +218,7 @@ pub mod trueblack {
 /// - Bright borders (#C1C1C1) for strong visual separation
 /// - Focus rings always visible (not keyboard-only), higher opacity
 /// - Zero shadows (same as True Black — borders carry structure)
-#[allow(missing_docs)]
+#[allow(missing_docs, dead_code)]
 pub mod highcontrast {
     use lumina::Color;
 
@@ -553,6 +553,7 @@ impl SizeMetrics {
 /// let theme = StudioTheme::from_scheme(Scheme::TrueBlack, SizePreset::Compact);
 /// ```
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct StudioTheme {
     scheme: Scheme,
     size: SizePreset,
@@ -590,6 +591,7 @@ pub struct StudioTheme {
     dialog: DialogTheme,
 }
 
+#[allow(dead_code)]
 impl StudioTheme {
     /// Creates Studio Light at Compact size.
     pub fn light() -> Self {

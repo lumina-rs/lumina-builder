@@ -593,7 +593,6 @@ impl App {
         let cb = self.check_b.get_untracked();
         let cc = self.check_c.get_untracked();
         let sel = self.select_value.get_untracked();
-        let sel_open = self.select_open.get_untracked();
         let size = self.size_preset.get_untracked();
 
         let sa_bits = (sa * 10.0) as u64;
@@ -616,24 +615,23 @@ impl App {
             bool,
             bool,
             Option<usize>,
-            bool,
             SizePreset,
         );
 
         use std::cell::Cell;
         thread_local! {
             static LAST: Cell<State> =
-                const { Cell::new((999, 0, 0, 0, false, false, false, None, false, SizePreset::Compact)) };
+                const { Cell::new((999, 0, 0, 0, false, false, false, None, SizePreset::Compact)) };
         }
 
         LAST.with(|last| {
             let prev = last.get();
             let curr = (
-                tab, scheme_idx, sa_bits, sb_bits, ca, cb, cc, sel, sel_open, size,
+                tab, scheme_idx, sa_bits, sb_bits, ca, cb, cc, sel, size,
             );
             if prev != curr {
                 // Save preferences when scheme or size changes
-                if prev.1 != curr.1 || prev.9 != curr.9 {
+                if prev.1 != curr.1 || prev.8 != curr.8 {
                     self.save_preferences();
                 }
                 last.set(curr);
@@ -641,10 +639,14 @@ impl App {
             }
         });
 
-        // Text field changes
-        let blink_ms = self.theme().text_input().cursor_blink_ms;
-        if self.search_field.needs_redraw(blink_ms) || self.name_field.needs_redraw(blink_ms) {
-            self.needs_rebuild = true;
+        // Text field cursor blink — skip while a dropdown overlay is open,
+        // because a full rebuild destroys the overlay and causes flicker.
+        if !self.select_open.get_untracked() {
+            let blink_ms = self.theme().text_input().cursor_blink_ms;
+            if self.search_field.needs_redraw(blink_ms) || self.name_field.needs_redraw(blink_ms)
+            {
+                self.needs_rebuild = true;
+            }
         }
     }
 }
