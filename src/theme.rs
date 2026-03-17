@@ -17,11 +17,13 @@
 use lumina::Color;
 
 use lumina_ui::theme::{
-    ButtonTheme, CheckboxTheme, ControlPlacement, FocusIndicatorStyle, FocusRingTheme,
-    IconButtonMetrics, InteractionStates, LabelTheme, ListTheme, MenuBarTheme, MenuTheme,
-    PanelTheme, ProgressTheme, RadioTheme, ScrollViewTheme, SelectTheme, SliderTheme,
-    SplitViewTheme, TableTheme, TabsTheme, TextInputTheme, Theme, ThemeAnimation, ThemeColors,
-    ThemeRadii, ThemeSpacing, ThumbMaterial, ThumbVisuals, ToastTheme, ToggleTheme,
+    BadgeTheme, BreadcrumbTheme, ButtonTheme, CheckboxTheme, ControlPlacement, DialogTheme,
+    DragTheme, FocusIndicatorStyle, FocusRingTheme, IconButtonMetrics, InteractionStates,
+    LabelTheme, ListTheme, MenuBarTheme, MenuTheme, PanelTheme, ProgressTheme, RadioTheme,
+    ScrollViewTheme, SelectTheme, ShadowLevel, ShadowPreset, ShortcutTheme, SliderTheme,
+    SplitViewTheme, StatusBarTheme, TableTheme, TabsTheme, TextInputTheme, Theme, ThemeAnimation,
+    ThemeColors, ThemeRadii, ThemeSpacing, ThumbMaterial, ThumbVisuals, ToastTheme, ToggleTheme,
+    ToolbarTheme, TooltipTheme,
 };
 
 // =============================================================================
@@ -578,6 +580,14 @@ pub struct StudioTheme {
     split_view: SplitViewTheme,
     table: TableTheme,
     icon_button: IconButtonMetrics,
+    badge: BadgeTheme,
+    toolbar: ToolbarTheme,
+    breadcrumb: BreadcrumbTheme,
+    status_bar: StatusBarTheme,
+    tooltip: TooltipTheme,
+    shortcut: ShortcutTheme,
+    drag: DragTheme,
+    dialog: DialogTheme,
 }
 
 impl StudioTheme {
@@ -1126,6 +1136,125 @@ impl StudioTheme {
                 glyph_size: m.icon_glyph,
                 hover_opacity: if is_dark { 0.08 } else { 0.06 },
             },
+
+            badge: BadgeTheme {
+                height: m.control_height * 0.55,
+                padding_horizontal: m.control_padding_h * 0.5,
+                corner_radius: None, // pill
+                font_size: m.small,
+                border_width: 1.0,
+                chip_height: m.control_height * 0.7,
+                chip_padding_horizontal: m.control_padding_h * 0.6,
+                chip_corner_radius: None, // pill
+                chip_font_size: m.small,
+                chip_border_width: 1.0,
+            },
+
+            toolbar: ToolbarTheme {
+                height: m.tab_height,
+                background: Some(pal!(SURFACE_1)),
+                border_width: 1.0,
+                border_color: Some(pal!(BORDER)),
+                item_gap: 2.0,
+                padding_horizontal: m.control_padding_h * 0.5,
+                separator_color: Some(pal!(BORDER_SUBTLE)),
+                separator_width: 1.0,
+                separator_margin: 6.0,
+                icon_size: m.icon_glyph,
+                font_size: m.body,
+                item_padding: m.control_padding_h * 0.5,
+                item_radius: 4.0,
+            },
+
+            breadcrumb: BreadcrumbTheme {
+                font_size: m.small,
+                separator: "\u{203A}".to_string(), // ›
+                gap: 4.0,
+            },
+
+            status_bar: StatusBarTheme {
+                height: m.item_height,
+                background: Some(pal!(SURFACE_1)),
+                border_width: 1.0,
+                border_color: Some(pal!(BORDER)),
+                text_color: Some(pal!(TEXT_SECONDARY)),
+                padding_horizontal: m.item_padding,
+                font_size: m.small,
+                item_gap: m.item_padding,
+            },
+
+            tooltip: TooltipTheme {
+                background: Some(match scheme {
+                    Scheme::Light => light::SURFACE_0,
+                    Scheme::Dark => dark::SURFACE_1,
+                    Scheme::TrueBlack => trueblack::SURFACE_1,
+                    Scheme::HighContrast => highcontrast::SURFACE_1,
+                }),
+                text_color: Some(pal!(TEXT_PRIMARY)),
+                font_size: m.small,
+                padding_horizontal: 8.0,
+                padding_vertical: 4.0,
+                corner_radius: 4.0,
+                shadow_level: match scheme {
+                    Scheme::TrueBlack | Scheme::HighContrast => ShadowLevel::None,
+                    _ => ShadowLevel::Sm,
+                },
+                arrow_size: 6.0,
+                border_width: 1.0,
+                border_color: Some(pal!(BORDER)),
+            },
+
+            shortcut: ShortcutTheme {
+                font_size: m.small,
+                text_color: Some(pal!(TEXT_TERTIARY)),
+                overlay_width: 360.0,
+                overlay_padding: 24.0,
+                overlay_row_height: m.item_height,
+                overlay_row_gap: 2.0,
+            },
+
+            drag: DragTheme {
+                preview_opacity: 0.75,
+                drop_highlight_color: Some(pal!(ACCENT)),
+                drop_highlight_border_width: 2.0,
+                drop_highlight_background_alpha: 0.12,
+                drop_highlight_glow: if matches!(
+                    scheme,
+                    Scheme::TrueBlack | Scheme::HighContrast
+                ) {
+                    0.0
+                } else {
+                    8.0
+                },
+                invalid_indicator_color: Some(pal!(DANGER)),
+                source_drag_scale: 0.97,
+                source_drag_opacity: 0.6,
+            },
+
+            dialog: DialogTheme {
+                width: 400.0,
+                padding: m.panel_padding + 4.0,
+                title_font_size: m.heading,
+                body_font_size: m.body,
+                corner_radius: 8.0,
+                button_gap: 8.0,
+                section_gap: 16.0,
+                shadow: match scheme {
+                    Scheme::Light => 16.0,
+                    Scheme::Dark => 16.0,
+                    Scheme::TrueBlack | Scheme::HighContrast => 0.0,
+                },
+                background: Some(match scheme {
+                    Scheme::Light => light::CANVAS,
+                    Scheme::Dark => dark::SURFACE_1,
+                    Scheme::TrueBlack => trueblack::SURFACE_1,
+                    Scheme::HighContrast => highcontrast::SURFACE_1,
+                }),
+                title_color: Some(pal!(TEXT_PRIMARY)),
+                body_color: Some(pal!(TEXT_SECONDARY)),
+                border_color: Some(pal!(BORDER)),
+                border_width: 1.0,
+            },
         }
     }
 }
@@ -1206,6 +1335,69 @@ impl Theme for StudioTheme {
     }
     fn icon_button(&self) -> &IconButtonMetrics {
         &self.icon_button
+    }
+    fn badge(&self) -> BadgeTheme {
+        self.badge.clone()
+    }
+    fn toolbar(&self) -> ToolbarTheme {
+        self.toolbar.clone()
+    }
+    fn breadcrumb(&self) -> BreadcrumbTheme {
+        self.breadcrumb.clone()
+    }
+    fn status_bar(&self) -> StatusBarTheme {
+        self.status_bar.clone()
+    }
+    fn tooltip_theme(&self) -> TooltipTheme {
+        self.tooltip.clone()
+    }
+    fn shortcut(&self) -> ShortcutTheme {
+        self.shortcut.clone()
+    }
+    fn drag(&self) -> DragTheme {
+        self.drag.clone()
+    }
+    fn dialog(&self) -> DialogTheme {
+        self.dialog.clone()
+    }
+    fn shadow_preset(&self, level: ShadowLevel) -> ShadowPreset {
+        // True Black and High Contrast: zero shadows
+        if matches!(self.scheme, Scheme::TrueBlack | Scheme::HighContrast) {
+            return ShadowPreset::NONE;
+        }
+        let alpha_scale = if self.scheme == Scheme::Dark {
+            2.0
+        } else {
+            1.0
+        };
+        match level {
+            ShadowLevel::None => ShadowPreset::NONE,
+            ShadowLevel::Xs => ShadowPreset {
+                softness: 2.0,
+                color: Color::linear(0.0, 0.0, 0.0, 0.06 * alpha_scale),
+                offset: [0.0, 0.5],
+            },
+            ShadowLevel::Sm => ShadowPreset {
+                softness: 4.0,
+                color: Color::linear(0.0, 0.0, 0.0, 0.08 * alpha_scale),
+                offset: [0.0, 1.0],
+            },
+            ShadowLevel::Md => ShadowPreset {
+                softness: 8.0,
+                color: Color::linear(0.0, 0.0, 0.0, 0.10 * alpha_scale),
+                offset: [0.0, 2.0],
+            },
+            ShadowLevel::Lg => ShadowPreset {
+                softness: 12.0,
+                color: Color::linear(0.0, 0.0, 0.0, 0.12 * alpha_scale),
+                offset: [0.0, 4.0],
+            },
+            ShadowLevel::Xl => ShadowPreset {
+                softness: 16.0,
+                color: Color::linear(0.0, 0.0, 0.0, 0.15 * alpha_scale),
+                offset: [0.0, 5.0],
+            },
+        }
     }
 
     fn font_size(&self) -> f32 {

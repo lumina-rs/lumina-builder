@@ -18,13 +18,14 @@ All upstream prerequisites are complete. Builder development is fully unblocked.
 | Compound widgets (split view, table, dialog) | lumina-ui | ✅ Complete (Phase 3.13) |
 | Drag-and-drop (events, hit-test, visual feedback, lumina-ui layer) | lumina + lumina-ui | ✅ Complete (Phase 4) |
 
-### Available lumina-ui widgets (27 total)
+### Available lumina-ui widgets (33+ total)
 
 Every widget the builder needs to both *use* in its chrome and *offer* on the palette is implemented:
 
 **Layout:** vstack, hstack, zstack, spacer, divider, label, section, field
 **Inputs:** button, checkbox, toggle, radio_group, slider, text_input, text_area, number_input, color_picker, select
-**Display:** panel, tabs, toast, rich_label, image, icon, progress_bar, spinner, table, tree_view, list_view
+**Display:** panel, tabs, toast, rich_label, image, icon, progress_bar, spinner, table, tree_view, list_view, badge, chip
+**Chrome:** toolbar, status_bar, breadcrumb, shortcut_label, shortcut_overlay
 **Compound:** split_view, dialog (confirm/alert/input), menu, menu_bar, context_menu
 **Infrastructure:** scroll_view, validation, draggable, drop_zone, drag_preview, overlay (tooltip/dropdown/modal)
 
@@ -647,19 +648,23 @@ Same design, native output per platform.
 
 ## Upstream Dependencies (lumina-ui Phase 5)
 
-These lumina-ui features are planned but not yet implemented. The builder can work around their absence but would benefit from them:
+Widgets and features from lumina-ui Phase 5 that the builder can adopt. Completed items have Studio theme overrides in `StudioTheme`.
 
-| Feature | lumina-ui Phase | Builder Impact |
-|---|---|---|
-| Toolbar widget | 5.3 | Builder uses `hstack` + `icon_button` instead — works, but no overflow menu |
-| Status bar widget | 5.3 | Builder uses `hstack` + `label` instead — functional |
-| Breadcrumb widget | 5.3 | Nice-to-have for project path display; not blocking |
-| Badge / Chip widget | 5.3 | Useful for lint issue counts, filter tags; can use `label` with background |
-| Shared element transitions | 5.4 | Would improve canvas-to-inspector navigation feel; not blocking |
-| Tooltip enhancements (rich, interactive) | 5.6 | Would improve palette hover previews; plain tooltips work for now |
-| Shadow & elevation presets | 5.2 | Builder has its own shadow values in StudioTheme; not blocking |
+| Feature | lumina-ui Phase | Status | Builder Impact |
+|---|---|---|---|
+| Toolbar widget | 5.3 | ✅ Available | `toolbar()` with `ToolbarItem` enum — replaces `hstack` + `icon_button` workaround |
+| Status bar widget | 5.3 | ✅ Available | `status_bar()` with left/center/right sections — replaces manual `hstack` + `label` |
+| Breadcrumb widget | 5.3 | ✅ Available | `breadcrumb()` for project path display |
+| Badge / Chip widget | 5.3 | ✅ Available | `badge()` for lint issue counts, `chip()` for filter tags |
+| Shortcut label / overlay | 5.3 | ✅ Available | `shortcut_label()` for keybinding display, `shortcut_overlay()` for cheat sheet |
+| Drag-and-drop widgets | — | ✅ Available | `draggable()`, `drop_zone()`, `drag_preview()` — themed DnD for palette-to-canvas |
+| Shadow & elevation presets | 5.2 | ✅ Available | `ShadowLevel` / `ShadowPreset` system — StudioTheme overrides zero shadows for True Black/High Contrast |
+| Tooltip enhancements (rich, interactive, arrows) | 5.6 | ✅ Available | Interactive tooltips with grace period, callout arrows, theme-driven styling |
+| Dialog theme | — | ✅ Available | `DialogTheme` for styled confirm/alert/input dialogs |
+| High Contrast theme (upstream) | — | ✅ Available | `HighContrastTheme` in lumina-ui; builder has its own Studio High Contrast variant |
+| Shared element transitions | 5.4 | Not yet | Would improve canvas-to-inspector navigation feel; not blocking |
 
-None of these block any builder phase. They're quality-of-life improvements that can be adopted as lumina-ui ships them.
+All available features have Studio theme overrides implemented. Shared element transitions remain the only unshipped item.
 
 ---
 
