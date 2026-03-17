@@ -71,13 +71,21 @@ Resolved 6 compilation errors:
 
 ---
 
-## Open — Tests
+## Completed — Tests
 
 ### T1. Add tests
 
-- [ ] **TODO:** No tests exist for theme.rs (~1200 lines) or any application logic.
+- [x] **Fixed:** 30 tests across `theme.rs` and `preferences.rs`.
 
-At minimum, property tests for theme color derivation and unit tests for `StudioTheme` builder methods.
+| Group | Count | What |
+|-------|-------|------|
+| Scheme enum | 3 | `is_dark`, `name`, `next` cycle |
+| SizePreset enum | 3 | `name`, `next`/`prev` saturation |
+| Builder methods | 7 | constructors, `from_scheme` roundtrip, `canvas_color`, `chrome_color`, `is_dark` |
+| Color derivation | 5 | text opacity, accent≠bg, true-black canvas, zero shadows, focus ring alpha |
+| Size monotonicity | 3 | font sizes increase, control heights ≥ body, all metrics positive |
+| Trait compliance | 1 | all 28 accessors valid across 16 scheme×size combos |
+| Preferences | 7 | defaults, JSON roundtrip, forward-compat deserialization |
 
 ---
 

@@ -96,3 +96,96 @@ fn config_path() -> PathBuf {
     path.push("settings.json");
     path
 }
+
+// =============================================================================
+// Tests
+// =============================================================================
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crate::theme::{Scheme, SizePreset};
+
+    #[test]
+    fn default_settings() {
+        let s = Settings::default();
+        assert_eq!(s.version, 1);
+        assert!(matches!(s.appearance.scheme, SchemePreference::System));
+        assert_eq!(s.appearance.size_preset, SizePreset::Compact);
+    }
+
+    #[test]
+    fn scheme_preference_default_is_system() {
+        assert!(matches!(SchemePreference::default(), SchemePreference::System));
+    }
+
+    #[test]
+    fn json_roundtrip_system_scheme() {
+        let original = Settings {
+            version: 1,
+            appearance: AppearanceSettings {
+                scheme: SchemePreference::System,
+                size_preset: SizePreset::Large,
+            },
+        };
+        let json = serde_json::to_string(&original).unwrap();
+        let restored: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.version, 1);
+        assert!(matches!(restored.appearance.scheme, SchemePreference::System));
+        assert_eq!(restored.appearance.size_preset, SizePreset::Large);
+    }
+
+    #[test]
+    fn json_roundtrip_fixed_scheme() {
+        for scheme in [Scheme::Light, Scheme::Dark, Scheme::TrueBlack, Scheme::HighContrast] {
+            let original = Settings {
+                version: 1,
+                appearance: AppearanceSettings {
+                    scheme: SchemePreference::Fixed(scheme),
+                    size_preset: SizePreset::Default,
+                },
+            };
+            let json = serde_json::to_string(&original).unwrap();
+            let restored: Settings = serde_json::from_str(&json).unwrap();
+            match restored.appearance.scheme {
+                SchemePreference::Fixed(s) => assert_eq!(s, scheme),
+                SchemePreference::System => panic!("expected Fixed({scheme:?}), got System"),
+            }
+        }
+    }
+
+    #[test]
+    fn missing_fields_deserialize_to_defaults() {
+        // Minimal JSON — only version
+        let json = r#"{"version": 1}"#;
+        let s: Settings = serde_json::from_str(json).unwrap();
+        assert!(matches!(s.appearance.scheme, SchemePreference::System));
+        assert_eq!(s.appearance.size_preset, SizePreset::Compact);
+    }
+
+    #[test]
+    fn empty_json_deserializes_to_defaults() {
+        let json = "{}";
+        let s: Settings = serde_json::from_str(json).unwrap();
+        assert_eq!(s.version, 1);
+        assert!(matches!(s.appearance.scheme, SchemePreference::System));
+        assert_eq!(s.appearance.size_preset, SizePreset::Compact);
+    }
+
+    #[test]
+    fn all_size_presets_roundtrip() {
+        for size in [SizePreset::Compact, SizePreset::Default, SizePreset::Large, SizePreset::ExtraLarge] {
+            let original = Settings {
+                version: 1,
+                appearance: AppearanceSettings {
+                    scheme: SchemePreference::System,
+                    size_preset: size,
+                },
+            };
+            let json = serde_json::to_string(&original).unwrap();
+            let restored: Settings = serde_json::from_str(&json).unwrap();
+            assert_eq!(restored.appearance.size_preset, size);
+        }
+    }
+}

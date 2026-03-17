@@ -1412,3 +1412,374 @@ impl Theme for StudioTheme {
         self.label.small_size
     }
 }
+
+// =============================================================================
+// Tests
+// =============================================================================
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use lumina_ui::theme::Theme;
+
+    // ── Helpers ──────────────────────────────────────────────────────────
+
+    const ALL_SCHEMES: [Scheme; 4] = [
+        Scheme::Light,
+        Scheme::Dark,
+        Scheme::TrueBlack,
+        Scheme::HighContrast,
+    ];
+
+    const ALL_SIZES: [SizePreset; 4] = [
+        SizePreset::Compact,
+        SizePreset::Default,
+        SizePreset::Large,
+        SizePreset::ExtraLarge,
+    ];
+
+    fn all_themes() -> Vec<StudioTheme> {
+        let mut v = Vec::new();
+        for &scheme in &ALL_SCHEMES {
+            for &size in &ALL_SIZES {
+                v.push(StudioTheme::from_scheme(scheme, size));
+            }
+        }
+        v
+    }
+
+    // ── 1. Scheme enum ──────────────────────────────────────────────────
+
+    #[test]
+    fn scheme_is_dark() {
+        assert!(!Scheme::Light.is_dark());
+        assert!(Scheme::Dark.is_dark());
+        assert!(Scheme::TrueBlack.is_dark());
+        assert!(Scheme::HighContrast.is_dark());
+    }
+
+    #[test]
+    fn scheme_name() {
+        assert_eq!(Scheme::Light.name(), "Studio Light");
+        assert_eq!(Scheme::Dark.name(), "Studio Dark");
+        assert_eq!(Scheme::TrueBlack.name(), "True Black");
+        assert_eq!(Scheme::HighContrast.name(), "High Contrast");
+    }
+
+    #[test]
+    fn scheme_next_cycles() {
+        let start = Scheme::Light;
+        let mut s = start;
+        let mut visited = Vec::new();
+        for _ in 0..4 {
+            s = s.next();
+            visited.push(s);
+        }
+        // Full cycle returns to start
+        assert_eq!(s, start);
+        // Visited all four in order
+        assert_eq!(
+            visited,
+            vec![Scheme::Dark, Scheme::TrueBlack, Scheme::HighContrast, Scheme::Light]
+        );
+    }
+
+    // ── 2. SizePreset enum ──────────────────────────────────────────────
+
+    #[test]
+    fn size_preset_name() {
+        assert_eq!(SizePreset::Compact.name(), "Compact");
+        assert_eq!(SizePreset::Default.name(), "Default");
+        assert_eq!(SizePreset::Large.name(), "Large");
+        assert_eq!(SizePreset::ExtraLarge.name(), "Extra Large");
+    }
+
+    #[test]
+    fn size_preset_next_saturates() {
+        assert_eq!(SizePreset::Compact.next(), SizePreset::Default);
+        assert_eq!(SizePreset::Default.next(), SizePreset::Large);
+        assert_eq!(SizePreset::Large.next(), SizePreset::ExtraLarge);
+        assert_eq!(SizePreset::ExtraLarge.next(), SizePreset::ExtraLarge);
+    }
+
+    #[test]
+    fn size_preset_prev_saturates() {
+        assert_eq!(SizePreset::Compact.prev(), SizePreset::Compact);
+        assert_eq!(SizePreset::Default.prev(), SizePreset::Compact);
+        assert_eq!(SizePreset::Large.prev(), SizePreset::Default);
+        assert_eq!(SizePreset::ExtraLarge.prev(), SizePreset::Large);
+    }
+
+    // ── 3. StudioTheme builder methods ──────────────────────────────────
+
+    #[test]
+    fn convenience_constructors_use_compact() {
+        assert_eq!(StudioTheme::light().size_preset(), SizePreset::Compact);
+        assert_eq!(StudioTheme::dark().size_preset(), SizePreset::Compact);
+        assert_eq!(StudioTheme::trueblack().size_preset(), SizePreset::Compact);
+        assert_eq!(StudioTheme::highcontrast().size_preset(), SizePreset::Compact);
+    }
+
+    #[test]
+    fn convenience_constructors_store_correct_scheme() {
+        assert_eq!(StudioTheme::light().scheme(), Scheme::Light);
+        assert_eq!(StudioTheme::dark().scheme(), Scheme::Dark);
+        assert_eq!(StudioTheme::trueblack().scheme(), Scheme::TrueBlack);
+        assert_eq!(StudioTheme::highcontrast().scheme(), Scheme::HighContrast);
+    }
+
+    #[test]
+    fn with_size_constructors_preserve_size() {
+        for &size in &ALL_SIZES {
+            assert_eq!(StudioTheme::light_with_size(size).size_preset(), size);
+            assert_eq!(StudioTheme::dark_with_size(size).size_preset(), size);
+            assert_eq!(StudioTheme::trueblack_with_size(size).size_preset(), size);
+            assert_eq!(StudioTheme::highcontrast_with_size(size).size_preset(), size);
+        }
+    }
+
+    #[test]
+    fn from_scheme_roundtrips() {
+        for &scheme in &ALL_SCHEMES {
+            for &size in &ALL_SIZES {
+                let t = StudioTheme::from_scheme(scheme, size);
+                assert_eq!(t.scheme(), scheme, "scheme mismatch for {scheme:?}/{size:?}");
+                assert_eq!(t.size_preset(), size, "size mismatch for {scheme:?}/{size:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn canvas_color_matches_palette() {
+        assert_eq!(StudioTheme::light().canvas_color(), light::CANVAS);
+        assert_eq!(StudioTheme::dark().canvas_color(), dark::CANVAS);
+        assert_eq!(StudioTheme::trueblack().canvas_color(), trueblack::CANVAS);
+        assert_eq!(StudioTheme::highcontrast().canvas_color(), highcontrast::CANVAS);
+    }
+
+    #[test]
+    fn chrome_color_matches_surface_0() {
+        assert_eq!(StudioTheme::light().chrome_color(), light::SURFACE_0);
+        assert_eq!(StudioTheme::dark().chrome_color(), dark::SURFACE_0);
+        assert_eq!(StudioTheme::trueblack().chrome_color(), trueblack::SURFACE_0);
+        assert_eq!(StudioTheme::highcontrast().chrome_color(), highcontrast::SURFACE_0);
+    }
+
+    #[test]
+    fn is_dark_delegates_to_scheme() {
+        assert!(!StudioTheme::light().is_dark());
+        assert!(StudioTheme::dark().is_dark());
+        assert!(StudioTheme::trueblack().is_dark());
+        assert!(StudioTheme::highcontrast().is_dark());
+    }
+
+    // ── 4. Color derivation properties ──────────────────────────────────
+
+    #[test]
+    fn text_colors_are_opaque() {
+        for t in all_themes() {
+            let tc = t.colors();
+            assert_eq!(tc.text.a, 1.0, "text alpha for {:?}/{:?}", t.scheme(), t.size_preset());
+            assert_eq!(
+                tc.text_secondary.a, 1.0,
+                "text_secondary alpha for {:?}/{:?}", t.scheme(), t.size_preset()
+            );
+            assert_eq!(
+                tc.text_tertiary.a, 1.0,
+                "text_tertiary alpha for {:?}/{:?}", t.scheme(), t.size_preset()
+            );
+        }
+    }
+
+    #[test]
+    fn accent_differs_from_background() {
+        for t in all_themes() {
+            let tc = t.colors();
+            assert_ne!(
+                tc.primary, tc.background,
+                "accent == background for {:?}/{:?}", t.scheme(), t.size_preset()
+            );
+        }
+    }
+
+    #[test]
+    fn trueblack_canvas_is_pure_black() {
+        let c = StudioTheme::trueblack().canvas_color();
+        assert_eq!(c.r, 0.0);
+        assert_eq!(c.g, 0.0);
+        assert_eq!(c.b, 0.0);
+        assert_eq!(c.a, 1.0);
+    }
+
+    #[test]
+    fn trueblack_and_highcontrast_have_zero_shadows() {
+        for &scheme in &[Scheme::TrueBlack, Scheme::HighContrast] {
+            let t = StudioTheme::from_scheme(scheme, SizePreset::Compact);
+            assert_eq!(t.panel().shadow, 0.0, "panel shadow for {scheme:?}");
+            assert_eq!(t.toast().shadow, 0.0, "toast shadow for {scheme:?}");
+            assert_eq!(t.select().menu_shadow, 0.0, "select shadow for {scheme:?}");
+
+            // shadow_preset returns NONE for all levels
+            for level in [
+                ShadowLevel::Xs,
+                ShadowLevel::Sm,
+                ShadowLevel::Md,
+                ShadowLevel::Lg,
+                ShadowLevel::Xl,
+            ] {
+                let sp = t.shadow_preset(level);
+                assert_eq!(sp.softness, 0.0, "shadow_preset({level:?}) softness for {scheme:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn highcontrast_focus_ring_has_higher_alpha() {
+        let hc = StudioTheme::highcontrast();
+        let normal = StudioTheme::light();
+        assert!(
+            hc.focus_ring().color.a > normal.focus_ring().color.a,
+            "high contrast focus ring alpha ({}) should exceed light ({})",
+            hc.focus_ring().color.a,
+            normal.focus_ring().color.a,
+        );
+    }
+
+    #[test]
+    fn light_and_dark_have_nonzero_shadows() {
+        for &scheme in &[Scheme::Light, Scheme::Dark] {
+            let t = StudioTheme::from_scheme(scheme, SizePreset::Compact);
+            assert!(t.panel().shadow > 0.0, "panel shadow for {scheme:?}");
+            assert!(t.toast().shadow > 0.0, "toast shadow for {scheme:?}");
+            assert!(t.select().menu_shadow > 0.0, "select shadow for {scheme:?}");
+        }
+    }
+
+    // ── 5. Size metric monotonicity ─────────────────────────────────────
+
+    #[test]
+    fn larger_presets_have_larger_font_sizes() {
+        for &scheme in &ALL_SCHEMES {
+            let sizes: Vec<SizePreset> = ALL_SIZES.to_vec();
+            for pair in sizes.windows(2) {
+                let smaller = StudioTheme::from_scheme(scheme, pair[0]);
+                let larger = StudioTheme::from_scheme(scheme, pair[1]);
+                assert!(
+                    larger.font_size() > smaller.font_size(),
+                    "body: {:?} ({}) should be < {:?} ({}) for {scheme:?}",
+                    pair[0], smaller.font_size(), pair[1], larger.font_size(),
+                );
+                assert!(
+                    larger.heading_size() > smaller.heading_size(),
+                    "heading: {:?} should be < {:?} for {scheme:?}", pair[0], pair[1],
+                );
+                assert!(
+                    larger.small_size() > smaller.small_size(),
+                    "small: {:?} should be < {:?} for {scheme:?}", pair[0], pair[1],
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn control_heights_exceed_body_font() {
+        for t in all_themes() {
+            let body = t.font_size();
+            assert!(
+                t.button().height >= body,
+                "button height ({}) < body ({}) for {:?}/{:?}",
+                t.button().height, body, t.scheme(), t.size_preset(),
+            );
+            assert!(
+                t.text_input().height >= body,
+                "input height ({}) < body ({}) for {:?}/{:?}",
+                t.text_input().height, body, t.scheme(), t.size_preset(),
+            );
+            assert!(
+                t.tabs().height >= body,
+                "tab height ({}) < body ({}) for {:?}/{:?}",
+                t.tabs().height, body, t.scheme(), t.size_preset(),
+            );
+        }
+    }
+
+    #[test]
+    fn all_metrics_are_positive() {
+        for t in all_themes() {
+            let desc = format!("{:?}/{:?}", t.scheme(), t.size_preset());
+            assert!(t.font_size() > 0.0, "font_size for {desc}");
+            assert!(t.heading_size() > 0.0, "heading_size for {desc}");
+            assert!(t.small_size() > 0.0, "small_size for {desc}");
+            assert!(t.button().height > 0.0, "button.height for {desc}");
+            assert!(t.text_input().height > 0.0, "text_input.height for {desc}");
+            assert!(t.checkbox().size > 0.0, "checkbox.size for {desc}");
+            assert!(t.slider().track_height > 0.0, "slider.track_height for {desc}");
+            assert!(t.panel().padding > 0.0, "panel.padding for {desc}");
+            assert!(t.tabs().height > 0.0, "tabs.height for {desc}");
+            assert!(t.toast().min_height > 0.0, "toast.min_height for {desc}");
+            assert!(t.scroll_view().scrollbar_width > 0.0, "scrollbar_width for {desc}");
+        }
+    }
+
+    // ── 6. Theme trait compliance ───────────────────────────────────────
+
+    #[test]
+    fn all_trait_accessors_return_valid_values() {
+        for t in all_themes() {
+            let desc = format!("{:?}/{:?}", t.scheme(), t.size_preset());
+
+            // Colors — primary fields are non-zero (not all black)
+            let tc = t.colors();
+            assert!(tc.text.r > 0.0 || tc.text.g > 0.0 || tc.text.b > 0.0, "text black for {desc}");
+            assert!(tc.primary.a > 0.0, "primary transparent for {desc}");
+
+            // Spacing
+            let sp = t.spacing();
+            assert!(sp.xs > 0.0, "spacing.xs for {desc}");
+            assert!(sp.xl > sp.xs, "spacing not monotonic for {desc}");
+
+            // Radii
+            let r = t.radii();
+            assert_eq!(r.none, 0.0, "radii.none for {desc}");
+            assert!(r.full > r.xl, "radii.full for {desc}");
+
+            // Animation
+            let a = t.animation();
+            assert!(a.fast > 0.0, "animation.fast for {desc}");
+            assert!(a.slow > a.fast, "animation order for {desc}");
+
+            // Widget themes — just access them to ensure no panic
+            let _ = t.focus_ring();
+            let _ = t.button();
+            let _ = t.text_input();
+            let _ = t.checkbox();
+            let _ = t.slider();
+            let _ = t.label();
+            let _ = t.panel();
+            let _ = t.list();
+            let _ = t.select();
+            let _ = t.scroll_view();
+            let _ = t.tabs();
+            let _ = t.toast();
+            let _ = t.menu();
+            let _ = t.menu_bar();
+            let _ = t.toggle();
+            let _ = t.radio();
+            let _ = t.progress();
+            let _ = t.split_view();
+            let _ = t.table();
+            let _ = t.icon_button();
+            let _ = t.badge();
+            let _ = t.toolbar();
+            let _ = t.breadcrumb();
+            let _ = t.status_bar();
+            let _ = t.tooltip_theme();
+            let _ = t.shortcut();
+            let _ = t.drag();
+            let _ = t.dialog();
+            let _ = t.shadow_preset(ShadowLevel::None);
+            let _ = t.shadow_preset(ShadowLevel::Md);
+        }
+    }
+}
