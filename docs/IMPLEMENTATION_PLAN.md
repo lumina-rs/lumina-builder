@@ -346,6 +346,62 @@ fn build_for_distribution(project: &BuilderProject, platform: Platform) -> Resul
 - Phase 1.5 (Export) must be complete — the builder needs to have exported a compilable Rust project before it can package it
 - cargo-ship Phase 8 (Library API) provides the `ShipPipeline` interface — but the config types and pipeline design are already defined, so builder UI work can proceed against the API contract
 
+### 1.10 Artboards & Device Framing
+
+Design within realistic device constraints. The canvas is infinite, but real UIs ship at specific dimensions — artboards make layout decisions visible at the sizes that matter.
+
+#### Artboard Concept
+
+- An artboard is a fixed-size rectangle on the canvas representing a target viewport
+- The design's root widget tree is laid out within the artboard bounds — flex, min/max constraints, and overflow all resolve against the artboard dimensions, not the canvas
+- Artboard has a visible frame: device name label above, subtle border, optional device bezel chrome
+- Canvas background outside the artboard is a neutral checkerboard or configurable color (ties into §1.7 canvas background preference)
+
+#### Device Presets
+
+Built-in presets for common targets, organized by category:
+
+- **Phone**: iPhone 16 (393×852), iPhone 16 Pro Max (440×956), Pixel 9 (412×924), Galaxy S25 (360×780)
+- **Tablet**: iPad (820×1180), iPad Pro 13″ (1032×1376), Pixel Tablet (800×1280)
+- **Desktop**: MacBook Air 13″ (1470×956), 1920×1080, 2560×1440, 1366×768
+- **Custom**: user-entered width × height with optional name, saved per-project
+
+Presets store logical points, not physical pixels — consistent with how Lumina's layout engine works.
+
+#### Orientation & Resize
+
+- `toggle` to flip between portrait and landscape (swaps width ↔ height)
+- Drag artboard edges to resize freeform — snaps to nearest preset if within 8px
+- Current dimensions shown in the status bar alongside zoom %
+- Keyboard shortcut to cycle through presets (configurable in §1.7)
+
+#### Multiple Artboards
+
+- A project can have multiple artboards on the same canvas (e.g., phone + tablet side by side)
+- Each artboard renders the same design tree at its own dimensions — one source of truth, multiple viewports
+- Artboards are named and listed in a `select` dropdown in the toolbar or status bar
+- "Add artboard" from preset picker or by duplicating an existing one
+- Canvas auto-arranges artboards in a row with configurable gap, or free-position with drag
+
+#### Responsive Breakpoints
+
+- Define breakpoints on the design tree: "below 600px wide, stack vertically instead of horizontally"
+- Breakpoints are stored in the description format as conditional layout overrides
+- Each artboard resolves its own breakpoint set based on its width — designer sees the effect immediately
+- Export generates responsive layout code (match on window width for Rust target, media queries for web target in §11.2)
+
+#### Inspector Integration
+
+- Artboard settings editable in the inspector when no widget is selected (or via View menu)
+- Fields: `select` for preset, `number_input` for width/height, `toggle` for orientation, `text_input` for name
+- "Fit artboard to content" button: shrink-wraps the artboard to the design tree's natural size
+
+#### Interactions with Other Phases
+
+- **§1.8 Design Linting**: touch target validation (44×44pt) activates when artboard category is phone/tablet; desktop artboards use the 24×24px threshold
+- **§1.5 Export**: artboard dimensions inform the generated window size / min_size in the exported app scaffold
+- **§11 Multi-Target Export**: artboard presets map naturally to export target selection — a SwiftUI export uses the iPhone artboard's constraints
+
 ---
 
 ## Phase 2: Asset Management
@@ -676,7 +732,7 @@ All available features have Studio theme overrides implemented. Shared element t
 | Phase | Name | Key Deliverable | Status |
 |-------|------|----------------|--------|
 | 0 | Prerequisites | lumina-ui widgets + lumina drag-and-drop | ✅ Complete |
-| 1 | Core Builder | Description format, canvas, inspector, export, workspace shell, user preferences, design linting, build & distribute (via cargo-ship) | 1.1, 1.2 MVP, 1.6 MVP, 1.7 complete |
+| 1 | Core Builder | Description format, canvas, inspector, export, workspace shell, user preferences, design linting, build & distribute (via cargo-ship), artboards & device framing | 1.1, 1.2 MVP, 1.6 MVP, 1.7 complete |
 | 2 | Assets | Image/icon management, project asset sidebar | Not started |
 | 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens | Not started |
 | 4 | Accessibility | Live auditing overlay, simulation modes, AI assistant | Not started |
