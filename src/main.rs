@@ -7,6 +7,7 @@
 #![deny(clippy::expect_used)]
 #![deny(clippy::panic)]
 
+mod canvas;
 mod description;
 mod preferences;
 mod theme;
