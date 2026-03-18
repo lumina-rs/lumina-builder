@@ -44,17 +44,11 @@ Every widget the builder needs to both *use* in its chrome and *offer* on the pa
 
 ## Current State
 
-The builder currently has:
-- [x] **Studio theme** — 4 variants (Light, Dark, True Black, High Contrast) with 4 size presets
-- [x] **AppBuilder integration** — reactive signals, ambient theming via ThemeContext, keyboard shortcuts
-- [x] **Security hardening** — `#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]`, `main() -> Result`, cargo-deny, CI workflow
-- [x] **User preferences (appearance)** — scheme preference (System / Fixed) and size preset persist across sessions via `settings.json` in platform config dir
-- [x] **Description format (1.1)** — `WidgetNode` enum with 27 widget types, `NodeStyle` overrides, `Project`/`ProjectMetadata`, serde JSON round-trip, schema versioning, named event bindings, tree traversal (`find_node`/`find_node_mut`), `Widget::is_container`/`default_for_type`, 37 tests
-- [x] **Canvas (1.2 MVP)** — pannable/zoomable surface rendering live widget tree from description format, click-to-select with shift-click multi-select, selection highlight, pointer-events disabled on design widgets, all 27 widget types rendered via real lumina-ui builders
-- [x] **Inspector (1.3 MVP)** — typed property editors for all 27 widget types (text_input for strings, number_input for numbers, select for enums, clickable checkbox for booleans), events display, scroll_view wrapper, writes changes back to document signal for live canvas preview
-- [x] **Palette (1.4 MVP)** — categorized widget catalog (Layout/Containers/Input/Display/Chrome), text search/filter, click-to-add inserts into selected container or document root, all 27 widget types available
-- [x] **Workspace shell (1.6 MVP)** — split_view layout (palette | canvas | inspector), menu bar (File/Edit/View with dropdown menus), status bar with selection count and zoom %, sample design document, theme-derived font sizes throughout chrome
-- [ ] Export, undo/redo, design linting, build & distribute — not yet started
+**Phase 1 is in progress.** The builder has a functional workspace with palette, canvas, and inspector. Users can browse widgets, add them to the design, select them, and edit their properties live. Per-item completion status is tracked in the section headings below.
+
+Foundations complete: Studio theme (4 variants × 4 size presets), AppBuilder integration (signals, ThemeContext, shortcuts), security hardening (`#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]`), user preferences (scheme + size persist via `settings.json`).
+
+Not yet started: screens & navigation, export, undo/redo, toolbar, project save/load, design linting, build & distribute, artboards.
 
 ### Blocked: Upstream Missing Primitives
 
@@ -92,128 +86,136 @@ The minimum to load, edit, and export a UI design. All upstream dependencies are
 
 The serializable UI tree that is the source of truth for every design.
 
-- Define `WidgetNode` enum covering all 27 lumina-ui widget types
-- Each variant stores the widget's configurable properties (text, colors, spacing, constraints, theme overrides)
-- Tree structure: nodes have ordered children, layout containers (row, column, stack, spacer) are node types
-- Serde JSON round-trip: `WidgetNode` <-> JSON <-> live `View` tree
-- Schema versioning from day one (version field in project files, migration path for format changes)
-- Named event bindings stored per-node (widget + event name -> message variant name)
+- [x] Define `WidgetNode` enum covering all 27 lumina-ui widget types
+- [x] Each variant stores the widget's configurable properties (text, colors, spacing, constraints, theme overrides)
+- [x] Tree structure: nodes have ordered children, layout containers (row, column, stack, spacer) are node types
+- [x] Serde JSON round-trip: `WidgetNode` <-> JSON <-> live `View` tree
+- [x] Schema versioning from day one (version field in project files, migration path for format changes)
+- [x] Named event bindings stored per-node (widget + event name -> message variant name)
+- [x] Tree traversal: `find_node` / `find_node_mut` by ID, `Widget::is_container`, `Widget::default_for_type`
+- [x] `PartialEq` on `Widget` / `WidgetNode` for signal change detection
 
 #### Screens & Navigation
 
 A project contains one or more **screens** — each screen is a named `WidgetNode` root representing a distinct page/view of the app (Login, Dashboard, Settings, etc.). The project's source of truth is `Vec<Screen>`, not a single root.
 
-- `Screen` struct: `name: String`, `root: WidgetNode`, `is_start: bool` (which screen shows on app launch)
-- Event bindings gain a **navigation event type** alongside message events: `NavigateTo(screen_name)` — a first-class binding that references another screen by name, not an arbitrary string
-- Renaming/deleting a screen updates all `NavigateTo` references (or flags broken ones)
-- Shared layouts (e.g., a persistent nav bar across screens) are handled by component instances (§10) or by a designated "shell" screen that wraps the routed content — not by duplicating widgets across screens
+- [ ] `Screen` struct: `name: String`, `root: WidgetNode`, `is_start: bool` (which screen shows on app launch)
+- [ ] Project holds `Vec<Screen>` instead of a single `root: WidgetNode`
+- [ ] Event bindings gain a **navigation event type** alongside message events: `NavigateTo(screen_name)` — a first-class binding that references another screen by name, not an arbitrary string
+- [ ] Renaming/deleting a screen updates all `NavigateTo` references (or flags broken ones)
+- [ ] Shared layouts (e.g., a persistent nav bar across screens) are handled by component instances (§10) or by a designated "shell" screen that wraps the routed content — not by duplicating widgets across screens
 
 ### 1.2 Canvas
 
 The central workspace where widgets are placed and arranged.
 
-- Pannable, zoomable surface (scroll + pinch/cmd-scroll) — built on lumina-ui's `scroll_view` with custom zoom
-- Render the live `View` tree from the description format — not a proxy representation, the actual Lumina views
-- **Renders the active screen's widget tree** — switching screens in the screen list swaps the canvas content
-- Selection: click to select, shift-click for multi-select, drag for marquee selection
-- Selection handles: resize grips on selected widgets, snap-to-grid and snap-to-sibling guides
-- Drag to reorder children within containers — uses lumina's `View::draggable()` + `View::drop_target()`
-- Drop zone highlighting when dragging from the palette — uses lumina-ui's `drop_zone()` with `drag_over_style`
+- [x] Pannable, zoomable surface (scroll + pinch/cmd-scroll) with custom zoom (⚠️ text doesn't follow transforms — blocked on upstream primitive, see "Blocked" section above)
+- [x] Render the live `View` tree from the description format — not a proxy representation, the actual Lumina views
+- [x] Selection: click to select, shift-click for multi-select
+- [x] Theme-aware canvas background and label text color (readable in all scheme variants)
+- [ ] **Renders the active screen's widget tree** — switching screens in the screen list swaps the canvas content
+- [ ] Drag for marquee selection
+- [ ] Selection handles: resize grips on selected widgets, snap-to-grid and snap-to-sibling guides
+- [ ] Drag to reorder children within containers — uses lumina's `View::draggable()` + `View::drop_target()`
+- [ ] Drop zone highlighting when dragging from the palette — uses lumina-ui's `drop_zone()` with `drag_over_style`
 
 ### 1.3 Inspector
 
 Typed property editing for the selected widget.
 
-- Automatically generated from the `WidgetNode` variant's fields
-- Typed editors using existing widgets: `text_input` for strings, `number_input` for dimensions, `color_picker` for colors, `select` for enums, `toggle` for booleans, `slider` for ranges
-- Built as a `scroll_view` containing `panel` sections with `vstack` form layouts
-- Changes write back to the description format and the canvas updates in real time
-- **Event wiring section**: list available events for the widget type, each with a `select` to choose event type (Message or Navigate) and a `text_input` for the name/target — Message events name a `Message` enum variant, Navigate events pick a target screen from the project's screen list
-- Theme override section: per-widget style overrides layered on the active theme
+- [x] Typed editors for all 27 widget types: `text_input` for strings, `number_input` for numbers, `select` for enums, `checkbox` for booleans
+- [x] Per-selection `EditorCache` — persistent `TextFieldState`, `Signal<f32>`, `Signal<Option<usize>>`, `Signal<bool>` across rebuilds, invalidated on selection change
+- [x] Built as a `scroll_view` containing `panel` sections with `vstack` form layouts
+- [x] Changes write back to the description format and the canvas updates in real time
+- [x] Read-only events display
+- [ ] `color_picker` for colors, `slider` for ranges
+- [ ] **Event wiring section**: list available events for the widget type, each with a `select` to choose event type (Message or Navigate) and a `text_input` for the name/target — Message events name a `Message` enum variant, Navigate events pick a target screen from the project's screen list
+- [ ] Theme override section: per-widget style overrides layered on the active theme
 
 ### 1.4 Palette
 
 Widget catalog sidebar.
 
-- `tree_view` of categorized widget types (inputs, containers, display, overlays)
-- `draggable()` items — drag from palette onto canvas to instantiate with default properties
-- `text_input` search/filter bar
-- `tooltip` preview on hover with widget thumbnail
+- [x] Categorized widget list (Layout, Containers, Input, Display, Chrome) — all 27 types
+- [x] `text_input` search/filter bar
+- [x] Click to add widget to selected container or document root
+- [ ] Upgrade to `tree_view` with expand/collapse categories
+- [ ] `draggable()` items — drag from palette onto canvas to instantiate with default properties
+- [ ] `tooltip` preview on hover with widget thumbnail
 
 ### 1.5 Export / Code Generation
 
 Template-based Rust code generation.
 
-- Generate `ui.rs`:
+- [ ] Generate `ui.rs`:
   - A `Screen` enum with one variant per screen in the project
   - A top-level `view(state: &AppState) -> View` that matches `state.screen` and dispatches to per-screen view functions
   - A per-screen `{name}_view(state: &AppState) -> View` function for each screen, constructing its widget tree
   - A `Message` enum with: one variant per named message event, plus `NavigateTo(Screen)` for navigation events
-- Generate `app.rs` (first export only): scaffold with `AppState` struct (includes `screen: Screen` initialized to the start screen), `update()` function with `NavigateTo` arm pre-wired, empty match arms for user messages
-- On re-export: regenerate `ui.rs`, detect new/removed message variants and screens, warn user about `app.rs` changes needed
-- Generated code must be idiomatic, readable, and `cargo fmt`-clean
-- `include_bytes!` embedding for project assets
+- [ ] Generate `app.rs` (first export only): scaffold with `AppState` struct (includes `screen: Screen` initialized to the start screen), `update()` function with `NavigateTo` arm pre-wired, empty match arms for user messages
+- [ ] On re-export: regenerate `ui.rs`, detect new/removed message variants and screens, warn user about `app.rs` changes needed
+- [ ] Generated code must be idiomatic, readable, and `cargo fmt`-clean
+- [ ] `include_bytes!` embedding for project assets
 
 ### 1.6 Workspace Shell
 
 The top-level application layout.
 
-- `split_view` layout: palette (left) | canvas (center) | inspector (right) — nested splits, collapsible dividers
-- `menu_bar` with File (new, open, save, export), Edit (undo, redo), View (zoom, theme switching) — full keyboard navigation via lumina-ui's armed-mode hover switching
-- Toolbar: `hstack` of `icon_button`s — selection mode, hand/pan mode, zoom controls, theme switcher, export button
-- **Screen list**: panel above or integrated into the palette showing all screens in the project — click to switch the active screen on the canvas, right-click or menu to add/rename/delete/reorder screens, drag to reorder, visual indicator for the start screen
-- Undo/redo stack operating on description format diffs
-- Project save/load (JSON serialization of the full description tree + metadata — now includes all screens)
+- [x] `split_view` layout: palette (left) | canvas (center) | inspector (right) — nested splits, collapsible dividers
+- [x] `menu_bar` with File (new, open, save, export), Edit (undo, redo), View (zoom, theme switching) — full keyboard navigation via lumina-ui's armed-mode hover switching
+- [x] `status_bar` with selection count and zoom %
+- [x] Sample design document for initial content
+- [ ] Toolbar: `hstack` of `icon_button`s — selection mode, hand/pan mode, zoom controls, theme switcher, export button
+- [ ] **Screen list**: panel above or integrated into the palette showing all screens in the project — click to switch the active screen on the canvas, right-click or menu to add/rename/delete/reorder screens, drag to reorder, visual indicator for the start screen
+- [ ] Undo/redo stack operating on description format diffs
+- [ ] Project save/load (JSON serialization of the full description tree + metadata — now includes all screens)
 
 ### 1.7 User Preferences
 
 Persistent settings that survive across sessions. The builder should feel like yours after the first launch.
 
-#### Storage ✅
+#### Storage
 
-- Platform-appropriate config directory via `dirs` crate:
-  - macOS: `~/Library/Application Support/lumina-builder/`
-  - Linux: `~/.config/lumina-builder/` (XDG)
-  - Windows: `%APPDATA%\lumina-builder\`
-- `settings.json` — human-readable, manually editable as a fallback
-- Schema-versioned from day one (same migration strategy as the description format)
-- Defaults baked into the binary — missing keys resolve to defaults, not errors
+- [x] Platform-appropriate config directory via `dirs` crate (macOS / Linux XDG / Windows)
+- [x] `settings.json` — human-readable, manually editable as a fallback
+- [x] Schema-versioned from day one (same migration strategy as the description format)
+- [x] Defaults baked into the binary — missing keys resolve to defaults, not errors
 
-#### Appearance (partially complete)
+#### Appearance
 
-- ✅ **Theme scheme**: Light, Dark, True Black, High Contrast, or System (follows OS preference)
-- ✅ **Size preset**: Compact, Default, Large, Extra Large
-- **Accent color override**: swap amber for a user-chosen accent (must pass contrast checks against all surface levels)
-- **Canvas background**: option to use a custom neutral or match the OS window background
-- ✅ Changes apply instantly via signal propagation — no restart required
+- [x] **Theme scheme**: Light, Dark, True Black, High Contrast, or System (follows OS preference)
+- [x] **Size preset**: Compact, Default, Large, Extra Large
+- [x] Changes apply instantly via signal propagation — no restart required
+- [ ] **Accent color override**: swap amber for a user-chosen accent (must pass contrast checks against all surface levels)
+- [ ] **Canvas background**: option to use a custom neutral or match the OS window background
 
 #### Projects
 
-- **Default save directory**: where new projects are created (defaults to `~/Documents/Lumina Projects/`)
-- **Recent projects list**: ordered by last-opened timestamp, shown in the File menu and a welcome screen
-- **Auto-save**: on by default, configurable interval (default 60s), writes to a `.lumina-autosave` sidecar file so the original is never corrupted mid-write
-- **Project templates**: remember the last-used theme and canvas size for new projects
+- [ ] **Default save directory**: where new projects are created (defaults to `~/Documents/Lumina Projects/`)
+- [ ] **Recent projects list**: ordered by last-opened timestamp, shown in the File menu and a welcome screen
+- [ ] **Auto-save**: on by default, configurable interval (default 60s), writes to a `.lumina-autosave` sidecar file so the original is never corrupted mid-write
+- [ ] **Project templates**: remember the last-used theme and canvas size for new projects
 
 #### Editor
 
-- **Grid**: visible by default, dot style, configurable spacing (default 8px)
-- **Snap to grid**: on by default, hold modifier key to temporarily disable
-- **Rulers**: visible by default, togglable
-- **Default zoom**: 100%, remembered per-project
-- **Pan inertia**: on/off (some users prefer immediate stop on trackpad release)
+- [ ] **Grid**: visible by default, dot style, configurable spacing (default 8px)
+- [ ] **Snap to grid**: on by default, hold modifier key to temporarily disable
+- [ ] **Rulers**: visible by default, togglable
+- [ ] **Default zoom**: 100%, remembered per-project
+- [ ] **Pan inertia**: on/off (some users prefer immediate stop on trackpad release)
 
 #### Keyboard Shortcuts
 
-- Rebindable shortcuts stored in `keybindings.json` alongside `settings.json`
-- Ship sensible defaults that match common design tools (Figma/Sketch muscle memory where possible)
-- Conflict detection: warn if a new binding collides with an existing one
+- [ ] Rebindable shortcuts stored in `keybindings.json` alongside `settings.json`
+- [ ] Ship sensible defaults that match common design tools (Figma/Sketch muscle memory where possible)
+- [ ] Conflict detection: warn if a new binding collides with an existing one
 
 #### Preferences UI
 
-- Accessible via menu bar (Edit > Preferences on Linux/Windows, app menu > Settings on macOS) and Cmd/Ctrl+,
-- `dialog` with `split_view` sidebar categories: Appearance, Projects, Editor, Shortcuts
-- Every preference shows its current value and default — one-click "Reset to default" per field and a global "Reset all"
-- `text_input` search/filter bar for finding settings by name or keyword
+- [ ] Accessible via menu bar (Edit > Preferences on Linux/Windows, app menu > Settings on macOS) and Cmd/Ctrl+,
+- [ ] `dialog` with `split_view` sidebar categories: Appearance, Projects, Editor, Shortcuts
+- [ ] Every preference shows its current value and default — one-click "Reset to default" per field and a global "Reset all"
+- [ ] `text_input` search/filter bar for finding settings by name or keyword
 
 ### 1.8 Design Linting
 
