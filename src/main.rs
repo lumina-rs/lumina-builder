@@ -127,10 +127,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         })
-        .global_shortcut(Shortcut::key_only(Key::Escape), "Quit", || {
-            std::process::exit(0)
-        })
-        .shortcut(Shortcut::key_only(Key::Q), "Quit", || std::process::exit(0))
+        .shortcut(Shortcut::quit(), "Quit", || std::process::exit(0))
         // ── Build UI ────────────────────────────────────────────────────
         .build({
             let scheme = scheme.clone();

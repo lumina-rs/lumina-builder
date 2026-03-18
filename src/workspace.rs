@@ -4,7 +4,7 @@
 //! in a split-pane layout with toolbar and status bar.
 
 use lumina::{Signal, Style, View};
-use lumina_ui::layout::{label, vstack};
+use lumina_ui::layout::label;
 use lumina_ui::widgets::{ToolbarItem, panel, split_view, status_bar, toolbar};
 
 use crate::canvas::CanvasState;
@@ -129,13 +129,25 @@ impl Workspace {
             .min_size(140.0)
             .build();
 
+        // Main area fills all remaining vertical space
         let main_area = View::new()
-            .style(Style::new().width_fill().flex_grow(1.0))
+            .style(
+                Style::new()
+                    .width_percent(100.0)
+                    .flex_grow(1.0)
+                    .min_height(0.0),
+            )
             .child(outer_split);
 
-        vstack([tb, main_area, sb])
-            .build()
-            .with_style(|s| s.width_fill().flex_grow(1.0))
+        // Root container fills the entire window
+        View::new()
+            .style(
+                Style::new()
+                    .width_percent(100.0)
+                    .height_percent(100.0)
+                    .column(),
+            )
+            .children(vec![tb, main_area, sb])
     }
 }
 
