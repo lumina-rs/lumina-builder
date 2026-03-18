@@ -8,7 +8,9 @@ use std::collections::HashSet;
 use lumina::{Signal, Style, View};
 use lumina_ui::layout::label;
 use lumina_ui::theme::{Theme, ThemeContext};
-use lumina_ui::widgets::{panel, split_view, status_bar};
+use lumina_ui::widgets::{
+    menu_bar, menu_bar_item, menu_item, menu_separator, panel, split_view, status_bar,
+};
 
 use crate::canvas::CanvasState;
 use crate::description::{ButtonVariant, Widget, WidgetNode};
@@ -89,6 +91,65 @@ impl Workspace {
         let doc = self.document.get();
         let theme = ThemeContext::current_theme();
 
+        // ── Menu bar ─────────────────────────────────────────────────────
+        let mb = menu_bar(vec![
+            menu_bar_item(
+                "File",
+                vec![
+                    menu_item("New").shortcut("\u{2318}N").disabled(true).into(),
+                    menu_item("Open\u{2026}")
+                        .shortcut("\u{2318}O")
+                        .disabled(true)
+                        .into(),
+                    menu_separator(),
+                    menu_item("Save")
+                        .shortcut("\u{2318}S")
+                        .disabled(true)
+                        .into(),
+                    menu_item("Save As\u{2026}")
+                        .shortcut("\u{21E7}\u{2318}S")
+                        .disabled(true)
+                        .into(),
+                    menu_separator(),
+                    menu_item("Export\u{2026}")
+                        .shortcut("\u{21E7}\u{2318}E")
+                        .disabled(true)
+                        .into(),
+                ],
+            ),
+            menu_bar_item(
+                "Edit",
+                vec![
+                    menu_item("Undo")
+                        .shortcut("\u{2318}Z")
+                        .disabled(true)
+                        .into(),
+                    menu_item("Redo")
+                        .shortcut("\u{21E7}\u{2318}Z")
+                        .disabled(true)
+                        .into(),
+                ],
+            ),
+            menu_bar_item(
+                "View",
+                vec![
+                    menu_item("Zoom In")
+                        .shortcut("\u{2318}+")
+                        .disabled(true)
+                        .into(),
+                    menu_item("Zoom Out")
+                        .shortcut("\u{2318}\u{2212}")
+                        .disabled(true)
+                        .into(),
+                    menu_item("Zoom to Fit")
+                        .shortcut("\u{2318}0")
+                        .disabled(true)
+                        .into(),
+                ],
+            ),
+        ])
+        .build();
+
         // ── Palette (left sidebar) ──────────────────────────────────────
         let palette_panel = build_palette_stub(&*theme);
 
@@ -144,7 +205,7 @@ impl Workspace {
                     .height_percent(100.0)
                     .column(),
             )
-            .children(vec![main_area, sb])
+            .children(vec![mb, main_area, sb])
     }
 }
 
