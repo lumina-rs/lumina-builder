@@ -2,7 +2,7 @@
 
 This document lays out the full roadmap for Lumina Builder, from foundational infrastructure through the long-term vision. Phases are roughly sequential but overlap where dependencies allow.
 
-**Last updated:** 2026-03-16
+**Last updated:** 2026-03-18
 
 ---
 
@@ -44,11 +44,13 @@ Every widget the builder needs to both *use* in its chrome and *offer* on the pa
 
 ## Current State
 
-**Phase 1 is in progress.** The builder has a functional workspace with palette, canvas, and inspector. Users can browse widgets, add them to the design, select them, and edit their properties live. Per-item completion status is tracked in the section headings below.
+**Phase 1 is in progress.** Sections 1.1–1.3 are substantially complete. The builder has a multi-screen project architecture, full canvas editing operations (delete, copy/paste, duplicate, wrap/unwrap), a live inspector with property editors, style override sliders, event wiring, and widget naming. Per-item completion status is tracked in the section headings below.
 
 Foundations complete: Studio theme (4 variants × 4 size presets), AppBuilder integration (signals, ThemeContext, shortcuts), security hardening (`#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]`), user preferences (scheme + size persist via `settings.json`).
 
-Not yet started: screens & navigation, export, undo/redo, toolbar, project save/load, design linting, build & distribute, artboards.
+Recently completed: Description format (name/locked/hidden, Custom widget, tree mutation helpers), project-based architecture (Signal<Project> + active screen), canvas operations with keyboard shortcuts, inspector style overrides with live canvas preview, event wiring section, screen list UI.
+
+Not yet started: export, undo/redo, toolbar, project save/load, design linting, build & distribute, artboards.
 
 ### Blocked: Upstream Missing Primitives
 
@@ -90,9 +92,10 @@ The serializable UI tree that is the source of truth for every design.
 - [x] Named event bindings stored per-node (widget + event name -> message variant name)
 - [x] Tree traversal: `find_node` / `find_node_mut` by ID, `Widget::is_container`, `Widget::default_for_type`
 - [x] `PartialEq` on `Widget` / `WidgetNode` for signal change detection
-- [ ] **Widget naming**: optional `name: Option<String>` on `WidgetNode` — user-facing label for the tree panel, generated code identifiers, and accessibility. Unnamed widgets show their type ("Button") in the tree panel; named widgets show their name ("Login Button").
-- [ ] **Lock / hide flags**: `locked: bool`, `hidden: bool` on `WidgetNode` — locked widgets can't be selected or edited on canvas, hidden widgets don't render on canvas (both still export)
-- [ ] **Custom widget variant**: `Widget::Custom { type_name, properties }` — stores manifest name and configured property values as `BTreeMap<String, serde_json::Value>` (see §1.12)
+- [x] **Widget naming**: optional `name: Option<String>` on `WidgetNode` — user-facing label for the tree panel, generated code identifiers, and accessibility. `display_name()` returns name if set, otherwise type name. Builder methods: `with_name()`, `with_locked()`, `with_hidden()`.
+- [x] **Lock / hide flags**: `locked: bool`, `hidden: bool` on `WidgetNode` — locked widgets can't be selected or edited on canvas, hidden widgets don't render on canvas (both still export). Serde skip-if-default.
+- [x] **Custom widget variant**: `Widget::Custom { type_name, properties }` — stores manifest name and configured property values as `BTreeMap<String, serde_json::Value>` (see §1.12). Canvas renders placeholder, inspector shows properties read-only.
+- [x] **Tree mutation helpers**: `find_parent_of` / `find_parent_of_mut`, `remove_node`, `deep_clone` (fresh IDs), `all_ids`, `is_ancestor_of` — used by canvas operations (delete, copy/paste, wrap/unwrap)
 
 #### Screens & Navigation
 
@@ -114,7 +117,7 @@ The central workspace where widgets are placed and arranged.
 - [x] Render the live `View` tree from the description format — not a proxy representation, the actual Lumina views
 - [x] Selection: click to select, shift-click for multi-select
 - [x] Theme-aware canvas background and label text color (readable in all scheme variants)
-- [ ] **Renders the active screen's widget tree** — switching screens in the screen list swaps the canvas content
+- [x] **Renders the active screen's widget tree** — switching screens in the screen list swaps the canvas content
 - [ ] Drag for marquee selection
 - [ ] Selection handles: resize grips on selected widgets, snap-to-grid and snap-to-sibling guides
 - [ ] Drag to reorder children within containers — uses lumina's `View::draggable()` + `View::drop_target()`
@@ -124,9 +127,12 @@ The central workspace where widgets are placed and arranged.
 > **No freeform positioning.** Unlike Figma, dragging on the canvas does not apply pixel offsets. Lumina uses flexbox-style layout — widget position is determined by container type (VStack/HStack/ZStack), child order, and spacing. Drag operations modify tree structure (reorder, reparent), not coordinates. This is intentional: freeform positioning produces designs that break at different window sizes. Position adjustments are made via margin/padding in the inspector.
 - [ ] **Zoom to fit** (Cmd+0): auto-zoom and pan so the entire screen's content is visible and centered
 - [ ] **Zoom to selection** (Cmd+1): zoom and pan to frame the selected widget(s)
-- [ ] **Delete selected widgets** (Backspace/Delete): remove selected nodes from the document tree
-- [ ] **Copy / paste / duplicate** (Cmd+C/V/D): clipboard operations on selected widget subtrees — paste inserts as sibling or child of selected container, duplicate creates an adjacent copy
-- [ ] **Wrap in container** (Cmd+G): wrap selected widget(s) in a new HStack/VStack/Panel — **unwrap** (Cmd+Shift+G) replaces the container with its children
+- [x] **Delete selected widgets** (Backspace/Delete): remove selected nodes from the document tree — skips locked nodes, clears selection
+- [x] **Copy / paste / duplicate** (Cmd+C/V/D): internal clipboard with `deep_clone()` for fresh IDs — paste into selected container or root, duplicate inserts as adjacent sibling
+- [x] **Wrap in container** (Cmd+G): wrap selected widget(s) in a new VStack — **unwrap** (Cmd+Shift+G) replaces the container with its children
+- [x] **Hidden nodes**: skip rendering on canvas (still present in description for export)
+- [x] **Style overrides on canvas**: NodeStyle fields (corner_radius, border, background, opacity, flex_grow) applied visually to rendered widgets
+- [x] **Pan uses layout positioning**: absolute left/top so click targets move with panned content
 
 ### 1.3 Inspector
 
@@ -137,10 +143,12 @@ Typed property editing for the selected widget.
 - [x] Built as a `scroll_view` containing `panel` sections with `vstack` form layouts
 - [x] Changes write back to the description format and the canvas updates in real time
 - [x] Read-only events display
-- [ ] `color_picker` for colors, `slider` for ranges
-- [ ] **Widget name editor**: `text_input` at the top of the inspector for the user-facing name (drives tree panel label, generated code identifiers, and accessibility labels)
-- [ ] **Event wiring section**: list available events for the widget type, each with a `select` to choose event type (Message or Navigate) and a `text_input` for the name/target — Message events name a `Message` enum variant, Navigate events pick a target screen from the project's screen list
-- [ ] Theme override section: per-widget style overrides layered on the active theme
+- [x] `slider` + `number_input` paired rows for ranges (opacity, corner radius, border width, flex grow) — unique keys per slider, values update live
+- [ ] `color_picker` for color properties (background, border_color, text_color)
+- [x] **Widget name editor**: `text_input` at the top of the inspector with live `on_change` updates — drives tree panel label, generated code identifiers, and accessibility labels
+- [x] **Event wiring section**: lists bound events with remove button, shows add buttons for available unbound events per widget type (on_click, on_change, on_submit per widget). Events default to Message type.
+- [x] **Style override section**: slider+number_input rows for opacity, corner_radius, border_width, flex_grow; number_input for font_size; checkbox for disabled — values write to NodeStyle and render live on canvas
+- [ ] Full theme override section: per-widget style overrides for all NodeStyle fields including dimensions, spacing, alignment, colors
 
 ### 1.4 Palette
 
@@ -177,12 +185,14 @@ The top-level application layout.
 - [x] `status_bar` with selection count and zoom %
 - [x] Sample design document for initial content
 - [ ] Toolbar: `hstack` of `icon_button`s — selection mode, hand/pan mode, zoom controls, alignment tools, theme switcher, export button
-- [ ] **Screen list**: panel above or integrated into the palette showing all screens in the project — click to switch the active screen on the canvas, right-click or menu to add/rename/delete/reorder screens, drag to reorder, visual indicator for the start screen
+- [x] **Screen list**: panel above the palette showing all screens — click to switch active screen, add-screen button, start screen indicator. Workspace uses `Signal<Project>` + `Signal<usize>` shared across canvas/inspector/palette.
+- [ ] Screen list enhancements: right-click context menu for rename/delete/reorder, drag to reorder, set-as-start
 - [ ] **Widget tree panel** ("Layers"): hierarchical `tree_view` of the active screen's widget tree — click to select, drag to reorder/reparent, eye icon to toggle visibility, lock icon to prevent edits, shows widget name (or type if unnamed), double-click to rename
 - [ ] **Context menus**: right-click on canvas or tree panel — Cut, Copy, Paste, Duplicate, Delete, Wrap in Container (HStack/VStack/ZStack/Panel), Unwrap, Move to Screen, Rename, Lock/Unlock, Hide/Show
 - [ ] **Alignment & distribution tools**: toolbar buttons and keyboard shortcuts — align selected widgets (left/center/right/top/middle/bottom), distribute evenly (horizontal/vertical). Operates on multi-selection within a shared container.
 - [ ] **Undo/redo**: command-pattern stack operating on description format diffs — every user action (add, delete, move, edit property, rename) is a reversible command. Cmd+Z / Cmd+Shift+Z. Clear indication of undo depth in the Edit menu.
-- [ ] **Keyboard shortcuts for editing**: Delete/Backspace (delete), Cmd+C/V/D (copy/paste/duplicate), Cmd+G/Shift+Cmd+G (wrap/unwrap), arrow keys (nudge in tree order), Escape (select parent), Tab/Shift+Tab (select next/prev sibling), Cmd+0 (zoom to fit), Cmd+1 (zoom to selection)
+- [x] **Keyboard shortcuts for editing** (partial): Delete/Backspace (delete), Cmd+C/V/D (copy/paste/duplicate), Cmd+G/Shift+Cmd+G (wrap/unwrap)
+- [ ] **Keyboard shortcuts for editing** (remaining): arrow keys (nudge in tree order), Escape (select parent), Tab/Shift+Tab (select next/prev sibling), Cmd+0 (zoom to fit), Cmd+1 (zoom to selection)
 - [ ] **Search in project**: Cmd+F opens a search bar — find widgets by name, type, or property value across all screens. Results are clickable (navigates to screen + selects widget).
 - [ ] **Welcome screen**: shown on launch when no project is open — recent projects list, "New Project" with template picker, "Open Project" file dialog
 - [ ] Project save/load (JSON serialization of the full description tree + metadata — now includes all screens)
