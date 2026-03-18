@@ -46,10 +46,13 @@ Every widget the builder needs to both *use* in its chrome and *offer* on the pa
 
 The builder currently has:
 - [x] **Studio theme** — 4 variants (Light, Dark, True Black, High Contrast) with 4 size presets
-- [x] **Theme demo app** — interactive preview of all widget variants, theme cycling, size scaling
+- [x] **AppBuilder integration** — reactive signals, ambient theming via ThemeContext, keyboard shortcuts
 - [x] **Security hardening** — `#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]`, `main() -> Result`, cargo-deny, CI workflow
 - [x] **User preferences (appearance)** — scheme preference (System / Fixed) and size preset persist across sessions via `settings.json` in platform config dir
-- [ ] No builder functionality yet — remaining Phase 1 work has not started
+- [x] **Description format (1.1)** — `WidgetNode` enum with 27 widget types, `NodeStyle` overrides, `Project`/`ProjectMetadata`, serde JSON round-trip, schema versioning, named event bindings, 28 tests
+- [x] **Canvas (1.2 MVP)** — pannable/zoomable surface rendering live widget tree from description format, click-to-select with shift-click multi-select, selection highlight, pointer-events disabled on design widgets, all 27 widget types rendered via real lumina-ui builders
+- [x] **Workspace shell (1.6 MVP)** — split_view layout (palette | canvas | inspector), toolbar, status bar with selection count and zoom %, sample design document
+- [ ] Palette, inspector, export, undo/redo, design linting, build & distribute — not yet started
 
 ---
 
@@ -673,7 +676,7 @@ All available features have Studio theme overrides implemented. Shared element t
 | Phase | Name | Key Deliverable | Status |
 |-------|------|----------------|--------|
 | 0 | Prerequisites | lumina-ui widgets + lumina drag-and-drop | ✅ Complete |
-| 1 | Core Builder | Description format, canvas, inspector, export, workspace shell, user preferences, design linting, build & distribute (via cargo-ship) | 1.7 appearance prefs complete |
+| 1 | Core Builder | Description format, canvas, inspector, export, workspace shell, user preferences, design linting, build & distribute (via cargo-ship) | 1.1, 1.2 MVP, 1.6 MVP, 1.7 complete |
 | 2 | Assets | Image/icon management, project asset sidebar | Not started |
 | 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens | Not started |
 | 4 | Accessibility | Live auditing overlay, simulation modes, AI assistant | Not started |
