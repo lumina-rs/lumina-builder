@@ -270,7 +270,7 @@ impl NodeStyle {
 ///
 /// Each variant stores only the content/behavior properties unique to that
 /// widget type. Visual/layout overrides go in [`NodeStyle`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum Widget {
     // ── Layout (5) ──────────────────────────────────────────────────────
@@ -460,6 +460,118 @@ fn default_slider_max() -> f32 {
 }
 
 impl Widget {
+    /// Returns `true` if this widget type can contain children.
+    pub fn is_container(&self) -> bool {
+        matches!(
+            self,
+            Widget::VStack { .. }
+                | Widget::HStack { .. }
+                | Widget::ZStack
+                | Widget::ScrollView
+                | Widget::SplitView { .. }
+                | Widget::Panel { .. }
+                | Widget::Toolbar
+                | Widget::StatusBar
+        )
+    }
+
+    /// Creates a default widget instance for the given type name.
+    pub fn default_for_type(type_name: &str) -> Option<Widget> {
+        Some(match type_name {
+            "VStack" => Widget::VStack { gap: Some(8.0) },
+            "HStack" => Widget::HStack { gap: Some(8.0) },
+            "ZStack" => Widget::ZStack,
+            "Spacer" => Widget::Spacer { min_size: None },
+            "Divider" => Widget::Divider {
+                vertical: false,
+                thickness: None,
+                color: None,
+            },
+            "ScrollView" => Widget::ScrollView,
+            "SplitView" => Widget::SplitView {
+                ratio: 0.5,
+                vertical: false,
+            },
+            "Panel" => Widget::Panel { glass: None },
+            "Button" => Widget::Button {
+                text: "Button".to_string(),
+                variant: ButtonVariant::Primary,
+            },
+            "Checkbox" => Widget::Checkbox {
+                label: "Checkbox".to_string(),
+                checked: false,
+            },
+            "Toggle" => Widget::Toggle {
+                label: "Toggle".to_string(),
+                on: false,
+            },
+            "RadioGroup" => Widget::RadioGroup {
+                options: vec!["Option 1".into(), "Option 2".into()],
+                selected: 0,
+            },
+            "Slider" => Widget::Slider {
+                min: 0.0,
+                max: 100.0,
+                value: 50.0,
+                step: None,
+            },
+            "TextInput" => Widget::TextInput {
+                placeholder: "Enter text\u{2026}".to_string(),
+                value: String::new(),
+            },
+            "TextArea" => Widget::TextArea {
+                placeholder: "Enter text\u{2026}".to_string(),
+                value: String::new(),
+                rows: Some(3),
+            },
+            "NumberInput" => Widget::NumberInput {
+                value: 0.0,
+                min: None,
+                max: None,
+                step: None,
+                precision: None,
+            },
+            "ColorPicker" => Widget::ColorPicker,
+            "Select" => Widget::Select {
+                options: vec!["Option 1".into(), "Option 2".into()],
+                selected: None,
+                placeholder: "Select\u{2026}".into(),
+            },
+            "Label" => Widget::Label {
+                text: "Label".to_string(),
+            },
+            "Image" => Widget::Image {
+                source: String::new(),
+                fit: None,
+                alt: "Image".to_string(),
+            },
+            "Icon" => Widget::Icon {
+                name: "icon".to_string(),
+                size: None,
+                color: None,
+            },
+            "Tabs" => Widget::Tabs {
+                labels: vec!["Tab 1".into(), "Tab 2".into()],
+                active: 0,
+            },
+            "ProgressBar" => Widget::ProgressBar {
+                value: 0.5,
+                label: None,
+            },
+            "Badge" => Widget::Badge {
+                text: "Badge".to_string(),
+                variant: BadgeVariant::Default,
+            },
+            "Chip" => Widget::Chip {
+                text: "Chip".to_string(),
+                selected: false,
+            },
+            "Toolbar" => Widget::Toolbar,
+            "StatusBar" => Widget::StatusBar,
+            _ => return None,
+        })
+    }
+
     /// Returns the human-readable type name for this widget.
     pub fn type_name(&self) -> &'static str {
         match self {
@@ -502,7 +614,7 @@ impl Widget {
 ///
 /// Each node has a unique ID, a widget type with its properties, optional
 /// style overrides, named event bindings, and ordered children.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WidgetNode {
     /// Unique identifier for this node.
     pub id: NodeId,
@@ -536,6 +648,24 @@ impl WidgetNode {
             events: BTreeMap::new(),
             children: Vec::new(),
         }
+    }
+
+    /// Finds a node by ID in the tree (immutable).
+    pub fn find_node(&self, id: &str) -> Option<&WidgetNode> {
+        if self.id.0 == id {
+            return Some(self);
+        }
+        self.children.iter().find_map(|child| child.find_node(id))
+    }
+
+    /// Finds a node by ID in the tree (mutable).
+    pub fn find_node_mut(&mut self, id: &str) -> Option<&mut WidgetNode> {
+        if self.id.0 == id {
+            return Some(self);
+        }
+        self.children
+            .iter_mut()
+            .find_map(|child| child.find_node_mut(id))
     }
 
     /// Appends a child node.
@@ -1076,6 +1206,115 @@ mod tests {
     }
 
     // ── NodeStyle ───────────────────────────────────────────────────────
+
+    // ── Tree traversal ────────────────────────────────────────────────
+
+    #[test]
+    fn find_node_returns_self() {
+        let node = WidgetNode::new(Widget::Label {
+            text: "Hello".to_string(),
+        });
+        let id = node.id.0.clone();
+        assert!(node.find_node(&id).is_some());
+    }
+
+    #[test]
+    fn find_node_returns_nested_child() {
+        let inner = WidgetNode::new(Widget::Button {
+            text: "OK".to_string(),
+            variant: ButtonVariant::Primary,
+        });
+        let inner_id = inner.id.0.clone();
+        let tree = WidgetNode::new(Widget::VStack { gap: None }).with_child(inner);
+        assert!(tree.find_node(&inner_id).is_some());
+        assert!(tree.find_node("nonexistent").is_none());
+    }
+
+    #[test]
+    fn find_node_mut_modifies_nested() {
+        let inner = WidgetNode::new(Widget::Label {
+            text: "Before".to_string(),
+        });
+        let inner_id = inner.id.0.clone();
+        let mut tree = WidgetNode::new(Widget::VStack { gap: None }).with_child(inner);
+
+        if let Some(node) = tree.find_node_mut(&inner_id) {
+            if let Widget::Label { text } = &mut node.widget {
+                *text = "After".to_string();
+            }
+        }
+
+        let found = tree.find_node(&inner_id).unwrap();
+        if let Widget::Label { text } = &found.widget {
+            assert_eq!(text, "After");
+        } else {
+            panic!("Expected Label");
+        }
+    }
+
+    // ── Widget helpers ───────────────────────────────────────────────
+
+    #[test]
+    fn is_container_correct() {
+        assert!(Widget::VStack { gap: None }.is_container());
+        assert!(Widget::HStack { gap: None }.is_container());
+        assert!(Widget::Panel { glass: None }.is_container());
+        assert!(
+            !Widget::Label {
+                text: String::new()
+            }
+            .is_container()
+        );
+        assert!(
+            !Widget::Button {
+                text: String::new(),
+                variant: ButtonVariant::Primary
+            }
+            .is_container()
+        );
+    }
+
+    #[test]
+    fn default_for_type_all_27() {
+        let types = [
+            "VStack",
+            "HStack",
+            "ZStack",
+            "Spacer",
+            "Divider",
+            "ScrollView",
+            "SplitView",
+            "Panel",
+            "Button",
+            "Checkbox",
+            "Toggle",
+            "RadioGroup",
+            "Slider",
+            "TextInput",
+            "TextArea",
+            "NumberInput",
+            "ColorPicker",
+            "Select",
+            "Label",
+            "Image",
+            "Icon",
+            "Tabs",
+            "ProgressBar",
+            "Badge",
+            "Chip",
+            "Toolbar",
+            "StatusBar",
+        ];
+        for t in types {
+            assert!(
+                Widget::default_for_type(t).is_some(),
+                "default_for_type({t}) returned None"
+            );
+        }
+        assert!(Widget::default_for_type("Nonexistent").is_none());
+    }
+
+    // ── NodeStyle ───────────────────────────────────────────────────
 
     #[test]
     fn node_style_default_is_empty() {

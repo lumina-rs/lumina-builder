@@ -20,8 +20,8 @@ use crate::description::{BadgeVariant, ButtonVariant, NodeStyle, Widget, WidgetN
 /// Selection highlight color (blue-500, #3B82F6).
 const SELECTION_COLOR: Color = Color::hex(0x3B82F6);
 
-/// Canvas background (neutral gray).
-const CANVAS_BG: Color = Color::hex(0xEBEBEB);
+/// Canvas background fallback (neutral gray — overridden by theme in build).
+const CANVAS_BG_FALLBACK: Color = Color::hex(0xEBEBEB);
 
 /// Minimum zoom level.
 const MIN_ZOOM: f32 = 0.1;
@@ -59,6 +59,10 @@ impl CanvasState {
         let pan_x = self.pan_x.get();
         let pan_y = self.pan_y.get();
 
+        // Use theme background so design widgets are readable in all modes
+        let theme = lumina_ui::theme::ThemeContext::current_theme();
+        let canvas_bg = theme.colors().background;
+
         // Render the design tree with selection wrappers
         let content = self.render_node(root);
 
@@ -81,7 +85,7 @@ impl CanvasState {
                     .width_fill()
                     .flex_grow(1.0)
                     .overflow(Overflow::Hidden)
-                    .background(CANVAS_BG),
+                    .background(canvas_bg),
             )
             .child(surface)
             .on_scroll({
@@ -305,13 +309,17 @@ fn render_widget(widget: &Widget, style: &NodeStyle, children: Vec<View>) -> Vie
 
         // ── Display ─────────────────────────────────────────────────────
         Widget::Label { text } => {
+            let theme = lumina_ui::theme::ThemeContext::current_theme();
             let mut l = label(text);
             if let Some(size) = style.font_size {
                 l = l.font_size(size);
             }
-            if let Some(color) = style.text_color.as_ref().and_then(|c| c.to_color()) {
-                l = l.color(color);
-            }
+            let color = style
+                .text_color
+                .as_ref()
+                .and_then(|c| c.to_color())
+                .unwrap_or(theme.colors().text);
+            l = l.color(color);
             l.build()
         }
         Widget::Image {

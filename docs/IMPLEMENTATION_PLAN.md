@@ -49,10 +49,38 @@ The builder currently has:
 - [x] **AppBuilder integration** — reactive signals, ambient theming via ThemeContext, keyboard shortcuts
 - [x] **Security hardening** — `#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]`, `main() -> Result`, cargo-deny, CI workflow
 - [x] **User preferences (appearance)** — scheme preference (System / Fixed) and size preset persist across sessions via `settings.json` in platform config dir
-- [x] **Description format (1.1)** — `WidgetNode` enum with 27 widget types, `NodeStyle` overrides, `Project`/`ProjectMetadata`, serde JSON round-trip, schema versioning, named event bindings, 28 tests
+- [x] **Description format (1.1)** — `WidgetNode` enum with 27 widget types, `NodeStyle` overrides, `Project`/`ProjectMetadata`, serde JSON round-trip, schema versioning, named event bindings, tree traversal (`find_node`/`find_node_mut`), `Widget::is_container`/`default_for_type`, 37 tests
 - [x] **Canvas (1.2 MVP)** — pannable/zoomable surface rendering live widget tree from description format, click-to-select with shift-click multi-select, selection highlight, pointer-events disabled on design widgets, all 27 widget types rendered via real lumina-ui builders
+- [x] **Inspector (1.3 MVP)** — typed property editors for all 27 widget types (text_input for strings, number_input for numbers, select for enums, clickable checkbox for booleans), events display, scroll_view wrapper, writes changes back to document signal for live canvas preview
+- [x] **Palette (1.4 MVP)** — categorized widget catalog (Layout/Containers/Input/Display/Chrome), text search/filter, click-to-add inserts into selected container or document root, all 27 widget types available
 - [x] **Workspace shell (1.6 MVP)** — split_view layout (palette | canvas | inspector), menu bar (File/Edit/View with dropdown menus), status bar with selection count and zoom %, sample design document, theme-derived font sizes throughout chrome
-- [ ] Palette, inspector, export, undo/redo, design linting, build & distribute — not yet started
+- [ ] Export, undo/redo, design linting, build & distribute — not yet started
+
+### Blocked: Upstream Missing Primitives
+
+These issues block builder features and need to be resolved in the upstream `lumina` or `lumina-ui` crates. They are **not** worked around in the builder.
+
+#### 1. Text rendering ignores per-view Style transforms (lumina)
+
+**Affects:** Canvas pan/zoom — quads (backgrounds, borders) move with `.translation()` and `.scale_uniform()` but text stays fixed in its original layout position.
+
+**Root cause:** In `lumina/src/layout/view_tree_render.rs`, quad generation (lines 521–525, 706–710) extracts `effective_style.translation` and adds it to both the current view's position and the child coordinate base (`child_x`, `child_y` at line 582–587). Text generation in `lumina/src/layout/view_tree_text.rs` skips this entirely — it computes position from layout coordinates and padding (lines 159–170) without ever reading `effective_style.translation`. The same is true for `scale_3d` — quads apply it (line 50–51) but text never references it.
+
+Text *does* respect the tree-wide `RenderTransform` (applied at lines 172–188 in `view_tree_text.rs`), but `RenderTransform` is a global transform, not the per-view `Style` transform. The fix is to compute and apply `tx`/`ty` from `effective_style.translation` in `generate_text_recursive` and `generate_clipped_text_recursive`, and cascade them to child coordinates, matching the quad pipeline.
+
+#### 2. WidgetIcons not loaded — icon-dependent widgets show unicode fallbacks (lumina-ui)
+
+**Affects:** Select dropdowns show `▾` instead of a chevron icon. Any widget using `WidgetIcons` (select, tree_view disclosure arrows, close buttons) falls back to unicode glyphs.
+
+**Root cause:** `WidgetIcons::load(&mut Renderer, size)` in `lumina-ui/src/icons/mod.rs` (line 458) must be called explicitly during app setup to rasterize embedded SVGs into textures. The loaded icons must then be passed to the theme via `with_widget_icons()`. The builder's `on_setup` callback doesn't call `WidgetIcons::load()`, so `Theme::widget_icons()` returns `None` and all icon-dependent widgets fall back to `IconSource::glyph(char)`.
+
+**Fix:** In the builder's `on_setup`, call `WidgetIcons::load()` with the renderer from `SetupContext`, then configure the `StudioTheme` to return them from `widget_icons()`. This requires `SetupContext` to expose `&mut Renderer` (verify this is the case).
+
+#### 3. AppBuilder auto-scroll wraps content and may interfere with layout (lumina-ui)
+
+**Affects:** The builder's workspace layout fills the window and manages its own scrolling via split_view panes and canvas pan/zoom. The app builder's auto-scroll feature (enabled by default) wraps the content in an additional scroll container (`key="app-scroll-viewport"` / `key="app-scroll-content"`) that can interfere with the builder's layout and event handling.
+
+**Status:** Mitigated by calling `.scroll(false)` on the app builder. Documented here for reference — if the app builder's scroll infrastructure changes, this may need revisiting.
 
 ---
 
@@ -732,7 +760,7 @@ All available features have Studio theme overrides implemented. Shared element t
 | Phase | Name | Key Deliverable | Status |
 |-------|------|----------------|--------|
 | 0 | Prerequisites | lumina-ui widgets + lumina drag-and-drop | ✅ Complete |
-| 1 | Core Builder | Description format, canvas, inspector, export, workspace shell, user preferences, design linting, build & distribute (via cargo-ship), artboards & device framing | 1.1, 1.2 MVP, 1.6 MVP, 1.7 complete |
+| 1 | Core Builder | Description format, canvas, inspector, export, workspace shell, user preferences, design linting, build & distribute (via cargo-ship), artboards & device framing | 1.1, 1.2 MVP, 1.3 MVP, 1.4 MVP, 1.6 MVP, 1.7 partial |
 | 2 | Assets | Image/icon management, project asset sidebar | Not started |
 | 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens | Not started |
 | 4 | Accessibility | Live auditing overlay, simulation modes, AI assistant | Not started |

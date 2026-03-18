@@ -3,17 +3,17 @@
 //! Ties together palette (left), canvas (center), and inspector (right)
 //! in a split-pane layout with toolbar and status bar.
 
-use std::collections::HashSet;
-
 use lumina::{Signal, Style, View};
 use lumina_ui::layout::label;
-use lumina_ui::theme::{Theme, ThemeContext};
+use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
-    menu_bar, menu_bar_item, menu_item, menu_separator, panel, split_view, status_bar,
+    menu_bar, menu_bar_item, menu_item, menu_separator, split_view, status_bar,
 };
 
 use crate::canvas::CanvasState;
 use crate::description::{ButtonVariant, Widget, WidgetNode};
+use crate::inspector::InspectorState;
+use crate::palette::PaletteState;
 
 // =============================================================================
 // Sample Design
@@ -67,7 +67,7 @@ pub fn sample_design() -> WidgetNode {
 // Workspace
 // =============================================================================
 
-/// Workspace state — owns the canvas and design document.
+/// Workspace state — owns the canvas, palette, inspector, and design document.
 #[derive(Clone)]
 pub struct Workspace {
     /// The design being edited.
@@ -75,6 +75,12 @@ pub struct Workspace {
 
     /// Canvas state (pan, zoom, selection).
     pub canvas: CanvasState,
+
+    /// Palette sidebar state.
+    pub palette: PaletteState,
+
+    /// Inspector sidebar state.
+    pub inspector: InspectorState,
 
     /// Split ratio for palette (left) vs content (right).
     outer_ratio: Signal<f32>,
@@ -86,9 +92,15 @@ pub struct Workspace {
 impl Workspace {
     /// Creates a new workspace with the given design root.
     pub fn new(root: WidgetNode) -> Self {
+        let document = Signal::new(root);
+        let canvas = CanvasState::new();
+        let palette = PaletteState::new(document.clone(), canvas.selection.clone());
+        let inspector = InspectorState::new(document.clone(), canvas.selection.clone());
         Self {
-            document: Signal::new(root),
-            canvas: CanvasState::new(),
+            document,
+            canvas,
+            palette,
+            inspector,
             outer_ratio: Signal::new(0.15),
             inner_ratio: Signal::new(0.75),
         }
@@ -159,13 +171,13 @@ impl Workspace {
         .build();
 
         // ── Palette (left sidebar) ──────────────────────────────────────
-        let palette_panel = build_palette_stub(&*theme);
+        let palette_panel = self.palette.build();
 
         // ── Canvas (center) ─────────────────────────────────────────────
         let canvas_view = self.canvas.build(&doc);
 
         // ── Inspector (right sidebar) ───────────────────────────────────
-        let inspector_panel = build_inspector_stub(&*theme, &self.canvas.selection);
+        let inspector_panel = self.inspector.build();
 
         // ── Status bar ──────────────────────────────────────────────────
         let zoom_pct = (self.canvas.zoom.get() * 100.0) as u32;
@@ -215,61 +227,4 @@ impl Workspace {
             )
             .children(vec![mb, main_area, sb])
     }
-}
-
-// =============================================================================
-// Stub Panels (replaced by real implementations in Phase 1.3 / 1.4)
-// =============================================================================
-
-/// Placeholder palette sidebar — lists widget categories.
-fn build_palette_stub(theme: &dyn Theme) -> View {
-    let tc = theme.colors();
-    let body = theme.font_size();
-    let small = theme.small_size();
-
-    let header = label("Palette").font_size(body).color(tc.text).build();
-
-    let categories = ["Layout", "Containers", "Input", "Display", "Chrome"];
-    let mut items: Vec<View> = vec![header];
-    for cat in &categories {
-        items.push(
-            label(*cat)
-                .font_size(small)
-                .color(tc.text_secondary)
-                .build(),
-        );
-    }
-
-    panel()
-        .corner_radius(0.0)
-        .build(items)
-        .with_style(|s| s.width_percent(100.0).height_percent(100.0))
-}
-
-/// Placeholder inspector sidebar — shows selection info.
-fn build_inspector_stub(theme: &dyn Theme, selection: &Signal<HashSet<String>>) -> View {
-    let tc = theme.colors();
-    let body = theme.font_size();
-    let small = theme.small_size();
-
-    let header = label("Inspector").font_size(body).color(tc.text).build();
-
-    let sel = selection.get_untracked();
-    let info = if sel.is_empty() {
-        label("Select a widget to inspect its properties.")
-            .font_size(small)
-            .color(tc.text_secondary)
-            .build()
-    } else {
-        let count = sel.len();
-        label(format!("{count} widget(s) selected"))
-            .font_size(small)
-            .color(tc.text_secondary)
-            .build()
-    };
-
-    panel()
-        .corner_radius(0.0)
-        .build(vec![header, info])
-        .with_style(|s| s.width_percent(100.0).height_percent(100.0))
 }

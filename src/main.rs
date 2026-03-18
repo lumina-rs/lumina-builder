@@ -7,6 +7,8 @@
 
 mod canvas;
 mod description;
+mod inspector;
+mod palette;
 mod preferences;
 mod theme;
 mod workspace;
@@ -80,6 +82,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     lumina_ui::app("Lumina Builder")
         .maximized(true)
         .min_size(800, 500)
+        .scroll(false)
         .on_setup({
             let scheme = scheme.clone();
             let size_preset = size_preset.clone();
