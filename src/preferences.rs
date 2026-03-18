@@ -117,7 +117,10 @@ mod tests {
 
     #[test]
     fn scheme_preference_default_is_system() {
-        assert!(matches!(SchemePreference::default(), SchemePreference::System));
+        assert!(matches!(
+            SchemePreference::default(),
+            SchemePreference::System
+        ));
     }
 
     #[test]
@@ -132,13 +135,21 @@ mod tests {
         let json = serde_json::to_string(&original).unwrap();
         let restored: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(restored.version, 1);
-        assert!(matches!(restored.appearance.scheme, SchemePreference::System));
+        assert!(matches!(
+            restored.appearance.scheme,
+            SchemePreference::System
+        ));
         assert_eq!(restored.appearance.size_preset, SizePreset::Large);
     }
 
     #[test]
     fn json_roundtrip_fixed_scheme() {
-        for scheme in [Scheme::Light, Scheme::Dark, Scheme::TrueBlack, Scheme::HighContrast] {
+        for scheme in [
+            Scheme::Light,
+            Scheme::Dark,
+            Scheme::TrueBlack,
+            Scheme::HighContrast,
+        ] {
             let original = Settings {
                 version: 1,
                 appearance: AppearanceSettings {
@@ -175,7 +186,12 @@ mod tests {
 
     #[test]
     fn all_size_presets_roundtrip() {
-        for size in [SizePreset::Compact, SizePreset::Default, SizePreset::Large, SizePreset::ExtraLarge] {
+        for size in [
+            SizePreset::Compact,
+            SizePreset::Default,
+            SizePreset::Large,
+            SizePreset::ExtraLarge,
+        ] {
             let original = Settings {
                 version: 1,
                 appearance: AppearanceSettings {
