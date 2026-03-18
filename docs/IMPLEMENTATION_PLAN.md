@@ -92,6 +92,7 @@ The serializable UI tree that is the source of truth for every design.
 - [x] `PartialEq` on `Widget` / `WidgetNode` for signal change detection
 - [ ] **Widget naming**: optional `name: Option<String>` on `WidgetNode` — user-facing label for the tree panel, generated code identifiers, and accessibility. Unnamed widgets show their type ("Button") in the tree panel; named widgets show their name ("Login Button").
 - [ ] **Lock / hide flags**: `locked: bool`, `hidden: bool` on `WidgetNode` — locked widgets can't be selected or edited on canvas, hidden widgets don't render on canvas (both still export)
+- [ ] **Custom widget variant**: `Widget::Custom { type_name, properties }` — stores manifest name and configured property values as `BTreeMap<String, serde_json::Value>` (see §1.12)
 
 #### Screens & Navigation
 
@@ -163,6 +164,7 @@ Template-based Rust code generation.
   - A `Message` enum with: one variant per named message event, plus `NavigateTo(Screen)` for navigation events
 - [ ] Generate `app.rs` (first export only): scaffold with `AppState` struct (includes `screen: Screen` initialized to the start screen), `update()` function with `NavigateTo` arm pre-wired, empty match arms for user messages
 - [ ] On re-export: regenerate `ui.rs`, detect new/removed message variants and screens, warn user about `app.rs` changes needed
+- [ ] **Custom widget export**: manifested widgets export as builder-pattern calls with configured properties; slots export as `slots::name(state)` calls to a user-owned `slots.rs` (see §1.12)
 - [ ] Generated code must be idiomatic, readable, and `cargo fmt`-clean
 - [ ] `include_bytes!` embedding for project assets
 
@@ -480,6 +482,57 @@ Interactive prototype mode — press Play and use the design as if it were the r
 - **§1.2 Canvas**: preview mode reuses the same canvas view but swaps the render path — design mode uses `pointer_events_none` wrappers with selection handlers; preview mode renders widgets normally with full interactivity.
 - **§1.5 Export**: if preview works, export should produce equivalent behavior. Preview is the verification step before export.
 - **§1.10 Artboards**: preview uses the artboard dimensions as the viewport size.
+
+### 1.12 Custom Widgets
+
+Users bring their own widgets into the builder. A custom widget with a manifest is a first-class citizen (typed properties, inspector editing, clean code generation). A custom widget without a manifest is a slot — a named placeholder that exports as a function call.
+
+#### Widget Manifest
+
+A JSON manifest declares the widget's name, typed properties, preview, and constructor:
+
+```json
+{
+  "name": "CandlestickChart",
+  "properties": {
+    "height": { "type": "f32", "default": 300.0 },
+    "theme": { "type": "enum", "options": ["light", "dark"], "default": "dark" },
+    "show_volume": { "type": "bool", "default": true }
+  },
+  "preview": "assets/chart_preview.png",
+  "constructor": "my_chart_lib::candlestick"
+}
+```
+
+Manifests live in the project directory (e.g., `widgets/CandlestickChart.json`). The builder watches for changes and reloads.
+
+#### Builder Integration
+
+- [ ] **Manifest loader**: scan project `widgets/` directory for `.json` manifests, parse into a custom widget registry
+- [ ] **Palette integration**: custom widgets appear in a "Custom" category in the palette, alongside the 27 built-in types
+- [ ] **Inspector integration**: properties from the manifest get typed editors automatically — `f32` → number_input, `bool` → checkbox, `enum` → select, `String` → text_input. Same editor infrastructure as built-in widgets.
+- [ ] **Canvas preview**: renders the manifest's `preview` image (or a sized placeholder with the widget name if no preview is provided)
+- [ ] **Description format**: `Widget::Custom { type_name, properties: BTreeMap<String, serde_json::Value> }` variant — stores the manifest name and configured property values
+
+#### Export
+
+- [ ] Custom widgets with manifests export as builder-pattern calls using the declared constructor:
+  ```rust
+  my_chart_lib::candlestick(&state.prices)
+      .height(300.0)
+      .theme(ChartTheme::Dark)
+      .show_volume(true)
+      .build()
+  ```
+- [ ] Custom widgets without manifests (slots) export as function calls to a `slots` module:
+  ```rust
+  slots::candlestick_chart(state)
+  ```
+  The `slots.rs` file is user-owned (never overwritten on re-export), same as `app.rs`.
+
+#### Slot as Degenerate Case
+
+A custom widget with no manifest is a **slot** — a named opaque placeholder. No typed properties, gray box on canvas, exports as a bare function call. Users create slots from the palette ("Custom > Slot") and name them in the inspector. This is the escape hatch for truly opaque integrations (WebView, GPU surfaces, C bindings) where the builder can't meaningfully manage properties.
 
 ---
 
