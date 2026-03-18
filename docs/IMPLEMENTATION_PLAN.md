@@ -99,10 +99,12 @@ The serializable UI tree that is the source of truth for every design.
 
 A project contains one or more **screens** — each screen is a named `WidgetNode` root representing a distinct page/view of the app (Login, Dashboard, Settings, etc.). The project's source of truth is `Vec<Screen>`, not a single root.
 
-- [ ] `Screen` struct: `name: String`, `root: WidgetNode`, `is_start: bool` (which screen shows on app launch)
-- [ ] Project holds `Vec<Screen>` instead of a single `root: WidgetNode`
-- [ ] Event bindings gain a **navigation event type** alongside message events: `NavigateTo(screen_name)` — a first-class binding that references another screen by name, not an arbitrary string
-- [ ] Renaming/deleting a screen updates all `NavigateTo` references (or flags broken ones)
+- [x] `Screen` struct: `name: String`, `root: WidgetNode`, `is_start: bool` (which screen shows on app launch)
+- [x] Project holds `Vec<Screen>` instead of a single `root: WidgetNode` (schema version bumped to 2)
+- [x] `EventAction` enum: `Message { name }` | `NavigateTo { screen }` — replaces plain string event values
+- [x] `Project::rename_screen()` updates all `NavigateTo` references across the project
+- [x] `Project::broken_nav_refs()` detects references to non-existent screens
+- [x] `Project::start_screen()` / `start_screen_mut()` with fallback to first screen
 - [ ] Shared layouts (e.g., a persistent nav bar across screens) are handled by component instances (§10) or by a designated "shell" screen that wraps the routed content — not by duplicating widgets across screens
 
 ### 1.2 Canvas

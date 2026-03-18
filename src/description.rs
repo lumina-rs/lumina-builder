@@ -10,7 +10,7 @@
 //! The format supports lossless JSON round-tripping with schema versioning
 //! for forward compatibility.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -140,6 +140,55 @@ pub enum JustifyContent {
     SpaceBetween,
     SpaceAround,
     SpaceEvenly,
+}
+
+// =============================================================================
+// Event Actions
+// =============================================================================
+
+/// What happens when a widget event fires.
+///
+/// Each widget can bind events (e.g., `on_click`) to either a message
+/// (dispatched to the app's `update()` function) or a navigation action
+/// (switches to another screen).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum EventAction {
+    /// Fires a message variant in the app's `update()` function.
+    ///
+    /// `name` becomes a variant in the generated `Message` enum.
+    Message { name: String },
+
+    /// Navigates to another screen in the project.
+    ///
+    /// `screen` is the target screen's name. Validated against the
+    /// project's screen list — broken references are flagged.
+    NavigateTo { screen: String },
+}
+
+impl EventAction {
+    /// Convenience constructor for a message event.
+    pub fn message(name: &str) -> Self {
+        Self::Message {
+            name: name.to_string(),
+        }
+    }
+
+    /// Convenience constructor for a navigation event.
+    pub fn navigate_to(screen: &str) -> Self {
+        Self::NavigateTo {
+            screen: screen.to_string(),
+        }
+    }
+}
+
+impl std::fmt::Display for EventAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EventAction::Message { name } => write!(f, "{name}"),
+            EventAction::NavigateTo { screen } => write!(f, "\u{2192} {screen}"),
+        }
+    }
 }
 
 // =============================================================================
@@ -626,12 +675,14 @@ pub struct WidgetNode {
     #[serde(default, skip_serializing_if = "NodeStyle::is_empty")]
     pub style: NodeStyle,
 
-    /// Named event bindings: event name -> message variant name.
+    /// Named event bindings: event name -> action (message or navigation).
     ///
-    /// For example: `{ "on_click": "SaveClicked" }` means this widget's
-    /// click event maps to `Message::SaveClicked` in the generated code.
+    /// For example: `{ "on_click": { "type": "message", "name": "SaveClicked" } }`
+    /// maps this widget's click event to `Message::SaveClicked` in generated code.
+    /// Or: `{ "on_click": { "type": "navigate_to", "screen": "Dashboard" } }`
+    /// navigates to the Dashboard screen.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub events: BTreeMap<String, String>,
+    pub events: BTreeMap<String, EventAction>,
 
     /// Ordered child nodes (for containers like VStack, Panel, etc.).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -680,9 +731,17 @@ impl WidgetNode {
         self
     }
 
-    /// Adds a named event binding.
+    /// Adds a message event binding.
     pub fn with_event(mut self, event: &str, message: &str) -> Self {
-        self.events.insert(event.to_string(), message.to_string());
+        self.events
+            .insert(event.to_string(), EventAction::message(message));
+        self
+    }
+
+    /// Adds a navigation event binding.
+    pub fn with_navigation(mut self, event: &str, screen: &str) -> Self {
+        self.events
+            .insert(event.to_string(), EventAction::navigate_to(screen));
         self
     }
 
@@ -694,11 +753,51 @@ impl WidgetNode {
 }
 
 // =============================================================================
+// Screen
+// =============================================================================
+
+/// A named screen in the project — one page/view of the app.
+///
+/// Each screen has its own widget tree root. The project contains one or more
+/// screens, and navigation events (`EventAction::NavigateTo`) switch between them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Screen {
+    /// Screen name (used in navigation references and generated code).
+    pub name: String,
+
+    /// The root widget tree for this screen.
+    pub root: WidgetNode,
+
+    /// Whether this is the start screen (shown on app launch).
+    #[serde(default)]
+    pub is_start: bool,
+}
+
+impl Screen {
+    /// Creates a new screen with the given name and an empty VStack root.
+    pub fn new(name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            root: WidgetNode::new(Widget::VStack { gap: Some(8.0) }),
+            is_start: false,
+        }
+    }
+
+    /// Creates a new start screen.
+    pub fn start(name: &str) -> Self {
+        Self {
+            is_start: true,
+            ..Self::new(name)
+        }
+    }
+}
+
+// =============================================================================
 // Project
 // =============================================================================
 
 /// Schema version for the current description format.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// A complete project file containing the UI design.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -710,8 +809,8 @@ pub struct Project {
     /// Project metadata.
     pub metadata: ProjectMetadata,
 
-    /// The root widget tree.
-    pub root: WidgetNode,
+    /// The screens that make up this project.
+    pub screens: Vec<Screen>,
 }
 
 /// Project metadata (name, description, authors, version).
@@ -734,7 +833,7 @@ pub struct ProjectMetadata {
 }
 
 fn default_version() -> u32 {
-    1
+    2
 }
 
 fn default_app_version() -> String {
@@ -742,7 +841,7 @@ fn default_app_version() -> String {
 }
 
 impl Project {
-    /// Creates a new project with the given name and an empty root VStack.
+    /// Creates a new project with a single start screen.
     pub fn new(name: &str) -> Self {
         Self {
             version: SCHEMA_VERSION,
@@ -752,8 +851,114 @@ impl Project {
                 authors: Vec::new(),
                 app_version: default_app_version(),
             },
-            root: WidgetNode::new(Widget::VStack { gap: Some(8.0) }),
+            screens: vec![Screen::start("Main")],
         }
+    }
+
+    /// Returns the start screen (or the first screen as fallback).
+    pub fn start_screen(&self) -> Option<&Screen> {
+        self.screens
+            .iter()
+            .find(|s| s.is_start)
+            .or(self.screens.first())
+    }
+
+    /// Returns the start screen mutably.
+    pub fn start_screen_mut(&mut self) -> Option<&mut Screen> {
+        // Check for is_start first, fall back to first screen.
+        let has_start = self.screens.iter().any(|s| s.is_start);
+        if has_start {
+            self.screens.iter_mut().find(|s| s.is_start)
+        } else {
+            self.screens.first_mut()
+        }
+    }
+
+    /// Finds a screen by name.
+    pub fn screen(&self, name: &str) -> Option<&Screen> {
+        self.screens.iter().find(|s| s.name == name)
+    }
+
+    /// Renames a screen and updates all `NavigateTo` references across the project.
+    /// Returns `false` if the old name wasn't found.
+    pub fn rename_screen(&mut self, old_name: &str, new_name: &str) -> bool {
+        let found = self.screens.iter_mut().any(|s| {
+            if s.name == old_name {
+                s.name = new_name.to_string();
+                true
+            } else {
+                false
+            }
+        });
+        if !found {
+            return false;
+        }
+        // Update all NavigateTo references
+        for screen in &mut self.screens {
+            update_nav_refs(&mut screen.root, old_name, new_name);
+        }
+        true
+    }
+
+    /// Returns all navigation references that point to non-existent screens.
+    pub fn broken_nav_refs(&self) -> Vec<BrokenNavRef> {
+        let screen_names: HashSet<&str> = self.screens.iter().map(|s| s.name.as_str()).collect();
+        let mut broken = Vec::new();
+        for screen in &self.screens {
+            collect_broken_refs(&screen.name, &screen.root, &screen_names, &mut broken);
+        }
+        broken
+    }
+}
+
+/// A navigation reference that points to a screen that doesn't exist.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BrokenNavRef {
+    /// The screen containing the broken reference.
+    pub source_screen: String,
+    /// The node ID with the broken event binding.
+    pub node_id: String,
+    /// The event name (e.g., "on_click").
+    pub event_name: String,
+    /// The target screen name that doesn't exist.
+    pub target_screen: String,
+}
+
+/// Recursively updates `NavigateTo` references in a widget tree.
+fn update_nav_refs(node: &mut WidgetNode, old_name: &str, new_name: &str) {
+    for action in node.events.values_mut() {
+        if let EventAction::NavigateTo { screen } = action {
+            if screen == old_name {
+                *screen = new_name.to_string();
+            }
+        }
+    }
+    for child in &mut node.children {
+        update_nav_refs(child, old_name, new_name);
+    }
+}
+
+/// Recursively collects broken navigation references.
+fn collect_broken_refs(
+    source_screen: &str,
+    node: &WidgetNode,
+    valid_screens: &HashSet<&str>,
+    broken: &mut Vec<BrokenNavRef>,
+) {
+    for (event_name, action) in &node.events {
+        if let EventAction::NavigateTo { screen } = action {
+            if !valid_screens.contains(screen.as_str()) {
+                broken.push(BrokenNavRef {
+                    source_screen: source_screen.to_string(),
+                    node_id: node.id.0.clone(),
+                    event_name: event_name.clone(),
+                    target_screen: screen.clone(),
+                });
+            }
+        }
+    }
+    for child in &node.children {
+        collect_broken_refs(source_screen, child, valid_screens, broken);
     }
 }
 
@@ -1097,15 +1302,20 @@ mod tests {
             text: "Click me".to_string(),
             variant: ButtonVariant::Danger,
         })
-        .with_event("on_click", "ButtonClicked");
+        .with_event("on_click", "ButtonClicked")
+        .with_navigation("on_submit", "Dashboard");
 
         let json = serde_json::to_string_pretty(&node).unwrap();
         let restored: WidgetNode = serde_json::from_str(&json).unwrap();
 
         assert_eq!(node.id, restored.id);
         assert_eq!(
-            restored.events.get("on_click").map(String::as_str),
-            Some("ButtonClicked")
+            restored.events.get("on_click"),
+            Some(&EventAction::message("ButtonClicked"))
+        );
+        assert_eq!(
+            restored.events.get("on_submit"),
+            Some(&EventAction::navigate_to("Dashboard"))
         );
     }
 
@@ -1171,7 +1381,7 @@ mod tests {
         let mut project = Project::new("My App");
         project.metadata.description = "A test project".to_string();
         project.metadata.authors = vec!["Alice".to_string()];
-        project.root = WidgetNode::new(Widget::VStack { gap: Some(16.0) }).with_child(
+        project.screens[0].root = WidgetNode::new(Widget::VStack { gap: Some(16.0) }).with_child(
             WidgetNode::new(Widget::Label {
                 text: "Welcome".to_string(),
             }),
@@ -1185,24 +1395,141 @@ mod tests {
         assert_eq!(restored.metadata.description, "A test project");
         assert_eq!(restored.metadata.authors, vec!["Alice"]);
         assert_eq!(restored.metadata.app_version, "0.1.0");
-        assert_eq!(restored.root.children.len(), 1);
+        assert_eq!(restored.screens.len(), 1);
+        assert_eq!(restored.screens[0].name, "Main");
+        assert!(restored.screens[0].is_start);
+        assert_eq!(restored.start_screen().unwrap().root.children.len(), 1);
     }
 
     #[test]
     fn project_defaults_missing_fields() {
         let json = r#"{
             "metadata": { "name": "Minimal" },
-            "root": {
-                "id": "test-id",
-                "widget": { "type": "VStack" }
-            }
+            "screens": [{
+                "name": "Home",
+                "root": {
+                    "id": "test-id",
+                    "widget": { "type": "VStack" }
+                }
+            }]
         }"#;
         let p: Project = serde_json::from_str(json).unwrap();
-        assert_eq!(p.version, 1);
+        assert_eq!(p.version, 2);
         assert_eq!(p.metadata.name, "Minimal");
         assert_eq!(p.metadata.app_version, "0.1.0");
         assert!(p.metadata.authors.is_empty());
-        assert!(p.root.children.is_empty());
+        assert_eq!(p.screens.len(), 1);
+        assert!(!p.screens[0].is_start); // default is false
+        assert!(p.screens[0].root.children.is_empty());
+    }
+
+    // ── Screens & Navigation ────────────────────────────────────────
+
+    #[test]
+    fn screen_start_screen_returns_marked() {
+        let mut project = Project::new("App");
+        project.screens.push(Screen::new("Settings"));
+        assert_eq!(project.start_screen().unwrap().name, "Main");
+    }
+
+    #[test]
+    fn screen_start_screen_falls_back_to_first() {
+        let project = Project {
+            version: 2,
+            metadata: ProjectMetadata {
+                name: "App".to_string(),
+                description: String::new(),
+                authors: vec![],
+                app_version: "0.1.0".to_string(),
+            },
+            screens: vec![Screen::new("Only")],
+        };
+        // "Only" has is_start=false, but it's the first screen
+        assert_eq!(project.start_screen().unwrap().name, "Only");
+    }
+
+    #[test]
+    fn rename_screen_updates_nav_refs() {
+        let mut project = Project::new("App");
+        project.screens.push(Screen::new("OldName"));
+        // Add a button on Main that navigates to OldName
+        project.screens[0].root = WidgetNode::new(Widget::VStack { gap: None }).with_child(
+            WidgetNode::new(Widget::Button {
+                text: "Go".to_string(),
+                variant: ButtonVariant::Primary,
+            })
+            .with_navigation("on_click", "OldName"),
+        );
+
+        assert!(project.rename_screen("OldName", "NewName"));
+        assert_eq!(project.screens[1].name, "NewName");
+
+        // The NavigateTo reference should be updated
+        let btn = &project.screens[0].root.children[0];
+        assert_eq!(
+            btn.events.get("on_click"),
+            Some(&EventAction::navigate_to("NewName"))
+        );
+    }
+
+    #[test]
+    fn rename_screen_returns_false_for_missing() {
+        let mut project = Project::new("App");
+        assert!(!project.rename_screen("Nonexistent", "Whatever"));
+    }
+
+    #[test]
+    fn broken_nav_refs_detects_missing_screen() {
+        let mut project = Project::new("App");
+        project.screens[0].root = WidgetNode::new(Widget::VStack { gap: None }).with_child(
+            WidgetNode::new(Widget::Button {
+                text: "Go".to_string(),
+                variant: ButtonVariant::Primary,
+            })
+            .with_navigation("on_click", "Deleted"),
+        );
+
+        let broken = project.broken_nav_refs();
+        assert_eq!(broken.len(), 1);
+        assert_eq!(broken[0].target_screen, "Deleted");
+        assert_eq!(broken[0].source_screen, "Main");
+    }
+
+    #[test]
+    fn broken_nav_refs_empty_when_valid() {
+        let mut project = Project::new("App");
+        project.screens.push(Screen::new("Settings"));
+        project.screens[0].root = WidgetNode::new(Widget::VStack { gap: None }).with_child(
+            WidgetNode::new(Widget::Button {
+                text: "Go".to_string(),
+                variant: ButtonVariant::Primary,
+            })
+            .with_navigation("on_click", "Settings"),
+        );
+
+        assert!(project.broken_nav_refs().is_empty());
+    }
+
+    #[test]
+    fn event_action_roundtrips() {
+        let msg = EventAction::message("Save");
+        let json = serde_json::to_string(&msg).unwrap();
+        let restored: EventAction = serde_json::from_str(&json).unwrap();
+        assert_eq!(msg, restored);
+
+        let nav = EventAction::navigate_to("Dashboard");
+        let json = serde_json::to_string(&nav).unwrap();
+        let restored: EventAction = serde_json::from_str(&json).unwrap();
+        assert_eq!(nav, restored);
+    }
+
+    #[test]
+    fn event_action_display() {
+        assert_eq!(EventAction::message("Save").to_string(), "Save");
+        assert_eq!(
+            EventAction::navigate_to("Dashboard").to_string(),
+            "\u{2192} Dashboard"
+        );
     }
 
     // ── NodeStyle ───────────────────────────────────────────────────────

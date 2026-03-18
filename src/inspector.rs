@@ -188,9 +188,9 @@ impl InspectorState {
                     .color(tc.text_secondary)
                     .build(),
             );
-            for (event, message) in &node.events {
+            for (event, action) in &node.events {
                 items.push(
-                    label(format!("{event} \u{2192} {message}"))
+                    label(format!("{event} \u{2192} {action}"))
                         .font_size(small)
                         .color(tc.text)
                         .build(),
