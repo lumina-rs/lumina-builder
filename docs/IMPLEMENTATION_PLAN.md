@@ -99,12 +99,22 @@ The serializable UI tree that is the source of truth for every design.
 - Schema versioning from day one (version field in project files, migration path for format changes)
 - Named event bindings stored per-node (widget + event name -> message variant name)
 
+#### Screens & Navigation
+
+A project contains one or more **screens** — each screen is a named `WidgetNode` root representing a distinct page/view of the app (Login, Dashboard, Settings, etc.). The project's source of truth is `Vec<Screen>`, not a single root.
+
+- `Screen` struct: `name: String`, `root: WidgetNode`, `is_start: bool` (which screen shows on app launch)
+- Event bindings gain a **navigation event type** alongside message events: `NavigateTo(screen_name)` — a first-class binding that references another screen by name, not an arbitrary string
+- Renaming/deleting a screen updates all `NavigateTo` references (or flags broken ones)
+- Shared layouts (e.g., a persistent nav bar across screens) are handled by component instances (§10) or by a designated "shell" screen that wraps the routed content — not by duplicating widgets across screens
+
 ### 1.2 Canvas
 
 The central workspace where widgets are placed and arranged.
 
 - Pannable, zoomable surface (scroll + pinch/cmd-scroll) — built on lumina-ui's `scroll_view` with custom zoom
 - Render the live `View` tree from the description format — not a proxy representation, the actual Lumina views
+- **Renders the active screen's widget tree** — switching screens in the screen list swaps the canvas content
 - Selection: click to select, shift-click for multi-select, drag for marquee selection
 - Selection handles: resize grips on selected widgets, snap-to-grid and snap-to-sibling guides
 - Drag to reorder children within containers — uses lumina's `View::draggable()` + `View::drop_target()`
@@ -118,7 +128,7 @@ Typed property editing for the selected widget.
 - Typed editors using existing widgets: `text_input` for strings, `number_input` for dimensions, `color_picker` for colors, `select` for enums, `toggle` for booleans, `slider` for ranges
 - Built as a `scroll_view` containing `panel` sections with `vstack` form layouts
 - Changes write back to the description format and the canvas updates in real time
-- Event wiring section: list available events for the widget type, text field for naming each one
+- **Event wiring section**: list available events for the widget type, each with a `select` to choose event type (Message or Navigate) and a `text_input` for the name/target — Message events name a `Message` enum variant, Navigate events pick a target screen from the project's screen list
 - Theme override section: per-widget style overrides layered on the active theme
 
 ### 1.4 Palette
@@ -134,9 +144,13 @@ Widget catalog sidebar.
 
 Template-based Rust code generation.
 
-- Generate `ui.rs`: a `view()` function that constructs the widget tree, plus a `Message` enum with one variant per named event
-- Generate `app.rs` (first export only): scaffold with `AppState` struct, `update()` function, empty match arms
-- On re-export: regenerate `ui.rs`, detect new/removed message variants, warn user about `app.rs` changes needed
+- Generate `ui.rs`:
+  - A `Screen` enum with one variant per screen in the project
+  - A top-level `view(state: &AppState) -> View` that matches `state.screen` and dispatches to per-screen view functions
+  - A per-screen `{name}_view(state: &AppState) -> View` function for each screen, constructing its widget tree
+  - A `Message` enum with: one variant per named message event, plus `NavigateTo(Screen)` for navigation events
+- Generate `app.rs` (first export only): scaffold with `AppState` struct (includes `screen: Screen` initialized to the start screen), `update()` function with `NavigateTo` arm pre-wired, empty match arms for user messages
+- On re-export: regenerate `ui.rs`, detect new/removed message variants and screens, warn user about `app.rs` changes needed
 - Generated code must be idiomatic, readable, and `cargo fmt`-clean
 - `include_bytes!` embedding for project assets
 
@@ -147,8 +161,9 @@ The top-level application layout.
 - `split_view` layout: palette (left) | canvas (center) | inspector (right) — nested splits, collapsible dividers
 - `menu_bar` with File (new, open, save, export), Edit (undo, redo), View (zoom, theme switching) — full keyboard navigation via lumina-ui's armed-mode hover switching
 - Toolbar: `hstack` of `icon_button`s — selection mode, hand/pan mode, zoom controls, theme switcher, export button
+- **Screen list**: panel above or integrated into the palette showing all screens in the project — click to switch the active screen on the canvas, right-click or menu to add/rename/delete/reorder screens, drag to reorder, visual indicator for the start screen
 - Undo/redo stack operating on description format diffs
-- Project save/load (JSON serialization of the full description tree + metadata)
+- Project save/load (JSON serialization of the full description tree + metadata — now includes all screens)
 
 ### 1.7 User Preferences
 
@@ -606,7 +621,7 @@ Context-aware code generation for callbacks, leveraging the builder's complete k
 
 ## Phase 8: Visual State Machine Editor
 
-Complex interactions as drawable state machines.
+Complex interactions as drawable state machines. Basic screen-to-screen navigation is handled in Phase 1 (screens + `NavigateTo` events). This phase adds visual flow editing, conditional guards, intra-screen state changes, and animated transitions — the jump from "click button, go to page" to "design complex interactive flows visually."
 
 ### 8.1 State Machine Graph
 
