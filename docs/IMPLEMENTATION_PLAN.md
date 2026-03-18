@@ -107,7 +107,7 @@ A project contains one or more **screens** — each screen is a named `WidgetNod
 - [x] `Project::rename_screen()` updates all `NavigateTo` references across the project
 - [x] `Project::broken_nav_refs()` detects references to non-existent screens
 - [x] `Project::start_screen()` / `start_screen_mut()` with fallback to first screen
-- [ ] Shared layouts (e.g., a persistent nav bar across screens) are handled by component instances (§10) or by a designated "shell" screen that wraps the routed content — not by duplicating widgets across screens
+- [ ] Shared layouts (e.g., a persistent nav bar across screens) are handled by component instances (see `VISION.md`) or by a designated "shell" screen that wraps the routed content — not by duplicating widgets across screens
 
 ### 1.2 Canvas
 
@@ -450,7 +450,7 @@ Presets store logical points, not physical pixels — consistent with how Lumina
 - Define breakpoints on the design tree: "below 600px wide, stack vertically instead of horizontally"
 - Breakpoints are stored in the description format as conditional layout overrides
 - Each artboard resolves its own breakpoint set based on its width — designer sees the effect immediately
-- Export generates responsive layout code (match on window width for Rust target, media queries for web target in §11.2)
+- Export generates responsive layout code (match on window width for Rust target, media queries for web target — see `VISION.md`)
 
 #### Inspector Integration
 
@@ -462,7 +462,7 @@ Presets store logical points, not physical pixels — consistent with how Lumina
 
 - **§1.8 Design Linting**: touch target validation (44×44pt) activates when artboard category is phone/tablet; desktop artboards use the 24×24px threshold
 - **§1.5 Export**: artboard dimensions inform the generated window size / min_size in the exported app scaffold
-- **§11 Multi-Target Export**: artboard presets map naturally to export target selection — a SwiftUI export uses the iPhone artboard's constraints
+- **Multi-Target Export** (see `VISION.md`): artboard presets map naturally to export target selection — a SwiftUI export uses the iPhone artboard's constraints
 
 ---
 
@@ -556,7 +556,7 @@ Builds on the design linting foundation from [§1.8](#18-design-linting) with de
 
 ### 4.5 AI Accessibility Assistant
 
-Extends the rule-based checks above with AI-powered contextual understanding (depends on [§7.3](#73-integration-model) for the AI integration infrastructure):
+Extends the rule-based checks above with AI-powered contextual understanding (depends on AI integration infrastructure — see `VISION.md`):
 
 - AI reviews the widget tree and flags accessibility issues: missing labels, broken focus order, insufficient contrast
 - Suggests fixes: "This button has no label — based on its position and icon, suggest 'Close dialog'"
@@ -612,160 +612,7 @@ Rapid iteration on behavior without full recompilation.
 
 ---
 
-## Phase 7: AI-Assisted Wiring
-
-Context-aware code generation for callbacks, leveraging the builder's complete knowledge of the widget tree.
-
-### 7.1 Contextual Callback Generation
-
-- Select a widget and describe intent in natural language: "submit the form"
-- The AI has full context: every widget, every signal, every named field, all type information
-- Generates a complete `update()` match arm — not speculative AI, but constrained code generation with full type information
-- Diff preview before accepting: see exactly what will be inserted into `app.rs`
-
-### 7.2 Design-from-Description
-
-- Describe a screen in natural language: "a settings page with a theme picker, font size slider, and save button"
-- AI generates the description format nodes, placed and styled appropriately
-- User refines visually — AI gets you 80%, you polish the last 20%
-
-### 7.3 Integration Model
-
-- Local-first: runs against a local model or API with the project context
-- No data leaves the machine unless the user explicitly opts into a cloud model
-- Context window contains: description format JSON, message enum, existing `app.rs` logic, theme token definitions
-- Model-agnostic: works with any LLM that supports structured output (tool use / function calling)
-
----
-
-## Phase 8: Visual State Machine Editor
-
-Complex interactions as drawable state machines. Basic screen-to-screen navigation is handled in Phase 1 (screens + `NavigateTo` events). This phase adds visual flow editing, conditional guards, intra-screen state changes, and animated transitions — the jump from "click button, go to page" to "design complex interactive flows visually."
-
-### 8.1 State Machine Graph
-
-- Node-and-edge editor: states are nodes, transitions are directed edges
-- Each state maps to a visual configuration (which widgets are visible, what values they display, which theme variant)
-- Each transition maps to a message variant (the trigger) and a callback (the logic)
-- Supports guards: conditional transitions based on app state
-
-### 8.2 Multi-Step Flow Design
-
-- Wizard/form flows: define step order, validation gates, back/forward navigation
-- Each step is a state with its own widget visibility and layout
-- Designer configures per-step visuals; developer fills in validation and submission logic
-- Progress indicator auto-generated from the state count
-
-### 8.3 Animation Choreography
-
-- Transitions between states can define animation sequences
-- Timeline editor: which properties animate, with what easing, in what order
-- Staggered animations: "these three cards enter one after another with 100ms delay"
-- Uses Lumina's `Transition` system under the hood — no custom animation runtime
-
-### 8.4 Code Generation
-
-- State machine exports as an `enum State` + transition function
-- Each state variant stores its associated data
-- Integrates with the message enum: transitions are triggered by messages
-- Generated code is readable and editable — not a black box runtime
-
----
-
-## Phase 9: Live Collaboration
-
-Real-time multi-user editing on the same design.
-
-### 9.1 CRDT Foundation
-
-- Represent the description format as a CRDT (conflict-free replicated data type)
-- Each node and property is an individually addressable CRDT register
-- Tree structure operations (insert child, move node, delete node) use a tree-aware CRDT algorithm
-- Local-first: all edits are instant, sync happens in the background
-
-### 9.2 Presence & Awareness
-
-- Cursor sharing: see other users' selections and cursor positions on the canvas
-- Colored selection rings per collaborator
-- Avatar indicators on nodes being edited by others
-- Viewport sharing: "follow" another user's view
-
-### 9.3 Transport
-
-- Peer-to-peer for local network (mDNS discovery)
-- Relay server for remote collaboration
-- Offline support: edits queue locally and merge when reconnected
-- Conflict resolution is automatic (CRDT guarantee) — no manual merge required
-
-### 9.4 Designer + Developer Workflow
-
-The core use case: designer and developer working simultaneously.
-
-- Designer drags a panel, developer sees it appear in real time
-- Developer wires an event name, designer sees the interaction indicator appear
-- Split roles: design-mode (full canvas editing) and wire-mode (event naming + preview only)
-- Activity feed: "Alex added a Save button", "Jordan wired SaveClicked"
-
----
-
-## Phase 10: Component Marketplace
-
-Shareable, themed, accessible widget packages.
-
-### 10.1 Package Format
-
-- A component is a description format subtree + optional Rust logic module
-- Metadata: name, version, author, description, preview image, supported themes
-- Components declare their theme token dependencies (not hardcoded colors)
-- Distributed as `.lumina-component` archives (JSON + assets + optional `.rs`)
-
-### 10.2 Registry
-
-- Central registry: browse, search, and install components
-- `lumina add datepicker` from the command line
-- In-builder marketplace panel: search, preview, one-click install
-- Versioning and dependency resolution
-
-### 10.3 Community Ecosystem
-
-- Publish from the builder: right-click a subtree -> "Publish as component"
-- Automatic theme adaptation: components use tokens, so they work with any theme
-- Accessibility requirements enforced: components must pass the accessibility audit to publish
-- Rating and review system
-
----
-
-## Phase 11: Target-Agnostic Export
-
-Same design, native output per platform.
-
-### 11.1 Export Target Abstraction
-
-- The description format is the universal intermediate representation
-- Each export target is a code generator plugin
-- Core target: Lumina/Rust (the primary, highest-fidelity target)
-- Export targets can declare unsupported features (graceful degradation, not silent breakage)
-
-### 11.2 Web Target (HTML/CSS/JS)
-
-- Generate semantic HTML with CSS custom properties mapped from theme tokens
-- Event wiring generates JavaScript event listeners or framework bindings (React, Svelte, Vue)
-- Responsive layout mapped from Lumina's flexbox model
-- Accessibility attributes (ARIA) generated from the description format's roles and labels
-
-### 11.3 Native Mobile Targets
-
-- **SwiftUI**: generate `View` structs, `@State` properties, theme mapped to SwiftUI modifiers
-- **Jetpack Compose**: generate `@Composable` functions, `MutableState`, Material theme mapping
-- Both targets respect platform conventions (navigation patterns, system UI integration)
-
-### 11.4 Fidelity Reporting
-
-- Before export, show a fidelity report: which features map 1:1, which degrade, which are unsupported
-- Per-widget compatibility matrix across targets
-- Suggested alternatives for unsupported features
-
----
+> **Phases 7–11** (AI wiring, state machines, collaboration, marketplace, multi-target export) have been moved to [`VISION.md`](VISION.md). They inform architectural decisions but are not part of the active roadmap.
 
 ## Upstream Dependencies (lumina-ui Phase 5)
 
@@ -794,14 +641,11 @@ All available features have Studio theme overrides implemented. Shared element t
 | Phase | Name | Key Deliverable | Status |
 |-------|------|----------------|--------|
 | 0 | Prerequisites | lumina-ui widgets + lumina drag-and-drop | ✅ Complete |
-| 1 | Core Builder | Description format, canvas, inspector, export, workspace shell, user preferences, design linting, build & distribute (via cargo-ship), artboards & device framing | 1.1, 1.2 MVP, 1.3 MVP, 1.4 MVP, 1.6 MVP, 1.7 partial |
+| 1 | Core Builder | Description format, canvas, inspector, palette, export, workspace shell, editing operations, user preferences, design linting, build & distribute, artboards | In progress (37/91 items) |
 | 2 | Assets | Image/icon management, project asset sidebar | Not started |
 | 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens | Not started |
 | 4 | Accessibility | Live auditing overlay, simulation modes, AI assistant | Not started |
 | 5 | Live Connect | Runtime inspection of running Lumina apps | Not started |
 | 6 | Hot Reload | Scripting layer, incremental recompilation | Not started |
-| 7 | AI Wiring | Context-aware callback generation, design-from-description | Not started |
-| 8 | State Machines | Visual flow editor, animation choreography | Not started |
-| 9 | Collaboration | Real-time multi-user editing via CRDT | Not started |
-| 10 | Marketplace | Component registry, community sharing | Not started |
-| 11 | Multi-Target | Export to SwiftUI, Compose, HTML/CSS | Not started |
+
+Phases 7–11 (AI wiring, state machines, collaboration, marketplace, multi-target export) are documented in [`VISION.md`](VISION.md).
