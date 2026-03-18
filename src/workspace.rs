@@ -75,6 +75,12 @@ pub struct Workspace {
 
     /// Canvas state (pan, zoom, selection).
     pub canvas: CanvasState,
+
+    /// Split ratio for palette (left) vs content (right).
+    outer_ratio: Signal<f32>,
+
+    /// Split ratio for canvas (left) vs inspector (right).
+    inner_ratio: Signal<f32>,
 }
 
 impl Workspace {
@@ -83,6 +89,8 @@ impl Workspace {
         Self {
             document: Signal::new(root),
             canvas: CanvasState::new(),
+            outer_ratio: Signal::new(0.15),
+            inner_ratio: Signal::new(0.75),
         }
     }
 
@@ -176,13 +184,13 @@ impl Workspace {
 
         // ── Layout: [palette | canvas | inspector] | status ─────────────
         let inner_split = split_view(canvas_view, inspector_panel)
-            .initial_ratio(0.75)
+            .ratio(&self.inner_ratio)
             .collapsible(true)
             .min_size(200.0)
             .build();
 
         let outer_split = split_view(palette_panel, inner_split)
-            .initial_ratio(0.15)
+            .ratio(&self.outer_ratio)
             .collapsible(true)
             .min_size(120.0)
             .build();
