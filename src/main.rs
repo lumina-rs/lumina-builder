@@ -7,6 +7,7 @@
 #![deny(clippy::expect_used)]
 #![deny(clippy::panic)]
 
+mod description;
 mod preferences;
 mod theme;
 
@@ -14,8 +15,8 @@ use lumina::{Color, ColorScheme, Key, Shortcut, Signal, Style, View};
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::{Theme, ThemeContext};
 use lumina_ui::widgets::{
-    ButtonVariant, ToastVariant, button, checkbox, panel, select, slider, tabs, text_input, toast,
-    TextFieldState,
+    ButtonVariant, TextFieldState, ToastVariant, button, checkbox, panel, select, slider, tabs,
+    text_input, toast,
 };
 
 use crate::preferences::{SchemePreference, Settings};
@@ -254,10 +255,7 @@ fn build_inputs_tab(
         .font_size(theme.small_size())
         .color(tc.text_secondary)
         .build();
-    let slider_a_widget = slider(slider_a)
-        .range(25.0, 400.0)
-        .theme(theme)
-        .build();
+    let slider_a_widget = slider(slider_a).range(25.0, 400.0).theme(theme).build();
 
     let slider_b_val = slider_b.get_untracked();
     let slider_b_label = label(format!("Grid spacing: {:.0}px", slider_b_val))
@@ -322,7 +320,12 @@ fn build_data_tab(theme: &StudioTheme, select_value: &Signal<Option<usize>>) -> 
     let canvas_bg = theme.canvas_color();
     let surfaces = hstack([
         swatch_view("Canvas", canvas_bg, tc.text_secondary, theme.small_size()),
-        swatch_view("Sfc 0", tc.background, tc.text_secondary, theme.small_size()),
+        swatch_view(
+            "Sfc 0",
+            tc.background,
+            tc.text_secondary,
+            theme.small_size(),
+        ),
         swatch_view("Sfc 1", tc.surface, tc.text_secondary, theme.small_size()),
         swatch_view(
             "Sfc 2",
@@ -425,7 +428,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (initial_scheme, manual_override) = match settings.appearance.scheme {
         SchemePreference::System => {
-            let s = if system_dark { Scheme::Dark } else { Scheme::Light };
+            let s = if system_dark {
+                Scheme::Dark
+            } else {
+                Scheme::Light
+            };
             (s, false)
         }
         SchemePreference::Fixed(s) => (s, true),

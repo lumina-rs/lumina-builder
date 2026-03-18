@@ -1220,10 +1220,7 @@ impl StudioTheme {
                 drop_highlight_color: Some(pal!(ACCENT)),
                 drop_highlight_border_width: 2.0,
                 drop_highlight_background_alpha: 0.12,
-                drop_highlight_glow: if matches!(
-                    scheme,
-                    Scheme::TrueBlack | Scheme::HighContrast
-                ) {
+                drop_highlight_glow: if matches!(scheme, Scheme::TrueBlack | Scheme::HighContrast) {
                     0.0
                 } else {
                     8.0
@@ -1481,7 +1478,12 @@ mod tests {
         // Visited all four in order
         assert_eq!(
             visited,
-            vec![Scheme::Dark, Scheme::TrueBlack, Scheme::HighContrast, Scheme::Light]
+            vec![
+                Scheme::Dark,
+                Scheme::TrueBlack,
+                Scheme::HighContrast,
+                Scheme::Light
+            ]
         );
     }
 
@@ -1518,7 +1520,10 @@ mod tests {
         assert_eq!(StudioTheme::light().size_preset(), SizePreset::Compact);
         assert_eq!(StudioTheme::dark().size_preset(), SizePreset::Compact);
         assert_eq!(StudioTheme::trueblack().size_preset(), SizePreset::Compact);
-        assert_eq!(StudioTheme::highcontrast().size_preset(), SizePreset::Compact);
+        assert_eq!(
+            StudioTheme::highcontrast().size_preset(),
+            SizePreset::Compact
+        );
     }
 
     #[test]
@@ -1535,7 +1540,10 @@ mod tests {
             assert_eq!(StudioTheme::light_with_size(size).size_preset(), size);
             assert_eq!(StudioTheme::dark_with_size(size).size_preset(), size);
             assert_eq!(StudioTheme::trueblack_with_size(size).size_preset(), size);
-            assert_eq!(StudioTheme::highcontrast_with_size(size).size_preset(), size);
+            assert_eq!(
+                StudioTheme::highcontrast_with_size(size).size_preset(),
+                size
+            );
         }
     }
 
@@ -1544,8 +1552,16 @@ mod tests {
         for &scheme in &ALL_SCHEMES {
             for &size in &ALL_SIZES {
                 let t = StudioTheme::from_scheme(scheme, size);
-                assert_eq!(t.scheme(), scheme, "scheme mismatch for {scheme:?}/{size:?}");
-                assert_eq!(t.size_preset(), size, "size mismatch for {scheme:?}/{size:?}");
+                assert_eq!(
+                    t.scheme(),
+                    scheme,
+                    "scheme mismatch for {scheme:?}/{size:?}"
+                );
+                assert_eq!(
+                    t.size_preset(),
+                    size,
+                    "size mismatch for {scheme:?}/{size:?}"
+                );
             }
         }
     }
@@ -1555,15 +1571,24 @@ mod tests {
         assert_eq!(StudioTheme::light().canvas_color(), light::CANVAS);
         assert_eq!(StudioTheme::dark().canvas_color(), dark::CANVAS);
         assert_eq!(StudioTheme::trueblack().canvas_color(), trueblack::CANVAS);
-        assert_eq!(StudioTheme::highcontrast().canvas_color(), highcontrast::CANVAS);
+        assert_eq!(
+            StudioTheme::highcontrast().canvas_color(),
+            highcontrast::CANVAS
+        );
     }
 
     #[test]
     fn chrome_color_matches_surface_0() {
         assert_eq!(StudioTheme::light().chrome_color(), light::SURFACE_0);
         assert_eq!(StudioTheme::dark().chrome_color(), dark::SURFACE_0);
-        assert_eq!(StudioTheme::trueblack().chrome_color(), trueblack::SURFACE_0);
-        assert_eq!(StudioTheme::highcontrast().chrome_color(), highcontrast::SURFACE_0);
+        assert_eq!(
+            StudioTheme::trueblack().chrome_color(),
+            trueblack::SURFACE_0
+        );
+        assert_eq!(
+            StudioTheme::highcontrast().chrome_color(),
+            highcontrast::SURFACE_0
+        );
     }
 
     #[test]
@@ -1580,14 +1605,26 @@ mod tests {
     fn text_colors_are_opaque() {
         for t in all_themes() {
             let tc = t.colors();
-            assert_eq!(tc.text.a, 1.0, "text alpha for {:?}/{:?}", t.scheme(), t.size_preset());
             assert_eq!(
-                tc.text_secondary.a, 1.0,
-                "text_secondary alpha for {:?}/{:?}", t.scheme(), t.size_preset()
+                tc.text.a,
+                1.0,
+                "text alpha for {:?}/{:?}",
+                t.scheme(),
+                t.size_preset()
             );
             assert_eq!(
-                tc.text_tertiary.a, 1.0,
-                "text_tertiary alpha for {:?}/{:?}", t.scheme(), t.size_preset()
+                tc.text_secondary.a,
+                1.0,
+                "text_secondary alpha for {:?}/{:?}",
+                t.scheme(),
+                t.size_preset()
+            );
+            assert_eq!(
+                tc.text_tertiary.a,
+                1.0,
+                "text_tertiary alpha for {:?}/{:?}",
+                t.scheme(),
+                t.size_preset()
             );
         }
     }
@@ -1597,8 +1634,11 @@ mod tests {
         for t in all_themes() {
             let tc = t.colors();
             assert_ne!(
-                tc.primary, tc.background,
-                "accent == background for {:?}/{:?}", t.scheme(), t.size_preset()
+                tc.primary,
+                tc.background,
+                "accent == background for {:?}/{:?}",
+                t.scheme(),
+                t.size_preset()
             );
         }
     }
@@ -1629,7 +1669,10 @@ mod tests {
                 ShadowLevel::Xl,
             ] {
                 let sp = t.shadow_preset(level);
-                assert_eq!(sp.softness, 0.0, "shadow_preset({level:?}) softness for {scheme:?}");
+                assert_eq!(
+                    sp.softness, 0.0,
+                    "shadow_preset({level:?}) softness for {scheme:?}"
+                );
             }
         }
     }
@@ -1668,15 +1711,22 @@ mod tests {
                 assert!(
                     larger.font_size() > smaller.font_size(),
                     "body: {:?} ({}) should be < {:?} ({}) for {scheme:?}",
-                    pair[0], smaller.font_size(), pair[1], larger.font_size(),
+                    pair[0],
+                    smaller.font_size(),
+                    pair[1],
+                    larger.font_size(),
                 );
                 assert!(
                     larger.heading_size() > smaller.heading_size(),
-                    "heading: {:?} should be < {:?} for {scheme:?}", pair[0], pair[1],
+                    "heading: {:?} should be < {:?} for {scheme:?}",
+                    pair[0],
+                    pair[1],
                 );
                 assert!(
                     larger.small_size() > smaller.small_size(),
-                    "small: {:?} should be < {:?} for {scheme:?}", pair[0], pair[1],
+                    "small: {:?} should be < {:?} for {scheme:?}",
+                    pair[0],
+                    pair[1],
                 );
             }
         }
@@ -1689,17 +1739,26 @@ mod tests {
             assert!(
                 t.button().height >= body,
                 "button height ({}) < body ({}) for {:?}/{:?}",
-                t.button().height, body, t.scheme(), t.size_preset(),
+                t.button().height,
+                body,
+                t.scheme(),
+                t.size_preset(),
             );
             assert!(
                 t.text_input().height >= body,
                 "input height ({}) < body ({}) for {:?}/{:?}",
-                t.text_input().height, body, t.scheme(), t.size_preset(),
+                t.text_input().height,
+                body,
+                t.scheme(),
+                t.size_preset(),
             );
             assert!(
                 t.tabs().height >= body,
                 "tab height ({}) < body ({}) for {:?}/{:?}",
-                t.tabs().height, body, t.scheme(), t.size_preset(),
+                t.tabs().height,
+                body,
+                t.scheme(),
+                t.size_preset(),
             );
         }
     }
@@ -1714,11 +1773,17 @@ mod tests {
             assert!(t.button().height > 0.0, "button.height for {desc}");
             assert!(t.text_input().height > 0.0, "text_input.height for {desc}");
             assert!(t.checkbox().size > 0.0, "checkbox.size for {desc}");
-            assert!(t.slider().track_height > 0.0, "slider.track_height for {desc}");
+            assert!(
+                t.slider().track_height > 0.0,
+                "slider.track_height for {desc}"
+            );
             assert!(t.panel().padding > 0.0, "panel.padding for {desc}");
             assert!(t.tabs().height > 0.0, "tabs.height for {desc}");
             assert!(t.toast().min_height > 0.0, "toast.min_height for {desc}");
-            assert!(t.scroll_view().scrollbar_width > 0.0, "scrollbar_width for {desc}");
+            assert!(
+                t.scroll_view().scrollbar_width > 0.0,
+                "scrollbar_width for {desc}"
+            );
         }
     }
 
@@ -1731,7 +1796,10 @@ mod tests {
 
             // Colors — primary fields are non-zero (not all black)
             let tc = t.colors();
-            assert!(tc.text.r > 0.0 || tc.text.g > 0.0 || tc.text.b > 0.0, "text black for {desc}");
+            assert!(
+                tc.text.r > 0.0 || tc.text.g > 0.0 || tc.text.b > 0.0,
+                "text black for {desc}"
+            );
             assert!(tc.primary.a > 0.0, "primary transparent for {desc}");
 
             // Spacing

@@ -1,0 +1,1115 @@
+#![allow(dead_code)] // Infrastructure for Phase 1.2+ — used by canvas, inspector, export.
+
+//! Description Format — the serializable UI tree at the heart of every design.
+//!
+//! This module defines [`WidgetNode`], the tree structure that is the source
+//! of truth for all designs in Lumina Builder. Every node is a widget with
+//! type-specific properties, common style overrides, named event bindings,
+//! and ordered children.
+//!
+//! The format supports lossless JSON round-tripping with schema versioning
+//! for forward compatibility.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+// =============================================================================
+// Node Identity
+// =============================================================================
+
+/// Unique identifier for a widget node, generated as a UUID v4.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct NodeId(pub String);
+
+impl NodeId {
+    /// Generates a new unique node ID.
+    pub fn new() -> Self {
+        Self(uuid::Uuid::new_v4().to_string())
+    }
+}
+
+// =============================================================================
+// Color Values
+// =============================================================================
+
+/// A color value — either a hex string (`#RRGGBB` / `#RRGGBBAA`) or a
+/// design token name (resolved in Phase 3).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ColorValue(pub String);
+
+impl ColorValue {
+    /// Creates a hex color value (e.g., `"#FF5500"`).
+    pub fn hex(hex: &str) -> Self {
+        Self(hex.to_string())
+    }
+
+    /// Creates a design token reference (e.g., `"primary"`).
+    pub fn token(name: &str) -> Self {
+        Self(name.to_string())
+    }
+
+    /// Returns `true` if this is a hex color (starts with `#`).
+    pub fn is_hex(&self) -> bool {
+        self.0.starts_with('#')
+    }
+
+    /// Attempts to parse this value as an RGBA color.
+    ///
+    /// Returns `None` for token references (resolved at theme level)
+    /// or malformed hex strings.
+    pub fn to_color(&self) -> Option<lumina::Color> {
+        let s = &self.0;
+        if !s.starts_with('#') {
+            return None; // design token — resolve via theme
+        }
+        match s.len() {
+            7 => {
+                let hex = u32::from_str_radix(&s[1..], 16).ok()?;
+                Some(lumina::Color::hex(hex))
+            }
+            9 => {
+                let rgb = u32::from_str_radix(&s[1..7], 16).ok()?;
+                let alpha = u32::from_str_radix(&s[7..9], 16).ok()?;
+                Some(lumina::Color::hex(rgb).with_alpha(alpha as f32 / 255.0))
+            }
+            _ => None,
+        }
+    }
+}
+
+// =============================================================================
+// Supporting Enums
+// =============================================================================
+
+/// Button visual variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ButtonVariant {
+    #[default]
+    Primary,
+    Secondary,
+    Ghost,
+    Danger,
+}
+
+/// Badge visual variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum BadgeVariant {
+    #[default]
+    Default,
+    Success,
+    Warning,
+    Error,
+}
+
+/// Image object-fit mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ImageFit {
+    #[default]
+    Contain,
+    Cover,
+    Fill,
+    ScaleDown,
+}
+
+/// Font weight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum FontWeight {
+    #[default]
+    Normal,
+    Bold,
+}
+
+/// Cross-axis alignment for flex containers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AlignItems {
+    Start,
+    Center,
+    End,
+    #[default]
+    Stretch,
+}
+
+/// Main-axis alignment for flex containers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum JustifyContent {
+    #[default]
+    Start,
+    Center,
+    End,
+    SpaceBetween,
+    SpaceAround,
+    SpaceEvenly,
+}
+
+// =============================================================================
+// Dimension & Edges
+// =============================================================================
+
+/// A dimensional value — pixels, percentage, or auto.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Dimension {
+    /// Fixed pixel value.
+    Px(f32),
+    /// Percentage of parent.
+    Percent(f32),
+    /// Automatic sizing.
+    Auto,
+}
+
+/// Edge insets (padding or margin). Either uniform or per-side.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Edges {
+    /// Same value on all four sides.
+    Uniform(f32),
+    /// Individual values for each side.
+    Individual {
+        top: f32,
+        right: f32,
+        bottom: f32,
+        left: f32,
+    },
+}
+
+impl Edges {
+    /// Returns `[top, right, bottom, left]`.
+    pub fn to_array(&self) -> [f32; 4] {
+        match self {
+            Edges::Uniform(v) => [*v, *v, *v, *v],
+            Edges::Individual {
+                top,
+                right,
+                bottom,
+                left,
+            } => [*top, *right, *bottom, *left],
+        }
+    }
+}
+
+// =============================================================================
+// Node Style (common overrides)
+// =============================================================================
+
+/// Common visual and layout properties that any widget node can override.
+///
+/// All fields are optional — `None` means "use the widget's default" or
+/// "use the theme's default". This keeps the serialized JSON minimal.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct NodeStyle {
+    // ── Dimensions ──────────────────────────────────────────────────────
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<Dimension>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<Dimension>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_width: Option<Dimension>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_height: Option<Dimension>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_width: Option<Dimension>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_height: Option<Dimension>,
+
+    // ── Spacing ─────────────────────────────────────────────────────────
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub padding: Option<Edges>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub margin: Option<Edges>,
+
+    // ── Flex ────────────────────────────────────────────────────────────
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flex_grow: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flex_shrink: Option<f32>,
+
+    // ── Visual ──────────────────────────────────────────────────────────
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<ColorValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner_radius: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_width: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ColorValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f32>,
+
+    // ── Text ────────────────────────────────────────────────────────────
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_color: Option<ColorValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_weight: Option<FontWeight>,
+
+    // ── Container alignment ─────────────────────────────────────────────
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub align_items: Option<AlignItems>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub justify_content: Option<JustifyContent>,
+
+    // ── Interaction ─────────────────────────────────────────────────────
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disabled: Option<bool>,
+}
+
+impl NodeStyle {
+    /// Returns `true` if all fields are `None` (no overrides).
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+// =============================================================================
+// Widget Enum (27 types)
+// =============================================================================
+
+/// Widget type with type-specific properties.
+///
+/// Each variant stores only the content/behavior properties unique to that
+/// widget type. Visual/layout overrides go in [`NodeStyle`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum Widget {
+    // ── Layout (5) ──────────────────────────────────────────────────────
+    /// Vertical stack layout.
+    VStack {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gap: Option<f32>,
+    },
+    /// Horizontal stack layout.
+    HStack {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gap: Option<f32>,
+    },
+    /// Z-axis stack (layers children on top of each other).
+    ZStack,
+    /// Flexible spacer that fills available space.
+    Spacer {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min_size: Option<f32>,
+    },
+    /// Horizontal or vertical divider line.
+    Divider {
+        #[serde(default)]
+        vertical: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thickness: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<ColorValue>,
+    },
+
+    // ── Containers (3) ──────────────────────────────────────────────────
+    /// Scrollable container.
+    ScrollView,
+    /// Resizable split pane.
+    SplitView {
+        /// Split ratio (0.0–1.0), default 0.5.
+        #[serde(default = "default_split_ratio")]
+        ratio: f32,
+        /// If true, split vertically (top/bottom) instead of horizontally.
+        #[serde(default)]
+        vertical: bool,
+    },
+    /// Styled container panel.
+    Panel {
+        /// Glassmorphism blur amount (0.0 = none).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        glass: Option<f32>,
+    },
+
+    // ── Input (10) ──────────────────────────────────────────────────────
+    /// Clickable button.
+    Button {
+        text: String,
+        #[serde(default)]
+        variant: ButtonVariant,
+    },
+    /// Checkbox with label.
+    Checkbox {
+        label: String,
+        #[serde(default)]
+        checked: bool,
+    },
+    /// On/off toggle switch.
+    Toggle {
+        label: String,
+        #[serde(default)]
+        on: bool,
+    },
+    /// Group of radio buttons.
+    RadioGroup {
+        options: Vec<String>,
+        #[serde(default)]
+        selected: usize,
+    },
+    /// Range slider.
+    Slider {
+        #[serde(default)]
+        min: f32,
+        #[serde(default = "default_slider_max")]
+        max: f32,
+        #[serde(default)]
+        value: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<f32>,
+    },
+    /// Single-line text input.
+    TextInput {
+        #[serde(default)]
+        placeholder: String,
+        #[serde(default)]
+        value: String,
+    },
+    /// Multi-line text area.
+    TextArea {
+        #[serde(default)]
+        placeholder: String,
+        #[serde(default)]
+        value: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rows: Option<usize>,
+    },
+    /// Numeric input with stepper.
+    NumberInput {
+        #[serde(default)]
+        value: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        precision: Option<usize>,
+    },
+    /// Color selection widget.
+    ColorPicker,
+    /// Dropdown selector.
+    Select {
+        options: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selected: Option<usize>,
+        #[serde(default)]
+        placeholder: String,
+    },
+
+    // ── Display (7) ─────────────────────────────────────────────────────
+    /// Text label.
+    Label { text: String },
+    /// Image display.
+    Image {
+        /// Asset path relative to the project.
+        source: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fit: Option<ImageFit>,
+        #[serde(default)]
+        alt: String,
+    },
+    /// Icon from an icon set.
+    Icon {
+        /// Icon name (e.g., `"chevron-down"`, `"save"`).
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<ColorValue>,
+    },
+    /// Tab bar.
+    Tabs {
+        labels: Vec<String>,
+        #[serde(default)]
+        active: usize,
+    },
+    /// Progress indicator.
+    ProgressBar {
+        /// Progress value (0.0–1.0).
+        #[serde(default)]
+        value: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+    /// Status badge.
+    Badge {
+        text: String,
+        #[serde(default)]
+        variant: BadgeVariant,
+    },
+    /// Selectable chip/tag.
+    Chip {
+        text: String,
+        #[serde(default)]
+        selected: bool,
+    },
+
+    // ── Chrome (2) ──────────────────────────────────────────────────────
+    /// Top toolbar container.
+    Toolbar,
+    /// Bottom status bar container.
+    StatusBar,
+}
+
+fn default_split_ratio() -> f32 {
+    0.5
+}
+
+fn default_slider_max() -> f32 {
+    100.0
+}
+
+impl Widget {
+    /// Returns the human-readable type name for this widget.
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Widget::VStack { .. } => "VStack",
+            Widget::HStack { .. } => "HStack",
+            Widget::ZStack => "ZStack",
+            Widget::Spacer { .. } => "Spacer",
+            Widget::Divider { .. } => "Divider",
+            Widget::ScrollView => "ScrollView",
+            Widget::SplitView { .. } => "SplitView",
+            Widget::Panel { .. } => "Panel",
+            Widget::Button { .. } => "Button",
+            Widget::Checkbox { .. } => "Checkbox",
+            Widget::Toggle { .. } => "Toggle",
+            Widget::RadioGroup { .. } => "RadioGroup",
+            Widget::Slider { .. } => "Slider",
+            Widget::TextInput { .. } => "TextInput",
+            Widget::TextArea { .. } => "TextArea",
+            Widget::NumberInput { .. } => "NumberInput",
+            Widget::ColorPicker => "ColorPicker",
+            Widget::Select { .. } => "Select",
+            Widget::Label { .. } => "Label",
+            Widget::Image { .. } => "Image",
+            Widget::Icon { .. } => "Icon",
+            Widget::Tabs { .. } => "Tabs",
+            Widget::ProgressBar { .. } => "ProgressBar",
+            Widget::Badge { .. } => "Badge",
+            Widget::Chip { .. } => "Chip",
+            Widget::Toolbar => "Toolbar",
+            Widget::StatusBar => "StatusBar",
+        }
+    }
+}
+
+// =============================================================================
+// Widget Node
+// =============================================================================
+
+/// A node in the widget tree. The fundamental building block of every design.
+///
+/// Each node has a unique ID, a widget type with its properties, optional
+/// style overrides, named event bindings, and ordered children.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WidgetNode {
+    /// Unique identifier for this node.
+    pub id: NodeId,
+
+    /// Widget type and type-specific properties.
+    pub widget: Widget,
+
+    /// Common style overrides (dimensions, colors, spacing, etc.).
+    #[serde(default, skip_serializing_if = "NodeStyle::is_empty")]
+    pub style: NodeStyle,
+
+    /// Named event bindings: event name -> message variant name.
+    ///
+    /// For example: `{ "on_click": "SaveClicked" }` means this widget's
+    /// click event maps to `Message::SaveClicked` in the generated code.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub events: BTreeMap<String, String>,
+
+    /// Ordered child nodes (for containers like VStack, Panel, etc.).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<WidgetNode>,
+}
+
+impl WidgetNode {
+    /// Creates a new node with the given widget type and a fresh ID.
+    pub fn new(widget: Widget) -> Self {
+        Self {
+            id: NodeId::new(),
+            widget,
+            style: NodeStyle::default(),
+            events: BTreeMap::new(),
+            children: Vec::new(),
+        }
+    }
+
+    /// Appends a child node.
+    pub fn with_child(mut self, child: WidgetNode) -> Self {
+        self.children.push(child);
+        self
+    }
+
+    /// Sets the children.
+    pub fn with_children(mut self, children: Vec<WidgetNode>) -> Self {
+        self.children = children;
+        self
+    }
+
+    /// Adds a named event binding.
+    pub fn with_event(mut self, event: &str, message: &str) -> Self {
+        self.events.insert(event.to_string(), message.to_string());
+        self
+    }
+
+    /// Sets style overrides.
+    pub fn with_style(mut self, style: NodeStyle) -> Self {
+        self.style = style;
+        self
+    }
+}
+
+// =============================================================================
+// Project
+// =============================================================================
+
+/// Schema version for the current description format.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// A complete project file containing the UI design.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Project {
+    /// Schema version for migration support.
+    #[serde(default = "default_version")]
+    pub version: u32,
+
+    /// Project metadata.
+    pub metadata: ProjectMetadata,
+
+    /// The root widget tree.
+    pub root: WidgetNode,
+}
+
+/// Project metadata (name, description, authors, version).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectMetadata {
+    /// Project name (used as the exported crate/binary name).
+    pub name: String,
+
+    /// Short description of the project.
+    #[serde(default)]
+    pub description: String,
+
+    /// Project authors.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub authors: Vec<String>,
+
+    /// Application version string.
+    #[serde(default = "default_app_version")]
+    pub app_version: String,
+}
+
+fn default_version() -> u32 {
+    1
+}
+
+fn default_app_version() -> String {
+    "0.1.0".to_string()
+}
+
+impl Project {
+    /// Creates a new project with the given name and an empty root VStack.
+    pub fn new(name: &str) -> Self {
+        Self {
+            version: SCHEMA_VERSION,
+            metadata: ProjectMetadata {
+                name: name.to_string(),
+                description: String::new(),
+                authors: Vec::new(),
+                app_version: default_app_version(),
+            },
+            root: WidgetNode::new(Widget::VStack { gap: Some(8.0) }),
+        }
+    }
+}
+
+// =============================================================================
+// Tests
+// =============================================================================
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    // ── NodeId ──────────────────────────────────────────────────────────
+
+    #[test]
+    fn node_id_generates_unique_ids() {
+        let a = NodeId::new();
+        let b = NodeId::new();
+        assert_ne!(a, b);
+        assert!(!a.0.is_empty());
+    }
+
+    #[test]
+    fn node_id_roundtrips_json() {
+        let id = NodeId::new();
+        let json = serde_json::to_string(&id).unwrap();
+        let restored: NodeId = serde_json::from_str(&json).unwrap();
+        assert_eq!(id, restored);
+    }
+
+    // ── ColorValue ──────────────────────────────────────────────────────
+
+    #[test]
+    fn color_value_hex_parses() {
+        let c = ColorValue::hex("#FF0000");
+        assert!(c.is_hex());
+        let color = c.to_color().unwrap();
+        assert!((color.r - 1.0).abs() < 0.01);
+        assert!(color.g.abs() < 0.01);
+        assert!(color.b.abs() < 0.01);
+    }
+
+    #[test]
+    fn color_value_hex_with_alpha() {
+        let c = ColorValue::hex("#FF550080");
+        let color = c.to_color().unwrap();
+        assert!((color.a - 0.502).abs() < 0.01);
+    }
+
+    #[test]
+    fn color_value_token_returns_none() {
+        let c = ColorValue::token("primary");
+        assert!(!c.is_hex());
+        assert!(c.to_color().is_none());
+    }
+
+    #[test]
+    fn color_value_invalid_hex_returns_none() {
+        assert!(ColorValue::hex("#GGG").to_color().is_none());
+        assert!(ColorValue::hex("#12345").to_color().is_none());
+    }
+
+    // ── Dimension & Edges ───────────────────────────────────────────────
+
+    #[test]
+    fn dimension_roundtrips() {
+        for dim in [
+            Dimension::Px(100.0),
+            Dimension::Percent(50.0),
+            Dimension::Auto,
+        ] {
+            let json = serde_json::to_string(&dim).unwrap();
+            let restored: Dimension = serde_json::from_str(&json).unwrap();
+            assert_eq!(dim, restored);
+        }
+    }
+
+    #[test]
+    fn edges_uniform_roundtrips() {
+        let edges = Edges::Uniform(8.0);
+        let json = serde_json::to_string(&edges).unwrap();
+        let restored: Edges = serde_json::from_str(&json).unwrap();
+        assert_eq!(edges, restored);
+        assert_eq!(edges.to_array(), [8.0, 8.0, 8.0, 8.0]);
+    }
+
+    #[test]
+    fn edges_individual_roundtrips() {
+        let edges = Edges::Individual {
+            top: 4.0,
+            right: 8.0,
+            bottom: 4.0,
+            left: 8.0,
+        };
+        let json = serde_json::to_string(&edges).unwrap();
+        let restored: Edges = serde_json::from_str(&json).unwrap();
+        assert_eq!(edges, restored);
+        assert_eq!(edges.to_array(), [4.0, 8.0, 4.0, 8.0]);
+    }
+
+    // ── Widget serde ────────────────────────────────────────────────────
+
+    #[test]
+    fn widget_label_roundtrips() {
+        let w = Widget::Label {
+            text: "Hello".to_string(),
+        };
+        let json = serde_json::to_string(&w).unwrap();
+        assert!(json.contains(r#""type":"Label""#));
+        let restored: Widget = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.type_name(), "Label");
+    }
+
+    #[test]
+    fn widget_button_roundtrips() {
+        let w = Widget::Button {
+            text: "Save".to_string(),
+            variant: ButtonVariant::Primary,
+        };
+        let json = serde_json::to_string(&w).unwrap();
+        let restored: Widget = serde_json::from_str(&json).unwrap();
+        if let Widget::Button { text, variant } = restored {
+            assert_eq!(text, "Save");
+            assert_eq!(variant, ButtonVariant::Primary);
+        } else {
+            panic!("Expected Button");
+        }
+    }
+
+    #[test]
+    fn widget_button_defaults_variant() {
+        let json = r#"{"type":"Button","text":"OK"}"#;
+        let w: Widget = serde_json::from_str(json).unwrap();
+        if let Widget::Button { variant, .. } = w {
+            assert_eq!(variant, ButtonVariant::Primary);
+        } else {
+            panic!("Expected Button");
+        }
+    }
+
+    #[test]
+    fn widget_vstack_roundtrips() {
+        let w = Widget::VStack { gap: Some(12.0) };
+        let json = serde_json::to_string(&w).unwrap();
+        let restored: Widget = serde_json::from_str(&json).unwrap();
+        if let Widget::VStack { gap } = restored {
+            assert_eq!(gap, Some(12.0));
+        } else {
+            panic!("Expected VStack");
+        }
+    }
+
+    #[test]
+    fn widget_vstack_defaults_gap() {
+        let json = r#"{"type":"VStack"}"#;
+        let w: Widget = serde_json::from_str(json).unwrap();
+        if let Widget::VStack { gap } = w {
+            assert_eq!(gap, None);
+        } else {
+            panic!("Expected VStack");
+        }
+    }
+
+    #[test]
+    fn unit_variants_roundtrip() {
+        for json in [
+            r#"{"type":"ZStack"}"#,
+            r#"{"type":"ScrollView"}"#,
+            r#"{"type":"ColorPicker"}"#,
+            r#"{"type":"Toolbar"}"#,
+            r#"{"type":"StatusBar"}"#,
+        ] {
+            let w: Widget = serde_json::from_str(json).unwrap();
+            let out = serde_json::to_string(&w).unwrap();
+            let w2: Widget = serde_json::from_str(&out).unwrap();
+            assert_eq!(w.type_name(), w2.type_name());
+        }
+    }
+
+    #[test]
+    fn widget_slider_defaults() {
+        let json = r#"{"type":"Slider"}"#;
+        let w: Widget = serde_json::from_str(json).unwrap();
+        if let Widget::Slider {
+            min,
+            max,
+            value,
+            step,
+        } = w
+        {
+            assert_eq!(min, 0.0);
+            assert_eq!(max, 100.0);
+            assert_eq!(value, 0.0);
+            assert_eq!(step, None);
+        } else {
+            panic!("Expected Slider");
+        }
+    }
+
+    #[test]
+    fn widget_select_roundtrips() {
+        let w = Widget::Select {
+            options: vec!["A".into(), "B".into(), "C".into()],
+            selected: Some(1),
+            placeholder: "Choose...".into(),
+        };
+        let json = serde_json::to_string(&w).unwrap();
+        let restored: Widget = serde_json::from_str(&json).unwrap();
+        if let Widget::Select {
+            options,
+            selected,
+            placeholder,
+        } = restored
+        {
+            assert_eq!(options, vec!["A", "B", "C"]);
+            assert_eq!(selected, Some(1));
+            assert_eq!(placeholder, "Choose...");
+        } else {
+            panic!("Expected Select");
+        }
+    }
+
+    #[test]
+    fn widget_split_view_defaults() {
+        let json = r#"{"type":"SplitView"}"#;
+        let w: Widget = serde_json::from_str(json).unwrap();
+        if let Widget::SplitView { ratio, vertical } = w {
+            assert_eq!(ratio, 0.5);
+            assert!(!vertical);
+        } else {
+            panic!("Expected SplitView");
+        }
+    }
+
+    #[test]
+    fn all_27_type_names_unique() {
+        let widgets: Vec<Widget> = vec![
+            Widget::VStack { gap: None },
+            Widget::HStack { gap: None },
+            Widget::ZStack,
+            Widget::Spacer { min_size: None },
+            Widget::Divider {
+                vertical: false,
+                thickness: None,
+                color: None,
+            },
+            Widget::ScrollView,
+            Widget::SplitView {
+                ratio: 0.5,
+                vertical: false,
+            },
+            Widget::Panel { glass: None },
+            Widget::Button {
+                text: String::new(),
+                variant: ButtonVariant::Primary,
+            },
+            Widget::Checkbox {
+                label: String::new(),
+                checked: false,
+            },
+            Widget::Toggle {
+                label: String::new(),
+                on: false,
+            },
+            Widget::RadioGroup {
+                options: vec![],
+                selected: 0,
+            },
+            Widget::Slider {
+                min: 0.0,
+                max: 100.0,
+                value: 0.0,
+                step: None,
+            },
+            Widget::TextInput {
+                placeholder: String::new(),
+                value: String::new(),
+            },
+            Widget::TextArea {
+                placeholder: String::new(),
+                value: String::new(),
+                rows: None,
+            },
+            Widget::NumberInput {
+                value: 0.0,
+                min: None,
+                max: None,
+                step: None,
+                precision: None,
+            },
+            Widget::ColorPicker,
+            Widget::Select {
+                options: vec![],
+                selected: None,
+                placeholder: String::new(),
+            },
+            Widget::Label {
+                text: String::new(),
+            },
+            Widget::Image {
+                source: String::new(),
+                fit: None,
+                alt: String::new(),
+            },
+            Widget::Icon {
+                name: String::new(),
+                size: None,
+                color: None,
+            },
+            Widget::Tabs {
+                labels: vec![],
+                active: 0,
+            },
+            Widget::ProgressBar {
+                value: 0.0,
+                label: None,
+            },
+            Widget::Badge {
+                text: String::new(),
+                variant: BadgeVariant::Default,
+            },
+            Widget::Chip {
+                text: String::new(),
+                selected: false,
+            },
+            Widget::Toolbar,
+            Widget::StatusBar,
+        ];
+        assert_eq!(widgets.len(), 27);
+        let mut names: Vec<&str> = widgets.iter().map(|w| w.type_name()).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), 27);
+    }
+
+    // ── WidgetNode ──────────────────────────────────────────────────────
+
+    #[test]
+    fn widget_node_roundtrips() {
+        let node = WidgetNode::new(Widget::Button {
+            text: "Click me".to_string(),
+            variant: ButtonVariant::Danger,
+        })
+        .with_event("on_click", "ButtonClicked");
+
+        let json = serde_json::to_string_pretty(&node).unwrap();
+        let restored: WidgetNode = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(node.id, restored.id);
+        assert_eq!(
+            restored.events.get("on_click").map(String::as_str),
+            Some("ButtonClicked")
+        );
+    }
+
+    #[test]
+    fn widget_node_with_style_roundtrips() {
+        let style = NodeStyle {
+            width: Some(Dimension::Px(200.0)),
+            padding: Some(Edges::Uniform(16.0)),
+            background: Some(ColorValue::hex("#FF0000")),
+            ..Default::default()
+        };
+        let node = WidgetNode::new(Widget::Panel { glass: None }).with_style(style);
+
+        let json = serde_json::to_string(&node).unwrap();
+        let restored: WidgetNode = serde_json::from_str(&json).unwrap();
+        assert!(restored.style.width.is_some());
+        assert!(restored.style.padding.is_some());
+        assert!(restored.style.background.is_some());
+    }
+
+    #[test]
+    fn widget_node_empty_style_omitted() {
+        let node = WidgetNode::new(Widget::Label {
+            text: "Hello".to_string(),
+        });
+        let json = serde_json::to_string(&node).unwrap();
+        assert!(!json.contains("style"));
+        assert!(!json.contains("events"));
+        assert!(!json.contains("children"));
+    }
+
+    #[test]
+    fn widget_node_tree_structure() {
+        let tree = WidgetNode::new(Widget::VStack { gap: Some(8.0) })
+            .with_child(WidgetNode::new(Widget::Label {
+                text: "Title".to_string(),
+            }))
+            .with_child(
+                WidgetNode::new(Widget::HStack { gap: Some(4.0) })
+                    .with_child(WidgetNode::new(Widget::Button {
+                        text: "OK".to_string(),
+                        variant: ButtonVariant::Primary,
+                    }))
+                    .with_child(WidgetNode::new(Widget::Button {
+                        text: "Cancel".to_string(),
+                        variant: ButtonVariant::Ghost,
+                    })),
+            );
+
+        assert_eq!(tree.children.len(), 2);
+        assert_eq!(tree.children[1].children.len(), 2);
+
+        let json = serde_json::to_string_pretty(&tree).unwrap();
+        let restored: WidgetNode = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.children.len(), 2);
+        assert_eq!(restored.children[1].children.len(), 2);
+    }
+
+    // ── Project ─────────────────────────────────────────────────────────
+
+    #[test]
+    fn project_roundtrips() {
+        let mut project = Project::new("My App");
+        project.metadata.description = "A test project".to_string();
+        project.metadata.authors = vec!["Alice".to_string()];
+        project.root = WidgetNode::new(Widget::VStack { gap: Some(16.0) }).with_child(
+            WidgetNode::new(Widget::Label {
+                text: "Welcome".to_string(),
+            }),
+        );
+
+        let json = serde_json::to_string_pretty(&project).unwrap();
+        let restored: Project = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(restored.version, SCHEMA_VERSION);
+        assert_eq!(restored.metadata.name, "My App");
+        assert_eq!(restored.metadata.description, "A test project");
+        assert_eq!(restored.metadata.authors, vec!["Alice"]);
+        assert_eq!(restored.metadata.app_version, "0.1.0");
+        assert_eq!(restored.root.children.len(), 1);
+    }
+
+    #[test]
+    fn project_defaults_missing_fields() {
+        let json = r#"{
+            "metadata": { "name": "Minimal" },
+            "root": {
+                "id": "test-id",
+                "widget": { "type": "VStack" }
+            }
+        }"#;
+        let p: Project = serde_json::from_str(json).unwrap();
+        assert_eq!(p.version, 1);
+        assert_eq!(p.metadata.name, "Minimal");
+        assert_eq!(p.metadata.app_version, "0.1.0");
+        assert!(p.metadata.authors.is_empty());
+        assert!(p.root.children.is_empty());
+    }
+
+    // ── NodeStyle ───────────────────────────────────────────────────────
+
+    #[test]
+    fn node_style_default_is_empty() {
+        assert!(NodeStyle::default().is_empty());
+    }
+
+    #[test]
+    fn node_style_with_any_field_is_not_empty() {
+        let style = NodeStyle {
+            opacity: Some(0.5),
+            ..Default::default()
+        };
+        assert!(!style.is_empty());
+    }
+
+    #[test]
+    fn node_style_roundtrips() {
+        let style = NodeStyle {
+            width: Some(Dimension::Percent(50.0)),
+            height: Some(Dimension::Px(100.0)),
+            padding: Some(Edges::Individual {
+                top: 8.0,
+                right: 16.0,
+                bottom: 8.0,
+                left: 16.0,
+            }),
+            background: Some(ColorValue::hex("#336699")),
+            corner_radius: Some(8.0),
+            font_size: Some(14.0),
+            disabled: Some(true),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&style).unwrap();
+        let restored: NodeStyle = serde_json::from_str(&json).unwrap();
+        assert_eq!(style, restored);
+    }
+}
