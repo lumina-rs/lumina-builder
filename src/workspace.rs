@@ -133,7 +133,9 @@ impl Workspace {
             .style(Style::new().width_fill().flex_grow(1.0))
             .child(outer_split);
 
-        vstack([tb, main_area, sb]).build()
+        vstack([tb, main_area, sb])
+            .build()
+            .with_style(|s| s.width_fill().flex_grow(1.0))
     }
 }
 
