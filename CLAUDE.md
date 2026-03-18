@@ -53,6 +53,18 @@ The builder separates visual design from behavioral logic. Users design visually
 - `export` — Template-based Rust code generation (`ui.rs` + `app.rs` scaffold)
 - `workspace` — Top-level split-pane layout tying everything together
 
+## Decision Making
+
+### Missing Primitives Over Workarounds
+
+The builder sits on top of lumina and lumina-ui. When an implementation requires working around a limitation in either dependency, stop and name the missing primitive. Do not propose workarounds as implementation options — they are technical debt proposals.
+
+**Right:** "lumina-ui's progress bar doesn't support animated fill. We need to add a value spring primitive in lumina before this can work correctly."
+
+**Wrong:** Devising hacks in the builder to work around missing widget or rendering capabilities.
+
+If the correct solution requires something lumina or lumina-ui doesn't have yet, say so immediately and let the project lead decide whether to add the primitive downstream or rethink the approach. General-purpose primitives belong in the engine, not as special cases in the builder.
+
 ## Dependencies
 
 - `serde` / `serde_json` — serialization for the UI description format
