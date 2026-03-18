@@ -63,26 +63,26 @@ The builder uses **warm stone neutrals** — not the blue-gray that every develo
 
 | Token | Value | Usage |
 |-------|-------|-------|
-| `canvas` | `#605F5C` | The design canvas — warm charcoal |
-| `surface-0` | `#55534D` | Top-level chrome background |
-| `surface-1` | `#666563` | Panel backgrounds |
-| `surface-2` | `#73726E` | Recessed areas, input fields |
-| `surface-3` | `#817F77` | Hover backgrounds |
-| `border` | `#86847E` | Panel dividers |
-| `border-subtle` | `#73726E` | Lighter borders within panels |
-| `text-primary` | `#F7F6F6` | Primary content |
-| `text-secondary` | `#CDCBC7` | Secondary labels |
-| `text-tertiary` | `#ADABA7` | Placeholders, disabled text |
+| `canvas` | `#302E2A` | The design canvas — deep warm charcoal, slightly lighter than chrome |
+| `surface-0` | `#2A2825` | Top-level chrome background — darkest surface |
+| `surface-1` | `#33312D` | Panel backgrounds |
+| `surface-2` | `#3D3B36` | Recessed areas, input fields |
+| `surface-3` | `#48453F` | Hover backgrounds |
+| `border` | `#504D47` | Panel dividers |
+| `border-subtle` | `#3D3B36` | Lighter borders within panels |
+| `text-primary` | `#EDECE9` | Primary content — warm off-white, not pure white |
+| `text-secondary` | `#B0AEA8` | Secondary labels |
+| `text-tertiary` | `#837F78` | Placeholders, disabled text |
 | `accent` | `#F1CF88` | Primary actions, selected states, focus rings |
 | `accent-hover` | `#F6DBA0` | Hovered accent elements |
-| `accent-subtle` | `#736A55` | Accent background tint |
+| `accent-subtle` | `#3D3828` | Accent background tint — amber-tinted dark surface |
 | `accent-text` | `#171613` | Text on accent-colored backgrounds |
 | `danger` | `#F1A18C` | Destructive actions, error states |
-| `danger-subtle` | `#735F5A` | Error background tint |
+| `danger-subtle` | `#382824` | Error background tint |
 | `success` | `#A2CFA4` | Success states |
-| `success-subtle` | `#5A735A` | Success background tint |
+| `success-subtle` | `#263228` | Success background tint |
 | `warning` | `#EBCF55` | Warnings |
-| `warning-subtle` | `#736A51` | Warning background tint |
+| `warning-subtle` | `#383020` | Warning background tint |
 
 ### Chrome vs Canvas
 
@@ -355,7 +355,7 @@ The canvas area has a clearly distinct background from the chrome panels. A 1px 
 ### Canvas Background
 
 - Light mode: `#FFFFFF` (pure white) with optional dot grid in `#E8E6E1`
-- Dark mode: `#605F5C` (warm charcoal) with optional dot grid in `#73726E`
+- Dark mode: `#302E2A` (deep warm charcoal) with optional dot grid in `#48453F`
 - The canvas background is always uniform — no gradients, no textures
 
 ### Selection & Guides
@@ -372,10 +372,10 @@ The canvas zooms in discrete steps: 25%, 33%, 50%, 67%, 75%, 100%, 125%, 150%, 2
 
 Studio Dark is not an inversion of Studio Light. It's independently designed.
 
-- **Contrast**: Dark mode uses slightly lower contrast than light mode to reduce eye strain in dim environments. `text-primary` is `#EDECEA` (not pure white).
-- **Accent**: Amber shifts slightly warmer and brighter (`#E0A03F` vs `#C27D1A`) to maintain visibility against dark surfaces.
-- **Borders**: Borders are lighter (relatively) in dark mode because the surfaces are darker. They still use the same visual weight.
-- **Canvas**: The dark canvas (`#605F5C`) is intentionally warmer and slightly lighter than the chrome (`#55534D`), maintaining the "work surface vs workbench" distinction.
+- **Contrast**: Dark mode uses warm off-white text (`#EDECE9`) rather than pure white, reducing eye strain in dim environments while maintaining strong contrast (~14.5:1 against `surface-0`).
+- **Accent**: Amber stays the same warm family (`#F1CF88`) and pops even harder against the deeper surfaces.
+- **Borders**: Borders (`#504D47`) provide visible separation against the dark surfaces. On very dark backgrounds, borders and surface elevation carry more of the structural weight than shadows.
+- **Canvas**: The dark canvas (`#302E2A`) is slightly warmer and lighter than the chrome (`#2A2825`), maintaining the "work surface vs workbench" distinction.
 - **Shadows**: Floating elements use stronger shadow opacity (20-30%) in dark mode since subtle shadows disappear against dark backgrounds.
 
 ### System Preference

@@ -87,57 +87,60 @@ pub mod light {
 // Studio Dark Palette
 // =============================================================================
 
-/// Studio Dark color palette — warm charcoal with brighter amber accent.
+/// Studio Dark color palette — deep warm charcoal with bright amber accent.
+///
+/// Surfaces sit in the #2A–#48 range for a proper dark mode feel while
+/// preserving the warm stone undertone (R > G > B bias throughout).
 #[allow(missing_docs, dead_code)]
 pub mod dark {
     use lumina::Color;
 
-    // Canvas (slightly warmer/lighter than chrome)
-    pub const CANVAS: Color = Color::hex(0x605F5C); // #605F5C
+    // Canvas (slightly warmer/lighter than chrome — "work surface vs workbench")
+    pub const CANVAS: Color = Color::hex(0x302E2A); // #302E2A
 
-    // Chrome surfaces (warm charcoal)
-    pub const SURFACE_0: Color = Color::hex(0x55534D); // #55534D
-    pub const SURFACE_1: Color = Color::hex(0x666563); // #666563
-    pub const SURFACE_2: Color = Color::hex(0x73726E); // #73726E
-    pub const SURFACE_3: Color = Color::hex(0x817F77); // #817F77
+    // Chrome surfaces (deep warm charcoal)
+    pub const SURFACE_0: Color = Color::hex(0x2A2825); // #2A2825 — darkest chrome
+    pub const SURFACE_1: Color = Color::hex(0x33312D); // #33312D — panels
+    pub const SURFACE_2: Color = Color::hex(0x3D3B36); // #3D3B36 — input wells
+    pub const SURFACE_3: Color = Color::hex(0x48453F); // #48453F — hover
 
     // Borders
-    pub const BORDER: Color = Color::hex(0x86847E); // #86847E
-    pub const BORDER_SUBTLE: Color = Color::hex(0x73726E); // #73726E
+    pub const BORDER: Color = Color::hex(0x504D47); // #504D47
+    pub const BORDER_SUBTLE: Color = Color::hex(0x3D3B36); // #3D3B36
 
-    // Text (not pure white — slightly warm for comfort)
-    pub const TEXT_PRIMARY: Color = Color::hex(0xF7F6F6); // #F7F6F6
-    pub const TEXT_SECONDARY: Color = Color::hex(0xCDCBC7); // #CDCBC7
-    pub const TEXT_TERTIARY: Color = Color::hex(0xADABA7); // #ADABA7
+    // Text (warm off-white, pulled back from pure white for comfort)
+    pub const TEXT_PRIMARY: Color = Color::hex(0xEDECE9); // #EDECE9
+    pub const TEXT_SECONDARY: Color = Color::hex(0xB0AEA8); // #B0AEA8
+    pub const TEXT_TERTIARY: Color = Color::hex(0x837F78); // #837F78
 
     // Accent (warmer/brighter amber for dark backgrounds)
     pub const ACCENT: Color = Color::hex(0xF1CF88); // #F1CF88
     pub const ACCENT_HOVER: Color = Color::hex(0xF6DBA0); // #F6DBA0
     pub const ACCENT_PRESSED: Color = Color::hex(0xE5C47A); // #E5C47A
-    pub const ACCENT_SUBTLE: Color = Color::hex(0x736A55); // #736A55
+    pub const ACCENT_SUBTLE: Color = Color::hex(0x3D3828); // #3D3828 — amber-tinted dark surface
     pub const ACCENT_TEXT: Color = Color::hex(0x171613); // #171613 — dark for contrast on light amber
 
     // Semantic
     pub const DANGER: Color = Color::hex(0xF1A18C); // #F1A18C
-    pub const DANGER_SUBTLE: Color = Color::hex(0x735F5A); // #735F5A
+    pub const DANGER_SUBTLE: Color = Color::hex(0x382824); // #382824 — red-tinted dark surface
     pub const SUCCESS: Color = Color::hex(0xA2CFA4); // #A2CFA4
-    pub const SUCCESS_SUBTLE: Color = Color::hex(0x5A735A); // #5A735A
+    pub const SUCCESS_SUBTLE: Color = Color::hex(0x263228); // #263228 — green-tinted dark surface
     pub const WARNING: Color = Color::hex(0xEBCF55); // #EBCF55
-    pub const WARNING_SUBTLE: Color = Color::hex(0x736A51); // #736A51
+    pub const WARNING_SUBTLE: Color = Color::hex(0x383020); // #383020 — warm gold-tinted dark surface
 
     // Focus
     pub const FOCUS_RING: Color = Color::hex(0xF1CF88).with_alpha(0.5);
 
     // Selection
-    pub const SELECTION: Color = Color::hex(0xF1CF88).with_alpha(0.2);
+    pub const SELECTION: Color = Color::hex(0xF1CF88).with_alpha(0.25);
 
     // Overlays
-    pub const HOVER_OVERLAY: Color = Color::hex(0xFFFFFF).with_alpha(0.06);
-    pub const PRESS_OVERLAY: Color = Color::hex(0xFFFFFF).with_alpha(0.10);
+    pub const HOVER_OVERLAY: Color = Color::hex(0xFFFFFF).with_alpha(0.07);
+    pub const PRESS_OVERLAY: Color = Color::hex(0xFFFFFF).with_alpha(0.12);
 
     // Disabled
-    pub const DISABLED_BG: Color = Color::hex(0x6D6C67); // #6D6C67
-    pub const DISABLED_TEXT: Color = Color::hex(0xADABA7); // #ADABA7
+    pub const DISABLED_BG: Color = Color::hex(0x353330); // #353330
+    pub const DISABLED_TEXT: Color = Color::hex(0x6B6862); // #6B6862
 }
 
 // =============================================================================

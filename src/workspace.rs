@@ -233,6 +233,7 @@ fn build_palette_stub(theme: &dyn Theme) -> View {
     }
 
     panel()
+        .corner_radius(0.0)
         .build(items)
         .with_style(|s| s.width_percent(100.0).height_percent(100.0))
 }
@@ -260,6 +261,7 @@ fn build_inspector_stub(theme: &dyn Theme, selection: &Signal<HashSet<String>>) 
     };
 
     panel()
+        .corner_radius(0.0)
         .build(vec![header, info])
         .with_style(|s| s.width_percent(100.0).height_percent(100.0))
 }
