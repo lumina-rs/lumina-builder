@@ -117,7 +117,10 @@ The central workspace where widgets are placed and arranged.
 - [ ] Drag for marquee selection
 - [ ] Selection handles: resize grips on selected widgets, snap-to-grid and snap-to-sibling guides
 - [ ] Drag to reorder children within containers — uses lumina's `View::draggable()` + `View::drop_target()`
+- [ ] Drag to reparent — drag a widget from one container into another, moving it in the tree
 - [ ] Drop zone highlighting when dragging from the palette — uses lumina-ui's `drop_zone()` with `drag_over_style`
+
+> **No freeform positioning.** Unlike Figma, dragging on the canvas does not apply pixel offsets. Lumina uses flexbox-style layout — widget position is determined by container type (VStack/HStack/ZStack), child order, and spacing. Drag operations modify tree structure (reorder, reparent), not coordinates. This is intentional: freeform positioning produces designs that break at different window sizes. Position adjustments are made via margin/padding in the inspector.
 - [ ] **Zoom to fit** (Cmd+0): auto-zoom and pan so the entire screen's content is visible and centered
 - [ ] **Zoom to selection** (Cmd+1): zoom and pan to frame the selected widget(s)
 - [ ] **Delete selected widgets** (Backspace/Delete): remove selected nodes from the document tree
