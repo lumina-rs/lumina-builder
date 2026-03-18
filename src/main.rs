@@ -13,7 +13,7 @@ mod preferences;
 mod theme;
 mod workspace;
 
-use lumina::{ColorScheme, Key, Shortcut, Signal};
+use lumina::{ColorScheme, Key, Modifier, Shortcut, Signal};
 use lumina_ui::theme::ThemeContext;
 
 use crate::preferences::{SchemePreference, Settings};
@@ -76,7 +76,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let size_preset = Signal::new(settings.appearance.size_preset);
 
     // ── Workspace ───────────────────────────────────────────────────────
-    let ws = Workspace::new(workspace::sample_design());
+    let ws = Workspace::new(workspace::sample_project());
 
     // ── App ─────────────────────────────────────────────────────────────
     lumina_ui::app("Lumina Builder")
@@ -90,7 +90,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 set_studio_theme(scheme.get_untracked(), size_preset.get_untracked());
             }
         })
-        // ── Keyboard shortcuts ──────────────────────────────────────────
+        // ── Theme shortcuts ────────────────────────────────────────────
         .shortcut(Shortcut::key_only(Key::D), "Cycle theme", {
             let scheme = scheme.clone();
             let manual = manual_theme_override.clone();
@@ -131,6 +131,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         .shortcut(Shortcut::quit(), "Quit", || std::process::exit(0))
+        // ── Canvas editing shortcuts ───────────────────────────────────
+        .shortcut(Shortcut::key_only(Key::Backspace), "Delete selected", {
+            let canvas = ws.canvas.clone();
+            move || canvas.delete_selected()
+        })
+        .shortcut(Shortcut::key_only(Key::Delete), "Delete selected", {
+            let canvas = ws.canvas.clone();
+            move || canvas.delete_selected()
+        })
+        .shortcut(Shortcut::copy(), "Copy", {
+            let canvas = ws.canvas.clone();
+            move || canvas.copy_selected()
+        })
+        .shortcut(Shortcut::paste(), "Paste", {
+            let canvas = ws.canvas.clone();
+            move || canvas.paste()
+        })
+        .shortcut(Shortcut::new(Modifier::Primary, Key::D), "Duplicate", {
+            let canvas = ws.canvas.clone();
+            move || canvas.duplicate_selected()
+        })
+        .shortcut(
+            Shortcut::new(Modifier::Primary, Key::G),
+            "Wrap in container",
+            {
+                let canvas = ws.canvas.clone();
+                move || canvas.wrap_selected()
+            },
+        )
+        .shortcut(
+            Shortcut::with_modifiers([Modifier::Primary, Modifier::Shift], Key::G),
+            "Unwrap container",
+            {
+                let canvas = ws.canvas.clone();
+                move || canvas.unwrap_selected()
+            },
+        )
         // ── Build UI ────────────────────────────────────────────────────
         .build({
             let scheme = scheme.clone();

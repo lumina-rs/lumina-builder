@@ -11,7 +11,7 @@ use lumina::{Color, EventResult, Overflow, Signal, Style, View};
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::widgets::{self, ButtonVariant as UiButtonVariant, TextFieldState};
 
-use crate::description::{BadgeVariant, ButtonVariant, NodeStyle, Widget, WidgetNode};
+use crate::description::{BadgeVariant, ButtonVariant, NodeStyle, Project, Widget, WidgetNode};
 
 // =============================================================================
 // Canvas State
@@ -29,9 +29,21 @@ const MIN_ZOOM: f32 = 0.1;
 /// Maximum zoom level.
 const MAX_ZOOM: f32 = 5.0;
 
+/// Clipboard contents for copy/paste within the builder.
+#[derive(Clone, Default, PartialEq)]
+pub struct BuilderClipboard {
+    pub nodes: Vec<WidgetNode>,
+}
+
 /// State for the canvas workspace.
 #[derive(Clone)]
 pub struct CanvasState {
+    /// Project signal (shared with workspace).
+    pub project: Signal<Project>,
+
+    /// Active screen index (shared with workspace).
+    pub active_screen: Signal<usize>,
+
     /// Set of selected node IDs.
     pub selection: Signal<HashSet<String>>,
 
@@ -41,16 +53,32 @@ pub struct CanvasState {
 
     /// Canvas zoom level (1.0 = 100%).
     pub zoom: Signal<f32>,
+
+    /// Internal clipboard for copy/paste.
+    pub clipboard: Signal<BuilderClipboard>,
 }
 
 impl CanvasState {
-    pub fn new() -> Self {
+    pub fn new(project: Signal<Project>, active_screen: Signal<usize>) -> Self {
         Self {
+            project,
+            active_screen,
             selection: Signal::new(HashSet::new()),
             pan_x: Signal::new(0.0),
             pan_y: Signal::new(0.0),
             zoom: Signal::new(1.0),
+            clipboard: Signal::new(BuilderClipboard::default()),
         }
+    }
+
+    /// Builds the canvas view for the active screen.
+    pub fn build_active(&self) -> View {
+        let proj = self.project.get();
+        let idx = self.active_screen.get();
+        let Some(screen) = proj.screens.get(idx) else {
+            return View::new();
+        };
+        self.build(&screen.root)
     }
 
     /// Builds the canvas view for the given design root.
@@ -67,13 +95,17 @@ impl CanvasState {
         let content = self.render_node(root);
 
         // Canvas surface (panned + zoomed)
+        // Use absolute positioning for pan so hit testing moves with the content.
+        // Scale is still a visual transform (zoom affects rendering, not layout).
         let surface = View::new()
             .key("canvas-surface")
             .style(
                 Style::new()
-                    .translation(pan_x, pan_y)
+                    .absolute()
+                    .left(pan_x)
+                    .top(pan_y)
                     .scale_uniform(zoom)
-                    .transform_origin(0.5, 0.5),
+                    .transform_origin(0.0, 0.0),
             )
             .child(content);
 
@@ -115,8 +147,200 @@ impl CanvasState {
             })
     }
 
+    // ── Canvas Operations ──────────────────────────────────────────────
+
+    /// Helper to mutate the active screen's root.
+    fn update_active_root(&self, f: impl FnOnce(&mut WidgetNode)) {
+        let idx = self.active_screen.get_untracked();
+        self.project.update(move |proj| {
+            if let Some(screen) = proj.screens.get_mut(idx) {
+                f(&mut screen.root);
+            }
+        });
+    }
+
+    /// Delete all selected nodes (skipping locked ones). Clears selection.
+    pub fn delete_selected(&self) {
+        let sel = self.selection.get_untracked();
+        if sel.is_empty() {
+            return;
+        }
+
+        // Collect IDs to delete (skip locked)
+        let proj = self.project.get();
+        let idx = self.active_screen.get_untracked();
+        let Some(screen) = proj.screens.get(idx) else {
+            return;
+        };
+        let ids_to_delete: Vec<String> = sel
+            .iter()
+            .filter(|id| {
+                screen
+                    .root
+                    .find_node(id)
+                    .map(|n| !n.locked)
+                    .unwrap_or(false)
+            })
+            .cloned()
+            .collect();
+
+        if !ids_to_delete.is_empty() {
+            self.update_active_root(|root| {
+                for id in &ids_to_delete {
+                    root.remove_node(id);
+                }
+            });
+        }
+        self.selection.update(|s| s.clear());
+    }
+
+    /// Copy selected nodes to the internal clipboard.
+    pub fn copy_selected(&self) {
+        let sel = self.selection.get_untracked();
+        if sel.is_empty() {
+            return;
+        }
+        let proj = self.project.get();
+        let idx = self.active_screen.get_untracked();
+        let Some(screen) = proj.screens.get(idx) else {
+            return;
+        };
+        let nodes: Vec<WidgetNode> = sel
+            .iter()
+            .filter_map(|id| screen.root.find_node(id).cloned())
+            .collect();
+        self.clipboard.set(BuilderClipboard { nodes });
+    }
+
+    /// Paste from clipboard into the selected container (or root).
+    pub fn paste(&self) {
+        let cb = self.clipboard.get();
+        if cb.nodes.is_empty() {
+            return;
+        }
+        let sel = self.selection.get_untracked();
+        let target_id = sel.iter().next().cloned();
+
+        self.update_active_root(|root| {
+            let cloned: Vec<WidgetNode> = cb.nodes.iter().map(|n| n.deep_clone()).collect();
+            // Try to paste into selected container
+            if let Some(ref tid) = target_id {
+                if let Some(node) = root.find_node_mut(tid) {
+                    if node.widget.is_container() {
+                        node.children.extend(cloned);
+                        return;
+                    }
+                }
+            }
+            // Fallback: paste into root
+            root.children.extend(cloned);
+        });
+    }
+
+    /// Duplicate selected nodes (copy + paste as siblings).
+    pub fn duplicate_selected(&self) {
+        let sel = self.selection.get_untracked();
+        if sel.is_empty() {
+            return;
+        }
+
+        self.update_active_root(|root| {
+            let ids: Vec<String> = sel.iter().cloned().collect();
+            for id in &ids {
+                if let Some((children, idx)) = root.find_parent_of_mut(id) {
+                    let cloned = children[idx].deep_clone();
+                    children.insert(idx + 1, cloned);
+                }
+            }
+        });
+    }
+
+    /// Wrap selected nodes in a VStack container.
+    pub fn wrap_selected(&self) {
+        let sel = self.selection.get_untracked();
+        if sel.is_empty() {
+            return;
+        }
+
+        self.update_active_root(|root| {
+            let ids: Vec<String> = sel.iter().cloned().collect();
+
+            // Find the parent that contains the first selected node
+            let Some(first_id) = ids.first() else {
+                return;
+            };
+            let Some((parent_children, first_idx)) = root.find_parent_of_mut(first_id) else {
+                return;
+            };
+
+            // Collect indices of selected nodes that share this parent
+            let mut indices: Vec<usize> = Vec::new();
+            for (i, child) in parent_children.iter().enumerate() {
+                if ids.contains(&child.id.0) {
+                    indices.push(i);
+                }
+            }
+            indices.sort();
+
+            // Remove selected nodes (in reverse to preserve indices)
+            let mut removed: Vec<WidgetNode> = Vec::new();
+            for &i in indices.iter().rev() {
+                removed.push(parent_children.remove(i));
+            }
+            removed.reverse();
+
+            // Create wrapper container with removed nodes as children
+            let wrapper = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_children(removed);
+
+            // Insert wrapper at the position of the first selected node
+            let insert_at = first_idx.min(parent_children.len());
+            parent_children.insert(insert_at, wrapper);
+        });
+
+        self.selection.update(|s| s.clear());
+    }
+
+    /// Unwrap selected container — replace it with its children.
+    pub fn unwrap_selected(&self) {
+        let sel = self.selection.get_untracked();
+        if sel.len() != 1 {
+            return;
+        }
+        let id = sel.iter().next().cloned();
+        let Some(id) = id else { return };
+
+        self.update_active_root(|root| {
+            // Check if the node is a container with children
+            let is_container_with_children = root
+                .find_node(&id)
+                .map(|n| n.widget.is_container() && !n.children.is_empty())
+                .unwrap_or(false);
+
+            if !is_container_with_children {
+                return;
+            }
+
+            let Some((parent_children, idx)) = root.find_parent_of_mut(&id) else {
+                return;
+            };
+
+            let removed = parent_children.remove(idx);
+            // Insert removed node's children at the same position
+            for (i, child) in removed.children.into_iter().enumerate() {
+                parent_children.insert(idx + i, child);
+            }
+        });
+
+        self.selection.update(|s| s.clear());
+    }
+
     /// Renders a WidgetNode with a selection wrapper.
     fn render_node(&self, node: &WidgetNode) -> View {
+        // Skip hidden nodes
+        if node.hidden {
+            return View::new().style(Style::new().size(0.0, 0.0));
+        }
+
         // Recursively render children first (needed for containers)
         let child_views: Vec<View> = node.children.iter().map(|c| self.render_node(c)).collect();
 
@@ -399,10 +623,72 @@ fn render_widget(widget: &Widget, style: &NodeStyle, children: Vec<View>) -> Vie
             // Simplified: hstack container
             hstack(children).gap(8.0).build()
         }
+        Widget::Custom { type_name, .. } => {
+            // Placeholder for custom widgets
+            let theme = lumina_ui::theme::ThemeContext::current_theme();
+            View::new()
+                .style(
+                    Style::new()
+                        .min_width(60.0)
+                        .min_height(32.0)
+                        .background(theme.colors().surface)
+                        .corner_radius(4.0),
+                )
+                .child(
+                    label(type_name)
+                        .font_size(11.0)
+                        .color(theme.colors().text_secondary)
+                        .build(),
+                )
+        }
     };
+
+    // Apply NodeStyle overrides
+    let view = apply_node_style(view, style);
 
     // Disable pointer events so clicks pass to selection wrappers
     view.with_style(|s| s.pointer_events_none())
+}
+
+/// Applies NodeStyle overrides to a rendered widget view.
+///
+/// Uses `with_style` (Style) for visual properties like corner_radius,
+/// background, and border which are available on the Style struct.
+fn apply_node_style(view: View, style: &NodeStyle) -> View {
+    if style.is_empty() {
+        return view;
+    }
+
+    let opacity = style.opacity;
+    let corner_radius = style.corner_radius;
+    let border_width = style.border_width;
+    let border_color = style
+        .border_color
+        .as_ref()
+        .and_then(|c| c.to_color())
+        .unwrap_or(Color::hex(0x888888));
+    let background = style.background.as_ref().and_then(|c| c.to_color());
+    let flex_grow = style.flex_grow;
+
+    view.with_style(move |s| {
+        let mut s = s;
+        if let Some(o) = opacity {
+            s = s.opacity(o);
+        }
+        if let Some(r) = corner_radius {
+            s = s.corner_radius(r);
+        }
+        if let Some(bw) = border_width {
+            s = s.border(bw, border_color);
+        }
+        if let Some(bg) = background {
+            s = s.background(bg);
+        }
+        if let Some(fg) = flex_grow {
+            s = s.flex_grow(fg);
+        }
+        s
+    })
 }
 
 // =============================================================================
@@ -412,11 +698,17 @@ fn render_widget(widget: &Widget, style: &NodeStyle, children: Vec<View>) -> Vie
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::description::{NodeId, Widget, WidgetNode};
+    use crate::description::{NodeId, Project, Widget, WidgetNode};
+
+    fn test_canvas() -> CanvasState {
+        let project = Signal::new(Project::new("Test"));
+        let active_screen = Signal::new(0);
+        CanvasState::new(project, active_screen)
+    }
 
     #[test]
     fn canvas_state_new() {
-        let canvas = CanvasState::new();
+        let canvas = test_canvas();
         assert!(canvas.selection.get_untracked().is_empty());
         assert_eq!(canvas.zoom.get_untracked(), 1.0);
         assert_eq!(canvas.pan_x.get_untracked(), 0.0);
@@ -425,7 +717,7 @@ mod tests {
 
     #[test]
     fn selection_single_click() {
-        let canvas = CanvasState::new();
+        let canvas = test_canvas();
         canvas.selection.update(|s| {
             s.insert("node-1".to_string());
         });
@@ -435,7 +727,7 @@ mod tests {
 
     #[test]
     fn selection_shift_click_adds() {
-        let canvas = CanvasState::new();
+        let canvas = test_canvas();
         canvas.selection.update(|s| {
             s.insert("node-1".to_string());
             s.insert("node-2".to_string());
@@ -445,7 +737,7 @@ mod tests {
 
     #[test]
     fn selection_clear() {
-        let canvas = CanvasState::new();
+        let canvas = test_canvas();
         canvas.selection.update(|s| {
             s.insert("node-1".to_string());
             s.insert("node-2".to_string());
@@ -456,7 +748,7 @@ mod tests {
 
     #[test]
     fn zoom_clamp() {
-        let canvas = CanvasState::new();
+        let canvas = test_canvas();
         canvas.zoom.set(0.01);
         let z = canvas.zoom.get_untracked().clamp(MIN_ZOOM, MAX_ZOOM);
         assert!(z >= MIN_ZOOM);
@@ -503,7 +795,7 @@ mod tests {
 
     #[test]
     fn render_node_creates_wrapper() {
-        let canvas = CanvasState::new();
+        let canvas = test_canvas();
         let node = WidgetNode::new(Widget::Button {
             text: "Click".to_string(),
             variant: ButtonVariant::Primary,
@@ -514,7 +806,7 @@ mod tests {
 
     #[test]
     fn render_node_tree() {
-        let canvas = CanvasState::new();
+        let canvas = test_canvas();
         let tree = WidgetNode::new(Widget::VStack { gap: Some(8.0) })
             .with_child(WidgetNode::new(Widget::Label {
                 text: "Hello".to_string(),

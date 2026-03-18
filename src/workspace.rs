@@ -3,15 +3,16 @@
 //! Ties together palette (left), canvas (center), and inspector (right)
 //! in a split-pane layout with toolbar and status bar.
 
-use lumina::{Signal, Style, View};
-use lumina_ui::layout::label;
+use lumina::{EventResult, Signal, Style, View};
+use lumina_ui::layout::{label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
-    menu_bar, menu_bar_item, menu_item, menu_separator, split_view, status_bar,
+    self, menu_bar, menu_bar_item, menu_item, menu_separator, panel, scroll_view, split_view,
+    status_bar,
 };
 
 use crate::canvas::CanvasState;
-use crate::description::{ButtonVariant, Widget, WidgetNode};
+use crate::description::{ButtonVariant, Project, Screen, Widget, WidgetNode};
 use crate::inspector::InspectorState;
 use crate::palette::PaletteState;
 
@@ -19,9 +20,10 @@ use crate::palette::PaletteState;
 // Sample Design
 // =============================================================================
 
-/// Creates a sample design tree for initial canvas content.
-pub fn sample_design() -> WidgetNode {
-    WidgetNode::new(Widget::VStack { gap: Some(16.0) })
+/// Creates a sample project for initial content.
+pub fn sample_project() -> Project {
+    let mut project = Project::new("My App");
+    project.screens[0].root = WidgetNode::new(Widget::VStack { gap: Some(16.0) })
         .with_child(WidgetNode::new(Widget::Label {
             text: "Welcome to My App".to_string(),
         }))
@@ -60,18 +62,22 @@ pub fn sample_design() -> WidgetNode {
                     text: "Sign In".to_string(),
                     variant: ButtonVariant::Primary,
                 })),
-        )
+        );
+    project
 }
 
 // =============================================================================
 // Workspace
 // =============================================================================
 
-/// Workspace state — owns the canvas, palette, inspector, and design document.
+/// Workspace state — owns the canvas, palette, inspector, and project.
 #[derive(Clone)]
 pub struct Workspace {
-    /// The design being edited.
-    pub document: Signal<WidgetNode>,
+    /// The project being edited.
+    pub project: Signal<Project>,
+
+    /// Index of the active screen.
+    pub active_screen: Signal<usize>,
 
     /// Canvas state (pan, zoom, selection).
     pub canvas: CanvasState,
@@ -90,14 +96,24 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    /// Creates a new workspace with the given design root.
-    pub fn new(root: WidgetNode) -> Self {
-        let document = Signal::new(root);
-        let canvas = CanvasState::new();
-        let palette = PaletteState::new(document.clone(), canvas.selection.clone());
-        let inspector = InspectorState::new(document.clone(), canvas.selection.clone());
+    /// Creates a new workspace with the given project.
+    pub fn new(project: Project) -> Self {
+        let project = Signal::new(project);
+        let active_screen = Signal::new(0);
+        let canvas = CanvasState::new(project.clone(), active_screen.clone());
+        let palette = PaletteState::new(
+            project.clone(),
+            active_screen.clone(),
+            canvas.selection.clone(),
+        );
+        let inspector = InspectorState::new(
+            project.clone(),
+            active_screen.clone(),
+            canvas.selection.clone(),
+        );
         Self {
-            document,
+            project,
+            active_screen,
             canvas,
             palette,
             inspector,
@@ -108,7 +124,6 @@ impl Workspace {
 
     /// Builds the full workspace view.
     pub fn build(&self) -> View {
-        let doc = self.document.get();
         let theme = ThemeContext::current_theme();
 
         // ── Menu bar ─────────────────────────────────────────────────────
@@ -170,11 +185,19 @@ impl Workspace {
         ])
         .build();
 
+        // ── Screen list (above palette) ─────────────────────────────────
+        let screen_list = self.build_screen_list();
+
         // ── Palette (left sidebar) ──────────────────────────────────────
         let palette_panel = self.palette.build();
 
+        // ── Left sidebar: screen list + palette ─────────────────────────
+        let left_sidebar = vstack(vec![screen_list, palette_panel])
+            .build()
+            .with_style(|s| s.width_percent(100.0).height_percent(100.0));
+
         // ── Canvas (center) ─────────────────────────────────────────────
-        let canvas_view = self.canvas.build(&doc);
+        let canvas_view = self.canvas.build_active();
 
         // ── Inspector (right sidebar) ───────────────────────────────────
         let inspector_panel = self.inspector.build();
@@ -182,6 +205,12 @@ impl Workspace {
         // ── Status bar ──────────────────────────────────────────────────
         let zoom_pct = (self.canvas.zoom.get() * 100.0) as u32;
         let sel_count = self.canvas.selection.get().len();
+        let proj = self.project.get();
+        let screen_name = proj
+            .screens
+            .get(self.active_screen.get())
+            .map(|s| s.name.as_str())
+            .unwrap_or("—");
         let status_left = if sel_count > 0 {
             format!("{sel_count} selected")
         } else {
@@ -190,7 +219,7 @@ impl Workspace {
         let small = theme.small_size();
         let sb = status_bar()
             .left(vec![label(&status_left).font_size(small).build()])
-            .center(vec![])
+            .center(vec![label(screen_name).font_size(small).build()])
             .right(vec![label(format!("{zoom_pct}%")).font_size(small).build()])
             .build();
 
@@ -201,7 +230,7 @@ impl Workspace {
             .min_size(200.0)
             .build();
 
-        let outer_split = split_view(palette_panel, inner_split)
+        let outer_split = split_view(left_sidebar, inner_split)
             .ratio(&self.outer_ratio)
             .collapsible(true)
             .min_size(120.0)
@@ -226,5 +255,83 @@ impl Workspace {
                     .column(),
             )
             .children(vec![mb, main_area, sb])
+    }
+
+    /// Builds the screen list panel.
+    fn build_screen_list(&self) -> View {
+        let theme = ThemeContext::current_theme();
+        let tc = theme.colors();
+        let body = theme.font_size();
+        let proj = self.project.get();
+        let active_idx = self.active_screen.get();
+
+        let mut items: Vec<View> = vec![label("Screens").font_size(body).color(tc.text).build()];
+
+        for (i, screen) in proj.screens.iter().enumerate() {
+            let is_active = i == active_idx;
+            let screen_label = if screen.is_start {
+                format!("* {}", screen.name)
+            } else {
+                screen.name.clone()
+            };
+
+            let text_color = if is_active { tc.primary } else { tc.text };
+
+            let mut row = label(&screen_label)
+                .font_size(body)
+                .color(text_color)
+                .build();
+
+            if is_active {
+                row =
+                    row.with_style(|s| s.background(tc.primary.with_alpha(0.1)).corner_radius(4.0));
+            }
+
+            row = row.on_pointer_down({
+                let active_screen = self.active_screen.clone();
+                let selection = self.canvas.selection.clone();
+                move |_| {
+                    active_screen.set(i);
+                    selection.update(|s| s.clear());
+                    EventResult::Consume
+                }
+            });
+
+            items.push(row);
+        }
+
+        // Add screen button
+        items.push(
+            widgets::button("+ Screen")
+                .variant(widgets::ButtonVariant::Ghost)
+                .build()
+                .on_pointer_down({
+                    let project = self.project.clone();
+                    let active_screen = self.active_screen.clone();
+                    move |_| {
+                        let new_idx;
+                        {
+                            let proj = project.get();
+                            new_idx = proj.screens.len();
+                        }
+                        project.update(|proj| {
+                            let name = format!("Screen {}", proj.screens.len() + 1);
+                            proj.screens.push(Screen::new(&name));
+                        });
+                        active_screen.set_unchecked(new_idx);
+                        EventResult::Consume
+                    }
+                }),
+        );
+
+        let content = vstack(items).gap(4.0).build();
+        let scrollable = scroll_view(content)
+            .build()
+            .with_style(|s| s.width_percent(100.0).height(200.0));
+
+        panel()
+            .corner_radius(0.0)
+            .build(vec![scrollable])
+            .with_style(|s| s.width_percent(100.0))
     }
 }

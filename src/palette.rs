@@ -10,7 +10,7 @@ use lumina_ui::layout::{label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{TextFieldState, panel, scroll_view, text_input};
 
-use crate::description::{Widget, WidgetNode};
+use crate::description::{Project, Widget, WidgetNode};
 
 // =============================================================================
 // Widget Catalog
@@ -70,15 +70,21 @@ const CATEGORIES: &[WidgetCategory] = &[
 /// Palette state — owns the search filter and references to document/selection.
 #[derive(Clone)]
 pub struct PaletteState {
-    document: Signal<WidgetNode>,
+    project: Signal<Project>,
+    active_screen: Signal<usize>,
     selection: Signal<HashSet<String>>,
     search: TextFieldState,
 }
 
 impl PaletteState {
-    pub fn new(document: Signal<WidgetNode>, selection: Signal<HashSet<String>>) -> Self {
+    pub fn new(
+        project: Signal<Project>,
+        active_screen: Signal<usize>,
+        selection: Signal<HashSet<String>>,
+    ) -> Self {
         Self {
-            document,
+            project,
+            active_screen,
             selection,
             search: TextFieldState::new(""),
         }
@@ -123,7 +129,8 @@ impl PaletteState {
 
             // Widget items (clickable)
             for widget_name in matching {
-                let doc = self.document.clone();
+                let project = self.project.clone();
+                let active_screen = self.active_screen.clone();
                 let sel = self.selection.clone();
                 let name = widget_name.to_string();
 
@@ -133,7 +140,7 @@ impl PaletteState {
                         .color(tc.text)
                         .build()
                         .on_pointer_down(move |_event| {
-                            add_widget_to_doc(&doc, &sel, &name);
+                            add_widget_to_project(&project, &active_screen, &sel, &name);
                             EventResult::Consume
                         }),
                 );
@@ -156,12 +163,22 @@ impl PaletteState {
 // Add Widget
 // =============================================================================
 
-/// Adds a new widget to the document. Targets the selected container, or root.
-fn add_widget_to_doc(doc: &Signal<WidgetNode>, sel: &Signal<HashSet<String>>, type_name: &str) {
+/// Adds a new widget to the project's active screen. Targets the selected container, or root.
+fn add_widget_to_project(
+    project: &Signal<Project>,
+    active_screen: &Signal<usize>,
+    sel: &Signal<HashSet<String>>,
+    type_name: &str,
+) {
     let type_name = type_name.to_string();
     let sel_ids = sel.get_untracked();
+    let idx = active_screen.get_untracked();
 
-    doc.update(move |root| {
+    project.update(move |proj| {
+        let Some(screen) = proj.screens.get_mut(idx) else {
+            return;
+        };
+        let root = &mut screen.root;
         let Some(widget) = Widget::default_for_type(&type_name) else {
             return;
         };

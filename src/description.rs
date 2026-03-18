@@ -498,6 +498,16 @@ pub enum Widget {
     Toolbar,
     /// Bottom status bar container.
     StatusBar,
+
+    // ── Custom (1) ─────────────────────────────────────────────────
+    /// A user-defined custom widget type.
+    Custom {
+        /// The custom widget's type name.
+        type_name: String,
+        /// Arbitrary properties as key-value pairs.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        properties: BTreeMap<String, serde_json::Value>,
+    },
 }
 
 fn default_split_ratio() -> f32 {
@@ -522,6 +532,7 @@ impl Widget {
                 | Widget::Toolbar
                 | Widget::StatusBar
         )
+        // Custom widgets are not containers by default
     }
 
     /// Creates a default widget instance for the given type name.
@@ -617,6 +628,10 @@ impl Widget {
             },
             "Toolbar" => Widget::Toolbar,
             "StatusBar" => Widget::StatusBar,
+            "Custom" => Widget::Custom {
+                type_name: "Custom".to_string(),
+                properties: BTreeMap::new(),
+            },
             _ => return None,
         })
     }
@@ -651,6 +666,7 @@ impl Widget {
             Widget::Chip { .. } => "Chip",
             Widget::Toolbar => "Toolbar",
             Widget::StatusBar => "StatusBar",
+            Widget::Custom { .. } => "Custom",
         }
     }
 }
@@ -671,6 +687,18 @@ pub struct WidgetNode {
     /// Widget type and type-specific properties.
     pub widget: Widget,
 
+    /// Optional user-assigned name for this node (shown in tree/inspector).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+
+    /// Whether this node is locked (cannot be moved/resized on canvas).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub locked: bool,
+
+    /// Whether this node is hidden (not rendered on canvas).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
+
     /// Common style overrides (dimensions, colors, spacing, etc.).
     #[serde(default, skip_serializing_if = "NodeStyle::is_empty")]
     pub style: NodeStyle,
@@ -689,16 +717,30 @@ pub struct WidgetNode {
     pub children: Vec<WidgetNode>,
 }
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 impl WidgetNode {
     /// Creates a new node with the given widget type and a fresh ID.
     pub fn new(widget: Widget) -> Self {
         Self {
             id: NodeId::new(),
             widget,
+            name: None,
+            locked: false,
+            hidden: false,
             style: NodeStyle::default(),
             events: BTreeMap::new(),
             children: Vec::new(),
         }
+    }
+
+    /// Returns the display name: user-assigned name if set, otherwise the widget type name.
+    pub fn display_name(&self) -> &str {
+        self.name
+            .as_deref()
+            .unwrap_or_else(|| self.widget.type_name())
     }
 
     /// Finds a node by ID in the tree (immutable).
@@ -717,6 +759,90 @@ impl WidgetNode {
         self.children
             .iter_mut()
             .find_map(|child| child.find_node_mut(id))
+    }
+
+    /// Finds the parent of a node by ID. Returns the parent node and the child's index.
+    pub fn find_parent_of(&self, id: &str) -> Option<(&WidgetNode, usize)> {
+        for (i, child) in self.children.iter().enumerate() {
+            if child.id.0 == id {
+                return Some((self, i));
+            }
+            if let Some(result) = child.find_parent_of(id) {
+                return Some(result);
+            }
+        }
+        None
+    }
+
+    /// Finds the parent's children vec and child index for mutation.
+    pub fn find_parent_of_mut(&mut self, id: &str) -> Option<(&mut Vec<WidgetNode>, usize)> {
+        // Check direct children first
+        for (i, child) in self.children.iter().enumerate() {
+            if child.id.0 == id {
+                return Some((&mut self.children, i));
+            }
+        }
+        // Recurse into children
+        for child in &mut self.children {
+            if let Some(result) = child.find_parent_of_mut(id) {
+                return Some(result);
+            }
+        }
+        None
+    }
+
+    /// Removes a node by ID from the tree and returns it.
+    pub fn remove_node(&mut self, id: &str) -> Option<WidgetNode> {
+        if let Some((children, idx)) = self.find_parent_of_mut(id) {
+            return Some(children.remove(idx));
+        }
+        None
+    }
+
+    /// Deep clones this subtree with fresh IDs on every node.
+    pub fn deep_clone(&self) -> WidgetNode {
+        let mut cloned = self.clone();
+        assign_fresh_ids(&mut cloned);
+        cloned
+    }
+
+    /// Collects all node IDs in this subtree.
+    pub fn all_ids(&self) -> Vec<String> {
+        let mut ids = vec![self.id.0.clone()];
+        for child in &self.children {
+            ids.extend(child.all_ids());
+        }
+        ids
+    }
+
+    /// Returns true if the node with `id` is a descendant of this node.
+    pub fn is_ancestor_of(&self, id: &str) -> bool {
+        for child in &self.children {
+            if child.id.0 == id || child.is_ancestor_of(id) {
+                return true;
+            }
+        }
+        false
+    }
+
+    // ── Builder methods ────────────────────────────────────────────────
+
+    /// Sets a user-assigned name.
+    pub fn with_name(mut self, name: &str) -> Self {
+        self.name = Some(name.to_string());
+        self
+    }
+
+    /// Sets the locked flag.
+    pub fn with_locked(mut self, locked: bool) -> Self {
+        self.locked = locked;
+        self
+    }
+
+    /// Sets the hidden flag.
+    pub fn with_hidden(mut self, hidden: bool) -> Self {
+        self.hidden = hidden;
+        self
     }
 
     /// Appends a child node.
@@ -749,6 +875,14 @@ impl WidgetNode {
     pub fn with_style(mut self, style: NodeStyle) -> Self {
         self.style = style;
         self
+    }
+}
+
+/// Recursively assigns fresh IDs to every node in the subtree.
+fn assign_fresh_ids(node: &mut WidgetNode) {
+    node.id = NodeId::new();
+    for child in &mut node.children {
+        assign_fresh_ids(child);
     }
 }
 
@@ -800,7 +934,7 @@ impl Screen {
 pub const SCHEMA_VERSION: u32 = 2;
 
 /// A complete project file containing the UI design.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Project {
     /// Schema version for migration support.
     #[serde(default = "default_version")]
@@ -814,7 +948,7 @@ pub struct Project {
 }
 
 /// Project metadata (name, description, authors, version).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectMetadata {
     /// Project name (used as the exported crate/binary name).
     pub name: String,
@@ -1677,5 +1811,232 @@ mod tests {
         let json = serde_json::to_string(&style).unwrap();
         let restored: NodeStyle = serde_json::from_str(&json).unwrap();
         assert_eq!(style, restored);
+    }
+
+    // ── WidgetNode new fields ──────────────────────────────────────
+
+    #[test]
+    fn widget_node_name_hidden_locked_defaults() {
+        let node = WidgetNode::new(Widget::Label {
+            text: "Test".to_string(),
+        });
+        assert!(node.name.is_none());
+        assert!(!node.locked);
+        assert!(!node.hidden);
+    }
+
+    #[test]
+    fn widget_node_name_hidden_locked_roundtrip() {
+        let node = WidgetNode::new(Widget::Label {
+            text: "Test".to_string(),
+        })
+        .with_name("My Label")
+        .with_locked(true)
+        .with_hidden(true);
+
+        let json = serde_json::to_string(&node).unwrap();
+        assert!(json.contains("\"name\":\"My Label\""));
+        assert!(json.contains("\"locked\":true"));
+        assert!(json.contains("\"hidden\":true"));
+
+        let restored: WidgetNode = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.name.as_deref(), Some("My Label"));
+        assert!(restored.locked);
+        assert!(restored.hidden);
+    }
+
+    #[test]
+    fn widget_node_name_hidden_locked_skip_defaults() {
+        let node = WidgetNode::new(Widget::Label {
+            text: "Test".to_string(),
+        });
+        let json = serde_json::to_string(&node).unwrap();
+        assert!(!json.contains("name"));
+        assert!(!json.contains("locked"));
+        assert!(!json.contains("hidden"));
+    }
+
+    #[test]
+    fn display_name_returns_custom_name() {
+        let node = WidgetNode::new(Widget::Label {
+            text: "Test".to_string(),
+        })
+        .with_name("Title");
+        assert_eq!(node.display_name(), "Title");
+    }
+
+    #[test]
+    fn display_name_returns_type_name_when_unnamed() {
+        let node = WidgetNode::new(Widget::Button {
+            text: "OK".to_string(),
+            variant: ButtonVariant::Primary,
+        });
+        assert_eq!(node.display_name(), "Button");
+    }
+
+    // ── Custom widget ──────────────────────────────────────────────
+
+    #[test]
+    fn custom_widget_roundtrips() {
+        let mut props = BTreeMap::new();
+        props.insert("color".to_string(), serde_json::json!("#FF0000"));
+        props.insert("size".to_string(), serde_json::json!(42));
+
+        let w = Widget::Custom {
+            type_name: "MyWidget".to_string(),
+            properties: props,
+        };
+        let json = serde_json::to_string(&w).unwrap();
+        let restored: Widget = serde_json::from_str(&json).unwrap();
+
+        if let Widget::Custom {
+            type_name,
+            properties,
+        } = restored
+        {
+            assert_eq!(type_name, "MyWidget");
+            assert_eq!(properties.len(), 2);
+            assert_eq!(properties["size"], serde_json::json!(42));
+        } else {
+            panic!("Expected Custom");
+        }
+    }
+
+    #[test]
+    fn custom_widget_is_not_container() {
+        let w = Widget::Custom {
+            type_name: "Test".to_string(),
+            properties: BTreeMap::new(),
+        };
+        assert!(!w.is_container());
+    }
+
+    #[test]
+    fn custom_widget_type_name() {
+        let w = Widget::Custom {
+            type_name: "MyWidget".to_string(),
+            properties: BTreeMap::new(),
+        };
+        assert_eq!(w.type_name(), "Custom");
+    }
+
+    #[test]
+    fn default_for_type_custom() {
+        let w = Widget::default_for_type("Custom").unwrap();
+        assert_eq!(w.type_name(), "Custom");
+    }
+
+    // ── Tree mutation helpers ──────────────────────────────────────
+
+    #[test]
+    fn find_parent_of_returns_parent() {
+        let child = WidgetNode::new(Widget::Label {
+            text: "Child".to_string(),
+        });
+        let child_id = child.id.0.clone();
+        let tree = WidgetNode::new(Widget::VStack { gap: None }).with_child(child);
+
+        let (parent, idx) = tree.find_parent_of(&child_id).unwrap();
+        assert_eq!(parent.id, tree.id);
+        assert_eq!(idx, 0);
+    }
+
+    #[test]
+    fn find_parent_of_nested() {
+        let grandchild = WidgetNode::new(Widget::Label {
+            text: "GC".to_string(),
+        });
+        let gc_id = grandchild.id.0.clone();
+        let inner = WidgetNode::new(Widget::HStack { gap: None }).with_child(grandchild);
+        let inner_id = inner.id.0.clone();
+        let tree = WidgetNode::new(Widget::VStack { gap: None }).with_child(inner);
+
+        let (parent, idx) = tree.find_parent_of(&gc_id).unwrap();
+        assert_eq!(parent.id.0, inner_id);
+        assert_eq!(idx, 0);
+    }
+
+    #[test]
+    fn find_parent_of_root_returns_none() {
+        let tree = WidgetNode::new(Widget::VStack { gap: None });
+        assert!(tree.find_parent_of(&tree.id.0).is_none());
+    }
+
+    #[test]
+    fn remove_node_removes_child() {
+        let child = WidgetNode::new(Widget::Label {
+            text: "Remove me".to_string(),
+        });
+        let child_id = child.id.0.clone();
+        let mut tree = WidgetNode::new(Widget::VStack { gap: None })
+            .with_child(child)
+            .with_child(WidgetNode::new(Widget::Label {
+                text: "Stay".to_string(),
+            }));
+
+        assert_eq!(tree.children.len(), 2);
+        let removed = tree.remove_node(&child_id).unwrap();
+        assert_eq!(removed.id.0, child_id);
+        assert_eq!(tree.children.len(), 1);
+    }
+
+    #[test]
+    fn remove_node_nonexistent_returns_none() {
+        let mut tree = WidgetNode::new(Widget::VStack { gap: None });
+        assert!(tree.remove_node("nonexistent").is_none());
+    }
+
+    #[test]
+    fn deep_clone_gets_fresh_ids() {
+        let original = WidgetNode::new(Widget::VStack { gap: None })
+            .with_child(WidgetNode::new(Widget::Label {
+                text: "A".to_string(),
+            }))
+            .with_child(WidgetNode::new(Widget::Label {
+                text: "B".to_string(),
+            }));
+
+        let cloned = original.deep_clone();
+        assert_ne!(cloned.id, original.id);
+        assert_ne!(cloned.children[0].id, original.children[0].id);
+        assert_ne!(cloned.children[1].id, original.children[1].id);
+
+        // Content should be the same
+        if let Widget::Label { text } = &cloned.children[0].widget {
+            assert_eq!(text, "A");
+        } else {
+            panic!("Expected Label");
+        }
+    }
+
+    #[test]
+    fn all_ids_collects_subtree() {
+        let tree =
+            WidgetNode::new(Widget::VStack { gap: None })
+                .with_child(WidgetNode::new(Widget::Label {
+                    text: "A".to_string(),
+                }))
+                .with_child(WidgetNode::new(Widget::HStack { gap: None }).with_child(
+                    WidgetNode::new(Widget::Label {
+                        text: "B".to_string(),
+                    }),
+                ));
+
+        let ids = tree.all_ids();
+        assert_eq!(ids.len(), 4); // root + 2 children + 1 grandchild
+    }
+
+    #[test]
+    fn is_ancestor_of_detects_descendant() {
+        let grandchild = WidgetNode::new(Widget::Label {
+            text: "GC".to_string(),
+        });
+        let gc_id = grandchild.id.0.clone();
+        let tree = WidgetNode::new(Widget::VStack { gap: None })
+            .with_child(WidgetNode::new(Widget::HStack { gap: None }).with_child(grandchild));
+
+        assert!(tree.is_ancestor_of(&gc_id));
+        assert!(!tree.is_ancestor_of(&tree.id.0));
+        assert!(!tree.is_ancestor_of("nonexistent"));
     }
 }
