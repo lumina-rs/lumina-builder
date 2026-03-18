@@ -31,3 +31,6 @@ serde_json = "1"
 
 # Platform directories for preferences
 dirs = "6"
+
+# Unique identifiers for widget nodes
+uuid = { version = "1", features = ["v4"] }
