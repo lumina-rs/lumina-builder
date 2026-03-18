@@ -464,6 +464,24 @@ Presets store logical points, not physical pixels — consistent with how Lumina
 - **§1.5 Export**: artboard dimensions inform the generated window size / min_size in the exported app scaffold
 - **Multi-Target Export** (see `VISION.md`): artboard presets map naturally to export target selection — a SwiftUI export uses the iPhone artboard's constraints
 
+### 1.11 Live Preview
+
+Interactive prototype mode — press Play and use the design as if it were the running app. The canvas is a static design surface; live preview is where users verify that their navigation, scroll views, and event wiring actually work before exporting.
+
+- [ ] **Preview mode toggle**: toolbar button or keyboard shortcut (Cmd+P) switches the canvas from design mode to preview mode. Design chrome (selection handles, palette, inspector) hides; the artboard fills the center pane.
+- [ ] **Full widget interactivity**: scroll views scroll, buttons are clickable, toggles toggle, text inputs accept text, select dropdowns open. All widgets render with real lumina-ui behavior, not the pointer-events-disabled design-mode rendering.
+- [ ] **Navigation works**: clicking a widget with a `NavigateTo` event switches to the target screen with an optional transition animation. A floating "back" button or Escape returns to the previous screen. Current screen name shown in a minimal HUD.
+- [ ] **Message events fire visually**: clicking a widget with a `Message` event shows a `toast` notification with the message variant name (e.g., "LoginSubmitted fired") — the user sees that wiring is connected without needing real app logic.
+- [ ] **Device frame**: preview renders inside the active artboard dimensions (if set) with optional device bezel chrome, so the user sees exactly what the app looks like at the target size.
+- [ ] **Restart / reset**: button to reset all widget state (scroll positions, toggle values, text input contents, current screen) back to initial values.
+- [ ] **Exit to design**: Escape or clicking the preview toggle returns to design mode with the canvas position and selection preserved.
+
+#### Interactions with Other Phases
+
+- **§1.2 Canvas**: preview mode reuses the same canvas view but swaps the render path — design mode uses `pointer_events_none` wrappers with selection handlers; preview mode renders widgets normally with full interactivity.
+- **§1.5 Export**: if preview works, export should produce equivalent behavior. Preview is the verification step before export.
+- **§1.10 Artboards**: preview uses the artboard dimensions as the viewport size.
+
 ---
 
 ## Phase 2: Asset Management
