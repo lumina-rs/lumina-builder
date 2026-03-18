@@ -10,7 +10,7 @@ Lumina Builder separates **visual design** from **behavioral logic**. You design
 
 ### 1. Design
 
-Drag widgets from the palette onto the canvas. Arrange layout with containers (rows, columns, stacks). Set properties in the inspector — text, colors, spacing, constraints. Pick a theme (Frosted, Obsidian, or custom).
+Drag widgets from the palette onto the canvas. Arrange layout with containers (rows, columns, stacks). Set properties in the inspector — text, colors, spacing, constraints. Pick a theme (Frosted, Obsidian, or custom) — the canvas renders widgets under the chosen app theme so they look exactly as they will at runtime, while the builder's own chrome stays on the Studio theme.
 
 Everything you do here is stored in the **description format**, a JSON UI tree that serves as the single source of truth for your design.
 

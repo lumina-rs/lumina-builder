@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use lumina::{EventResult, Signal, View};
+use lumina::{EventResult, FontWeight, Signal, View};
 use lumina_ui::layout::{label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{TextFieldState, panel, scroll_view, text_input};
@@ -124,6 +124,7 @@ impl PaletteState {
                 label(category.name)
                     .font_size(small)
                     .color(tc.text_secondary)
+                    .weight(FontWeight::Medium)
                     .build(),
             );
 

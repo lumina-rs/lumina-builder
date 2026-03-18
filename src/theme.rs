@@ -23,7 +23,7 @@ use lumina_ui::theme::{
     ScrollViewTheme, SelectTheme, ShadowLevel, ShadowPreset, ShortcutTheme, SliderTheme,
     SplitViewTheme, StatusBarTheme, TableTheme, TabsTheme, TextInputTheme, Theme, ThemeAnimation,
     ThemeColors, ThemeRadii, ThemeSpacing, ThumbMaterial, ThumbVisuals, ToastTheme, ToggleTheme,
-    ToolbarTheme, TooltipTheme,
+    ToolbarTheme, TooltipTheme, TypeScale,
 };
 
 // =============================================================================
@@ -744,7 +744,7 @@ impl StudioTheme {
                 success: pal!(SUCCESS),
                 warning: pal!(WARNING),
                 border: pal!(BORDER),
-                divider: pal!(BORDER_SUBTLE),
+                divider: pal!(BORDER),
                 focus_ring: pal!(FOCUS_RING),
                 selection: pal!(SELECTION),
                 hover_overlay: pal!(HOVER_OVERLAY),
@@ -803,7 +803,9 @@ impl StudioTheme {
                 primary_text: Some(pal!(ACCENT_TEXT)),
                 secondary_background: Some(Color::TRANSPARENT),
                 secondary_text: Some(pal!(TEXT_SECONDARY)),
+                ghost_text_color: None,
                 ghost_hover_background: Some(pal!(SURFACE_3)),
+                ghost_border_color: None,
                 disabled_background: Some(pal!(DISABLED_BG)),
                 disabled_text: Some(pal!(DISABLED_TEXT)),
                 font_size: m.body,
@@ -814,7 +816,7 @@ impl StudioTheme {
                 height: m.control_height,
                 padding_horizontal: m.input_padding_h,
                 padding_vertical: m.control_padding_v,
-                corner_radius: 4.0,
+                corner_radius: 6.0,
                 border_width: 1.0,
                 background: Some(pal!(SURFACE_2)),
                 border_color: Some(pal!(BORDER)),
@@ -846,7 +848,7 @@ impl StudioTheme {
             slider: SliderTheme {
                 track_height: m.track_height,
                 track_radius: m.track_height / 2.0,
-                track_background: Some(pal!(SURFACE_3)),
+                track_background: Some(pal!(BORDER)),
                 track_fill: Some(pal!(ACCENT)),
                 thumb: InteractionStates {
                     idle: ThumbVisuals {
@@ -1399,6 +1401,15 @@ impl Theme for StudioTheme {
                 color: Color::linear(0.0, 0.0, 0.0, 0.15 * alpha_scale),
                 offset: [0.0, 5.0],
             },
+        }
+    }
+
+    fn type_scale(&self) -> TypeScale {
+        TypeScale {
+            body_weight: 400,
+            heading_weight: 600,
+            label_weight: 500,
+            line_height: 1.4,
         }
     }
 

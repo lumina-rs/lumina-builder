@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use lumina::{EventResult, Signal, View};
+use lumina::{EventResult, FontWeight, Signal, View};
 use lumina_ui::layout::{divider, hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{self, TextFieldState, panel, scroll_view, text_input};
@@ -206,7 +206,8 @@ impl InspectorState {
             items.push(
                 label("Properties")
                     .font_size(small)
-                    .color(tc.text_secondary)
+                    .color(tc.text)
+                    .weight(FontWeight::Medium)
                     .build(),
             );
             items.extend(props);
@@ -224,7 +225,8 @@ impl InspectorState {
         items.push(
             label("Style Overrides")
                 .font_size(small)
-                .color(tc.text_secondary)
+                .color(tc.text)
+                .weight(FontWeight::Medium)
                 .build(),
         );
         items.extend(build_style_editors(
@@ -241,7 +243,8 @@ impl InspectorState {
         items.push(
             label("Events")
                 .font_size(small)
-                .color(tc.text_secondary)
+                .color(tc.text)
+                .weight(FontWeight::Medium)
                 .build(),
         );
         items.extend(build_event_editors(

@@ -133,6 +133,8 @@ The central workspace where widgets are placed and arranged.
 - [x] **Hidden nodes**: skip rendering on canvas (still present in description for export)
 - [x] **Style overrides on canvas**: NodeStyle fields (corner_radius, border, background, opacity, flex_grow) applied visually to rendered widgets
 - [x] **Pan uses layout positioning**: absolute left/top so click targets move with panned content
+- [ ] **App theme for canvas content**: canvas widget tree renders under the user's chosen app theme (Frosted, Obsidian, or custom), not the Studio theme. Builder chrome (palette, inspector, toolbar, menus) stays on Studio. Requires a scoped `ThemeContext` override around the canvas content subtree so widgets look the way they will at runtime — a button on the canvas should look like a Frosted button, not a Studio button. `Project` stores an `app_theme: AppTheme` field (enum: `Frosted`, `Obsidian`, `Custom(String)`, default `Frosted`) — serialized in the project JSON so opening a project restores the theme. Theme picker in the inspector's project-level section or toolbar.
+- [ ] **App theme hot-switch**: changing the app theme re-renders the canvas immediately — designer can flip between Frosted and Obsidian to verify their layout works with both
 
 ### 1.3 Inspector
 
