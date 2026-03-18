@@ -1077,7 +1077,7 @@ impl StudioTheme {
             },
 
             menu_bar: MenuBarTheme {
-                height: m.tab_height,
+                height: m.body + 16.0, // compact menu bar, not tab-sized
                 background: Some(pal!(SURFACE_1)),
                 border_width: 1.0,
                 border_color: Some(pal!(BORDER)),
