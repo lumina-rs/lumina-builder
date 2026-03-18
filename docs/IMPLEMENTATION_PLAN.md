@@ -54,13 +54,9 @@ Not yet started: screens & navigation, export, undo/redo, toolbar, project save/
 
 These issues block builder features and need to be resolved in the upstream `lumina` or `lumina-ui` crates. They are **not** worked around in the builder.
 
-#### 1. Text rendering ignores per-view Style transforms (lumina)
+#### ~~1. Text rendering ignores per-view Style transforms (lumina)~~ ✅ Fixed
 
-**Affects:** Canvas pan/zoom — quads (backgrounds, borders) move with `.translation()` and `.scale_uniform()` but text stays fixed in its original layout position.
-
-**Root cause:** In `lumina/src/layout/view_tree_render.rs`, quad generation (lines 521–525, 706–710) extracts `effective_style.translation` and adds it to both the current view's position and the child coordinate base (`child_x`, `child_y` at line 582–587). Text generation in `lumina/src/layout/view_tree_text.rs` skips this entirely — it computes position from layout coordinates and padding (lines 159–170) without ever reading `effective_style.translation`. The same is true for `scale_3d` — quads apply it (line 50–51) but text never references it.
-
-Text *does* respect the tree-wide `RenderTransform` (applied at lines 172–188 in `view_tree_text.rs`), but `RenderTransform` is a global transform, not the per-view `Style` transform. The fix is to compute and apply `tx`/`ty` from `effective_style.translation` in `generate_text_recursive` and `generate_clipped_text_recursive`, and cascade them to child coordinates, matching the quad pipeline.
+~~Quads followed `.translation()` and `.scale_uniform()` but text did not.~~ Fixed upstream — text rendering now respects per-view Style transforms.
 
 #### 2. WidgetIcons not loaded — icon-dependent widgets show unicode fallbacks (lumina-ui)
 
@@ -113,7 +109,7 @@ A project contains one or more **screens** — each screen is a named `WidgetNod
 
 The central workspace where widgets are placed and arranged.
 
-- [x] Pannable, zoomable surface (scroll + pinch/cmd-scroll) with custom zoom (⚠️ text doesn't follow transforms — blocked on upstream primitive, see "Blocked" section above)
+- [x] Pannable, zoomable surface (scroll + pinch/cmd-scroll) with custom zoom
 - [x] Render the live `View` tree from the description format — not a proxy representation, the actual Lumina views
 - [x] Selection: click to select, shift-click for multi-select
 - [x] Theme-aware canvas background and label text color (readable in all scheme variants)
