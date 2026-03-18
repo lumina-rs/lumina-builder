@@ -51,7 +51,7 @@ The builder currently has:
 - [x] **User preferences (appearance)** — scheme preference (System / Fixed) and size preset persist across sessions via `settings.json` in platform config dir
 - [x] **Description format (1.1)** — `WidgetNode` enum with 27 widget types, `NodeStyle` overrides, `Project`/`ProjectMetadata`, serde JSON round-trip, schema versioning, named event bindings, 28 tests
 - [x] **Canvas (1.2 MVP)** — pannable/zoomable surface rendering live widget tree from description format, click-to-select with shift-click multi-select, selection highlight, pointer-events disabled on design widgets, all 27 widget types rendered via real lumina-ui builders
-- [x] **Workspace shell (1.6 MVP)** — split_view layout (palette | canvas | inspector), toolbar, status bar with selection count and zoom %, sample design document
+- [x] **Workspace shell (1.6 MVP)** — split_view layout (palette | canvas | inspector), menu bar (File/Edit/View with dropdown menus), status bar with selection count and zoom %, sample design document, theme-derived font sizes throughout chrome
 - [ ] Palette, inspector, export, undo/redo, design linting, build & distribute — not yet started
 
 ---
