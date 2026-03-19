@@ -8,7 +8,9 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use lumina::{Color, DragData, EventResult, Overflow, Signal, Style, StyleOverride, View};
+use lumina::{
+    Color, DragData, EventResult, GesturePhase, Overflow, Signal, Style, StyleOverride, View,
+};
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::theme::Theme;
 use lumina_ui::widgets::{self, ButtonVariant as UiButtonVariant, TextFieldState, drop_zone};
@@ -42,6 +44,48 @@ const MIN_ZOOM: f32 = 0.1;
 
 /// Maximum zoom level.
 const MAX_ZOOM: f32 = 5.0;
+
+/// Round zoom levels that attract discrete scroll steps.
+const SNAP_LEVELS: &[f32] = &[0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0];
+
+/// Threshold for snapping (in zoom factor units, ~2%).
+const SNAP_THRESHOLD: f32 = 0.02;
+
+/// Snap zoom to a nearby round level if within threshold.
+fn snap_zoom(zoom: f32) -> f32 {
+    for &level in SNAP_LEVELS {
+        if (zoom - level).abs() < SNAP_THRESHOLD {
+            return level;
+        }
+    }
+    zoom
+}
+
+/// Applies a zoom factor anchored at the given cursor position (viewport-local).
+///
+/// Adjusts pan so that the canvas point under the cursor stays fixed.
+fn apply_zoom_at(
+    zoom: &Signal<f32>,
+    pan_x: &Signal<f32>,
+    pan_y: &Signal<f32>,
+    cursor_x: f32,
+    cursor_y: f32,
+    factor: f32,
+    snap: bool,
+) {
+    let old_zoom = zoom.get_untracked();
+    let mut new_zoom = (old_zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+    if snap {
+        new_zoom = snap_zoom(new_zoom);
+    }
+    let ratio = new_zoom / old_zoom;
+
+    // Keep the canvas point under the cursor fixed:
+    // new_pan = cursor * (1 - ratio) + pan * ratio
+    pan_x.update(|px| *px = cursor_x * (1.0 - ratio) + *px * ratio);
+    pan_y.update(|py| *py = cursor_y * (1.0 - ratio) + *py * ratio);
+    zoom.set(new_zoom);
+}
 
 // =============================================================================
 // Drag Payloads
@@ -115,6 +159,10 @@ pub struct CanvasState {
 
     /// Marquee (rectangle) selection state.
     pub marquee: Signal<MarqueeState>,
+
+    /// Last known cursor position in viewport-local coordinates.
+    /// Used to anchor zoom toward the pointer.
+    cursor_local: Signal<[f32; 2]>,
 }
 
 impl CanvasState {
@@ -128,6 +176,7 @@ impl CanvasState {
             zoom: Signal::new(1.0),
             clipboard: Signal::new(BuilderClipboard::default()),
             marquee: Signal::new(MarqueeState::default()),
+            cursor_local: Signal::new([0.0, 0.0]),
         }
     }
 
@@ -205,14 +254,36 @@ impl CanvasState {
                 let zoom_sig = self.zoom.clone();
                 let pan_x = self.pan_x.clone();
                 let pan_y = self.pan_y.clone();
+                let cursor = self.cursor_local.clone();
                 move |event| {
                     if event.modifiers.meta || event.modifiers.ctrl {
-                        let factor = if event.delta_y > 0.0 { 0.95 } else { 1.05 };
-                        zoom_sig.update(|z| *z = (*z * factor).clamp(MIN_ZOOM, MAX_ZOOM));
+                        let [cx, cy] = cursor.get_untracked();
+                        if event.precise {
+                            // Trackpad: proportional zoom scaled by delta magnitude
+                            let factor = 1.0 + event.delta_y * 0.004;
+                            apply_zoom_at(&zoom_sig, &pan_x, &pan_y, cx, cy, factor, false);
+                        } else {
+                            // Mouse wheel: discrete 5% steps with snap
+                            let factor = if event.delta_y > 0.0 { 1.05 } else { 0.95 };
+                            apply_zoom_at(&zoom_sig, &pan_x, &pan_y, cx, cy, factor, true);
+                        }
                     } else {
                         pan_x.update(|x| *x -= event.delta_x);
                         pan_y.update(|y| *y -= event.delta_y);
                     }
+                    EventResult::Consume
+                }
+            })
+            .on_magnify({
+                let zoom_sig = self.zoom.clone();
+                let pan_x = self.pan_x.clone();
+                let pan_y = self.pan_y.clone();
+                let cursor = self.cursor_local.clone();
+                move |event| {
+                    let [cx, cy] = cursor.get_untracked();
+                    let factor = 1.0 + event.delta;
+                    let snap = matches!(event.phase, GesturePhase::Ended);
+                    apply_zoom_at(&zoom_sig, &pan_x, &pan_y, cx, cy, factor, snap);
                     EventResult::Consume
                 }
             })
@@ -235,7 +306,10 @@ impl CanvasState {
             })
             .on_pointer_move({
                 let marquee = self.marquee.clone();
+                let cursor = self.cursor_local.clone();
                 move |event| {
+                    // Track cursor for zoom-toward-pointer
+                    cursor.set([event.local_x, event.local_y]);
                     // Update marquee rect while primary button held
                     if event.buttons_down & 1 != 0 {
                         marquee.update(|m| {
@@ -1124,6 +1198,64 @@ mod tests {
         canvas.zoom.set(0.01);
         let z = canvas.zoom.get_untracked().clamp(MIN_ZOOM, MAX_ZOOM);
         assert!(z >= MIN_ZOOM);
+    }
+
+    #[test]
+    fn snap_zoom_hits_100() {
+        assert_eq!(snap_zoom(0.99), 1.0);
+        assert_eq!(snap_zoom(1.01), 1.0);
+        assert_eq!(snap_zoom(1.0), 1.0);
+    }
+
+    #[test]
+    fn snap_zoom_misses_when_far() {
+        let z = 0.85;
+        assert_eq!(snap_zoom(z), z);
+    }
+
+    #[test]
+    fn snap_zoom_hits_all_levels() {
+        for &level in SNAP_LEVELS {
+            assert_eq!(snap_zoom(level + 0.01), level);
+            assert_eq!(snap_zoom(level - 0.01), level);
+        }
+    }
+
+    #[test]
+    fn apply_zoom_at_center_preserves_pan() {
+        let canvas = test_canvas();
+        // Zoom at origin with pan at origin — pan should stay at 0
+        apply_zoom_at(&canvas.zoom, &canvas.pan_x, &canvas.pan_y, 0.0, 0.0, 1.5, false);
+        assert_eq!(canvas.pan_x.get_untracked(), 0.0);
+        assert_eq!(canvas.pan_y.get_untracked(), 0.0);
+        assert!((canvas.zoom.get_untracked() - 1.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn apply_zoom_at_cursor_adjusts_pan() {
+        let canvas = test_canvas();
+        // Zoom 2x at cursor (400, 300) — pan should shift toward cursor
+        apply_zoom_at(&canvas.zoom, &canvas.pan_x, &canvas.pan_y, 400.0, 300.0, 2.0, false);
+        // new_pan = cursor * (1 - ratio) + 0 * ratio = 400 * (1 - 2) = -400
+        assert!((canvas.pan_x.get_untracked() - (-400.0)).abs() < 0.01);
+        assert!((canvas.pan_y.get_untracked() - (-300.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn apply_zoom_at_clamps() {
+        let canvas = test_canvas();
+        // Try to zoom way beyond max
+        apply_zoom_at(&canvas.zoom, &canvas.pan_x, &canvas.pan_y, 0.0, 0.0, 100.0, false);
+        assert_eq!(canvas.zoom.get_untracked(), MAX_ZOOM);
+    }
+
+    #[test]
+    fn apply_zoom_at_snaps_when_enabled() {
+        let canvas = test_canvas();
+        canvas.zoom.set(0.49);
+        // Factor that would land at ~0.5 (0.49 * 1.02 ≈ 0.4998)
+        apply_zoom_at(&canvas.zoom, &canvas.pan_x, &canvas.pan_y, 0.0, 0.0, 1.02, true);
+        assert_eq!(canvas.zoom.get_untracked(), 0.5);
     }
 
     #[test]

@@ -48,7 +48,7 @@ Every widget the builder needs to both *use* in its chrome and *offer* on the pa
 
 Foundations complete: Studio theme (4 variants × 4 size presets), AppBuilder integration (signals, ThemeContext, shortcuts), security hardening (`#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]`), user preferences (scheme + size persist via `settings.json`).
 
-Recently completed: Canvas section complete — drag-to-reorder/reparent (with ancestry checks), palette-to-canvas drag, marquee selection, selection handles with SE resize grip, app theme for canvas content (Frosted/Obsidian/HighContrast via `.theme()` per widget, status bar picker), zoom to fit/selection (Cmd+0/Cmd+1).
+Recently completed: Canvas section complete — drag-to-reorder/reparent (with ancestry checks), palette-to-canvas drag, marquee selection, selection handles with SE resize grip, app theme for canvas content (Frosted/Obsidian/HighContrast via `.theme()` per widget, status bar picker), zoom to fit/selection (Cmd+0/Cmd+1). Zoom input handling (zoom-toward-cursor, trackpad pinch-to-zoom via `on_magnify`, proportional scroll-zoom, snap-to-round-percentages) is complete, but **visual zoom is blocked on §Blocked #6** — lumina needs a cascading subtree scale primitive.
 
 Not yet started: export, undo/redo, toolbar, project save/load, design linting, build & distribute, artboards.
 
@@ -82,6 +82,32 @@ These issues block builder features and need to be resolved in the upstream `lum
 1. The tooltip trigger view should have `width: auto` / no stretch so its bounds match its content. But flex containers stretch children by default along the cross axis, and draggable wrappers may override layout.
 2. The callout positioning could use the trigger's text content bounds rather than the full layout bounds.
 3. `node_at()` could be changed to prefer views with tooltip user_data when multiple views overlap at a point.
+
+#### 6. Canvas zoom has no visual effect — `scale_3d` does not cascade to children (lumina)
+
+**Affects:** Canvas zoom (Cmd+scroll, trackpad pinch, zoom-to-fit). The zoom signal updates correctly (status bar shows the percentage), but the canvas content renders identically at all zoom levels. Pan works because it uses absolute `left`/`top` positioning.
+
+**Root cause:** `Style::scale_uniform(zoom)` sets `scale_3d` on a single view's `QuadInstance`. In the vertex shader (`sdf.wgsl`), this is applied per-quad: `let scaled_vertex = local_vertex * instance.scale.xy`. The transform does **not** cascade to child views. Each child view emits its own `QuadInstance` with its own `scale_3d = [1, 1, 1]`, so children render at their original size and Taffy-computed positions regardless of the parent's scale.
+
+This is an architectural limitation, not a bug. Lumina currently has no mechanism for a parent view's transform to affect descendant rendering. The canvas surface view has no visible content of its own (no background), so scaling its quad has no observable effect. The design content inside it — the actual widgets — renders at 1x unconditionally.
+
+**Required primitive: cascading subtree scale (paint-phase).** Zoom in a design tool is a viewing transform, not a layout change. The design should lay out identically at all zoom levels; only the rendered output changes scale. This is how every major UI framework implements zoomable canvases:
+
+- **CSS `transform: scale()`** — cascading visual transform applied during compositing. Layout computed at 1x, then the subtree's paint output is scaled.
+- **Qt `QGraphicsView::setTransform()`** — matrix applied to entire scene graph. QPainter re-renders all geometry in the scaled coordinate space (vector, so crisp).
+- **Flutter `Transform.scale()`** — wraps children in a scaled paint context at render time, not layout time.
+- **Figma** — camera/viewport matrix in WebGL. Geometry submitted in world coordinates, camera handles zoom.
+
+For lumina, the implementation belongs in the quad emission phase (`view_tree_render.rs`), where the view tree is converted to `QuadInstance`s:
+
+1. Add a `subtree_scale: f32` (or `[f32; 2]`) property on `View`/`Style` that opts a view into being a scale root.
+2. During quad emission, track the accumulated scale factor from ancestor scale roots.
+3. For each descendant quad, transform its **position** (relative to the scale root's origin) and **size** by the accumulated factor. Corner radii, border widths, and font sizes also multiply by the factor.
+4. Because lumina uses SDF rendering (shapes defined mathematically, not as bitmaps), everything renders perfectly sharp at any zoom level. No blurriness, no re-rasterization needed.
+
+This is the right primitive for lumina generally — any app needing a zoomable canvas, minimap, magnifier, or preview-at-different-scales would use it. Render-to-texture alternatives were rejected because upscaling a rasterized bitmap defeats SDF's resolution independence.
+
+**Builder integration (once the primitive lands):** Replace `Style::scale_uniform(zoom)` on the canvas surface with the new subtree scale property. The existing `apply_zoom_at()` math (zoom-toward-cursor, pan adjustment) and the `on_magnify`/`on_scroll` handlers are already correct and will work unchanged — they update `zoom`, `pan_x`, and `pan_y` signals that feed into the surface's style.
 
 #### 4. AppBuilder auto-scroll wraps content and may interfere with layout (lumina-ui)
 
@@ -128,7 +154,7 @@ A project contains one or more **screens** — each screen is a named `WidgetNod
 
 The central workspace where widgets are placed and arranged.
 
-- [x] Pannable, zoomable surface (scroll + pinch/cmd-scroll) with custom zoom
+- [x] Pannable, zoomable surface (scroll + pinch/cmd-scroll) with custom zoom — **zoom input handling complete, visual zoom blocked on §Blocked #6** (cascading subtree scale)
 - [x] Render the live `View` tree from the description format — not a proxy representation, the actual Lumina views
 - [x] Selection: click to select, shift-click for multi-select
 - [x] Theme-aware canvas background and label text color (readable in all scheme variants)
@@ -149,10 +175,10 @@ The central workspace where widgets are placed and arranged.
 - [x] **Pan uses layout positioning**: absolute left/top so click targets move with panned content
 - [x] **App theme for canvas content**: `render_widget()` accepts `&dyn Theme` and passes it to every widget via `.theme()`. `AppTheme` enum (`Frosted`, `Obsidian`, `HighContrast`) on `Project`, resolved to concrete theme via `resolve_app_theme()`. Canvas background also uses the app theme. Theme picker select in the status bar.
 - [x] **App theme hot-switch**: changing the app theme in the status bar select updates `project.app_theme` via signal, which triggers canvas rebuild with the new theme immediately
-- [ ] **Zoom toward cursor**: zoom anchors on the pointer position so the point under the cursor stays fixed, rather than zooming around the origin. Adjust pan by `(cursor - viewport_center) * (1 - factor)` each tick.
-- [ ] **Trackpad pinch-to-zoom**: handle the native macOS pinch gesture (winit `PinchGesture` / `TouchpadMagnify`). **Blocked on lumina**: the engine currently only handles `MouseWheel` events — `PinchGesture` needs to be surfaced as a new event type (e.g., `MagnifyEvent`) or folded into `ScrollEvent`.
-- [ ] **Proportional scroll-zoom factor**: scale the zoom multiplier by `delta_y` magnitude instead of a fixed 5% step, so trackpad two-finger scroll feels proportional while mouse wheel stays discrete.
-- [ ] **Zoom step snapping**: optionally snap to round percentages (25%, 50%, 100%, 200%) when the zoom level is within a small threshold, making it easy to land on common values.
+- [x] **Zoom toward cursor**: zoom anchors on the pointer position so the point under the cursor stays fixed. `apply_zoom_at()` adjusts pan via `new_pan = cursor * (1 - ratio) + pan * ratio`. Cursor tracked in viewport-local coordinates via `cursor_local` signal updated on `on_pointer_move`.
+- [x] **Trackpad pinch-to-zoom**: `on_magnify` handler receives `MagnifyEvent` from lumina (winit `PinchGesture`). Incremental delta applied as `factor = 1.0 + delta`, snap on `GesturePhase::Ended`.
+- [x] **Proportional scroll-zoom factor**: trackpad (`precise=true`) scales by `1.0 - delta_y * 0.004` for smooth proportional zoom; mouse wheel uses discrete 5% steps.
+- [x] **Zoom step snapping**: `snap_zoom()` snaps to round levels (10%, 25%, 50%, 75%, 100%, 150%, 200%, 300%, 400%, 500%) within 2% threshold. Applied on discrete mouse wheel and magnify gesture end, not during continuous trackpad input.
 
 ### 1.3 Inspector
 
