@@ -905,6 +905,22 @@ pub struct Screen {
     /// Whether this is the start screen (shown on app launch).
     #[serde(default)]
     pub is_start: bool,
+
+    /// Viewport width in logical pixels.
+    #[serde(default = "default_screen_width")]
+    pub width: f32,
+
+    /// Viewport height in logical pixels.
+    #[serde(default = "default_screen_height")]
+    pub height: f32,
+}
+
+fn default_screen_width() -> f32 {
+    480.0
+}
+
+fn default_screen_height() -> f32 {
+    720.0
 }
 
 impl Screen {
@@ -914,6 +930,8 @@ impl Screen {
             name: name.to_string(),
             root: WidgetNode::new(Widget::VStack { gap: Some(8.0) }),
             is_start: false,
+            width: default_screen_width(),
+            height: default_screen_height(),
         }
     }
 

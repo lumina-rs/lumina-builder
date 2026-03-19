@@ -188,20 +188,48 @@ impl CanvasState {
             return View::new();
         };
         let app_theme = resolve_app_theme(&proj.app_theme);
-        self.build(&screen.root, &*app_theme)
+        self.build(&screen.root, screen.width, screen.height, &*app_theme)
     }
 
-    /// Builds the canvas view for the given design root.
-    pub fn build(&self, root: &WidgetNode, app_theme: &dyn Theme) -> View {
+    /// Builds the canvas view for the given design root inside a bounded artboard.
+    pub fn build(
+        &self,
+        root: &WidgetNode,
+        screen_width: f32,
+        screen_height: f32,
+        app_theme: &dyn Theme,
+    ) -> View {
         let zoom = self.zoom.get();
         let pan_x = self.pan_x.get();
         let pan_y = self.pan_y.get();
 
-        // Canvas background uses the app theme so the design looks like it will at runtime
-        let canvas_bg = app_theme.colors().background;
+        let artboard_bg = app_theme.colors().background;
+
+        // Pasteboard: always darker than the artboard so the bounded screen stands out
+        let pasteboard = Color::srgb(
+            artboard_bg.r * 0.65,
+            artboard_bg.g * 0.65,
+            artboard_bg.b * 0.65,
+        );
 
         // Render the design tree with selection wrappers, using the app theme
         let content = self.render_node(root, app_theme);
+
+        // Artboard — the bounded app viewport showing screen dimensions
+        let artboard = View::new()
+            .key("artboard")
+            .style(
+                Style::new()
+                    .width(screen_width)
+                    .height(screen_height)
+                    .background(artboard_bg)
+                    .corner_radius(12.0)
+                    .border(1.0, Color::hex(0x808080).with_alpha(0.2))
+                    .overflow(Overflow::Hidden)
+                    .column()
+                    .padding(24.0),
+            )
+            .child(content);
 
         // Canvas surface (panned + zoomed)
         // Use absolute positioning for pan so hit testing moves with the content.
@@ -216,7 +244,7 @@ impl CanvasState {
                     .scale_uniform(zoom)
                     .transform_origin(0.0, 0.0),
             )
-            .child(content);
+            .child(artboard);
 
         // Marquee selection overlay (rendered above the surface)
         let marquee_state = self.marquee.get();
@@ -247,7 +275,7 @@ impl CanvasState {
                     .width_fill()
                     .flex_grow(1.0)
                     .overflow(Overflow::Hidden)
-                    .background(canvas_bg),
+                    .background(pasteboard),
             )
             .children(vec![surface, marquee_overlay])
             .on_scroll({
