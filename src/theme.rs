@@ -592,6 +592,7 @@ pub struct StudioTheme {
     shortcut: ShortcutTheme,
     drag: DragTheme,
     dialog: DialogTheme,
+    widget_icons: Option<lumina_ui::icons::WidgetIcons>,
 }
 
 #[allow(dead_code)]
@@ -599,6 +600,11 @@ impl StudioTheme {
     /// Creates Studio Light at Compact size.
     pub fn light() -> Self {
         Self::build(SizePreset::Compact, Scheme::Light)
+    }
+
+    /// Sets loaded widget icons (disclosure arrows, chevrons, etc.).
+    pub fn set_icons(&mut self, icons: lumina_ui::icons::WidgetIcons) {
+        self.widget_icons = Some(icons);
     }
 
     /// Creates Studio Dark at Compact size.
@@ -1259,6 +1265,7 @@ impl StudioTheme {
                 border_color: Some(pal!(BORDER)),
                 border_width: 1.0,
             },
+            widget_icons: None,
         }
     }
 }
@@ -1363,6 +1370,12 @@ impl Theme for StudioTheme {
     }
     fn dialog(&self) -> DialogTheme {
         self.dialog.clone()
+    }
+    fn widget_icons(&self) -> Option<lumina_ui::icons::WidgetIcons> {
+        self.widget_icons
+    }
+    fn set_widget_icons(&mut self, icons: lumina_ui::icons::WidgetIcons) {
+        self.widget_icons = Some(icons);
     }
     fn shadow_preset(&self, level: ShadowLevel) -> ShadowPreset {
         // True Black and High Contrast: zero shadows

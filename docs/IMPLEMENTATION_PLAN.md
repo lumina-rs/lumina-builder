@@ -72,6 +72,17 @@ These issues block builder features and need to be resolved in the upstream `lum
 
 ~~Draggable views swallowed pointer_down before on_pointer_down callbacks fired.~~ Fixed upstream — `handle_pointer_down` now fires `on_pointer_down` during pending drag phase, and `handle_drag_up` re-dispatches as normal pointer_up when threshold is not crossed so `on_click` fires. Tested with 3 new tests: `draggable_view_fires_on_pointer_down`, `draggable_view_fires_on_click_when_threshold_not_crossed`, `draggable_view_does_not_fire_click_when_drag_activates`.
 
+#### 5. Tooltip callout arrow misaligned when trigger view is inside a wider parent (lumina-ui)
+
+**Affects:** Palette tooltip arrows don't point at the center of the widget name text. The tooltip shows the correct content but the callout arrow is offset — it points at the center of the anchor view's layout bounds, which are wider than the visible text because parent containers (row wrapper, draggable wrapper) stretch the anchor.
+
+**Root cause:** `StandardResolver::resolve_tooltip()` uses the anchor view's layout bounds (`anchor_bounds`) to compute the arrow position. The anchor is the view that has the `OverlayRegistration::Tooltip` user_data — set by `Tooltip::build()` on the trigger view. However, `node_at()` (used by `set_hovered`) returns the deepest view at the pointer position. If the trigger view is wrapped by `draggable()` or a row container, the wrapping views may stretch the trigger's bounds via flexbox, or the hit-test may return a parent/child rather than the exact trigger. Either way, `anchor_bounds` doesn't match the visible text extent, so the arrow is mispositioned.
+
+**Possible fixes:**
+1. The tooltip trigger view should have `width: auto` / no stretch so its bounds match its content. But flex containers stretch children by default along the cross axis, and draggable wrappers may override layout.
+2. The callout positioning could use the trigger's text content bounds rather than the full layout bounds.
+3. `node_at()` could be changed to prefer views with tooltip user_data when multiple views overlap at a point.
+
 #### 4. AppBuilder auto-scroll wraps content and may interfere with layout (lumina-ui)
 
 **Affects:** The builder's workspace layout fills the window and manages its own scrolling via split_view panes and canvas pan/zoom. The app builder's auto-scroll feature (enabled by default) wraps the content in an additional scroll container (`key="app-scroll-viewport"` / `key="app-scroll-content"`) that can interfere with the builder's layout and event handling.
@@ -138,6 +149,10 @@ The central workspace where widgets are placed and arranged.
 - [x] **Pan uses layout positioning**: absolute left/top so click targets move with panned content
 - [x] **App theme for canvas content**: `render_widget()` accepts `&dyn Theme` and passes it to every widget via `.theme()`. `AppTheme` enum (`Frosted`, `Obsidian`, `HighContrast`) on `Project`, resolved to concrete theme via `resolve_app_theme()`. Canvas background also uses the app theme. Theme picker select in the status bar.
 - [x] **App theme hot-switch**: changing the app theme in the status bar select updates `project.app_theme` via signal, which triggers canvas rebuild with the new theme immediately
+- [ ] **Zoom toward cursor**: zoom anchors on the pointer position so the point under the cursor stays fixed, rather than zooming around the origin. Adjust pan by `(cursor - viewport_center) * (1 - factor)` each tick.
+- [ ] **Trackpad pinch-to-zoom**: handle the native macOS pinch gesture (winit `PinchGesture` / `TouchpadMagnify`). **Blocked on lumina**: the engine currently only handles `MouseWheel` events — `PinchGesture` needs to be surfaced as a new event type (e.g., `MagnifyEvent`) or folded into `ScrollEvent`.
+- [ ] **Proportional scroll-zoom factor**: scale the zoom multiplier by `delta_y` magnitude instead of a fixed 5% step, so trackpad two-finger scroll feels proportional while mouse wheel stays discrete.
+- [ ] **Zoom step snapping**: optionally snap to round percentages (25%, 50%, 100%, 200%) when the zoom level is within a small threshold, making it easy to land on common values.
 
 ### 1.3 Inspector
 
@@ -162,9 +177,9 @@ Widget catalog sidebar.
 - [x] Categorized widget list (Layout, Containers, Input, Display, Chrome) — all 27 types
 - [x] `text_input` search/filter bar
 - [x] Click to add widget to selected container or document root
-- [ ] Upgrade to `tree_view` with expand/collapse categories
+- [x] Collapsible categories with expand/collapse disclosure chevrons — click to toggle, all expanded by default, auto-expanded during search
 - [x] `draggable()` items — drag from palette onto canvas to instantiate with default properties. Click uses `on_click` (pointer up), drag uses `draggable()` with `PaletteDragPayload` — no overlap thanks to drag threshold suppressing `on_click`.
-- [ ] `tooltip` preview on hover with widget thumbnail
+- [x] `tooltip` preview on hover with widget description — delay-grouped for fast browsing between items
 
 ### 1.5 Export / Code Generation
 

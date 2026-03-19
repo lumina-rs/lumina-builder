@@ -1,14 +1,17 @@
 //! Palette — widget catalog sidebar.
 //!
-//! Categorized list of all 27 widget types with search/filter.
-//! Click an item to add it to the selected container (or the document root).
+//! Categorized list of all 27 widget types with collapsible categories,
+//! search/filter, drag-to-canvas, and tooltip previews.
 
 use std::collections::HashSet;
 
-use lumina::{DragData, EventResult, FontWeight, Signal, View};
+use lumina::{AlignItems, CursorStyle, DragData, FontWeight, Signal, Style, View};
 use lumina_ui::layout::{label, vstack};
+use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::ThemeContext;
-use lumina_ui::widgets::{TextFieldState, draggable, panel, scroll_view, text_input};
+use lumina_ui::widgets::{
+    IconSource, TextFieldState, draggable, icon, panel, scroll_view, text_input,
+};
 
 use crate::canvas::PaletteDragPayload;
 use crate::description::{Project, Widget, WidgetNode};
@@ -17,50 +20,149 @@ use crate::description::{Project, Widget, WidgetNode};
 // Widget Catalog
 // =============================================================================
 
+struct WidgetEntry {
+    name: &'static str,
+    description: &'static str,
+}
+
 struct WidgetCategory {
     name: &'static str,
-    widgets: &'static [&'static str],
+    widgets: &'static [WidgetEntry],
 }
 
 const CATEGORIES: &[WidgetCategory] = &[
     WidgetCategory {
         name: "Layout",
-        widgets: &["VStack", "HStack", "ZStack", "Spacer", "Divider"],
+        widgets: &[
+            WidgetEntry {
+                name: "VStack",
+                description: "Vertical stack \u{2014} arranges children top to bottom",
+            },
+            WidgetEntry {
+                name: "HStack",
+                description: "Horizontal stack \u{2014} arranges children left to right",
+            },
+            WidgetEntry {
+                name: "ZStack",
+                description: "Z-axis stack \u{2014} layers children on top of each other",
+            },
+            WidgetEntry {
+                name: "Spacer",
+                description: "Flexible space that pushes siblings apart",
+            },
+            WidgetEntry {
+                name: "Divider",
+                description: "Thin line separating content sections",
+            },
+        ],
     },
     WidgetCategory {
         name: "Containers",
-        widgets: &["ScrollView", "SplitView", "Panel"],
+        widgets: &[
+            WidgetEntry {
+                name: "ScrollView",
+                description: "Scrollable container for overflowing content",
+            },
+            WidgetEntry {
+                name: "SplitView",
+                description: "Resizable split pane with a draggable divider",
+            },
+            WidgetEntry {
+                name: "Panel",
+                description: "Grouped content area with a subtle background",
+            },
+        ],
     },
     WidgetCategory {
         name: "Input",
         widgets: &[
-            "Button",
-            "Checkbox",
-            "Toggle",
-            "RadioGroup",
-            "Slider",
-            "TextInput",
-            "TextArea",
-            "NumberInput",
-            "ColorPicker",
-            "Select",
+            WidgetEntry {
+                name: "Button",
+                description: "Clickable button with text label",
+            },
+            WidgetEntry {
+                name: "Checkbox",
+                description: "Boolean toggle with a label",
+            },
+            WidgetEntry {
+                name: "Toggle",
+                description: "On/off switch control",
+            },
+            WidgetEntry {
+                name: "RadioGroup",
+                description: "Mutually exclusive option set",
+            },
+            WidgetEntry {
+                name: "Slider",
+                description: "Drag handle for numeric range input",
+            },
+            WidgetEntry {
+                name: "TextInput",
+                description: "Single-line text entry field",
+            },
+            WidgetEntry {
+                name: "TextArea",
+                description: "Multi-line text entry field",
+            },
+            WidgetEntry {
+                name: "NumberInput",
+                description: "Numeric input with increment/decrement",
+            },
+            WidgetEntry {
+                name: "ColorPicker",
+                description: "Color selection control",
+            },
+            WidgetEntry {
+                name: "Select",
+                description: "Dropdown menu for choosing one option",
+            },
         ],
     },
     WidgetCategory {
         name: "Display",
         widgets: &[
-            "Label",
-            "Image",
-            "Icon",
-            "Tabs",
-            "ProgressBar",
-            "Badge",
-            "Chip",
+            WidgetEntry {
+                name: "Label",
+                description: "Static text display",
+            },
+            WidgetEntry {
+                name: "Image",
+                description: "Raster or vector image display",
+            },
+            WidgetEntry {
+                name: "Icon",
+                description: "Small symbolic glyph",
+            },
+            WidgetEntry {
+                name: "Tabs",
+                description: "Tabbed content switcher",
+            },
+            WidgetEntry {
+                name: "ProgressBar",
+                description: "Determinate progress indicator",
+            },
+            WidgetEntry {
+                name: "Badge",
+                description: "Compact status label (success, warning, error)",
+            },
+            WidgetEntry {
+                name: "Chip",
+                description: "Selectable tag or filter token",
+            },
         ],
     },
     WidgetCategory {
         name: "Chrome",
-        widgets: &["Toolbar", "StatusBar"],
+        widgets: &[
+            WidgetEntry {
+                name: "Toolbar",
+                description: "Horizontal bar for action buttons and controls",
+            },
+            WidgetEntry {
+                name: "StatusBar",
+                description: "Bottom bar for contextual information",
+            },
+        ],
     },
 ];
 
@@ -75,6 +177,8 @@ pub struct PaletteState {
     active_screen: Signal<usize>,
     selection: Signal<HashSet<String>>,
     search: TextFieldState,
+    /// Which categories are expanded (by name). All expanded by default.
+    expanded: Signal<HashSet<&'static str>>,
 }
 
 impl PaletteState {
@@ -83,11 +187,13 @@ impl PaletteState {
         active_screen: Signal<usize>,
         selection: Signal<HashSet<String>>,
     ) -> Self {
+        let all_expanded: HashSet<&'static str> = CATEGORIES.iter().map(|c| c.name).collect();
         Self {
             project,
             active_screen,
             selection,
             search: TextFieldState::new(""),
+            expanded: Signal::new(all_expanded),
         }
     }
 
@@ -105,57 +211,73 @@ impl PaletteState {
             .build();
 
         let filter = self.search.get().to_lowercase();
+        let is_searching = !filter.is_empty();
+        let expanded = self.expanded.get();
 
         let mut items: Vec<View> = vec![header, search_bar];
 
         for category in CATEGORIES {
-            let matching: Vec<&str> = category
+            let matching: Vec<&WidgetEntry> = category
                 .widgets
                 .iter()
-                .filter(|w| filter.is_empty() || w.to_lowercase().contains(&filter))
-                .copied()
+                .filter(|w| filter.is_empty() || w.name.to_lowercase().contains(&filter))
                 .collect();
 
             if matching.is_empty() {
                 continue;
             }
 
-            // Category header
-            items.push(
-                label(category.name)
-                    .font_size(small)
-                    .color(tc.text_secondary)
-                    .weight(FontWeight::Medium)
-                    .build(),
-            );
+            let is_expanded = is_searching || expanded.contains(category.name);
 
-            // Widget items (clickable + draggable to canvas)
-            for widget_name in matching {
-                let project = self.project.clone();
-                let active_screen = self.active_screen.clone();
-                let sel = self.selection.clone();
-                let name = widget_name.to_string();
-
-                let item_view = label(format!("  {widget_name}"))
-                    .font_size(body)
-                    .color(tc.text)
-                    .build()
-                    .on_click(move || {
-                        add_widget_to_project(&project, &active_screen, &sel, &name);
-                    });
-
-                // Make draggable with PaletteDragPayload
-                let drag_widget = Widget::default_for_type(widget_name).unwrap_or(Widget::Label {
-                    text: widget_name.to_string(),
+            // Category header (clickable to toggle)
+            let cat_name = category.name;
+            let chevron_source = match (is_expanded, theme.widget_icons()) {
+                (true, Some(icons)) => IconSource::Texture(icons.disclosure_down),
+                (false, Some(icons)) => IconSource::Texture(icons.disclosure_right),
+                (true, None) => IconSource::glyph('\u{25BE}'),
+                (false, None) => IconSource::glyph('\u{25B8}'),
+            };
+            let chevron_view = icon(chevron_source)
+                .size(small)
+                .color(tc.text_secondary)
+                .build();
+            let cat_label = label(cat_name)
+                .font_size(small)
+                .color(tc.text_secondary)
+                .weight(FontWeight::Medium)
+                .build();
+            let cat_header = View::new()
+                .style(
+                    Style::new()
+                        .row()
+                        .align(AlignItems::Center)
+                        .gap(4.0)
+                        .cursor(CursorStyle::Pointer)
+                        .padding_top(4.0),
+                )
+                .children(vec![chevron_view, cat_label])
+                .on_click({
+                    let expanded_sig = self.expanded.clone();
+                    move || {
+                        expanded_sig.update(|set| {
+                            if set.contains(cat_name) {
+                                set.remove(cat_name);
+                            } else {
+                                set.insert(cat_name);
+                            }
+                        });
+                    }
                 });
-                let drag_data = DragData::new(PaletteDragPayload {
-                    widget: drag_widget,
-                });
-                items.push(draggable(item_view, drag_data).build());
+            items.push(cat_header);
+
+            if is_expanded {
+                for entry in matching {
+                    items.push(self.build_widget_item(entry, body, tc.text));
+                }
             }
         }
 
-        let content = vstack(items).gap(4.0).build();
+        let content = vstack(items).gap(2.0).build();
         let scrollable = scroll_view(content)
             .build()
             .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0));
@@ -164,6 +286,60 @@ impl PaletteState {
             .corner_radius(0.0)
             .build(vec![scrollable])
             .with_style(|s| s.width_percent(100.0).height_percent(100.0))
+    }
+
+    /// Builds a single widget item row — draggable, with tooltip, and click-to-add.
+    fn build_widget_item(
+        &self,
+        entry: &WidgetEntry,
+        font_size: f32,
+        text_color: lumina::Color,
+    ) -> View {
+        let widget_name = entry.name;
+        let description = entry.description;
+
+        let project = self.project.clone();
+        let active_screen = self.active_screen.clone();
+        let sel = self.selection.clone();
+        let name = widget_name.to_string();
+
+        // Tooltip anchors on the text itself so the arrow points at the label,
+        // not the full-width padded row.
+        let text_label = label(widget_name)
+            .font_size(font_size)
+            .color(text_color)
+            .build();
+        let with_tooltip = Tooltip::new(description)
+            .trigger(text_label)
+            .delay_group("palette")
+            .build();
+
+        // Row wrapper adds padding, cursor, and click-to-add.
+        // The tooltip view must NOT stretch (no width_fill on it or its parent
+        // wrapper) so the anchor bounds match the text width.
+        let item_row = View::new()
+            .style(
+                Style::new()
+                    .row()
+                    .padding_left(20.0)
+                    .padding_top(2.0)
+                    .padding_bottom(2.0)
+                    .width_fill()
+                    .cursor(CursorStyle::Pointer),
+            )
+            .child(with_tooltip)
+            .on_click(move || {
+                add_widget_to_project(&project, &active_screen, &sel, &name);
+            });
+
+        // Draggable wraps the row
+        let drag_widget = Widget::default_for_type(widget_name).unwrap_or(Widget::Label {
+            text: widget_name.to_string(),
+        });
+        let drag_data = DragData::new(PaletteDragPayload {
+            widget: drag_widget,
+        });
+        draggable(item_row, drag_data).build()
     }
 }
 

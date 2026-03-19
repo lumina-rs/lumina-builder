@@ -13,7 +13,11 @@ mod preferences;
 mod theme;
 mod workspace;
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use lumina::{ColorScheme, Key, Modifier, Shortcut, Signal};
+use lumina_ui::icons::WidgetIcons;
 use lumina_ui::theme::ThemeContext;
 
 use crate::preferences::{SchemePreference, Settings};
@@ -24,8 +28,11 @@ use crate::workspace::Workspace;
 // Theme & Preferences Helpers
 // =============================================================================
 
-fn set_studio_theme(scheme: Scheme, size: SizePreset) {
-    let theme = StudioTheme::from_scheme(scheme, size);
+fn set_studio_theme(scheme: Scheme, size: SizePreset, icons: Option<WidgetIcons>) {
+    let mut theme = StudioTheme::from_scheme(scheme, size);
+    if let Some(icons) = icons {
+        theme.set_icons(icons);
+    }
     ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));
 }
 
@@ -74,6 +81,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let scheme = Signal::new(initial_scheme);
     let manual_theme_override = Signal::new(manual_override);
     let size_preset = Signal::new(settings.appearance.size_preset);
+    let widget_icons: Rc<Cell<Option<WidgetIcons>>> = Rc::new(Cell::new(None));
 
     // ── Workspace ───────────────────────────────────────────────────────
     let ws = Workspace::new(workspace::sample_project());
@@ -86,8 +94,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .on_setup({
             let scheme = scheme.clone();
             let size_preset = size_preset.clone();
-            move |_cx| {
-                set_studio_theme(scheme.get_untracked(), size_preset.get_untracked());
+            let widget_icons = widget_icons.clone();
+            move |cx| {
+                let icons = WidgetIcons::load(cx.renderer, 16);
+                widget_icons.set(icons);
+                set_studio_theme(scheme.get_untracked(), size_preset.get_untracked(), icons);
             }
         })
         // ── Theme shortcuts ────────────────────────────────────────────
@@ -95,10 +106,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let scheme = scheme.clone();
             let manual = manual_theme_override.clone();
             let size_preset = size_preset.clone();
+            let widget_icons = widget_icons.clone();
             move || {
                 scheme.update(|s| *s = s.next());
                 manual.set(true);
-                set_studio_theme(scheme.get_untracked(), size_preset.get_untracked());
+                set_studio_theme(
+                    scheme.get_untracked(),
+                    size_preset.get_untracked(),
+                    widget_icons.get(),
+                );
                 save_preferences(&scheme, &manual, &size_preset);
             }
         })
@@ -106,12 +122,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let scheme = scheme.clone();
             let manual = manual_theme_override.clone();
             let size_preset = size_preset.clone();
+            let widget_icons = widget_icons.clone();
             move || {
                 let current = size_preset.get_untracked();
                 let next = current.next();
                 if next != current {
                     size_preset.set(next);
-                    set_studio_theme(scheme.get_untracked(), next);
+                    set_studio_theme(scheme.get_untracked(), next, widget_icons.get());
                     save_preferences(&scheme, &manual, &size_preset);
                 }
             }
@@ -120,12 +137,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let scheme = scheme.clone();
             let manual = manual_theme_override.clone();
             let size_preset = size_preset.clone();
+            let widget_icons = widget_icons.clone();
             move || {
                 let current = size_preset.get_untracked();
                 let prev = current.prev();
                 if prev != current {
                     size_preset.set(prev);
-                    set_studio_theme(scheme.get_untracked(), prev);
+                    set_studio_theme(scheme.get_untracked(), prev, widget_icons.get());
                     save_preferences(&scheme, &manual, &size_preset);
                 }
             }
@@ -189,12 +207,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build({
             let scheme = scheme.clone();
             let size_preset = size_preset.clone();
+            let widget_icons = widget_icons.clone();
             let ws = ws.clone();
 
             move |_cx| {
                 let s = scheme.get();
                 let sp = size_preset.get();
-                set_studio_theme(s, sp);
+                set_studio_theme(s, sp, widget_icons.get());
 
                 ws.build()
             }

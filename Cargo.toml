@@ -13,6 +13,9 @@ rust-version = "1.88"
 name = "lumina-builder"
 path = "src/main.rs"
 
+[features]
+devtools = ["lumina-ui/devtools"]
+
 [dependencies]
 lumina = { path = "../lumina" }
 lumina-ui = { path = "../lumina-ui" }
