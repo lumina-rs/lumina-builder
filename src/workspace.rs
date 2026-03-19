@@ -12,7 +12,7 @@ use lumina_ui::widgets::{
 };
 
 use crate::canvas::CanvasState;
-use crate::description::{ButtonVariant, Project, Screen, Widget, WidgetNode};
+use crate::description::{AppTheme, ButtonVariant, Project, Screen, Widget, WidgetNode};
 use crate::inspector::InspectorState;
 use crate::palette::PaletteState;
 
@@ -93,6 +93,12 @@ pub struct Workspace {
 
     /// Split ratio for canvas (left) vs inspector (right).
     inner_ratio: Signal<f32>,
+
+    /// App theme selection index (persistent signal for the select widget).
+    app_theme_idx: Signal<Option<usize>>,
+
+    /// App theme dropdown open state.
+    app_theme_open: Signal<bool>,
 }
 
 impl Workspace {
@@ -111,6 +117,7 @@ impl Workspace {
             active_screen.clone(),
             canvas.selection.clone(),
         );
+        let app_theme_idx = Signal::new(Some(project.get_untracked().app_theme.index()));
         Self {
             project,
             active_screen,
@@ -119,6 +126,8 @@ impl Workspace {
             inspector,
             outer_ratio: Signal::new(0.15),
             inner_ratio: Signal::new(0.75),
+            app_theme_idx,
+            app_theme_open: Signal::new(false),
         }
     }
 
@@ -176,10 +185,8 @@ impl Workspace {
                         .shortcut("\u{2318}\u{2212}")
                         .disabled(true)
                         .into(),
-                    menu_item("Zoom to Fit")
-                        .shortcut("\u{2318}0")
-                        .disabled(true)
-                        .into(),
+                    menu_item("Zoom to Fit").shortcut("\u{2318}0").into(),
+                    menu_item("Zoom to Selection").shortcut("\u{2318}1").into(),
                 ],
             ),
         ])
@@ -217,10 +224,29 @@ impl Workspace {
             "No selection".to_string()
         };
         let small = theme.small_size();
+
+        // App theme picker (select in status bar right section).
+        // Signal lives on Workspace so the select's open/closed state survives rebuilds.
+        let theme_names: Vec<&str> = AppTheme::ALL.iter().map(|t| t.name()).collect();
+        let theme_select = widgets::select(&theme_names, &self.app_theme_idx)
+            .open_signal(&self.app_theme_open)
+            .on_change({
+                let project = self.project.clone();
+                let idx_sig = self.app_theme_idx.clone();
+                move |idx: usize| {
+                    idx_sig.set(Some(idx));
+                    project.update(|p| p.app_theme = AppTheme::from_index(idx));
+                }
+            })
+            .build();
+
         let sb = status_bar()
             .left(vec![label(&status_left).font_size(small).build()])
             .center(vec![label(screen_name).font_size(small).build()])
-            .right(vec![label(format!("{zoom_pct}%")).font_size(small).build()])
+            .right(vec![
+                theme_select,
+                label(format!("{zoom_pct}%")).font_size(small).build(),
+            ])
             .build();
 
         // ── Layout: [palette | canvas | inspector] | status ─────────────

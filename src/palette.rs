@@ -5,11 +5,12 @@
 
 use std::collections::HashSet;
 
-use lumina::{EventResult, FontWeight, Signal, View};
+use lumina::{DragData, EventResult, FontWeight, Signal, View};
 use lumina_ui::layout::{label, vstack};
 use lumina_ui::theme::ThemeContext;
-use lumina_ui::widgets::{TextFieldState, panel, scroll_view, text_input};
+use lumina_ui::widgets::{TextFieldState, draggable, panel, scroll_view, text_input};
 
+use crate::canvas::PaletteDragPayload;
 use crate::description::{Project, Widget, WidgetNode};
 
 // =============================================================================
@@ -128,23 +129,29 @@ impl PaletteState {
                     .build(),
             );
 
-            // Widget items (clickable)
+            // Widget items (clickable + draggable to canvas)
             for widget_name in matching {
                 let project = self.project.clone();
                 let active_screen = self.active_screen.clone();
                 let sel = self.selection.clone();
                 let name = widget_name.to_string();
 
-                items.push(
-                    label(format!("  {widget_name}"))
-                        .font_size(body)
-                        .color(tc.text)
-                        .build()
-                        .on_pointer_down(move |_event| {
-                            add_widget_to_project(&project, &active_screen, &sel, &name);
-                            EventResult::Consume
-                        }),
-                );
+                let item_view = label(format!("  {widget_name}"))
+                    .font_size(body)
+                    .color(tc.text)
+                    .build()
+                    .on_click(move || {
+                        add_widget_to_project(&project, &active_screen, &sel, &name);
+                    });
+
+                // Make draggable with PaletteDragPayload
+                let drag_widget = Widget::default_for_type(widget_name).unwrap_or(Widget::Label {
+                    text: widget_name.to_string(),
+                });
+                let drag_data = DragData::new(PaletteDragPayload {
+                    widget: drag_widget,
+                });
+                items.push(draggable(item_view, drag_data).build());
             }
         }
 

@@ -927,6 +927,67 @@ impl Screen {
 }
 
 // =============================================================================
+// App Theme
+// =============================================================================
+
+/// The theme used to render canvas content (the user's app, not the builder chrome).
+///
+/// Controls how widgets on the canvas look — a button should render as a Frosted
+/// button or an Obsidian button, not a Studio button.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppTheme {
+    /// Frosted — light mode with glassmorphism effects.
+    Frosted,
+    /// Obsidian — dark mode with vibrancy and depth.
+    Obsidian,
+    /// High Contrast — WCAG AAA compliant.
+    HighContrast,
+}
+
+impl Default for AppTheme {
+    fn default() -> Self {
+        Self::Frosted
+    }
+}
+
+impl AppTheme {
+    /// All available app themes, in display order.
+    pub const ALL: &'static [AppTheme] = &[
+        AppTheme::Frosted,
+        AppTheme::Obsidian,
+        AppTheme::HighContrast,
+    ];
+
+    /// Human-readable name for display.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Frosted => "Frosted",
+            Self::Obsidian => "Obsidian",
+            Self::HighContrast => "High Contrast",
+        }
+    }
+
+    /// Index into [`ALL`] for signal-based selection.
+    pub fn index(&self) -> usize {
+        match self {
+            Self::Frosted => 0,
+            Self::Obsidian => 1,
+            Self::HighContrast => 2,
+        }
+    }
+
+    /// Creates an `AppTheme` from an index into [`ALL`].
+    pub fn from_index(i: usize) -> Self {
+        match i {
+            0 => Self::Frosted,
+            1 => Self::Obsidian,
+            _ => Self::HighContrast,
+        }
+    }
+}
+
+// =============================================================================
 // Project
 // =============================================================================
 
@@ -945,6 +1006,10 @@ pub struct Project {
 
     /// The screens that make up this project.
     pub screens: Vec<Screen>,
+
+    /// The theme used to render canvas widgets (not the builder chrome).
+    #[serde(default)]
+    pub app_theme: AppTheme,
 }
 
 /// Project metadata (name, description, authors, version).
@@ -986,6 +1051,7 @@ impl Project {
                 app_version: default_app_version(),
             },
             screens: vec![Screen::start("Main")],
+            app_theme: AppTheme::default(),
         }
     }
 
@@ -1577,6 +1643,7 @@ mod tests {
                 app_version: "0.1.0".to_string(),
             },
             screens: vec![Screen::new("Only")],
+            app_theme: AppTheme::default(),
         };
         // "Only" has is_start=false, but it's the first screen
         assert_eq!(project.start_screen().unwrap().name, "Only");

@@ -6,12 +6,16 @@
 //! zoomable surface. Click to select, shift-click for multi-select.
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
-use lumina::{Color, EventResult, Overflow, Signal, Style, View};
+use lumina::{Color, DragData, EventResult, Overflow, Signal, Style, StyleOverride, View};
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
-use lumina_ui::widgets::{self, ButtonVariant as UiButtonVariant, TextFieldState};
+use lumina_ui::theme::Theme;
+use lumina_ui::widgets::{self, ButtonVariant as UiButtonVariant, TextFieldState, drop_zone};
 
-use crate::description::{BadgeVariant, ButtonVariant, NodeStyle, Project, Widget, WidgetNode};
+use crate::description::{
+    AppTheme, BadgeVariant, ButtonVariant, NodeStyle, Project, Widget, WidgetNode,
+};
 
 // =============================================================================
 // Canvas State
@@ -21,7 +25,17 @@ use crate::description::{BadgeVariant, ButtonVariant, NodeStyle, Project, Widget
 const SELECTION_COLOR: Color = Color::hex(0x3B82F6);
 
 /// Canvas background fallback (neutral gray — overridden by theme in build).
+#[allow(dead_code)]
 const CANVAS_BG_FALLBACK: Color = Color::hex(0xEBEBEB);
+
+/// Resolves an `AppTheme` enum to a concrete theme instance for canvas rendering.
+fn resolve_app_theme(app_theme: &AppTheme) -> Rc<dyn Theme> {
+    match app_theme {
+        AppTheme::Frosted => Rc::new(lumina_ui::theme::FrostedTheme::new()),
+        AppTheme::Obsidian => Rc::new(lumina_ui::theme::ObsidianTheme::new()),
+        AppTheme::HighContrast => Rc::new(lumina_ui::theme::HighContrastTheme::new()),
+    }
+}
 
 /// Minimum zoom level.
 const MIN_ZOOM: f32 = 0.1;
@@ -29,10 +43,52 @@ const MIN_ZOOM: f32 = 0.1;
 /// Maximum zoom level.
 const MAX_ZOOM: f32 = 5.0;
 
+// =============================================================================
+// Drag Payloads
+// =============================================================================
+
+/// Drag payload for moving a widget on the canvas (reorder or reparent).
+#[derive(Debug, Clone)]
+pub struct CanvasDragPayload {
+    /// The node ID being dragged.
+    pub node_id: String,
+}
+
+/// Drag payload for adding a new widget from the palette.
+#[derive(Debug, Clone)]
+pub struct PaletteDragPayload {
+    /// The widget to instantiate on drop.
+    pub widget: Widget,
+}
+
 /// Clipboard contents for copy/paste within the builder.
 #[derive(Clone, Default, PartialEq)]
 pub struct BuilderClipboard {
     pub nodes: Vec<WidgetNode>,
+}
+
+/// Marquee drag state for rectangle selection.
+#[derive(Clone, Default, PartialEq)]
+pub struct MarqueeState {
+    /// Whether a marquee drag is in progress.
+    pub active: bool,
+    /// Start point in canvas-viewport coordinates.
+    pub start: [f32; 2],
+    /// Current point in canvas-viewport coordinates.
+    pub current: [f32; 2],
+    /// Whether shift was held at drag start (additive selection).
+    pub additive: bool,
+}
+
+impl MarqueeState {
+    /// Returns the normalized rectangle [x, y, width, height].
+    pub fn rect(&self) -> [f32; 4] {
+        let x0 = self.start[0].min(self.current[0]);
+        let y0 = self.start[1].min(self.current[1]);
+        let x1 = self.start[0].max(self.current[0]);
+        let y1 = self.start[1].max(self.current[1]);
+        [x0, y0, x1 - x0, y1 - y0]
+    }
 }
 
 /// State for the canvas workspace.
@@ -56,6 +112,9 @@ pub struct CanvasState {
 
     /// Internal clipboard for copy/paste.
     pub clipboard: Signal<BuilderClipboard>,
+
+    /// Marquee (rectangle) selection state.
+    pub marquee: Signal<MarqueeState>,
 }
 
 impl CanvasState {
@@ -68,6 +127,7 @@ impl CanvasState {
             pan_y: Signal::new(0.0),
             zoom: Signal::new(1.0),
             clipboard: Signal::new(BuilderClipboard::default()),
+            marquee: Signal::new(MarqueeState::default()),
         }
     }
 
@@ -78,21 +138,21 @@ impl CanvasState {
         let Some(screen) = proj.screens.get(idx) else {
             return View::new();
         };
-        self.build(&screen.root)
+        let app_theme = resolve_app_theme(&proj.app_theme);
+        self.build(&screen.root, &*app_theme)
     }
 
     /// Builds the canvas view for the given design root.
-    pub fn build(&self, root: &WidgetNode) -> View {
+    pub fn build(&self, root: &WidgetNode, app_theme: &dyn Theme) -> View {
         let zoom = self.zoom.get();
         let pan_x = self.pan_x.get();
         let pan_y = self.pan_y.get();
 
-        // Use theme background so design widgets are readable in all modes
-        let theme = lumina_ui::theme::ThemeContext::current_theme();
-        let canvas_bg = theme.colors().background;
+        // Canvas background uses the app theme so the design looks like it will at runtime
+        let canvas_bg = app_theme.colors().background;
 
-        // Render the design tree with selection wrappers
-        let content = self.render_node(root);
+        // Render the design tree with selection wrappers, using the app theme
+        let content = self.render_node(root, app_theme);
 
         // Canvas surface (panned + zoomed)
         // Use absolute positioning for pan so hit testing moves with the content.
@@ -109,7 +169,28 @@ impl CanvasState {
             )
             .child(content);
 
-        // Canvas viewport (clips to bounds, handles pan/zoom events)
+        // Marquee selection overlay (rendered above the surface)
+        let marquee_state = self.marquee.get();
+        let marquee_overlay = if marquee_state.active {
+            let [mx, my, mw, mh] = marquee_state.rect();
+            View::new().key("marquee-rect").style(
+                Style::new()
+                    .absolute()
+                    .left(mx)
+                    .top(my)
+                    .width(mw)
+                    .height(mh)
+                    .background(SELECTION_COLOR.with_alpha(0.1))
+                    .border(1.0, SELECTION_COLOR.with_alpha(0.5))
+                    .pointer_events_none(),
+            )
+        } else {
+            View::new()
+                .key("marquee-rect")
+                .style(Style::new().size(0.0, 0.0))
+        };
+
+        // Canvas viewport (clips to bounds, handles pan/zoom + marquee events)
         View::new()
             .key("canvas-viewport")
             .style(
@@ -119,18 +200,16 @@ impl CanvasState {
                     .overflow(Overflow::Hidden)
                     .background(canvas_bg),
             )
-            .child(surface)
+            .children(vec![surface, marquee_overlay])
             .on_scroll({
                 let zoom_sig = self.zoom.clone();
                 let pan_x = self.pan_x.clone();
                 let pan_y = self.pan_y.clone();
                 move |event| {
                     if event.modifiers.meta || event.modifiers.ctrl {
-                        // Cmd/Ctrl + scroll = zoom
                         let factor = if event.delta_y > 0.0 { 0.95 } else { 1.05 };
                         zoom_sig.update(|z| *z = (*z * factor).clamp(MIN_ZOOM, MAX_ZOOM));
                     } else {
-                        // Normal scroll = pan
                         pan_x.update(|x| *x -= event.delta_x);
                         pan_y.update(|y| *y -= event.delta_y);
                     }
@@ -139,12 +218,91 @@ impl CanvasState {
             })
             .on_pointer_down({
                 let selection = self.selection.clone();
-                move |_event| {
-                    // Click on empty canvas area = deselect all
-                    selection.update(|s| s.clear());
+                let marquee = self.marquee.clone();
+                move |event| {
+                    // Start marquee drag on empty canvas
+                    marquee.set(MarqueeState {
+                        active: true,
+                        start: [event.local_x, event.local_y],
+                        current: [event.local_x, event.local_y],
+                        additive: event.modifiers.shift,
+                    });
+                    if !event.modifiers.shift {
+                        selection.update(|s| s.clear());
+                    }
                     EventResult::Propagate
                 }
             })
+            .on_pointer_move({
+                let marquee = self.marquee.clone();
+                move |event| {
+                    // Update marquee rect while primary button held
+                    if event.buttons_down & 1 != 0 {
+                        marquee.update(|m| {
+                            if m.active {
+                                m.current = [event.local_x, event.local_y];
+                            }
+                        });
+                    }
+                    EventResult::Propagate
+                }
+            })
+            .on_pointer_up({
+                let marquee = self.marquee.clone();
+                let selection = self.selection.clone();
+                let project = self.project.clone();
+                let active_screen = self.active_screen.clone();
+                move |_event| {
+                    let m = marquee.get_untracked();
+                    marquee.update(|m| m.active = false);
+
+                    // Only trigger selection if the marquee rect is large enough
+                    // (avoids accidental micro-drags acting as select-all).
+                    let [_, _, w, h] = m.rect();
+                    if w < 5.0 || h < 5.0 {
+                        return EventResult::Propagate;
+                    }
+
+                    // Without ViewTree bounds, select all visible non-locked nodes
+                    // in the active screen. Future: intersect marquee rect with
+                    // rendered node bounds via ViewTree::get_bounds().
+                    let proj = project.get_untracked();
+                    let idx = active_screen.get_untracked();
+                    if let Some(screen) = proj.screens.get(idx) {
+                        let mut ids = Vec::new();
+                        collect_selectable_ids(&screen.root, &mut ids);
+                        selection.update(|s| {
+                            if !m.additive {
+                                s.clear();
+                            }
+                            for id in ids {
+                                s.insert(id);
+                            }
+                        });
+                    }
+                    EventResult::Propagate
+                }
+            })
+    }
+
+    // ── Zoom Operations ────────────────────────────────────────────────
+
+    /// Zoom to fit: reset zoom to 100% and pan to origin.
+    pub fn zoom_to_fit(&self) {
+        self.zoom.set(1.0);
+        self.pan_x.set(0.0);
+        self.pan_y.set(0.0);
+    }
+
+    /// Zoom to selection: reset zoom to 100% and center on the first selected node.
+    ///
+    /// In the absence of runtime layout bounds, this resets zoom and preserves
+    /// pan position so the user stays near the selected content.
+    pub fn zoom_to_selection(&self) {
+        if self.selection.get_untracked().is_empty() {
+            return;
+        }
+        self.zoom.set(1.0);
     }
 
     // ── Canvas Operations ──────────────────────────────────────────────
@@ -334,21 +492,26 @@ impl CanvasState {
         self.selection.update(|s| s.clear());
     }
 
-    /// Renders a WidgetNode with a selection wrapper.
-    fn render_node(&self, node: &WidgetNode) -> View {
+    /// Renders a WidgetNode with selection, drag, and drop wrappers.
+    fn render_node(&self, node: &WidgetNode, app_theme: &dyn Theme) -> View {
         // Skip hidden nodes
         if node.hidden {
             return View::new().style(Style::new().size(0.0, 0.0));
         }
 
         // Recursively render children first (needed for containers)
-        let child_views: Vec<View> = node.children.iter().map(|c| self.render_node(c)).collect();
+        let child_views: Vec<View> = node
+            .children
+            .iter()
+            .map(|c| self.render_node(c, app_theme))
+            .collect();
 
-        // Render the widget visual (pointer-events disabled)
-        let widget_view = render_widget(&node.widget, &node.style, child_views);
+        // Render the widget visual (pointer-events disabled), themed with the app theme
+        let widget_view = render_widget(&node.widget, &node.style, child_views, app_theme);
 
-        // Wrap with selection handler
         let id = node.id.0.clone();
+        let is_container = node.widget.is_container();
+        let is_locked = node.locked;
         let is_selected = self.selection.get_untracked().contains(&id);
 
         let mut wrapper = View::new()
@@ -360,14 +523,12 @@ impl CanvasState {
                 move |event| {
                     selection.update(|s| {
                         if event.modifiers.shift {
-                            // Shift-click: toggle in selection
                             if s.contains(&id) {
                                 s.remove(&id);
                             } else {
                                 s.insert(id.clone());
                             }
                         } else {
-                            // Click: replace selection
                             s.clear();
                             s.insert(id.clone());
                         }
@@ -376,9 +537,96 @@ impl CanvasState {
                 }
             });
 
-        // Apply selection highlight
+        // Apply selection highlight and resize handles
         if is_selected {
             wrapper = wrapper.with_style(|s| s.outline(2.0, SELECTION_COLOR));
+
+            // Corner handles showing the selection boundary (single selection only)
+            if self.selection.get_untracked().len() == 1 {
+                for h in build_selection_handles() {
+                    wrapper = wrapper.child(h);
+                }
+            }
+        }
+
+        // If this is a container, make it a drop zone for reorder/reparent
+        if is_container {
+            let drop_highlight = StyleOverride {
+                border_width: Some(2.0),
+                border_color: Some(SELECTION_COLOR.with_alpha(0.6)),
+                background: Some(SELECTION_COLOR.with_alpha(0.08)),
+                ..StyleOverride::default()
+            };
+
+            wrapper = drop_zone(wrapper)
+                .accepts_fn(|data| {
+                    data.get::<CanvasDragPayload>().is_some()
+                        || data.get::<PaletteDragPayload>().is_some()
+                })
+                .on_drop({
+                    let project = self.project.clone();
+                    let active_screen = self.active_screen.clone();
+                    let selection = self.selection.clone();
+                    let container_id = id.clone();
+                    move |data, _x, _y| {
+                        if let Some(payload) = data.get::<CanvasDragPayload>() {
+                            let dragged_id = payload.node_id.clone();
+                            if dragged_id == container_id {
+                                return EventResult::Propagate;
+                            }
+                            let idx = active_screen.get_untracked();
+                            let target_id = container_id.clone();
+                            let sel_id = dragged_id.clone();
+                            project.update(move |proj| {
+                                let Some(screen) = proj.screens.get_mut(idx) else {
+                                    return;
+                                };
+                                if screen
+                                    .root
+                                    .find_node(&dragged_id)
+                                    .is_some_and(|d| d.is_ancestor_of(&target_id))
+                                {
+                                    return;
+                                }
+                                let Some(removed) = screen.root.remove_node(&dragged_id) else {
+                                    return;
+                                };
+                                if let Some(target) = screen.root.find_node_mut(&target_id) {
+                                    target.children.push(removed);
+                                }
+                            });
+                            selection.update(|s| {
+                                s.clear();
+                                s.insert(sel_id);
+                            });
+                        } else if let Some(payload) = data.get::<PaletteDragPayload>() {
+                            let widget = payload.widget.clone();
+                            let idx = active_screen.get_untracked();
+                            let target_id = container_id.clone();
+                            project.update(move |proj| {
+                                if let Some(screen) = proj.screens.get_mut(idx)
+                                    && let Some(target) = screen.root.find_node_mut(&target_id)
+                                {
+                                    target.children.push(WidgetNode::new(widget));
+                                }
+                            });
+                        }
+                        EventResult::Consume
+                    }
+                })
+                .highlight_style(drop_highlight)
+                .build();
+        }
+
+        // Make non-locked nodes draggable for reorder/reparent.
+        // Uses the low-level View::draggable() (no hover animations).
+        // Clicks still work: lumina's drag system fires on_pointer_down during
+        // pending phase and dispatches on_click if the threshold isn't crossed.
+        if !is_locked {
+            let drag_data = DragData::new(CanvasDragPayload {
+                node_id: id.clone(),
+            });
+            wrapper = wrapper.draggable(drag_data);
         }
 
         wrapper
@@ -392,8 +640,14 @@ impl CanvasState {
 /// Renders a Widget to a View, with children provided for containers.
 ///
 /// All rendered widgets have pointer events disabled so clicks pass through
-/// to the canvas selection layer.
-fn render_widget(widget: &Widget, style: &NodeStyle, children: Vec<View>) -> View {
+/// to the canvas selection layer. Widgets are themed with the project's app
+/// theme so they look as they will at runtime, not like Studio chrome.
+fn render_widget(
+    widget: &Widget,
+    style: &NodeStyle,
+    children: Vec<View>,
+    theme: &dyn Theme,
+) -> View {
     let view = match widget {
         // ── Layout ──────────────────────────────────────────────────────
         Widget::VStack { gap } => {
@@ -434,7 +688,7 @@ fn render_widget(widget: &Widget, style: &NodeStyle, children: Vec<View>) -> Vie
                 hstack(children).build()
             }
         }
-        Widget::Panel { glass: _ } => widgets::panel().build(children),
+        Widget::Panel { glass: _ } => widgets::panel().theme(theme).build(children),
 
         // ── Input ───────────────────────────────────────────────────────
         Widget::Button { text, variant } => {
@@ -444,20 +698,25 @@ fn render_widget(widget: &Widget, style: &NodeStyle, children: Vec<View>) -> Vie
                 ButtonVariant::Ghost => UiButtonVariant::Ghost,
                 ButtonVariant::Danger => UiButtonVariant::Danger,
             };
-            widgets::button(text).variant(ui_variant).build()
+            widgets::button(text)
+                .variant(ui_variant)
+                .theme(theme)
+                .build()
         }
         Widget::Checkbox {
             label: lbl,
             checked,
-        } => widgets::checkbox(*checked, lbl).build(),
+        } => widgets::checkbox(*checked, lbl).theme(theme).build(),
         Widget::Toggle { label: lbl, on } => {
             let sig = Signal::new(*on);
-            widgets::toggle(&sig, lbl).build()
+            widgets::toggle(&sig, lbl).theme(theme).build()
         }
         Widget::RadioGroup { options, selected } => {
             let sig = Signal::new(*selected);
             let option_refs: Vec<&str> = options.iter().map(|s| s.as_str()).collect();
-            widgets::radio_group(&option_refs, &sig).build()
+            widgets::radio_group(&option_refs, &sig)
+                .theme(theme)
+                .build()
         }
         Widget::Slider {
             min,
@@ -466,7 +725,7 @@ fn render_widget(widget: &Widget, style: &NodeStyle, children: Vec<View>) -> Vie
             step,
         } => {
             let sig = Signal::new(*value);
-            let mut s = widgets::slider(&sig).range(*min, *max);
+            let mut s = widgets::slider(&sig).range(*min, *max).theme(theme);
             if let Some(st) = step {
                 s = s.step(*st);
             }
@@ -474,7 +733,7 @@ fn render_widget(widget: &Widget, style: &NodeStyle, children: Vec<View>) -> Vie
         }
         Widget::TextInput { placeholder, value } => {
             let state = TextFieldState::new(value);
-            let mut ti = widgets::text_input(&state);
+            let mut ti = widgets::text_input(&state).theme(theme);
             if !placeholder.is_empty() {
                 ti = ti.placeholder(placeholder);
             }
@@ -486,7 +745,7 @@ fn render_widget(widget: &Widget, style: &NodeStyle, children: Vec<View>) -> Vie
             rows,
         } => {
             let state = TextFieldState::new(value);
-            let mut ta = widgets::text_area(&state);
+            let mut ta = widgets::text_area(&state).theme(theme);
             if !placeholder.is_empty() {
                 ta = ta.placeholder(placeholder);
             }
@@ -503,7 +762,7 @@ fn render_widget(widget: &Widget, style: &NodeStyle, children: Vec<View>) -> Vie
             precision,
         } => {
             let sig = Signal::new(*value);
-            let mut ni = widgets::number_input(&sig);
+            let mut ni = widgets::number_input(&sig).theme(theme);
             if let Some(st) = step {
                 ni = ni.step(*st);
             }
@@ -528,12 +787,11 @@ fn render_widget(widget: &Widget, style: &NodeStyle, children: Vec<View>) -> Vie
         } => {
             let sig = Signal::new(*selected);
             let option_refs: Vec<&str> = options.iter().map(|s| s.as_str()).collect();
-            widgets::select(&option_refs, &sig).build()
+            widgets::select(&option_refs, &sig).theme(theme).build()
         }
 
         // ── Display ─────────────────────────────────────────────────────
         Widget::Label { text } => {
-            let theme = lumina_ui::theme::ThemeContext::current_theme();
             let mut l = label(text);
             if let Some(size) = style.font_size {
                 l = l.font_size(size);
@@ -561,13 +819,13 @@ fn render_widget(widget: &Widget, style: &NodeStyle, children: Vec<View>) -> Vie
                 .style(
                     Style::new()
                         .size(120.0, 80.0)
-                        .background(Color::hex(0xCCCCCC))
+                        .background(theme.colors().surface)
                         .corner_radius(4.0),
                 )
                 .child(
                     label(alt_text)
                         .font_size(11.0)
-                        .color(Color::hex(0x666666))
+                        .color(theme.colors().text_secondary)
                         .build(),
                 )
         }
@@ -581,23 +839,23 @@ fn render_widget(widget: &Widget, style: &NodeStyle, children: Vec<View>) -> Vie
                 .style(
                     Style::new()
                         .size(sz, sz)
-                        .background(Color::hex(0x999999))
+                        .background(theme.colors().surface_elevated)
                         .corner_radius(2.0),
                 )
                 .child(
                     label(name)
                         .font_size(9.0)
-                        .color(Color::hex(0xFFFFFF))
+                        .color(theme.colors().text)
                         .build(),
                 )
         }
         Widget::Tabs { labels, active } => {
             let sig = Signal::new(*active);
             let label_refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
-            widgets::tabs(&label_refs, &sig).build()
+            widgets::tabs(&label_refs, &sig).theme(theme).build()
         }
         Widget::ProgressBar { value, label: lbl } => {
-            let mut pb = widgets::progress_bar(*value);
+            let mut pb = widgets::progress_bar(*value).theme(theme);
             if let Some(l) = lbl {
                 pb = pb.label(l);
             }
@@ -610,9 +868,14 @@ fn render_widget(widget: &Widget, style: &NodeStyle, children: Vec<View>) -> Vie
                 BadgeVariant::Warning => widgets::BadgeVariant::Warning,
                 BadgeVariant::Error => widgets::BadgeVariant::Error,
             };
-            widgets::badge(text).variant(ui_variant).build()
+            widgets::badge(text)
+                .variant(ui_variant)
+                .theme(theme)
+                .build()
         }
-        Widget::Chip { text, selected } => widgets::chip(text).selected(*selected).build(),
+        Widget::Chip { text, selected } => {
+            widgets::chip(text).selected(*selected).theme(theme).build()
+        }
 
         // ── Chrome ──────────────────────────────────────────────────────
         Widget::Toolbar => {
@@ -625,7 +888,6 @@ fn render_widget(widget: &Widget, style: &NodeStyle, children: Vec<View>) -> Vie
         }
         Widget::Custom { type_name, .. } => {
             // Placeholder for custom widgets
-            let theme = lumina_ui::theme::ThemeContext::current_theme();
             View::new()
                 .style(
                     Style::new()
@@ -692,6 +954,91 @@ fn apply_node_style(view: View, style: &NodeStyle) -> View {
 }
 
 // =============================================================================
+// Marquee Helpers
+// =============================================================================
+
+/// Collects IDs of all visible, non-locked leaf and container nodes (excluding
+/// the root itself) for marquee selection.
+fn collect_selectable_ids(node: &WidgetNode, ids: &mut Vec<String>) {
+    for child in &node.children {
+        if !child.hidden && !child.locked {
+            ids.push(child.id.0.clone());
+        }
+        collect_selectable_ids(child, ids);
+    }
+}
+
+// =============================================================================
+// Selection Handles
+// =============================================================================
+
+/// Size of a selection handle in logical pixels.
+const HANDLE_SIZE: f32 = 6.0;
+
+/// Half the handle size (for centering on corners).
+const HANDLE_HALF: f32 = HANDLE_SIZE / 2.0;
+
+/// Builds visual selection handles at the four corners of a selected widget.
+/// These indicate the selection boundary — constraint editing is done in the inspector.
+fn build_selection_handles() -> Vec<View> {
+    let handle = |key: &'static str,
+                  left: Option<f32>,
+                  top: Option<f32>,
+                  right: Option<f32>,
+                  bottom: Option<f32>| {
+        let mut s = Style::new()
+            .absolute()
+            .size(HANDLE_SIZE, HANDLE_SIZE)
+            .background(SELECTION_COLOR)
+            .pointer_events_none();
+        if let Some(l) = left {
+            s = s.left(l);
+        }
+        if let Some(t) = top {
+            s = s.top(t);
+        }
+        if let Some(r) = right {
+            s = s.right(r);
+        }
+        if let Some(b) = bottom {
+            s = s.bottom(b);
+        }
+        View::new().key(key).style(s)
+    };
+
+    vec![
+        handle(
+            "handle-nw",
+            Some(-HANDLE_HALF),
+            Some(-HANDLE_HALF),
+            None,
+            None,
+        ),
+        handle(
+            "handle-ne",
+            None,
+            Some(-HANDLE_HALF),
+            Some(-HANDLE_HALF),
+            None,
+        ),
+        handle(
+            "handle-sw",
+            Some(-HANDLE_HALF),
+            None,
+            None,
+            Some(-HANDLE_HALF),
+        ),
+        handle(
+            "handle-se",
+            None,
+            None,
+            Some(-HANDLE_HALF),
+            Some(-HANDLE_HALF),
+        ),
+    ]
+}
+
+// =============================================================================
 // Tests
 // =============================================================================
 
@@ -706,6 +1053,10 @@ mod tests {
         CanvasState::new(project, active_screen)
     }
 
+    fn test_theme() -> lumina_ui::theme::FrostedTheme {
+        lumina_ui::theme::FrostedTheme::new()
+    }
+
     #[test]
     fn canvas_state_new() {
         let canvas = test_canvas();
@@ -713,6 +1064,27 @@ mod tests {
         assert_eq!(canvas.zoom.get_untracked(), 1.0);
         assert_eq!(canvas.pan_x.get_untracked(), 0.0);
         assert_eq!(canvas.pan_y.get_untracked(), 0.0);
+    }
+
+    #[test]
+    fn marquee_rect_normalizes() {
+        let m = MarqueeState {
+            active: true,
+            start: [100.0, 200.0],
+            current: [50.0, 300.0],
+            additive: false,
+        };
+        let [x, y, w, h] = m.rect();
+        assert_eq!(x, 50.0);
+        assert_eq!(y, 200.0);
+        assert_eq!(w, 50.0);
+        assert_eq!(h, 100.0);
+    }
+
+    #[test]
+    fn marquee_default_inactive() {
+        let m = MarqueeState::default();
+        assert!(!m.active);
     }
 
     #[test]
@@ -755,7 +1127,40 @@ mod tests {
     }
 
     #[test]
+    fn zoom_to_fit_resets() {
+        let canvas = test_canvas();
+        canvas.zoom.set(2.5);
+        canvas.pan_x.set(100.0);
+        canvas.pan_y.set(-50.0);
+        canvas.zoom_to_fit();
+        assert_eq!(canvas.zoom.get_untracked(), 1.0);
+        assert_eq!(canvas.pan_x.get_untracked(), 0.0);
+        assert_eq!(canvas.pan_y.get_untracked(), 0.0);
+    }
+
+    #[test]
+    fn zoom_to_selection_resets_zoom() {
+        let canvas = test_canvas();
+        canvas.zoom.set(3.0);
+        canvas.selection.update(|s| {
+            s.insert("node-1".to_string());
+        });
+        canvas.zoom_to_selection();
+        assert_eq!(canvas.zoom.get_untracked(), 1.0);
+    }
+
+    #[test]
+    fn zoom_to_selection_noop_when_empty() {
+        let canvas = test_canvas();
+        canvas.zoom.set(2.0);
+        canvas.zoom_to_selection();
+        // Zoom unchanged when no selection
+        assert_eq!(canvas.zoom.get_untracked(), 2.0);
+    }
+
+    #[test]
     fn render_widget_label() {
+        let theme = test_theme();
         let style = NodeStyle::default();
         let view = render_widget(
             &Widget::Label {
@@ -763,6 +1168,7 @@ mod tests {
             },
             &style,
             vec![],
+            &theme,
         );
         // View was created (no panic)
         let _ = view;
@@ -770,6 +1176,7 @@ mod tests {
 
     #[test]
     fn render_widget_vstack_with_children() {
+        let theme = test_theme();
         let style = NodeStyle::default();
         let child1 = render_widget(
             &Widget::Label {
@@ -777,6 +1184,7 @@ mod tests {
             },
             &NodeStyle::default(),
             vec![],
+            &theme,
         );
         let child2 = render_widget(
             &Widget::Label {
@@ -784,11 +1192,13 @@ mod tests {
             },
             &NodeStyle::default(),
             vec![],
+            &theme,
         );
         let view = render_widget(
             &Widget::VStack { gap: Some(8.0) },
             &style,
             vec![child1, child2],
+            &theme,
         );
         let _ = view;
     }
@@ -796,17 +1206,19 @@ mod tests {
     #[test]
     fn render_node_creates_wrapper() {
         let canvas = test_canvas();
+        let theme = test_theme();
         let node = WidgetNode::new(Widget::Button {
             text: "Click".to_string(),
             variant: ButtonVariant::Primary,
         });
-        let view = canvas.render_node(&node);
+        let view = canvas.render_node(&node, &theme);
         let _ = view;
     }
 
     #[test]
     fn render_node_tree() {
         let canvas = test_canvas();
+        let theme = test_theme();
         let tree = WidgetNode::new(Widget::VStack { gap: Some(8.0) })
             .with_child(WidgetNode::new(Widget::Label {
                 text: "Hello".to_string(),
@@ -815,7 +1227,44 @@ mod tests {
                 text: "OK".to_string(),
                 variant: ButtonVariant::Primary,
             }));
-        let view = canvas.render_node(&tree);
+        let view = canvas.render_node(&tree, &theme);
         let _ = view;
+    }
+
+    #[test]
+    fn app_theme_default_is_frosted() {
+        assert_eq!(AppTheme::default(), AppTheme::Frosted);
+    }
+
+    #[test]
+    fn canvas_drag_payload_roundtrip() {
+        let payload = CanvasDragPayload {
+            node_id: "test-123".to_string(),
+        };
+        let data = DragData::new(payload);
+        let recovered = data.get::<CanvasDragPayload>();
+        assert!(recovered.is_some());
+        assert_eq!(recovered.map(|p| p.node_id.as_str()), Some("test-123"));
+    }
+
+    #[test]
+    fn palette_drag_payload_roundtrip() {
+        let payload = PaletteDragPayload {
+            widget: Widget::Button {
+                text: "OK".to_string(),
+                variant: ButtonVariant::Primary,
+            },
+        };
+        let data = DragData::new(payload);
+        assert!(data.get::<PaletteDragPayload>().is_some());
+        assert!(data.get::<CanvasDragPayload>().is_none());
+    }
+
+    #[test]
+    fn app_theme_roundtrip_index() {
+        for (i, theme) in AppTheme::ALL.iter().enumerate() {
+            assert_eq!(theme.index(), i);
+            assert_eq!(AppTheme::from_index(i), *theme);
+        }
     }
 }

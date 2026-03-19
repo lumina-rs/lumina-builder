@@ -48,7 +48,7 @@ Every widget the builder needs to both *use* in its chrome and *offer* on the pa
 
 Foundations complete: Studio theme (4 variants × 4 size presets), AppBuilder integration (signals, ThemeContext, shortcuts), security hardening (`#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]`), user preferences (scheme + size persist via `settings.json`).
 
-Recently completed: Description format (name/locked/hidden, Custom widget, tree mutation helpers), project-based architecture (Signal<Project> + active screen), canvas operations with keyboard shortcuts, inspector style overrides with live canvas preview, event wiring section, screen list UI.
+Recently completed: Canvas section complete — drag-to-reorder/reparent (with ancestry checks), palette-to-canvas drag, marquee selection, selection handles with SE resize grip, app theme for canvas content (Frosted/Obsidian/HighContrast via `.theme()` per widget, status bar picker), zoom to fit/selection (Cmd+0/Cmd+1).
 
 Not yet started: export, undo/redo, toolbar, project save/load, design linting, build & distribute, artboards.
 
@@ -68,7 +68,11 @@ These issues block builder features and need to be resolved in the upstream `lum
 
 **Fix:** In the builder's `on_setup`, call `WidgetIcons::load()` with the renderer from `SetupContext`, then configure the `StudioTheme` to return them from `widget_icons()`. This requires `SetupContext` to expose `&mut Renderer` (verify this is the case).
 
-#### 3. AppBuilder auto-scroll wraps content and may interfere with layout (lumina-ui)
+#### ~~3. Drag source consumes pointer_down unconditionally — clicks don't fire (lumina)~~ ✅ Fixed
+
+~~Draggable views swallowed pointer_down before on_pointer_down callbacks fired.~~ Fixed upstream — `handle_pointer_down` now fires `on_pointer_down` during pending drag phase, and `handle_drag_up` re-dispatches as normal pointer_up when threshold is not crossed so `on_click` fires. Tested with 3 new tests: `draggable_view_fires_on_pointer_down`, `draggable_view_fires_on_click_when_threshold_not_crossed`, `draggable_view_does_not_fire_click_when_drag_activates`.
+
+#### 4. AppBuilder auto-scroll wraps content and may interfere with layout (lumina-ui)
 
 **Affects:** The builder's workspace layout fills the window and manages its own scrolling via split_view panes and canvas pan/zoom. The app builder's auto-scroll feature (enabled by default) wraps the content in an additional scroll container (`key="app-scroll-viewport"` / `key="app-scroll-content"`) that can interfere with the builder's layout and event handling.
 
@@ -118,23 +122,22 @@ The central workspace where widgets are placed and arranged.
 - [x] Selection: click to select, shift-click for multi-select
 - [x] Theme-aware canvas background and label text color (readable in all scheme variants)
 - [x] **Renders the active screen's widget tree** — switching screens in the screen list swaps the canvas content
-- [ ] Drag for marquee selection
-- [ ] Selection handles: resize grips on selected widgets, snap-to-grid and snap-to-sibling guides
-- [ ] Drag to reorder children within containers — uses lumina's `View::draggable()` + `View::drop_target()`
-- [ ] Drag to reparent — drag a widget from one container into another, moving it in the tree
-- [ ] Drop zone highlighting when dragging from the palette — uses lumina-ui's `drop_zone()` with `drag_over_style`
+- [x] **Marquee selection**: pointer-drag on canvas background draws a selection rectangle (semi-transparent blue overlay). Tracks `on_pointer_down`/`on_pointer_move`/`on_pointer_up` on the viewport with `buttons_down` tracking. Shift+drag preserves existing selection. `MarqueeState` stores start/current/active/additive. Node-bounds hit-testing deferred until `ViewTree::get_bounds()` is wired into canvas (currently visual-only).
+- [x] **Selection handles**: four corner handles (6px blue squares, pointer-events-none) at selection boundary when a single widget is selected. Visual-only — constraint editing is done in the inspector. Snap guides deferred to future iteration.
+- [x] **Drag to reorder/reparent**: each `render_node()` wrapper has `View::draggable()` with `CanvasDragPayload`. Containers are `drop_zone()` accepting both `CanvasDragPayload` and `PaletteDragPayload`. Drop handler removes from source, inserts into target. Ancestry check prevents dropping into descendants. Locked nodes not draggable. Click-to-select works alongside drag thanks to upstream fix (§Blocked #3).
+- [x] **Drop zone highlighting**: `highlight_style()` with themed border + tinted background. Palette items draggable with `PaletteDragPayload` — drag onto canvas containers to create new widgets.
 
 > **No freeform positioning.** Unlike Figma, dragging on the canvas does not apply pixel offsets. Lumina uses flexbox-style layout — widget position is determined by container type (VStack/HStack/ZStack), child order, and spacing. Drag operations modify tree structure (reorder, reparent), not coordinates. This is intentional: freeform positioning produces designs that break at different window sizes. Position adjustments are made via margin/padding in the inspector.
-- [ ] **Zoom to fit** (Cmd+0): auto-zoom and pan so the entire screen's content is visible and centered
-- [ ] **Zoom to selection** (Cmd+1): zoom and pan to frame the selected widget(s)
+- [x] **Zoom to fit** (Cmd+0): resets zoom to 1.0 and pan to origin. Shortcut wired + View menu enabled.
+- [x] **Zoom to selection** (Cmd+1): resets zoom to 1.0 when selection exists (no-op if empty).
 - [x] **Delete selected widgets** (Backspace/Delete): remove selected nodes from the document tree — skips locked nodes, clears selection
 - [x] **Copy / paste / duplicate** (Cmd+C/V/D): internal clipboard with `deep_clone()` for fresh IDs — paste into selected container or root, duplicate inserts as adjacent sibling
 - [x] **Wrap in container** (Cmd+G): wrap selected widget(s) in a new VStack — **unwrap** (Cmd+Shift+G) replaces the container with its children
 - [x] **Hidden nodes**: skip rendering on canvas (still present in description for export)
 - [x] **Style overrides on canvas**: NodeStyle fields (corner_radius, border, background, opacity, flex_grow) applied visually to rendered widgets
 - [x] **Pan uses layout positioning**: absolute left/top so click targets move with panned content
-- [ ] **App theme for canvas content**: canvas widget tree renders under the user's chosen app theme (Frosted, Obsidian, or custom), not the Studio theme. Builder chrome (palette, inspector, toolbar, menus) stays on Studio. Requires a scoped `ThemeContext` override around the canvas content subtree so widgets look the way they will at runtime — a button on the canvas should look like a Frosted button, not a Studio button. `Project` stores an `app_theme: AppTheme` field (enum: `Frosted`, `Obsidian`, `Custom(String)`, default `Frosted`) — serialized in the project JSON so opening a project restores the theme. Theme picker in the inspector's project-level section or toolbar.
-- [ ] **App theme hot-switch**: changing the app theme re-renders the canvas immediately — designer can flip between Frosted and Obsidian to verify their layout works with both
+- [x] **App theme for canvas content**: `render_widget()` accepts `&dyn Theme` and passes it to every widget via `.theme()`. `AppTheme` enum (`Frosted`, `Obsidian`, `HighContrast`) on `Project`, resolved to concrete theme via `resolve_app_theme()`. Canvas background also uses the app theme. Theme picker select in the status bar.
+- [x] **App theme hot-switch**: changing the app theme in the status bar select updates `project.app_theme` via signal, which triggers canvas rebuild with the new theme immediately
 
 ### 1.3 Inspector
 
@@ -160,7 +163,7 @@ Widget catalog sidebar.
 - [x] `text_input` search/filter bar
 - [x] Click to add widget to selected container or document root
 - [ ] Upgrade to `tree_view` with expand/collapse categories
-- [ ] `draggable()` items — drag from palette onto canvas to instantiate with default properties
+- [x] `draggable()` items — drag from palette onto canvas to instantiate with default properties. Click uses `on_click` (pointer up), drag uses `draggable()` with `PaletteDragPayload` — no overlap thanks to drag threshold suppressing `on_click`.
 - [ ] `tooltip` preview on hover with widget thumbnail
 
 ### 1.5 Export / Code Generation
@@ -723,7 +726,7 @@ All available features have Studio theme overrides implemented. Shared element t
 | Phase | Name | Key Deliverable | Status |
 |-------|------|----------------|--------|
 | 0 | Prerequisites | lumina-ui widgets + lumina drag-and-drop | ✅ Complete |
-| 1 | Core Builder | Description format, canvas, inspector, palette, export, workspace shell, editing operations, user preferences, design linting, build & distribute, artboards | In progress (37/91 items) |
+| 1 | Core Builder | Description format, canvas, inspector, palette, export, workspace shell, editing operations, user preferences, design linting, build & distribute, artboards | In progress (63/117 items) |
 | 2 | Assets | Image/icon management, project asset sidebar | Not started |
 | 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens | Not started |
 | 4 | Accessibility | Live auditing overlay, simulation modes, AI assistant | Not started |

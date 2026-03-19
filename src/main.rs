@@ -168,6 +168,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 move || canvas.unwrap_selected()
             },
         )
+        // ── Canvas zoom shortcuts ─────────────────────────────────────
+        .shortcut(
+            Shortcut::new(Modifier::Primary, Key::Num0),
+            "Zoom to fit",
+            {
+                let canvas = ws.canvas.clone();
+                move || canvas.zoom_to_fit()
+            },
+        )
+        .shortcut(
+            Shortcut::new(Modifier::Primary, Key::Num1),
+            "Zoom to selection",
+            {
+                let canvas = ws.canvas.clone();
+                move || canvas.zoom_to_selection()
+            },
+        )
         // ── Build UI ────────────────────────────────────────────────────
         .build({
             let scheme = scheme.clone();
