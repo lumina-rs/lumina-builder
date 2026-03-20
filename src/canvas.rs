@@ -163,6 +163,10 @@ pub struct CanvasState {
     /// Last known cursor position in viewport-local coordinates.
     /// Used to anchor zoom toward the pointer.
     cursor_local: Signal<[f32; 2]>,
+
+    /// Last known viewport (canvas area) dimensions.
+    /// Tracked from pointer events for centering on zoom-to-fit.
+    viewport_size: Signal<[f32; 2]>,
 }
 
 impl CanvasState {
@@ -177,6 +181,21 @@ impl CanvasState {
             clipboard: Signal::new(BuilderClipboard::default()),
             marquee: Signal::new(MarqueeState::default()),
             cursor_local: Signal::new([0.0, 0.0]),
+            viewport_size: Signal::new([0.0, 0.0]),
+        }
+    }
+
+    /// Centers the artboard in the given viewport dimensions at the current zoom.
+    pub fn center_in_viewport(&self, viewport_w: f32, viewport_h: f32) {
+        self.viewport_size.set([viewport_w, viewport_h]);
+        let proj = self.project.get();
+        let idx = self.active_screen.get_untracked();
+        let zoom = self.zoom.get_untracked();
+        if let Some(screen) = proj.screens.get(idx) {
+            self.pan_x
+                .set((viewport_w - screen.width * zoom) / 2.0);
+            self.pan_y
+                .set((viewport_h - screen.height * zoom) / 2.0);
         }
     }
 
@@ -335,9 +354,12 @@ impl CanvasState {
             .on_pointer_move({
                 let marquee = self.marquee.clone();
                 let cursor = self.cursor_local.clone();
+                let viewport_size = self.viewport_size.clone();
                 move |event| {
                     // Track cursor for zoom-toward-pointer
                     cursor.set([event.local_x, event.local_y]);
+                    // Track viewport dimensions for centering
+                    viewport_size.set([event.view_width, event.view_height]);
                     // Update marquee rect while primary button held
                     if event.buttons_down & 1 != 0 {
                         marquee.update(|m| {
@@ -389,11 +411,16 @@ impl CanvasState {
 
     // ── Zoom Operations ────────────────────────────────────────────────
 
-    /// Zoom to fit: reset zoom to 100% and pan to origin.
+    /// Zoom to fit: reset zoom to 100% and center the artboard in the viewport.
     pub fn zoom_to_fit(&self) {
         self.zoom.set(1.0);
-        self.pan_x.set(0.0);
-        self.pan_y.set(0.0);
+        let [vw, vh] = self.viewport_size.get_untracked();
+        if vw > 0.0 && vh > 0.0 {
+            self.center_in_viewport(vw, vh);
+        } else {
+            self.pan_x.set(0.0);
+            self.pan_y.set(0.0);
+        }
     }
 
     /// Zoom to selection: reset zoom to 100% and center on the first selected node.

@@ -95,10 +95,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let scheme = scheme.clone();
             let size_preset = size_preset.clone();
             let widget_icons = widget_icons.clone();
+            let canvas = ws.canvas.clone();
             move |cx| {
                 let icons = WidgetIcons::load(cx.renderer, 16);
                 widget_icons.set(icons);
                 set_studio_theme(scheme.get_untracked(), size_preset.get_untracked(), icons);
+
+                // Center the artboard in the estimated canvas viewport area.
+                // The canvas occupies the center of a split layout:
+                //   outer_ratio=0.15 (left sidebar), inner_ratio=0.75 (canvas portion)
+                let size = cx.window.inner_size();
+                let scale = cx.window.scale_factor() as f32;
+                let window_w = size.width as f32 / scale;
+                let window_h = size.height as f32 / scale;
+                let est_viewport_w = window_w * (1.0 - 0.15) * 0.75;
+                let est_viewport_h = window_h - 60.0;
+                canvas.center_in_viewport(est_viewport_w, est_viewport_h);
             }
         })
         // ── Theme shortcuts ────────────────────────────────────────────
