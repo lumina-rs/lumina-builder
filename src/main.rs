@@ -114,7 +114,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         // ── Theme shortcuts ────────────────────────────────────────────
-        .shortcut(Shortcut::key_only(Key::D), "Cycle theme", {
+        .shortcut(Shortcut::new(Modifier::Shift, Key::D), "Cycle theme", {
             let scheme = scheme.clone();
             let manual = manual_theme_override.clone();
             let size_preset = size_preset.clone();
@@ -130,7 +130,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 save_preferences(&scheme, &manual, &size_preset);
             }
         })
-        .shortcut(Shortcut::key_only(Key::BracketRight), "Increase UI size", {
+        .shortcut(Shortcut::new(Modifier::Primary, Key::BracketRight), "Increase UI size", {
             let scheme = scheme.clone();
             let manual = manual_theme_override.clone();
             let size_preset = size_preset.clone();
@@ -145,7 +145,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         })
-        .shortcut(Shortcut::key_only(Key::BracketLeft), "Decrease UI size", {
+        .shortcut(Shortcut::new(Modifier::Primary, Key::BracketLeft), "Decrease UI size", {
             let scheme = scheme.clone();
             let manual = manual_theme_override.clone();
             let size_preset = size_preset.clone();
