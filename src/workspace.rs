@@ -527,7 +527,6 @@ impl Workspace {
         // ── Layout: [palette | canvas | inspector] | status ─────────────
         let inner_split = split_view(canvas_view, inspector_panel)
             .ratio(&self.inner_ratio)
-            .collapsible(true)
             .min_first(200.0)
             .min_second(220.0)
             .max_second(360.0)
@@ -535,7 +534,6 @@ impl Workspace {
 
         let outer_split = split_view(left_sidebar, inner_split)
             .ratio(&self.outer_ratio)
-            .collapsible(true)
             .min_first(80.0)
             .min_second(400.0)
             .build();
