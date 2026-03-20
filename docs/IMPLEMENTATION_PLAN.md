@@ -2,7 +2,7 @@
 
 This document lays out the full roadmap for Lumina Builder, from foundational infrastructure through the long-term vision. Phases are roughly sequential but overlap where dependencies allow.
 
-**Last updated:** 2026-03-18
+**Last updated:** 2026-03-20
 
 ---
 
@@ -48,35 +48,15 @@ Every widget the builder needs to both *use* in its chrome and *offer* on the pa
 
 Foundations complete: Studio theme (4 variants × 4 size presets), AppBuilder integration (signals, ThemeContext, shortcuts), security hardening (`#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]`), user preferences (scheme + size persist via `settings.json`).
 
-Recently completed: Canvas section complete — drag-to-reorder/reparent (with ancestry checks), palette-to-canvas drag, marquee selection, selection handles with SE resize grip, app theme for canvas content (Frosted/Obsidian/HighContrast via `.theme()` per widget, status bar picker), zoom to fit/selection (Cmd+0/Cmd+1). Zoom input handling (zoom-toward-cursor, trackpad pinch-to-zoom via `on_magnify`, proportional scroll-zoom, snap-to-round-percentages) is complete, but **visual zoom is blocked on §Blocked #6** — lumina needs a cascading subtree scale primitive.
+Recently completed: Canvas section complete — drag-to-reorder/reparent (with ancestry checks), palette-to-canvas drag, marquee selection, selection handles with SE resize grip, app theme for canvas content (Frosted/Obsidian/HighContrast via `.theme()` per widget, status bar picker), zoom to fit/selection (Cmd+0/Cmd+1). Zoom input handling (zoom-toward-cursor, trackpad pinch-to-zoom via `on_magnify`, proportional scroll-zoom, snap-to-round-percentages) is complete, but **visual zoom is blocked on §Blocked #1** — lumina needs a cascading subtree scale primitive.
 
-Not yet started: export, undo/redo, toolbar, project save/load, design linting, build & distribute, artboards.
+Not yet started: export, undo/redo, toolbar, project save/load, design linting, build & distribute, artboards, overlay screens, missing widget variants.
 
 ### Blocked: Upstream Missing Primitives
 
 These issues block builder features and need to be resolved in the upstream `lumina` or `lumina-ui` crates. They are **not** worked around in the builder.
 
-#### ~~1. Text rendering ignores per-view Style transforms (lumina)~~ ✅ Fixed
-
-~~Quads followed `.translation()` and `.scale_uniform()` but text did not.~~ Fixed upstream — text rendering now respects per-view Style transforms.
-
-#### 2. WidgetIcons not loaded — icon-dependent widgets show unicode fallbacks (lumina-ui)
-
-**Affects:** Select dropdowns show `▾` instead of a chevron icon. Any widget using `WidgetIcons` (select, tree_view disclosure arrows, close buttons) falls back to unicode glyphs.
-
-**Root cause:** `WidgetIcons::load(&mut Renderer, size)` in `lumina-ui/src/icons/mod.rs` (line 458) must be called explicitly during app setup to rasterize embedded SVGs into textures. The loaded icons must then be passed to the theme via `with_widget_icons()`. The builder's `on_setup` callback doesn't call `WidgetIcons::load()`, so `Theme::widget_icons()` returns `None` and all icon-dependent widgets fall back to `IconSource::glyph(char)`.
-
-**Fix:** In the builder's `on_setup`, call `WidgetIcons::load()` with the renderer from `SetupContext`, then configure the `StudioTheme` to return them from `widget_icons()`. This requires `SetupContext` to expose `&mut Renderer` (verify this is the case).
-
-#### ~~3. Drag source consumes pointer_down unconditionally — clicks don't fire (lumina)~~ ✅ Fixed
-
-~~Draggable views swallowed pointer_down before on_pointer_down callbacks fired.~~ Fixed upstream — `handle_pointer_down` now fires `on_pointer_down` during pending drag phase, and `handle_drag_up` re-dispatches as normal pointer_up when threshold is not crossed so `on_click` fires. Tested with 3 new tests: `draggable_view_fires_on_pointer_down`, `draggable_view_fires_on_click_when_threshold_not_crossed`, `draggable_view_does_not_fire_click_when_drag_activates`.
-
-#### ~~5. Tooltip callout arrow misaligned when trigger view is inside a wider parent (lumina-ui)~~ ✅ Fixed
-
-~~Arrow pointed at the center of the anchor's stretched layout bounds, not the visible text.~~ Fixed upstream — two-pass tooltip positioning measures without the arrow first, resolves placement after viewport-clipping flips, then builds the final callout with the correct edge and proportional arrow position tracking the anchor center.
-
-#### 6. Canvas zoom has no visual effect — `scale_3d` does not cascade to children (lumina)
+#### 1. Canvas zoom has no visual effect — `scale_3d` does not cascade to children (lumina)
 
 **Affects:** Canvas zoom (Cmd+scroll, trackpad pinch, zoom-to-fit). The zoom signal updates correctly (status bar shows the percentage), but the canvas content renders identically at all zoom levels. Pan works because it uses absolute `left`/`top` positioning.
 
@@ -102,12 +82,6 @@ This is the right primitive for lumina generally — any app needing a zoomable 
 
 **Builder integration (once the primitive lands):** Replace `Style::scale_uniform(zoom)` on the canvas surface with the new subtree scale property. The existing `apply_zoom_at()` math (zoom-toward-cursor, pan adjustment) and the `on_magnify`/`on_scroll` handlers are already correct and will work unchanged — they update `zoom`, `pan_x`, and `pan_y` signals that feed into the surface's style.
 
-#### 4. AppBuilder auto-scroll wraps content and may interfere with layout (lumina-ui)
-
-**Affects:** The builder's workspace layout fills the window and manages its own scrolling via split_view panes and canvas pan/zoom. The app builder's auto-scroll feature (enabled by default) wraps the content in an additional scroll container (`key="app-scroll-viewport"` / `key="app-scroll-content"`) that can interfere with the builder's layout and event handling.
-
-**Status:** Mitigated by calling `.scroll(false)` on the app builder. Documented here for reference — if the app builder's scroll infrastructure changes, this may need revisiting.
-
 ---
 
 ## Phase 1: Core Builder Infrastructure
@@ -118,7 +92,7 @@ The minimum to load, edit, and export a UI design. All upstream dependencies are
 
 The serializable UI tree that is the source of truth for every design.
 
-- [x] Define `WidgetNode` enum covering all 27 lumina-ui widget types
+- [x] Define `WidgetNode` enum covering 27 core lumina-ui widget types
 - [x] Each variant stores the widget's configurable properties (text, colors, spacing, constraints, theme overrides)
 - [x] Tree structure: nodes have ordered children, layout containers (row, column, stack, spacer) are node types
 - [x] Serde JSON round-trip: `WidgetNode` <-> JSON <-> live `View` tree
@@ -130,6 +104,18 @@ The serializable UI tree that is the source of truth for every design.
 - [x] **Lock / hide flags**: `locked: bool`, `hidden: bool` on `WidgetNode` — locked widgets can't be selected or edited on canvas, hidden widgets don't render on canvas (both still export). Serde skip-if-default.
 - [x] **Custom widget variant**: `Widget::Custom { type_name, properties }` — stores manifest name and configured property values as `BTreeMap<String, serde_json::Value>` (see §1.12). Canvas renders placeholder, inspector shows properties read-only.
 - [x] **Tree mutation helpers**: `find_parent_of` / `find_parent_of_mut`, `remove_node`, `deep_clone` (fresh IDs), `all_ids`, `is_ancestor_of` — used by canvas operations (delete, copy/paste, wrap/unwrap)
+- [ ] **Missing widget variants**: the following lumina-ui widgets exist but are not yet in the `Widget` enum or palette:
+  - [ ] `RichLabel` — styled text with inline formatting spans (bold, italic, color, size). Unlike `Label` which is plain text, this covers any UI that mixes styles within a single text block (prices with strikethrough, inline code, etc.)
+  - [ ] `IconButton` — icon-only button with variant/size. Extremely common in toolbars, list item actions, close/dismiss buttons. Currently the builder has no way to represent a button without text.
+  - [ ] `Spinner` — animated loading indicator with optional label. Used in loading states, async operations, skeleton screens.
+  - [ ] `Table` — data grid with typed columns (`TableColumn`), header row, sort direction indicators. Needed for any data-heavy UI (admin panels, settings lists, log viewers).
+  - [ ] `TreeView` — hierarchical collapsible tree with disclosure arrows. File browsers, nested settings, org charts.
+  - [ ] `ListView` — scrollable list with selection state, item click handling, and optional virtualization. Chat messages, search results, notification feeds.
+  - [ ] `Breadcrumb` — navigation path with clickable segments and separator. File paths, wizard steps, hierarchical navigation.
+  - [ ] `Toast` — transient notification with variant (info/success/warning/error), message, and auto-dismiss duration. Feedback for user actions, system notifications.
+  - [ ] `Dialog` — modal dialog with title, body content, and action buttons. Confirm/alert/input variants. Designed content inside a modal overlay — distinct from the overlay screen concept (§1.14) which is about full custom screens presented modally.
+  - [ ] `Menu` — popup menu with items, sections, separators, keyboard shortcuts. Context menus, action menus on buttons.
+  - [ ] `MenuBar` — horizontal menu bar with dropdown menus. App-level navigation for desktop UIs.
 - [ ] **Repeater binding**: optional `repeater: Option<RepeaterBinding>` on container nodes — marks the container as iterating over a named collection (see §1.13)
 - [ ] **Property binding**: `PropertyValue` enum — `Static(value)` or `Bound(item_path)` — allows widget properties inside a repeater template to reference fields on the loop variable (e.g., `item.name`, `item.value`)
 
@@ -145,18 +131,28 @@ A project contains one or more **screens** — each screen is a named `WidgetNod
 - [x] `Project::start_screen()` / `start_screen_mut()` with fallback to first screen
 - [ ] Shared layouts (e.g., a persistent nav bar across screens) are handled by component instances (see `VISION.md`) or by a designated "shell" screen that wraps the routed content — not by duplicating widgets across screens
 
+#### Overlay Screens
+
+Screens can be **presented as overlays** — layered on top of the current screen rather than replacing it. This covers modals with custom content, bottom sheets, drawers, and full-screen overlays with translucent backdrops. See §1.14 for the full design.
+
+- [ ] `ScreenPresentation` enum on `Screen`: `Replace` (default — full page navigation), `Modal` (centered overlay with backdrop), `Sheet` (bottom sheet sliding up), `Drawer { edge: Edge }` (side panel sliding in), `Fullscreen` (full-screen overlay with translucent backdrop)
+- [ ] `EventAction::PresentOverlay { screen, presentation }` — presents the target screen as an overlay. If the screen has a `ScreenPresentation` set, that's used as default; the action can override it.
+- [ ] `EventAction::DismissOverlay` — dismisses the topmost overlay, returning to the underlying screen
+- [ ] `Screen::dismiss_on_backdrop: bool` (default true for Modal/Sheet) — whether tapping the backdrop auto-dismisses
+- [ ] `Project::overlay_refs()` — finds all `PresentOverlay` references across the project, analogous to `broken_nav_refs()` for navigation
+
 ### 1.2 Canvas
 
 The central workspace where widgets are placed and arranged.
 
-- [x] Pannable, zoomable surface (scroll + pinch/cmd-scroll) with custom zoom — **zoom input handling complete, visual zoom blocked on §Blocked #6** (cascading subtree scale)
+- [x] Pannable, zoomable surface (scroll + pinch/cmd-scroll) with custom zoom — **zoom input handling complete, visual zoom blocked on §Blocked #1** (cascading subtree scale)
 - [x] Render the live `View` tree from the description format — not a proxy representation, the actual Lumina views
 - [x] Selection: click to select, shift-click for multi-select
 - [x] Theme-aware canvas background and label text color (readable in all scheme variants)
 - [x] **Renders the active screen's widget tree** — switching screens in the screen list swaps the canvas content
 - [x] **Marquee selection**: pointer-drag on canvas background draws a selection rectangle (semi-transparent blue overlay). Tracks `on_pointer_down`/`on_pointer_move`/`on_pointer_up` on the viewport with `buttons_down` tracking. Shift+drag preserves existing selection. `MarqueeState` stores start/current/active/additive. Node-bounds hit-testing deferred until `ViewTree::get_bounds()` is wired into canvas (currently visual-only).
 - [x] **Selection handles**: four corner handles (6px blue squares, pointer-events-none) at selection boundary when a single widget is selected. Visual-only — constraint editing is done in the inspector. Snap guides deferred to future iteration.
-- [x] **Drag to reorder/reparent**: each `render_node()` wrapper has `View::draggable()` with `CanvasDragPayload`. Containers are `drop_zone()` accepting both `CanvasDragPayload` and `PaletteDragPayload`. Drop handler removes from source, inserts into target. Ancestry check prevents dropping into descendants. Locked nodes not draggable. Click-to-select works alongside drag thanks to upstream fix (§Blocked #3).
+- [x] **Drag to reorder/reparent**: each `render_node()` wrapper has `View::draggable()` with `CanvasDragPayload`. Containers are `drop_zone()` accepting both `CanvasDragPayload` and `PaletteDragPayload`. Drop handler removes from source, inserts into target. Ancestry check prevents dropping into descendants. Locked nodes not draggable. Click-to-select works alongside drag (drag threshold suppresses click).
 - [x] **Drop zone highlighting**: `highlight_style()` with themed border + tinted background. Palette items draggable with `PaletteDragPayload` — drag onto canvas containers to create new widgets.
 
 > **No freeform positioning.** Unlike Figma, dragging on the canvas does not apply pixel offsets. Lumina uses flexbox-style layout — widget position is determined by container type (VStack/HStack/ZStack), child order, and spacing. Drag operations modify tree structure (reorder, reparent), not coordinates. This is intentional: freeform positioning produces designs that break at different window sizes. Position adjustments are made via margin/padding in the inspector.
@@ -195,7 +191,8 @@ Typed property editing for the selected widget.
 
 Widget catalog sidebar.
 
-- [x] Categorized widget list (Layout, Containers, Input, Display, Chrome) — all 27 types
+- [x] Categorized widget list (Layout, Containers, Input, Display, Chrome) — 27 core types
+- [ ] Expand palette with remaining lumina-ui widgets (Layout, Containers, Input, Display, Chrome, Data, Navigation, Feedback, Compound) — target 38 types total (see §1.1 missing widget variants)
 - [x] `text_input` search/filter bar
 - [x] Click to add widget to selected container or document root
 - [x] Collapsible categories with expand/collapse disclosure chevrons — click to toggle, all expanded by default, auto-expanded during search
@@ -210,8 +207,9 @@ Template-based Rust code generation.
   - A `Screen` enum with one variant per screen in the project
   - A top-level `view(state: &AppState) -> View` that matches `state.screen` and dispatches to per-screen view functions
   - A per-screen `{name}_view(state: &AppState) -> View` function for each screen, constructing its widget tree
-  - A `Message` enum with: one variant per named message event, plus `NavigateTo(Screen)` for navigation events
-- [ ] Generate `app.rs` (first export only): scaffold with `AppState` struct (includes `screen: Screen` initialized to the start screen), `update()` function with `NavigateTo` arm pre-wired, empty match arms for user messages
+  - A `Message` enum with: one variant per named message event, plus `NavigateTo(Screen)` and `PresentOverlay(Screen)` / `DismissOverlay` for navigation events
+  - Overlay screens export as lumina-ui `Modal`/overlay registrations layered via `ZStack` above the current screen content, with backdrop and dismiss handling
+- [ ] Generate `app.rs` (first export only): scaffold with `AppState` struct (includes `screen: Screen` initialized to the start screen, `overlay_stack: Vec<Screen>` for presented overlays), `update()` function with `NavigateTo` / `PresentOverlay` / `DismissOverlay` arms pre-wired, empty match arms for user messages
 - [ ] On re-export: regenerate `ui.rs`, detect new/removed message variants and screens, warn user about `app.rs` changes needed
 - [ ] **Custom widget export**: manifested widgets export as builder-pattern calls with configured properties; slots export as `slots::name(state)` calls to a user-owned `slots.rs` (see §1.12)
 - [ ] **Repeater export**: containers with `RepeaterBinding` export as `for` loops over the bound collection. Bound properties resolve to `item.field` expressions. Message events inside repeaters include item-identity payloads (see §1.13)
@@ -649,6 +647,71 @@ vstack(
 - §1.5 Export must handle static trees before adding loop generation
 - §1.3 Inspector property editors must exist before adding the bind toggle
 
+### 1.14 Overlay Screens
+
+Real apps layer UI on top of other UI — confirmation dialogs, settings sheets, navigation drawers, onboarding overlays. The builder's screen model (§1.1) handles page-to-page navigation, but has no way to express "present this screen on top of the current one." Overlay screens fill that gap: design the overlay content as a full screen, configure its presentation style, and see it composited over the underlying screen on the canvas.
+
+This is distinct from placing a `Dialog` or `Toast` widget inside a screen's tree. Those are individual, often ephemeral widgets with standard system chrome. An overlay screen is a **full custom screen** (its own widget tree, its own layout) that happens to be presented modally rather than as a page replacement. Think: a settings sheet with a complex form, a media viewer overlay, a multi-step wizard modal, a slide-in filter drawer.
+
+#### Presentation Styles
+
+Each overlay screen has a `ScreenPresentation` that controls how it appears and dismisses:
+
+- **`Modal`** — centered overlay (configurable max width/height) with a dimmed backdrop. Standard for confirmations, forms, detail views. Backdrop click dismisses by default.
+- **`Sheet`** — slides up from the bottom edge, resting at a configurable detent height (e.g., half-screen, near-full). Natural for mobile-style selection, filters, auxiliary content. Swipe-down to dismiss.
+- **`Drawer { edge }`** — slides in from a screen edge (left, right, top, bottom). Navigation drawers, filter panels, inspector sidebars. Swipe or backdrop click to dismiss.
+- **`Fullscreen`** — fills the viewport with a translucent backdrop visible at the edges/behind. Onboarding flows, media viewers, immersive experiences. Explicit dismiss action required (close button or gesture).
+
+#### Canvas
+
+- [ ] **Overlay editing context**: when the active screen has a non-`Replace` presentation, the canvas composites it over the screen that would be underneath. The underlying screen renders read-only and dimmed (e.g., 40% opacity with a dark scrim), providing visual context. The overlay screen renders at full fidelity and is the editable target.
+- [ ] **Underlying screen selection**: the inspector or a canvas dropdown lets the user choose which screen appears underneath for context — defaults to the start screen. Stored as `Screen::preview_underneath: Option<String>` (not exported, design-time only).
+- [ ] **Presentation chrome**: the canvas renders the presentation style's visual affordances — backdrop dim for Modal, bottom-anchored card with drag handle for Sheet, edge-anchored panel for Drawer. These are non-editable chrome that show the user what the overlay will look like at runtime.
+- [ ] **Resize handles for overlay bounds**: Modal and Sheet overlays have draggable edges to set max width/height or detent height. Values write to the screen's presentation properties in the description format.
+
+#### Inspector
+
+- [ ] **Screen presentation editor**: when a screen is selected in the screen list (not a widget), the inspector shows a `select` for `ScreenPresentation` (Replace/Modal/Sheet/Drawer/Fullscreen). Changing it updates the canvas compositing immediately.
+- [ ] **Presentation-specific properties**: Modal shows max width/height inputs. Sheet shows detent height (fraction or px). Drawer shows edge selector and width. All presentations show `dismiss_on_backdrop` toggle.
+- [ ] **Preview-underneath picker**: `select` listing all other screens — which screen renders dimmed behind this overlay on the canvas.
+
+#### Screen List
+
+- [ ] **Overlay indicator**: screens with non-Replace presentation show a distinct icon in the screen list (e.g., a layered-rectangles icon for Modal, an upward-arrow for Sheet) so the user can distinguish pages from overlays at a glance.
+- [ ] **"Add Overlay Screen" action**: the add-screen button offers both "New Screen" (Replace) and "New Overlay Screen" (defaults to Modal). Sets `ScreenPresentation` and provides a sensible default root — e.g., a Panel with title label and close button for Modal, a VStack with drag handle for Sheet.
+
+#### Event Wiring
+
+- [ ] **PresentOverlay action**: in the event wiring inspector, when an event is bound, the user can choose `PresentOverlay` as the action type (alongside `Message` and `NavigateTo`). Shows a `select` listing all overlay-presentable screens. The presentation style comes from the target screen's `ScreenPresentation` but can be overridden per-action.
+- [ ] **DismissOverlay action**: a separate action type that pops the topmost overlay. Typically wired to a close button or cancel action inside the overlay screen.
+- [ ] **Dismiss-on-backdrop**: overlay screens with `dismiss_on_backdrop: true` auto-dismiss when the backdrop is tapped — no explicit event wiring needed.
+
+#### Live Preview (§1.11 integration)
+
+- [ ] **Overlay stack**: preview mode maintains an overlay stack. `PresentOverlay` pushes; `DismissOverlay` and backdrop tap pop. Multiple overlays can stack (e.g., a confirmation dialog over a settings sheet).
+- [ ] **Presentation animations**: overlays animate in/out — fade + scale for Modal, slide-up for Sheet, slide-from-edge for Drawer. Uses lumina's spring-based transition system.
+- [ ] **Backdrop interaction**: tapping the dimmed backdrop dismisses the overlay (if `dismiss_on_backdrop` is true). Sheet supports swipe-down-to-dismiss gesture.
+
+#### Export (§1.5 integration)
+
+- [ ] **Overlay state in AppState**: exported `AppState` includes `overlay_stack: Vec<Screen>` — overlays push/pop rather than replacing the current screen.
+- [ ] **Overlay rendering**: exported `view()` function renders the current screen, then layers any active overlays via `ZStack` with lumina-ui `Modal`/overlay infrastructure. Backdrop and dismiss handling are generated.
+- [ ] **PresentOverlay / DismissOverlay in update()**: exported `update()` function has pre-wired arms that push to / pop from the overlay stack.
+- [ ] **Presentation-specific export**: Modal exports as a centered `Modal` registration with backdrop. Sheet exports as a bottom-anchored overlay with constrained height. Drawer exports as an edge-anchored panel. Each includes the appropriate dismiss gesture handling.
+
+#### Interactions with Other Sections
+
+- **§1.8 Design Linting**: lint rules apply inside overlay screens the same as regular screens. Additionally: warn if an overlay screen has no dismiss path (no `DismissOverlay` event wired and `dismiss_on_backdrop` is false).
+- **§1.10 Artboards**: overlay screens respect artboard dimensions — a Sheet on a phone artboard looks different from a Sheet on a desktop artboard.
+- **§1.12 Custom Widgets**: custom widgets inside overlay screens work identically to those in regular screens.
+- **§1.13 Repeaters**: repeaters inside overlay screens work identically — e.g., a list of selectable items in a bottom sheet.
+
+#### Prerequisites
+
+- §1.1 Screens & Navigation must be complete (overlay screens extend the screen model)
+- §1.2 Canvas compositing is required (rendering overlay + underlying screen)
+- §1.11 Live Preview benefits from this but is not required — overlay screens are useful even without preview
+
 ---
 
 ## Phase 2: Asset Management
@@ -826,7 +889,7 @@ All available features have Studio theme overrides implemented. Shared element t
 | Phase | Name | Key Deliverable | Status |
 |-------|------|----------------|--------|
 | 0 | Prerequisites | lumina-ui widgets + lumina drag-and-drop | ✅ Complete |
-| 1 | Core Builder | Description format, canvas, inspector, palette, export, workspace shell, editing operations, user preferences, design linting, build & distribute, artboards, repeaters & data binding | In progress (63/132 items) |
+| 1 | Core Builder | Description format, canvas, inspector, palette, export, workspace shell, editing operations, user preferences, design linting, build & distribute, artboards, repeaters & data binding, overlay screens | In progress (69/175 items) |
 | 2 | Assets | Image/icon management, project asset sidebar | Not started |
 | 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens | Not started |
 | 4 | Accessibility | Live auditing overlay, simulation modes, AI assistant | Not started |
