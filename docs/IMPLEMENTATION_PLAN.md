@@ -44,7 +44,7 @@ Every widget the builder needs to both *use* in its chrome and *offer* on the pa
 
 ## Current State
 
-**Phase 1 is in progress.** Sections 1.1–1.3 are substantially complete. The builder has a multi-screen project architecture, full canvas editing operations (delete, copy/paste, duplicate, wrap/unwrap), a live inspector with property editors, style override sliders, event wiring, and widget naming. Per-item completion status is tracked in the section headings below.
+**Phase 1 is in progress.** Sections 1.1–1.4 are substantially complete. The builder has a multi-screen project architecture, full canvas editing operations (delete, copy/paste, duplicate, wrap/unwrap), a live inspector with property editors, style override sliders, event wiring, and widget naming. Per-item completion status is tracked in the section headings below.
 
 Foundations complete: Studio theme (4 variants × 4 size presets), AppBuilder integration (signals, ThemeContext, shortcuts), security hardening (`#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]`), user preferences (scheme + size persist via `settings.json`).
 
@@ -130,6 +130,8 @@ The serializable UI tree that is the source of truth for every design.
 - [x] **Lock / hide flags**: `locked: bool`, `hidden: bool` on `WidgetNode` — locked widgets can't be selected or edited on canvas, hidden widgets don't render on canvas (both still export). Serde skip-if-default.
 - [x] **Custom widget variant**: `Widget::Custom { type_name, properties }` — stores manifest name and configured property values as `BTreeMap<String, serde_json::Value>` (see §1.12). Canvas renders placeholder, inspector shows properties read-only.
 - [x] **Tree mutation helpers**: `find_parent_of` / `find_parent_of_mut`, `remove_node`, `deep_clone` (fresh IDs), `all_ids`, `is_ancestor_of` — used by canvas operations (delete, copy/paste, wrap/unwrap)
+- [ ] **Repeater binding**: optional `repeater: Option<RepeaterBinding>` on container nodes — marks the container as iterating over a named collection (see §1.13)
+- [ ] **Property binding**: `PropertyValue` enum — `Static(value)` or `Bound(item_path)` — allows widget properties inside a repeater template to reference fields on the loop variable (e.g., `item.name`, `item.value`)
 
 #### Screens & Navigation
 
@@ -212,6 +214,7 @@ Template-based Rust code generation.
 - [ ] Generate `app.rs` (first export only): scaffold with `AppState` struct (includes `screen: Screen` initialized to the start screen), `update()` function with `NavigateTo` arm pre-wired, empty match arms for user messages
 - [ ] On re-export: regenerate `ui.rs`, detect new/removed message variants and screens, warn user about `app.rs` changes needed
 - [ ] **Custom widget export**: manifested widgets export as builder-pattern calls with configured properties; slots export as `slots::name(state)` calls to a user-owned `slots.rs` (see §1.12)
+- [ ] **Repeater export**: containers with `RepeaterBinding` export as `for` loops over the bound collection. Bound properties resolve to `item.field` expressions. Message events inside repeaters include item-identity payloads (see §1.13)
 - [ ] Generated code must be idiomatic, readable, and `cargo fmt`-clean
 - [ ] `include_bytes!` embedding for project assets
 
@@ -583,6 +586,69 @@ Manifests live in the project directory (e.g., `widgets/CandlestickChart.json`).
 
 A custom widget with no manifest is a **slot** — a named opaque placeholder. No typed properties, gray box on canvas, exports as a bare function call. Users create slots from the palette ("Custom > Slot") and name them in the inspector. This is the escape hatch for truly opaque integrations (WebView, GPU surfaces, C bindings) where the builder can't meaningfully manage properties.
 
+### 1.13 Repeaters & Data Binding
+
+Visual design is static, but real apps are data-driven — a settings screen with N sliders from an API, a chat with M message bubbles, a dashboard with K metric cards. A visual builder that can't express "this part repeats over a collection" forces users to drop into code for the most common UI pattern. Repeaters bridge that gap: design the template visually, bind it to data, see realistic previews, export clean loops.
+
+#### Core Concept
+
+A **repeater** is a property on any container node (VStack, HStack, ScrollView) that says "stamp out my child subtree once per item in a collection." The children become a **template** — designed once, instantiated N times at runtime.
+
+At design time the canvas shows the template repeated with sample data. At export time it generates an idiomatic loop:
+
+```rust
+// Exported from a VStack with repeater bound to `state.parameters`
+vstack(
+    state.parameters.iter().map(|param| {
+        hstack(vec![
+            label(&param.name).build(),
+            slider(&param.value)
+                .range(param.min, param.max)
+                .on_change(|v| Message::ParameterChanged(param.id, v))
+                .build(),
+        ]).gap(8.0).build()
+    }).collect()
+).gap(12.0).build()
+```
+
+#### Description Format
+
+- [ ] `RepeaterBinding` struct: `collection: String` (path on AppState, e.g., `state.parameters`), `item_var: String` (loop variable name, default `item`), `key: Option<String>` (unique identity field for efficient diffing, e.g., `id`), `sample_data: Option<Vec<serde_json::Value>>` (design-time preview data), `sample_count: usize` (fallback preview count when no sample data, default 3)
+- [ ] Container nodes gain `repeater: Option<RepeaterBinding>` — `serde(skip_serializing_if = "Option::is_none")`
+- [ ] `PropertyValue` enum on widget properties: `Static(serde_json::Value)` for literal values, `Bound(String)` for item field paths (e.g., `item.name`). Static is the default; bound only available inside repeater templates.
+
+#### Canvas
+
+- [ ] **Template preview**: when a container has a `RepeaterBinding`, the canvas renders its children N times using sample data. If `sample_data` is provided, each instance resolves bound properties from the corresponding sample item. If not, uses `sample_count` copies with placeholder text (e.g., "Item 1", "Item 2").
+- [ ] **Visual indicator**: repeater containers show a subtle loop icon or "×N" badge on their selection frame so the designer knows which containers are data-driven vs static.
+- [ ] **Template boundary**: the first instance renders normally; subsequent instances render with reduced opacity (e.g., 60%) to visually distinguish "this is the template" from "these are previews." Clicking any instance selects the template.
+
+#### Inspector
+
+- [ ] **Repeater toggle**: when a container is selected, a "Repeats over collection" toggle appears. Enabling it reveals: `text_input` for collection path, `text_input` for item variable name, `number_input` for preview count.
+- [ ] **Sample data editor**: collapsible JSON editor for providing realistic preview data. Optional — placeholder data is generated if empty.
+- [ ] **Bound property mode**: inside a repeater template, each property editor gains a bind toggle (chain-link icon). When bound, the field switches from a value editor to a path editor (e.g., type `item.name` instead of `"Volume"`). Bound fields show a distinct visual treatment in the inspector.
+- [ ] **Item-identity events**: when wiring events inside a repeater template, the event editor shows an "Include from item" option — the user picks which item fields to include as message payload (e.g., `ParameterChanged(item.id, value)`). This extends `EventAction::Message` with optional payload bindings.
+
+#### Export
+
+- [ ] Repeater containers export as `.iter().map(|var| { ... }).collect()` wrapped in the container's layout builder
+- [ ] Bound properties resolve to `var.field` expressions in the generated code
+- [ ] Message variants inside repeaters gain payload parameters from the item-identity bindings
+- [ ] Static children outside the repeater template export normally (no loop)
+
+#### Interactions with Other Sections
+
+- **§1.11 Live Preview**: repeaters in preview mode iterate over sample data with full interactivity — scroll through 10 items, click individual ones, fire per-item messages
+- **§1.12 Custom Widgets**: a custom widget inside a repeater can have bound properties like any built-in widget — the manifest's typed properties support `Bound` values
+- **§1.8 Design Linting**: lint checks run once against the template, not per-instance — but contrast checks use sample data values since bound text may differ per item
+
+#### Prerequisites
+
+- §1.1 Description Format core must be complete (the repeater extends it)
+- §1.5 Export must handle static trees before adding loop generation
+- §1.3 Inspector property editors must exist before adding the bind toggle
+
 ---
 
 ## Phase 2: Asset Management
@@ -760,7 +826,7 @@ All available features have Studio theme overrides implemented. Shared element t
 | Phase | Name | Key Deliverable | Status |
 |-------|------|----------------|--------|
 | 0 | Prerequisites | lumina-ui widgets + lumina drag-and-drop | ✅ Complete |
-| 1 | Core Builder | Description format, canvas, inspector, palette, export, workspace shell, editing operations, user preferences, design linting, build & distribute, artboards | In progress (63/117 items) |
+| 1 | Core Builder | Description format, canvas, inspector, palette, export, workspace shell, editing operations, user preferences, design linting, build & distribute, artboards, repeaters & data binding | In progress (63/132 items) |
 | 2 | Assets | Image/icon management, project asset sidebar | Not started |
 | 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens | Not started |
 | 4 | Accessibility | Live auditing overlay, simulation modes, AI assistant | Not started |
