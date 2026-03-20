@@ -260,8 +260,7 @@ impl CanvasState {
                     .absolute()
                     .left(pan_x)
                     .top(pan_y)
-                    .scale_uniform(zoom)
-                    .transform_origin(0.0, 0.0),
+                    .subtree_scale(zoom),
             )
             .child(artboard);
 
