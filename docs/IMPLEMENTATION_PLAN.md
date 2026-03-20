@@ -49,39 +49,19 @@ Every widget the builder needs to both *use* in its chrome and *offer* on the pa
 
 Foundations complete: Studio theme (4 variants × 4 size presets), AppBuilder integration (signals, ThemeContext, shortcuts), security hardening (`#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]`), user preferences (scheme + size persist via `settings.json`).
 
-Recently completed: Canvas section complete — drag-to-reorder/reparent (with ancestry checks), palette-to-canvas drag, marquee selection, selection handles with SE resize grip, app theme for canvas content (Frosted/Obsidian/HighContrast via `.theme()` per widget, status bar picker), zoom to fit/selection (Cmd+0/Cmd+1). Zoom input handling (zoom-toward-cursor, trackpad pinch-to-zoom via `on_magnify`, proportional scroll-zoom, snap-to-round-percentages) is complete, but **visual zoom is blocked on §Blocked #1** — lumina needs a cascading subtree scale primitive.
+Recently completed: Canvas section complete — drag-to-reorder/reparent (with ancestry checks), palette-to-canvas drag, marquee selection, selection handles with SE resize grip, app theme for canvas content (Frosted/Obsidian/HighContrast via `.theme()` per widget, status bar picker), zoom to fit/selection (Cmd+0/Cmd+1). **Canvas zoom fully working** — zoom-toward-cursor, trackpad pinch-to-zoom via `on_magnify`, proportional scroll-zoom, snap-to-round-percentages, visual zoom via lumina's `Style::subtree_scale()` primitive.
 
 Not yet started: export, undo/redo, toolbar, project save/load, design linting, build & distribute, artboards, overlay screens, missing widget variants, material editor.
 
-### Blocked: Upstream Missing Primitives
+### Resolved Upstream Primitives
 
-These issues block builder features and need to be resolved in the upstream `lumina` or `lumina-ui` crates. They are **not** worked around in the builder.
+#### ~~1. Canvas zoom has no visual effect — `scale_3d` does not cascade to children (lumina)~~ ✅ RESOLVED
 
-#### 1. Canvas zoom has no visual effect — `scale_3d` does not cascade to children (lumina)
+**Resolved:** 2026-03-20. Lumina now has `Style::subtree_scale(f32)` — a cascading paint-phase scale that transforms all descendant positions, sizes, corner radii, border widths, and hit-test bounds without affecting Taffy layout.
 
-**Affects:** Canvas zoom (Cmd+scroll, trackpad pinch, zoom-to-fit). The zoom signal updates correctly (status bar shows the percentage), but the canvas content renders identically at all zoom levels. Pan works because it uses absolute `left`/`top` positioning.
+**Text scaling strategy:** Font size is *not* scaled by `subtree_scale` — cosmic-text shapes at the base font size so the glyph atlas stays stable during zoom (no re-shaping, no atlas exhaustion). Instead, a `text_scale` field on `PositionedText` carries the accumulated scale through the compositor, where glyph quad positions and sizes are scaled relative to the text origin. This gives smooth zoom performance with correctly sized text at any zoom level. Text is slightly soft when zoomed (GPU-stretched glyph textures) but correctly laid out within containers.
 
-**Root cause:** `Style::scale_uniform(zoom)` sets `scale_3d` on a single view's `QuadInstance`. In the vertex shader (`sdf.wgsl`), this is applied per-quad: `let scaled_vertex = local_vertex * instance.scale.xy`. The transform does **not** cascade to child views. Each child view emits its own `QuadInstance` with its own `scale_3d = [1, 1, 1]`, so children render at their original size and Taffy-computed positions regardless of the parent's scale.
-
-This is an architectural limitation, not a bug. Lumina currently has no mechanism for a parent view's transform to affect descendant rendering. The canvas surface view has no visible content of its own (no background), so scaling its quad has no observable effect. The design content inside it — the actual widgets — renders at 1x unconditionally.
-
-**Required primitive: cascading subtree scale (paint-phase).** Zoom in a design tool is a viewing transform, not a layout change. The design should lay out identically at all zoom levels; only the rendered output changes scale. This is how every major UI framework implements zoomable canvases:
-
-- **CSS `transform: scale()`** — cascading visual transform applied during compositing. Layout computed at 1x, then the subtree's paint output is scaled.
-- **Qt `QGraphicsView::setTransform()`** — matrix applied to entire scene graph. QPainter re-renders all geometry in the scaled coordinate space (vector, so crisp).
-- **Flutter `Transform.scale()`** — wraps children in a scaled paint context at render time, not layout time.
-- **Figma** — camera/viewport matrix in WebGL. Geometry submitted in world coordinates, camera handles zoom.
-
-For lumina, the implementation belongs in the quad emission phase (`view_tree_render.rs`), where the view tree is converted to `QuadInstance`s:
-
-1. Add a `subtree_scale: f32` (or `[f32; 2]`) property on `View`/`Style` that opts a view into being a scale root.
-2. During quad emission, track the accumulated scale factor from ancestor scale roots.
-3. For each descendant quad, transform its **position** (relative to the scale root's origin) and **size** by the accumulated factor. Corner radii, border widths, and font sizes also multiply by the factor.
-4. Because lumina uses SDF rendering (shapes defined mathematically, not as bitmaps), everything renders perfectly sharp at any zoom level. No blurriness, no re-rasterization needed.
-
-This is the right primitive for lumina generally — any app needing a zoomable canvas, minimap, magnifier, or preview-at-different-scales would use it. Render-to-texture alternatives were rejected because upscaling a rasterized bitmap defeats SDF's resolution independence.
-
-**Builder integration (once the primitive lands):** Replace `Style::scale_uniform(zoom)` on the canvas surface with the new subtree scale property. The existing `apply_zoom_at()` math (zoom-toward-cursor, pan adjustment) and the `on_magnify`/`on_scroll` handlers are already correct and will work unchanged — they update `zoom`, `pan_x`, and `pan_y` signals that feed into the surface's style.
+**Builder integration:** Replace `Style::scale_uniform(zoom)` on the canvas surface with `.subtree_scale(zoom)`. The existing `apply_zoom_at()` math, `on_magnify`/`on_scroll` handlers, and zoom signals work unchanged.
 
 ---
 
@@ -146,7 +126,7 @@ Screens can be **presented as overlays** — layered on top of the current scree
 
 The central workspace where widgets are placed and arranged.
 
-- [x] Pannable, zoomable surface (scroll + pinch/cmd-scroll) with custom zoom — **zoom input handling complete, visual zoom blocked on §Blocked #1** (cascading subtree scale)
+- [x] Pannable, zoomable surface (scroll + pinch/cmd-scroll) with custom zoom — zoom input handling and visual zoom via `Style::subtree_scale()` complete
 - [x] Render the live `View` tree from the description format — not a proxy representation, the actual Lumina views
 - [x] Selection: click to select, shift-click for multi-select
 - [x] Theme-aware canvas background and label text color (readable in all scheme variants)
