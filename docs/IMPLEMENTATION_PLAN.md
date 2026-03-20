@@ -72,16 +72,9 @@ These issues block builder features and need to be resolved in the upstream `lum
 
 ~~Draggable views swallowed pointer_down before on_pointer_down callbacks fired.~~ Fixed upstream — `handle_pointer_down` now fires `on_pointer_down` during pending drag phase, and `handle_drag_up` re-dispatches as normal pointer_up when threshold is not crossed so `on_click` fires. Tested with 3 new tests: `draggable_view_fires_on_pointer_down`, `draggable_view_fires_on_click_when_threshold_not_crossed`, `draggable_view_does_not_fire_click_when_drag_activates`.
 
-#### 5. Tooltip callout arrow misaligned when trigger view is inside a wider parent (lumina-ui)
+#### ~~5. Tooltip callout arrow misaligned when trigger view is inside a wider parent (lumina-ui)~~ ✅ Fixed
 
-**Affects:** Palette tooltip arrows don't point at the center of the widget name text. The tooltip shows the correct content but the callout arrow is offset — it points at the center of the anchor view's layout bounds, which are wider than the visible text because parent containers (row wrapper, draggable wrapper) stretch the anchor.
-
-**Root cause:** `StandardResolver::resolve_tooltip()` uses the anchor view's layout bounds (`anchor_bounds`) to compute the arrow position. The anchor is the view that has the `OverlayRegistration::Tooltip` user_data — set by `Tooltip::build()` on the trigger view. However, `node_at()` (used by `set_hovered`) returns the deepest view at the pointer position. If the trigger view is wrapped by `draggable()` or a row container, the wrapping views may stretch the trigger's bounds via flexbox, or the hit-test may return a parent/child rather than the exact trigger. Either way, `anchor_bounds` doesn't match the visible text extent, so the arrow is mispositioned.
-
-**Possible fixes:**
-1. The tooltip trigger view should have `width: auto` / no stretch so its bounds match its content. But flex containers stretch children by default along the cross axis, and draggable wrappers may override layout.
-2. The callout positioning could use the trigger's text content bounds rather than the full layout bounds.
-3. `node_at()` could be changed to prefer views with tooltip user_data when multiple views overlap at a point.
+~~Arrow pointed at the center of the anchor's stretched layout bounds, not the visible text.~~ Fixed upstream — two-pass tooltip positioning measures without the arrow first, resolves placement after viewport-clipping flips, then builds the final callout with the correct edge and proportional arrow position tracking the anchor center.
 
 #### 6. Canvas zoom has no visual effect — `scale_3d` does not cascade to children (lumina)
 
