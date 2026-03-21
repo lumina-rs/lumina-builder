@@ -314,8 +314,8 @@ impl CanvasState {
                             apply_zoom_at(&zoom_sig, &pan_x, &pan_y, cx, cy, factor, true);
                         }
                     } else {
-                        pan_x.update(|x| *x -= event.delta_x);
-                        pan_y.update(|y| *y -= event.delta_y);
+                        pan_x.update(|x| *x += event.delta_x);
+                        pan_y.update(|y| *y += event.delta_y);
                     }
                     EventResult::Consume
                 }
