@@ -51,7 +51,7 @@ Foundations complete: Studio theme (4 variants × 4 size presets), AppBuilder in
 
 Recently completed: Canvas section complete — drag-to-reorder/reparent (with ancestry checks), palette-to-canvas drag, marquee selection, selection handles with SE resize grip, app theme for canvas content (Frosted/Obsidian/HighContrast via `.theme()` per widget, status bar picker), zoom to fit/selection (Cmd+0/Cmd+1). **Canvas zoom fully working** — zoom-toward-cursor, trackpad pinch-to-zoom via `on_magnify`, proportional scroll-zoom, snap-to-round-percentages, visual zoom via lumina's `Style::subtree_scale()` primitive.
 
-Not yet started: export, undo/redo, toolbar, project save/load, design linting, build & distribute, artboards, overlay screens, missing widget variants, material editor.
+Not yet started: export, undo/redo, toolbar, project save/load, design linting, build & distribute, artboards, overlay screens, missing widget variants, material editor, node states.
 
 ### Resolved Upstream Primitives
 
@@ -97,7 +97,8 @@ The serializable UI tree that is the source of truth for every design.
   - [ ] `Dialog` — modal dialog with title, body content, and action buttons. Confirm/alert/input variants. Designed content inside a modal overlay — distinct from the overlay screen concept (§1.14) which is about full custom screens presented modally.
   - [ ] `Menu` — popup menu with items, sections, separators, keyboard shortcuts. Context menus, action menus on buttons.
   - [ ] `MenuBar` — horizontal menu bar with dropdown menus. App-level navigation for desktop UIs.
-- [ ] **Repeater binding**: optional `repeater: Option<RepeaterBinding>` on container nodes — marks the container as iterating over a named collection (see §1.13)
+- [ ] **Node states**: `states: BTreeMap<String, WidgetNode>` on `WidgetNode` — named visual variants that replace the node's subtree at runtime based on application state. The node itself is the default state; named states are complete alternate subtrees (e.g., "loading", "error", "empty"). Empty by default, `serde(skip_serializing_if = "BTreeMap::is_empty")`. See §1.16 for the full design.
+- [ ] **Repeater binding**: `repeater: RepeaterBinding` on container nodes — marks the container as iterating over a named collection (see §1.13). `serde(skip_serializing_if)` when unset.
 - [ ] **Property binding**: `PropertyValue` enum — `Static(value)` or `Bound(item_path)` — allows widget properties inside a repeater template to reference fields on the loop variable (e.g., `item.name`, `item.value`)
 
 #### Screens & Navigation
@@ -194,6 +195,7 @@ Template-based Rust code generation.
 - [ ] On re-export: regenerate `ui.rs`, detect new/removed message variants and screens, warn user about `app.rs` changes needed
 - [ ] **Custom widget export**: manifested widgets export as builder-pattern calls with configured properties; slots export as `slots::name(state)` calls to a user-owned `slots.rs` (see §1.12)
 - [ ] **Repeater export**: containers with `RepeaterBinding` export as `for` loops over the bound collection. Bound properties resolve to `item.field` expressions. Message events inside repeaters include item-identity payloads (see §1.13)
+- [ ] **Node state export**: nodes with states export as `match` expressions on a generated state enum. Each state variant renders the alternate subtree designed for that state. The state enum and an initial value are scaffolded in `app.rs`; the user transitions between states in `update()` (see §1.16)
 - [ ] Generated code must be idiomatic, readable, and `cargo fmt`-clean
 - [ ] `include_bytes!` embedding for project assets
 
@@ -593,7 +595,7 @@ vstack(
 #### Description Format
 
 - [ ] `RepeaterBinding` struct: `collection: String` (path on AppState, e.g., `state.parameters`), `item_var: String` (loop variable name, default `item`), `key: Option<String>` (unique identity field for efficient diffing, e.g., `id`), `sample_data: Option<Vec<serde_json::Value>>` (design-time preview data), `sample_count: usize` (fallback preview count when no sample data, default 3)
-- [ ] Container nodes gain `repeater: Option<RepeaterBinding>` — `serde(skip_serializing_if = "Option::is_none")`
+- [ ] Container nodes gain `repeater: RepeaterBinding` — default is unbound, `serde(skip_serializing_if)` when unset
 - [ ] `PropertyValue` enum on widget properties: `Static(serde_json::Value)` for literal values, `Bound(String)` for item field paths (e.g., `item.name`). Static is the default; bound only available inside repeater templates.
 
 #### Canvas
@@ -798,6 +800,85 @@ The engine ships 15+ presets. These are available as starting points — pick on
 - §1.3 Inspector must be functional (material editor lives in the inspector)
 - §1.1 Description Format NodeStyle must support the `material` field
 - lumina-ui Panel must accept richer material configuration (upstream)
+
+### 1.16 Node States
+
+Real UIs have runtime states — a card that shows a skeleton while data loads, an empty state when there are no results, an error state when a request fails, a logged-out view vs a logged-in view. A visual builder that can't express these forces users to drop to code for one of the most common UI patterns. Node states let designers visually design every variant of a component and have export generate the conditional rendering automatically.
+
+#### Core Concept
+
+Any `WidgetNode` can have **named states** — alternate visual subtrees that replace the node's default rendering at runtime. The node itself is the default state. Named states (e.g., "loading", "error", "empty") are complete `WidgetNode` subtrees designed independently. At export time, the node generates a `match` expression on a state enum; at runtime, the user's `update()` logic transitions between states.
+
+This is deliberately general. Loading/loaded/error is the motivating case, but the same mechanism handles:
+- **Empty states**: a list with no items shows a placeholder illustration
+- **Auth-gated content**: logged-in users see the dashboard, logged-out users see a login prompt
+- **Expanded/collapsed**: a card that toggles between summary and detail views
+- **Feature flags**: a section that shows different content based on plan tier
+- **Skeleton screens**: the loading state subtree uses skeleton rects instead of real content
+
+#### Description Format
+
+- [ ] `WidgetNode` gains `states: BTreeMap<String, WidgetNode>` — empty by default, `serde(skip_serializing_if = "BTreeMap::is_empty")`. Keys are state names (lowercase, user-defined). Values are complete `WidgetNode` subtrees with their own children, styles, and events.
+- [ ] State subtrees have independent `NodeId`s — `deep_clone` and tree traversal operate across all states. `all_ids()` includes IDs from every state subtree.
+- [ ] State subtrees can themselves have states (nested state machines), though the inspector should discourage more than one level of nesting in practice.
+- [ ] `Project::find_node()` and `find_node_mut()` search across all state subtrees — a selected node inside a state variant is still reachable.
+- [ ] **State name validation**: state names must be valid Rust identifiers (enforced in the inspector) since they become enum variants in export.
+
+#### Canvas
+
+- [ ] **State switcher**: when a node with states is selected, the canvas toolbar (or a floating pill above the selection) shows a segmented control with the state names. The default state is always first. Clicking a state name switches the canvas to render that state's subtree in place of the default.
+- [ ] **Active state indicator**: nodes with states show a small state icon (e.g., a diamond or layered-squares badge) on their selection frame, visible even when the state switcher isn't open. Distinguishes stateful nodes from static ones at a glance.
+- [ ] **State isolation**: when editing a state variant, only that state's subtree is editable. The rest of the screen renders normally. Canvas operations (delete, copy/paste, drag) apply within the active state's subtree.
+- [ ] **Default state editing**: selecting "Default" in the state switcher returns to the node's own subtree — the `WidgetNode` itself, not a states entry. This is the normal editing mode.
+
+#### Inspector
+
+- [ ] **States section**: when a node is selected, a collapsible "States" section appears in the inspector (below events, above style overrides). Shows the list of named states with the active state highlighted.
+- [ ] **Add state**: button at the bottom of the states list. Prompts for a name (validated as a Rust identifier). Creates a new state with a deep clone of the default subtree as a starting point — the designer then modifies it.
+- [ ] **Remove state**: each state has a delete button. Removing a state deletes its subtree. Confirmation dialog if the subtree has been modified from the default.
+- [ ] **Rename state**: inline rename in the states list. Updates all references (canvas switcher, export enum variants).
+- [ ] **State-specific property editing**: when a non-default state is active, the inspector edits that state's subtree properties. The section header shows which state is being edited (e.g., "Inspector — loading state").
+
+#### Export
+
+- [ ] **State enum generation**: for each node with states, export generates a state enum in `ui.rs`:
+  ```rust
+  pub enum TaskListState { Default, Loading, Error, Empty }
+  ```
+  The variant names are derived from the state keys (title-cased). `Default` is always first and represents the node's own subtree.
+- [ ] **Match expression in view**: the node's position in the view tree becomes a `match` on the state field:
+  ```rust
+  match state.task_list_state {
+      TaskListState::Default => { /* default subtree */ },
+      TaskListState::Loading => { /* loading subtree */ },
+      TaskListState::Error => { /* error subtree */ },
+      TaskListState::Empty => { /* empty subtree */ },
+  }
+  ```
+- [ ] **AppState scaffolding**: `app.rs` scaffold includes a field per stateful node (e.g., `task_list_state: TaskListState`) initialized to `Default`. The user transitions states in `update()` match arms.
+- [ ] **Re-export**: adding or removing states updates the enum and match arms in `ui.rs`. New state fields are added to `AppState` with a comment. Existing user logic in `update()` is never touched.
+
+#### Live Preview (§1.11 integration)
+
+- [ ] **State cycling**: in preview mode, stateful nodes show a floating control (or respond to a keyboard shortcut) that cycles through states. This lets the designer verify all visual variants without writing `update()` logic.
+- [ ] **Message-driven transitions**: if the designer has wired events that match state transition patterns (e.g., a "Retry" button in the error state that fires `RetryLoadTasks`), preview mode shows a toast naming the message — the same as non-stateful message events.
+
+#### Interactions with Other Sections
+
+- **§1.1 Description Format**: node states extend `WidgetNode` with the `states` field. Tree traversal, serialization, and deep clone all account for state subtrees.
+- **§1.2 Canvas**: the state switcher is canvas chrome, similar to the selection handles. State isolation reuses the existing selection/edit boundary logic.
+- **§1.3 Inspector**: the states section follows the same collapsible pattern as events and style overrides.
+- **§1.5 Export**: state enums and match expressions are new generated code structures, alongside the existing Screen enum and Message enum.
+- **§1.8 Design Linting**: lint rules apply independently to each state subtree — a contrast violation in the error state is flagged even if the default state passes. Lint panel shows which state the issue is in.
+- **§1.13 Repeaters**: a repeater container can have states (e.g., "loading" shows skeleton rows, "loaded" shows the repeater template, "empty" shows a placeholder). States and repeaters compose naturally — the state match wraps the repeater loop in the generated code.
+- **§1.14 Overlay Screens**: overlay screen content can contain stateful nodes — e.g., a settings sheet with a "saving" state that shows a spinner.
+
+#### Prerequisites
+
+- §1.1 Description Format core must be complete (node states extend WidgetNode)
+- §1.2 Canvas selection/editing infrastructure must be functional (state switcher builds on it)
+- §1.3 Inspector must be functional (states section lives in the inspector)
+- §1.5 Export must handle static trees before adding state enum generation
 
 ---
 
