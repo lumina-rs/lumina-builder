@@ -152,6 +152,13 @@ The central workspace where widgets are placed and arranged.
 - [x] **Trackpad pinch-to-zoom**: `on_magnify` handler receives `MagnifyEvent` from lumina (winit `PinchGesture`). Incremental delta applied as `factor = 1.0 + delta`, snap on `GesturePhase::Ended`.
 - [x] **Proportional scroll-zoom factor**: trackpad (`precise=true`) scales by `1.0 - delta_y * 0.004` for smooth proportional zoom; mouse wheel uses discrete 5% steps.
 - [x] **Zoom step snapping**: `snap_zoom()` snaps to round levels (10%, 25%, 50%, 75%, 100%, 150%, 200%, 300%, 400%, 500%) within 2% threshold. Applied on discrete mouse wheel and magnify gesture end, not during continuous trackpad input.
+- [ ] **Empty container placeholders**: editor-only visual affordances for containers with no children. Empty stacks (VStack, HStack, ZStack) collapse to 0×0 under flexbox layout, making them invisible and impossible to interact with. The canvas must render placeholder representations so users can see, select, and drag content into empty containers.
+  - [ ] **Minimum editor size**: empty containers render with a minimum bounding box (~44×44pt or similar) on canvas, even though the runtime container would be zero-sized. This is purely a design-time affordance — it does not affect the description format or exported code.
+  - [ ] **Placeholder visual**: dashed border outline with the container type label ("VStack", "HStack", "ZStack") centered inside. Visually distinct from containers that have content — uses a subdued, editor-chrome style that clearly reads as scaffolding rather than designed content.
+  - [ ] **Enlarged drop hit area**: the drop zone for empty containers extends beyond the placeholder visual bounds, making it forgiving to drag content into a small target. Active drop target highlights with the standard drop zone style.
+  - [ ] **Disappears when filled**: as soon as a child is added (via palette drag, paste, or click-to-add), the placeholder is replaced by the real child layout. The placeholder reappears if all children are removed.
+
+  > **Canvas overlay, not description-level.** These placeholders are rendered by the canvas `render_node()` path when `children.is_empty()` on a container widget. They do not exist in the description format, are not serialized, and do not appear in exported code. The description format remains a faithful representation of the user's design — the canvas is an editing environment, not a pixel-accurate preview.
 
 ### 1.3 Inspector
 
