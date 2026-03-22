@@ -1,6 +1,6 @@
 //! Palette — widget catalog sidebar.
 //!
-//! Categorized list of all 27 widget types with collapsible categories,
+//! Categorized list of all 36 widget types with collapsible categories,
 //! search/filter, drag-to-canvas, and tooltip previews.
 
 use std::collections::HashSet;
@@ -148,6 +148,62 @@ const CATEGORIES: &[WidgetCategory] = &[
             WidgetEntry {
                 name: "Chip",
                 description: "Selectable tag or filter token",
+            },
+        ],
+    },
+    WidgetCategory {
+        name: "Data",
+        widgets: &[
+            WidgetEntry {
+                name: "Table",
+                description: "Data grid with typed columns and sortable headers",
+            },
+            WidgetEntry {
+                name: "TreeView",
+                description: "Hierarchical collapsible tree with disclosure arrows",
+            },
+            WidgetEntry {
+                name: "ListView",
+                description: "Scrollable list with selection and item click handling",
+            },
+        ],
+    },
+    WidgetCategory {
+        name: "Navigation",
+        widgets: &[
+            WidgetEntry {
+                name: "Breadcrumb",
+                description: "Clickable path segments showing navigation hierarchy",
+            },
+            WidgetEntry {
+                name: "MenuBar",
+                description: "Horizontal menu bar with dropdown menus",
+            },
+        ],
+    },
+    WidgetCategory {
+        name: "Feedback",
+        widgets: &[
+            WidgetEntry {
+                name: "Spinner",
+                description: "Animated loading indicator with optional label",
+            },
+        ],
+    },
+    WidgetCategory {
+        name: "Compound",
+        widgets: &[
+            WidgetEntry {
+                name: "RichLabel",
+                description: "Styled text with inline formatting spans",
+            },
+            WidgetEntry {
+                name: "IconButton",
+                description: "Icon-only button for toolbars and compact actions",
+            },
+            WidgetEntry {
+                name: "Menu",
+                description: "Popup menu with items, sections, and separators",
             },
         ],
     },

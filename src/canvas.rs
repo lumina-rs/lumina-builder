@@ -1231,6 +1231,116 @@ fn render_widget(
             widgets::chip(text).selected(*selected).theme(theme).build()
         }
 
+        // ── Data ────────────────────────────────────────────────────────
+        Widget::Table { columns, row_count } => {
+            let col_defs: Vec<widgets::TableColumn> = columns
+                .iter()
+                .map(|c| widgets::TableColumn::new(&c.header, c.width))
+                .collect();
+            let rows: Vec<usize> = (0..*row_count).collect();
+            let tc = theme.colors();
+            // Table, TreeView, ListView, Breadcrumb, MenuBar, Dialog, Toast,
+            // IconButton, and Menu all have internal event handlers (hover, click,
+            // scroll, selection). We wrap each with .inert() so those handlers
+            // don't interfere with the canvas selection layer. This is stronger
+            // than the pointer_events_none applied at the end of render_widget —
+            // inert cascades to all descendants.
+
+            widgets::table(&col_defs, &rows, move |_row, _col, _selected| {
+                label("\u{2014}").font_size(11.0).color(tc.text_secondary).build()
+            })
+            .theme(theme)
+            .build()
+            .with_style(|s| s.inert())
+        }
+        Widget::TreeView { items } => {
+            let nodes: Vec<widgets::TreeNode<String>> = items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| widgets::TreeNode::leaf(i as u64, item.clone()))
+                .collect();
+            let tc = theme.colors();
+            let body = theme.font_size();
+            widgets::tree_view(&nodes, move |data, _depth| {
+                label(data.as_str()).font_size(body).color(tc.text).build()
+            })
+            .theme(theme)
+            .build()
+            .with_style(|s| s.inert())
+        }
+        Widget::ListView { items } => {
+            let text_color = theme.colors().text;
+            let body = theme.font_size();
+            let list_items: Vec<widgets::ListItem<String>> = items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| widgets::ListItem::new(i as u64, item.clone()))
+                .collect();
+            widgets::list_view(&list_items, move |data, _selected| {
+                label(data.as_str()).font_size(body).color(text_color).build()
+            })
+            .viewport_height(120.0)
+            .theme(theme)
+            .build()
+            .with_style(|s| s.inert())
+        }
+
+        // ── Navigation ─────────────────────────────────────────────────────
+        Widget::Breadcrumb { segments, .. } => {
+            let seg_refs: Vec<&str> = segments.iter().map(|s| s.as_str()).collect();
+            widgets::breadcrumb(&seg_refs)
+                .theme(theme)
+                .build()
+                .with_style(|s| s.inert())
+        }
+        Widget::MenuBar { labels } => {
+            let bar_items: Vec<widgets::MenuBarItem> = labels
+                .iter()
+                .map(|l| widgets::menu_bar_item(l, vec![]))
+                .collect();
+            widgets::menu_bar(bar_items)
+                .theme(theme)
+                .build()
+                .with_style(|s| s.inert())
+        }
+
+        // ── Feedback ───────────────────────────────────────────────────────
+        Widget::Spinner { size, label: lbl } => {
+            let mut s = widgets::spinner().theme(theme);
+            if let Some(sz) = size {
+                s = s.size(*sz);
+            }
+            if let Some(l) = lbl {
+                s = s.label(l);
+            }
+            s.build()
+        }
+        // ── Compound ───────────────────────────────────────────────────────
+        Widget::RichLabel { text } => {
+            let rt = lumina::RichText::new().text(text);
+            widgets::rich_label(rt).theme(theme).build()
+        }
+        Widget::IconButton { icon: icon_name, label: lbl, size } => {
+            let source = widgets::IconSource::glyph(
+                icon_name.chars().next().unwrap_or('\u{2022}'),
+            );
+            let mut ib = widgets::icon_button(source, lbl).theme(theme);
+            if let Some(sz) = size {
+                ib = ib.size(*sz);
+            }
+            ib.build().with_style(|s| s.inert())
+        }
+        Widget::Menu { items } => {
+            let entries: Vec<MenuEntry> = items
+                .iter()
+                .map(|item| menu_item(item).into())
+                .collect();
+            menu(entries)
+                .theme(theme)
+                .build()
+                .with_style(|s| s.inert())
+        }
+
         // ── Chrome ──────────────────────────────────────────────────────
         Widget::Toolbar => {
             // Simplified: hstack container
@@ -1262,7 +1372,13 @@ fn render_widget(
     // Apply NodeStyle overrides
     let view = apply_node_style(view, style);
 
-    // Disable pointer events so clicks pass to selection wrappers
+    // Disable pointer events on this widget's own chrome so clicks pass through
+    // to the canvas selection wrappers. Children (which are themselves selection
+    // wrappers) remain interactive.
+    //
+    // Widgets with internal interactive handlers (tree_view, list_view, menu_bar,
+    // breadcrumb, etc.) are wrapped with .inert() individually in their match arms
+    // above so their internal hover/click/scroll handlers don't interfere.
     view.with_style(|s| s.pointer_events_none())
 }
 

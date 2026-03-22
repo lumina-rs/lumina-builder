@@ -102,6 +102,16 @@ pub enum BadgeVariant {
     Error,
 }
 
+/// Toast / notification variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ToastVariant {
+    #[default]
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
 /// Image object-fit mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ImageFit {
@@ -187,6 +197,54 @@ impl std::fmt::Display for EventAction {
         match self {
             EventAction::Message { name } => write!(f, "{name}"),
             EventAction::NavigateTo { screen } => write!(f, "\u{2192} {screen}"),
+        }
+    }
+}
+
+// =============================================================================
+// Repeater Binding
+// =============================================================================
+
+/// Marks a container as iterating over a named collection at runtime.
+///
+/// Children of a repeater container become a **template** — designed once,
+/// stamped out once per item in the collection at export time. At design
+/// time the canvas previews the template repeated `sample_count` times.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RepeaterBinding {
+    /// Path on AppState to the collection (e.g., `state.parameters`).
+    pub collection: String,
+
+    /// Loop variable name (e.g., `item`). Used in bound property paths
+    /// and generated code: `collection.iter().map(|item_var| { ... })`.
+    #[serde(default = "default_item_var")]
+    pub item_var: String,
+
+    /// Optional unique identity field for efficient diffing (e.g., `id`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+
+    /// How many template copies to show on the canvas when no sample data
+    /// is provided.
+    #[serde(default = "default_sample_count")]
+    pub sample_count: usize,
+}
+
+fn default_item_var() -> String {
+    "item".to_string()
+}
+
+fn default_sample_count() -> usize {
+    3
+}
+
+impl Default for RepeaterBinding {
+    fn default() -> Self {
+        Self {
+            collection: String::new(),
+            item_var: default_item_var(),
+            key: None,
+            sample_count: default_sample_count(),
         }
     }
 }
@@ -493,6 +551,69 @@ pub enum Widget {
         selected: bool,
     },
 
+    // ── Data (3) ────────────────────────────────────────────────────────
+    /// Data table with typed columns.
+    Table {
+        /// Column definitions (header + width).
+        columns: Vec<TableColumnDef>,
+        /// Number of placeholder rows to show on canvas.
+        #[serde(default = "default_table_rows")]
+        row_count: usize,
+    },
+    /// Hierarchical collapsible tree.
+    TreeView {
+        /// Placeholder item labels for canvas preview.
+        items: Vec<String>,
+    },
+    /// Scrollable list with selection.
+    ListView {
+        /// Placeholder item labels for canvas preview.
+        items: Vec<String>,
+    },
+
+    // ── Navigation (2) ─────────────────────────────────────────────────
+    /// Navigation breadcrumb trail.
+    Breadcrumb {
+        /// Path segments.
+        segments: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        separator: Option<String>,
+    },
+    /// Horizontal menu bar with dropdown menus.
+    MenuBar {
+        /// Top-level menu labels.
+        labels: Vec<String>,
+    },
+
+    // ── Feedback (3) ────────────────────────────────────────────────────
+    /// Animated loading spinner.
+    Spinner {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+    // ── Compound (3) ────────────────────────────────────────────────────
+    /// Styled text with inline formatting spans.
+    RichLabel {
+        /// Plain text content (spans are a design-time concept; stored as plain text).
+        text: String,
+    },
+    /// Icon-only button.
+    IconButton {
+        /// Icon name.
+        icon: String,
+        /// Accessible label (not displayed, used for tooltips and screen readers).
+        label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<f32>,
+    },
+    /// Popup menu with items.
+    Menu {
+        /// Menu item labels.
+        items: Vec<String>,
+    },
+
     // ── Chrome (2) ──────────────────────────────────────────────────────
     /// Top toolbar container.
     Toolbar,
@@ -508,6 +629,31 @@ pub enum Widget {
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         properties: BTreeMap<String, serde_json::Value>,
     },
+}
+
+/// A column definition for the Table widget.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TableColumnDef {
+    pub header: String,
+    #[serde(default = "default_column_width")]
+    pub width: f32,
+}
+
+impl TableColumnDef {
+    pub fn new(header: &str, width: f32) -> Self {
+        Self {
+            header: header.to_string(),
+            width,
+        }
+    }
+}
+
+fn default_column_width() -> f32 {
+    120.0
+}
+
+fn default_table_rows() -> usize {
+    3
 }
 
 fn default_split_ratio() -> f32 {
@@ -626,6 +772,41 @@ impl Widget {
                 text: "Chip".to_string(),
                 selected: false,
             },
+            "Table" => Widget::Table {
+                columns: vec![
+                    TableColumnDef::new("Name", 120.0),
+                    TableColumnDef::new("Value", 120.0),
+                ],
+                row_count: 3,
+            },
+            "TreeView" => Widget::TreeView {
+                items: vec!["Root".into(), "  Child 1".into(), "  Child 2".into()],
+            },
+            "ListView" => Widget::ListView {
+                items: vec!["Item 1".into(), "Item 2".into(), "Item 3".into()],
+            },
+            "Breadcrumb" => Widget::Breadcrumb {
+                segments: vec!["Home".into(), "Section".into(), "Page".into()],
+                separator: None,
+            },
+            "MenuBar" => Widget::MenuBar {
+                labels: vec!["File".into(), "Edit".into(), "View".into()],
+            },
+            "Spinner" => Widget::Spinner {
+                size: None,
+                label: None,
+            },
+            "RichLabel" => Widget::RichLabel {
+                text: "Rich text".to_string(),
+            },
+            "IconButton" => Widget::IconButton {
+                icon: "plus".to_string(),
+                label: "Add".to_string(),
+                size: None,
+            },
+            "Menu" => Widget::Menu {
+                items: vec!["Action 1".into(), "Action 2".into()],
+            },
             "Toolbar" => Widget::Toolbar,
             "StatusBar" => Widget::StatusBar,
             "Custom" => Widget::Custom {
@@ -664,6 +845,15 @@ impl Widget {
             Widget::ProgressBar { .. } => "ProgressBar",
             Widget::Badge { .. } => "Badge",
             Widget::Chip { .. } => "Chip",
+            Widget::Table { .. } => "Table",
+            Widget::TreeView { .. } => "TreeView",
+            Widget::ListView { .. } => "ListView",
+            Widget::Breadcrumb { .. } => "Breadcrumb",
+            Widget::MenuBar { .. } => "MenuBar",
+            Widget::Spinner { .. } => "Spinner",
+            Widget::RichLabel { .. } => "RichLabel",
+            Widget::IconButton { .. } => "IconButton",
+            Widget::Menu { .. } => "Menu",
             Widget::Toolbar => "Toolbar",
             Widget::StatusBar => "StatusBar",
             Widget::Custom { .. } => "Custom",
@@ -703,6 +893,13 @@ pub struct WidgetNode {
     #[serde(default, skip_serializing_if = "NodeStyle::is_empty")]
     pub style: NodeStyle,
 
+    /// Repeater binding — marks this container as iterating over a collection.
+    ///
+    /// When set, children are treated as a template stamped out once per item.
+    /// Only meaningful on container widgets (VStack, HStack, ScrollView, etc.).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeater: Option<RepeaterBinding>,
+
     /// Named event bindings: event name -> action (message or navigation).
     ///
     /// For example: `{ "on_click": { "type": "message", "name": "SaveClicked" } }`
@@ -731,6 +928,7 @@ impl WidgetNode {
             locked: false,
             hidden: false,
             style: NodeStyle::default(),
+            repeater: None,
             events: BTreeMap::new(),
             children: Vec::new(),
         }
@@ -854,6 +1052,12 @@ impl WidgetNode {
     /// Sets the children.
     pub fn with_children(mut self, children: Vec<WidgetNode>) -> Self {
         self.children = children;
+        self
+    }
+
+    /// Sets a repeater binding on this container node.
+    pub fn with_repeater(mut self, repeater: RepeaterBinding) -> Self {
+        self.repeater = Some(repeater);
         self
     }
 

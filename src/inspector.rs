@@ -14,7 +14,8 @@ use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{self, TextFieldState, panel, scroll_view, text_input};
 
 use crate::description::{
-    BadgeVariant, ButtonVariant, EventAction, NodeStyle, Project, Widget, WidgetNode,
+    BadgeVariant, ButtonVariant, EventAction, NodeStyle, Project, RepeaterBinding, Widget,
+    WidgetNode,
 };
 
 // =============================================================================
@@ -237,6 +238,26 @@ impl InspectorState {
             &node.style,
             &*theme,
         ));
+
+        // Repeater section (containers only)
+        if node.widget.is_container() {
+            items.push(divider().build());
+            items.push(
+                label("Repeater")
+                    .font_size(small)
+                    .color(tc.text)
+                    .weight(FontWeight::Medium)
+                    .build(),
+            );
+            items.extend(build_repeater_editors(
+                &self.project,
+                &self.active_screen,
+                &self.cache,
+                id,
+                node.repeater.as_ref(),
+                &*theme,
+            ));
+        }
 
         // Events section
         items.push(divider().build());
@@ -836,6 +857,137 @@ fn build_property_editors(
             v
         }
 
+        // ── Data ────────────────────────────────────────────────────────
+        Widget::Table { columns, row_count } => {
+            let tc = theme.colors();
+            let small = theme.small_size();
+            let headers: String = columns.iter().map(|c| c.header.as_str()).collect::<Vec<_>>().join(", ");
+            vec![
+                label(format!("Columns: {headers}"))
+                    .font_size(small)
+                    .color(tc.text)
+                    .build(),
+                number_editor(
+                    &doc,
+                    cache,
+                    node_id,
+                    "Rows",
+                    *row_count as f32,
+                    theme,
+                    |w, val| {
+                        if let Widget::Table { row_count, .. } = w {
+                            *row_count = (val as usize).max(1);
+                        }
+                    },
+                ),
+            ]
+        }
+        Widget::TreeView { items } => {
+            let tc = theme.colors();
+            let small = theme.small_size();
+            vec![label(format!("Items: {}", items.len()))
+                .font_size(small)
+                .color(tc.text)
+                .build()]
+        }
+        Widget::ListView { items } => {
+            let tc = theme.colors();
+            let small = theme.small_size();
+            vec![label(format!("Items: {}", items.len()))
+                .font_size(small)
+                .color(tc.text)
+                .build()]
+        }
+
+        // ── Navigation ─────────────────────────────────────────────────────
+        Widget::Breadcrumb { segments, .. } => {
+            let tc = theme.colors();
+            let small = theme.small_size();
+            vec![label(format!("Segments: {}", segments.join(" / ")))
+                .font_size(small)
+                .color(tc.text)
+                .build()]
+        }
+        Widget::MenuBar { labels } => {
+            let tc = theme.colors();
+            let small = theme.small_size();
+            vec![label(format!("Menus: {}", labels.join(", ")))
+                .font_size(small)
+                .color(tc.text)
+                .build()]
+        }
+
+        // ── Feedback ───────────────────────────────────────────────────────
+        Widget::Spinner { label: lbl, .. } => {
+            let mut v = Vec::new();
+            if let Some(l) = lbl {
+                v.push(text_editor(
+                    &doc,
+                    cache,
+                    node_id,
+                    "Label",
+                    l,
+                    theme,
+                    |w, val| {
+                        if let Widget::Spinner { label, .. } = w {
+                            *label = Some(val);
+                        }
+                    },
+                ));
+            }
+            v
+        }
+        // ── Compound ───────────────────────────────────────────────────────
+        Widget::RichLabel { text } => {
+            vec![text_editor(
+                &doc,
+                cache,
+                node_id,
+                "Text",
+                text,
+                theme,
+                |w, val| {
+                    if let Widget::RichLabel { text } = w {
+                        *text = val;
+                    }
+                },
+            )]
+        }
+        Widget::IconButton {
+            icon: icon_name,
+            label: lbl,
+            ..
+        } => {
+            vec![
+                text_editor(
+                    &doc,
+                    cache,
+                    node_id,
+                    "Icon",
+                    icon_name,
+                    theme,
+                    |w, val| {
+                        if let Widget::IconButton { icon, .. } = w {
+                            *icon = val;
+                        }
+                    },
+                ),
+                text_editor(&doc, cache, node_id, "Label", lbl, theme, |w, val| {
+                    if let Widget::IconButton { label, .. } = w {
+                        *label = val;
+                    }
+                }),
+            ]
+        }
+        Widget::Menu { items } => {
+            let tc = theme.colors();
+            let small = theme.small_size();
+            vec![label(format!("Items: {}", items.join(", ")))
+                .font_size(small)
+                .color(tc.text)
+                .build()]
+        }
+
         // ── No editable properties ──────────────────────────────────────
         Widget::ZStack
         | Widget::ScrollView
@@ -1276,13 +1428,186 @@ fn build_style_editors(
 }
 
 // =============================================================================
+// Repeater Editors
+// =============================================================================
+
+fn build_repeater_editors(
+    project: &Signal<Project>,
+    active_screen: &Signal<usize>,
+    cache: &Rc<RefCell<EditorCache>>,
+    node_id: &str,
+    repeater: Option<&RepeaterBinding>,
+    theme: &dyn lumina_ui::theme::Theme,
+) -> Vec<View> {
+    let body = theme.font_size();
+    let tc = theme.colors();
+    let doc = DocRef {
+        project: project.clone(),
+        active_screen: active_screen.clone(),
+    };
+    let mut items = Vec::new();
+
+    let enabled = repeater.is_some();
+
+    // Toggle: "Repeats over collection"
+    items.push(
+        View::new()
+            .child(
+                widgets::checkbox(enabled, "Repeats over collection")
+                    .build()
+                    .with_style(|s| s.pointer_events_none()),
+            )
+            .on_pointer_down({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                move |_| {
+                    let new_val = !enabled;
+                    doc.update_node(&id, move |node| {
+                        node.repeater = if new_val {
+                            Some(RepeaterBinding::default())
+                        } else {
+                            None
+                        };
+                    });
+                    EventResult::Consume
+                }
+            }),
+    );
+
+    // When enabled, show the binding fields
+    if let Some(binding) = repeater {
+        // Collection path
+        let coll_state = cache
+            .borrow_mut()
+            .text_state("__repeater_collection__", &binding.collection);
+        items.push(
+            vstack(vec![
+                label("Collection")
+                    .font_size(body)
+                    .color(tc.text_secondary)
+                    .build(),
+                text_input(&coll_state)
+                    .on_change({
+                        let doc = doc.clone();
+                        let id = node_id.to_string();
+                        move |new_text: &str| {
+                            let text = new_text.to_string();
+                            doc.update_node(&id, move |node| {
+                                if let Some(r) = &mut node.repeater {
+                                    r.collection = text.clone();
+                                }
+                            });
+                        }
+                    })
+                    .build(),
+            ])
+            .gap(2.0)
+            .build(),
+        );
+
+        // Item variable name
+        let var_state = cache
+            .borrow_mut()
+            .text_state("__repeater_item_var__", &binding.item_var);
+        items.push(
+            vstack(vec![
+                label("Item Variable")
+                    .font_size(body)
+                    .color(tc.text_secondary)
+                    .build(),
+                text_input(&var_state)
+                    .on_change({
+                        let doc = doc.clone();
+                        let id = node_id.to_string();
+                        move |new_text: &str| {
+                            let text = new_text.to_string();
+                            doc.update_node(&id, move |node| {
+                                if let Some(r) = &mut node.repeater {
+                                    r.item_var = text.clone();
+                                }
+                            });
+                        }
+                    })
+                    .build(),
+            ])
+            .gap(2.0)
+            .build(),
+        );
+
+        // Preview count
+        let count_sig = cache
+            .borrow_mut()
+            .float_signal("__repeater_sample_count__", binding.sample_count as f32);
+        items.push(
+            vstack(vec![
+                label("Preview Count")
+                    .font_size(body)
+                    .color(tc.text_secondary)
+                    .build(),
+                widgets::number_input(&count_sig)
+                    .on_change({
+                        let doc = doc.clone();
+                        let id = node_id.to_string();
+                        move |val: f32| {
+                            let count = (val as usize).max(1);
+                            doc.update_node(&id, move |node| {
+                                if let Some(r) = &mut node.repeater {
+                                    r.sample_count = count;
+                                }
+                            });
+                        }
+                    })
+                    .build(),
+            ])
+            .gap(2.0)
+            .build(),
+        );
+
+        // Key field (optional)
+        let key_state = cache
+            .borrow_mut()
+            .text_state("__repeater_key__", binding.key.as_deref().unwrap_or(""));
+        items.push(
+            vstack(vec![
+                label("Key Field (optional)")
+                    .font_size(body)
+                    .color(tc.text_secondary)
+                    .build(),
+                text_input(&key_state)
+                    .on_change({
+                        let doc = doc.clone();
+                        let id = node_id.to_string();
+                        move |new_text: &str| {
+                            let text = new_text.to_string();
+                            doc.update_node(&id, move |node| {
+                                if let Some(r) = &mut node.repeater {
+                                    r.key = if text.is_empty() {
+                                        None
+                                    } else {
+                                        Some(text.clone())
+                                    };
+                                }
+                            });
+                        }
+                    })
+                    .build(),
+            ])
+            .gap(2.0)
+            .build(),
+        );
+    }
+
+    items
+}
+
+// =============================================================================
 // Event Editors
 // =============================================================================
 
 /// Available event names per widget type.
 fn available_events(widget: &Widget) -> &'static [&'static str] {
     match widget {
-        Widget::Button { .. } | Widget::Chip { .. } => &["on_click"],
+        Widget::Button { .. } | Widget::Chip { .. } | Widget::IconButton { .. } => &["on_click"],
         Widget::Checkbox { .. } | Widget::Toggle { .. } | Widget::RadioGroup { .. } => {
             &["on_change"]
         }
@@ -1292,6 +1617,11 @@ fn available_events(widget: &Widget) -> &'static [&'static str] {
         }
         Widget::Tabs { .. } => &["on_change"],
         Widget::Slider { .. } => &["on_change"],
+        Widget::Breadcrumb { .. } => &["on_navigate"],
+        Widget::ListView { .. } | Widget::TreeView { .. } | Widget::Table { .. } => {
+            &["on_select"]
+        }
+        Widget::Menu { .. } => &["on_select"],
         _ => &[],
     }
 }
