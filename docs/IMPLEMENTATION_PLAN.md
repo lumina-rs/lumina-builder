@@ -218,10 +218,11 @@ The top-level application layout.
 - [x] **Screen list**: panel above the palette showing all screens — click to switch active screen, add-screen button, start screen indicator. Workspace uses `Signal<Project>` + `Signal<usize>` shared across canvas/inspector/palette.
 - [ ] Screen list enhancements: right-click context menu for rename/delete/reorder, drag to reorder, set-as-start
 - [ ] **Widget tree panel** ("Layers"): hierarchical `tree_view` of the active screen's widget tree — click to select, drag to reorder/reparent, eye icon to toggle visibility, lock icon to prevent edits, shows widget name (or type if unnamed), double-click to rename
-- [ ] **Context menus**: right-click on canvas or tree panel — Cut, Copy, Paste, Duplicate, Delete, Wrap in Container (HStack/VStack/ZStack/Panel), Unwrap, Move to Screen, Rename, Lock/Unlock, Hide/Show
+- [x] **Context menus** (canvas): right-click on canvas nodes — Cut, Copy, Paste, Duplicate, Delete, Wrap in Container (HStack/VStack/ZStack/Panel), Unwrap, Lock/Unlock, Hide/Show. Right-click on empty canvas — Paste. Single shared ContextMenuRegistration with per-item `.action()` callbacks and stable menu IDs for hover state.
+- [ ] **Context menus** (remaining): tree panel context menu, Move to Screen, Rename
 - [ ] **Alignment & distribution tools**: toolbar buttons and keyboard shortcuts — align selected widgets (left/center/right/top/middle/bottom), distribute evenly (horizontal/vertical). Operates on multi-selection within a shared container.
 - [ ] **Undo/redo**: command-pattern stack operating on description format diffs — every user action (add, delete, move, edit property, rename) is a reversible command. Cmd+Z / Cmd+Shift+Z. Clear indication of undo depth in the Edit menu.
-- [x] **Keyboard shortcuts for editing** (partial): Delete/Backspace (delete), Cmd+C/V/D (copy/paste/duplicate), Cmd+G/Shift+Cmd+G (wrap/unwrap)
+- [x] **Keyboard shortcuts for editing** (partial): Delete/Backspace (delete), Cmd+X/C/V/D (cut/copy/paste/duplicate), Cmd+G/Shift+Cmd+G (wrap/unwrap)
 - [ ] **Keyboard shortcuts for editing** (remaining): arrow keys (nudge in tree order), Escape (select parent), Tab/Shift+Tab (select next/prev sibling), Cmd+0 (zoom to fit), Cmd+1 (zoom to selection)
 - [ ] **Search in project**: Cmd+F opens a search bar — find widgets by name, type, or property value across all screens. Results are clickable (navigates to screen + selects widget).
 - [ ] **Welcome screen**: shown on launch when no project is open — recent projects list, "New Project" with template picker, "Open Project" file dialog
