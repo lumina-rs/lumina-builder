@@ -85,18 +85,18 @@ The serializable UI tree that is the source of truth for every design.
 - [x] **Lock / hide flags**: `locked: bool`, `hidden: bool` on `WidgetNode` — locked widgets can't be selected or edited on canvas, hidden widgets don't render on canvas (both still export). Serde skip-if-default.
 - [x] **Custom widget variant**: `Widget::Custom { type_name, properties }` — stores manifest name and configured property values as `BTreeMap<String, serde_json::Value>` (see §1.12). Canvas renders placeholder, inspector shows properties read-only.
 - [x] **Tree mutation helpers**: `find_parent_of` / `find_parent_of_mut`, `remove_node`, `deep_clone` (fresh IDs), `all_ids`, `is_ancestor_of` — used by canvas operations (delete, copy/paste, wrap/unwrap)
-- [ ] **Missing widget variants**: the following lumina-ui widgets exist but are not yet in the `Widget` enum or palette:
-  - [ ] `RichLabel` — styled text with inline formatting spans (bold, italic, color, size). Unlike `Label` which is plain text, this covers any UI that mixes styles within a single text block (prices with strikethrough, inline code, etc.)
-  - [ ] `IconButton` — icon-only button with variant/size. Extremely common in toolbars, list item actions, close/dismiss buttons. Currently the builder has no way to represent a button without text.
-  - [ ] `Spinner` — animated loading indicator with optional label. Used in loading states, async operations, skeleton screens.
-  - [ ] `Table` — data grid with typed columns (`TableColumn`), header row, sort direction indicators. Needed for any data-heavy UI (admin panels, settings lists, log viewers).
-  - [ ] `TreeView` — hierarchical collapsible tree with disclosure arrows. File browsers, nested settings, org charts.
-  - [ ] `ListView` — scrollable list with selection state, item click handling, and optional virtualization. Chat messages, search results, notification feeds.
-  - [ ] `Breadcrumb` — navigation path with clickable segments and separator. File paths, wizard steps, hierarchical navigation.
-  - [ ] `Toast` — transient notification with variant (info/success/warning/error), message, and auto-dismiss duration. Feedback for user actions, system notifications.
-  - [ ] `Dialog` — modal dialog with title, body content, and action buttons. Confirm/alert/input variants. Designed content inside a modal overlay — distinct from the overlay screen concept (§1.14) which is about full custom screens presented modally.
-  - [ ] `Menu` — popup menu with items, sections, separators, keyboard shortcuts. Context menus, action menus on buttons.
-  - [ ] `MenuBar` — horizontal menu bar with dropdown menus. App-level navigation for desktop UIs.
+- [x] **Missing widget variants**: the following lumina-ui widgets exist but are not yet in the `Widget` enum or palette:
+  - [x] `RichLabel` — styled text with inline formatting spans (bold, italic, color, size). Unlike `Label` which is plain text, this covers any UI that mixes styles within a single text block (prices with strikethrough, inline code, etc.)
+  - [x] `IconButton` — icon-only button with variant/size. Extremely common in toolbars, list item actions, close/dismiss buttons. Currently the builder has no way to represent a button without text.
+  - [x] `Spinner` — animated loading indicator with optional label. Used in loading states, async operations, skeleton screens.
+  - [x] `Table` — data grid with typed columns (`TableColumn`), header row, sort direction indicators. Needed for any data-heavy UI (admin panels, settings lists, log viewers).
+  - [x] `TreeView` — hierarchical collapsible tree with disclosure arrows. File browsers, nested settings, org charts.
+  - [x] `ListView` — scrollable list with selection state, item click handling, and optional virtualization. Chat messages, search results, notification feeds.
+  - [x] `Breadcrumb` — navigation path with clickable segments and separator. File paths, wizard steps, hierarchical navigation.
+  - [x] `Toast` — transient notification with variant (info/success/warning/error), message, and auto-dismiss duration. Feedback for user actions, system notifications.
+  - [x] `Dialog` — modal dialog with title, body content, and action buttons. Confirm/alert/input variants. Designed content inside a modal overlay — distinct from the overlay screen concept (§1.14) which is about full custom screens presented modally.
+  - [x] `Menu` — popup menu with items, sections, separators, keyboard shortcuts. Context menus, action menus on buttons.
+  - [x] `MenuBar` — horizontal menu bar with dropdown menus. App-level navigation for desktop UIs.
 - [ ] **Node states**: `states: BTreeMap<String, WidgetNode>` on `WidgetNode` — named visual variants that replace the node's subtree at runtime based on application state. The node itself is the default state; named states are complete alternate subtrees (e.g., "loading", "error", "empty"). Empty by default, `serde(skip_serializing_if = "BTreeMap::is_empty")`. See §1.16 for the full design.
 - [ ] **Repeater binding**: `repeater: RepeaterBinding` on container nodes — marks the container as iterating over a named collection (see §1.13). `serde(skip_serializing_if)` when unset.
 - [ ] **Property binding**: `PropertyValue` enum — `Static(value)` or `Bound(item_path)` — allows widget properties inside a repeater template to reference fields on the loop variable (e.g., `item.name`, `item.value`)
@@ -181,7 +181,7 @@ Typed property editing for the selected widget.
 Widget catalog sidebar.
 
 - [x] Categorized widget list (Layout, Containers, Input, Display, Chrome) — 27 core types
-- [ ] Expand palette with remaining lumina-ui widgets (Layout, Containers, Input, Display, Chrome, Data, Navigation, Feedback, Compound) — target 38 types total (see §1.1 missing widget variants)
+- [x] Expand palette with remaining lumina-ui widgets (Layout, Containers, Input, Display, Chrome, Data, Navigation, Feedback, Compound) — target 38 types total (see §1.1 missing widget variants)
 - [x] `text_input` search/filter bar
 - [x] Click to add widget to selected container or document root
 - [x] Collapsible categories with expand/collapse disclosure chevrons — click to toggle, all expanded by default, auto-expanded during search
