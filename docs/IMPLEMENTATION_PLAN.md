@@ -51,7 +51,7 @@ Foundations complete: Studio theme (4 variants × 4 size presets), AppBuilder in
 
 Recently completed: Canvas section complete — drag-to-reorder/reparent (with ancestry checks), palette-to-canvas drag, marquee selection, selection handles with SE resize grip, app theme for canvas content (Frosted/Obsidian/HighContrast via `.theme()` per widget, status bar picker), zoom to fit/selection (Cmd+0/Cmd+1). **Canvas zoom fully working** — zoom-toward-cursor, trackpad pinch-to-zoom via `on_magnify`, proportional scroll-zoom, snap-to-round-percentages, visual zoom via lumina's `Style::subtree_scale()` primitive.
 
-Not yet started: export, undo/redo, toolbar, project save/load, design linting, build & distribute, artboards, overlay screens, missing widget variants, material editor, node states.
+Not yet started: export, undo/redo, toolbar, project save/load, design linting, build & distribute, artboards, overlay screens, missing widget variants, material editor, node states, toast reactions.
 
 ### Resolved Upstream Primitives
 
@@ -93,7 +93,7 @@ The serializable UI tree that is the source of truth for every design.
   - [x] `TreeView` — hierarchical collapsible tree with disclosure arrows. File browsers, nested settings, org charts.
   - [x] `ListView` — scrollable list with selection state, item click handling, and optional virtualization. Chat messages, search results, notification feeds.
   - [x] `Breadcrumb` — navigation path with clickable segments and separator. File paths, wizard steps, hierarchical navigation.
-  - [x] `Toast` — transient notification with variant (info/success/warning/error), message, and auto-dismiss duration. Feedback for user actions, system notifications.
+  - [ ] ~~`Toast`~~ — **removed from Widget enum**. Toasts are ephemeral, message-driven notifications — not canvas widgets. They are configured as message reactions at the project level (see §1.17 Toast Reactions).
   - [x] `Dialog` — modal dialog with title, body content, and action buttons. Confirm/alert/input variants. Designed content inside a modal overlay — distinct from the overlay screen concept (§1.14) which is about full custom screens presented modally.
   - [x] `Menu` — popup menu with items, sections, separators, keyboard shortcuts. Context menus, action menus on buttons.
   - [x] `MenuBar` — horizontal menu bar with dropdown menus. App-level navigation for desktop UIs.
@@ -203,6 +203,7 @@ Template-based Rust code generation.
 - [ ] **Custom widget export**: manifested widgets export as builder-pattern calls with configured properties; slots export as `slots::name(state)` calls to a user-owned `slots.rs` (see §1.12)
 - [ ] **Repeater export**: containers with `RepeaterBinding` export as `for` loops over the bound collection. Bound properties resolve to `item.field` expressions. Message events inside repeaters include item-identity payloads (see §1.13)
 - [ ] **Node state export**: nodes with states export as `match` expressions on a generated state enum. Each state variant renders the alternate subtree designed for that state. The state enum and an initial value are scaffolded in `app.rs`; the user transitions between states in `update()` (see §1.16)
+- [ ] **Toast reaction export**: generate a `toast_for_message()` function that maps message variants to configured toasts. Scaffold a `ToastManager` in `AppState` and wire it into the update loop (see §1.17)
 - [ ] Generated code must be idiomatic, readable, and `cargo fmt`-clean
 - [ ] `include_bytes!` embedding for project assets
 
@@ -513,7 +514,7 @@ Interactive prototype mode — press Play and use the design as if it were the r
 - [ ] **Preview mode toggle**: toolbar button or keyboard shortcut (Cmd+P) switches the canvas from design mode to preview mode. Design chrome (selection handles, palette, inspector) hides; the artboard fills the center pane.
 - [ ] **Full widget interactivity**: scroll views scroll, buttons are clickable, toggles toggle, text inputs accept text, select dropdowns open. All widgets render with real lumina-ui behavior, not the pointer-events-disabled design-mode rendering.
 - [ ] **Navigation works**: clicking a widget with a `NavigateTo` event switches to the target screen with an optional transition animation. A floating "back" button or Escape returns to the previous screen. Current screen name shown in a minimal HUD.
-- [ ] **Message events fire visually**: clicking a widget with a `Message` event shows a `toast` notification with the message variant name (e.g., "LoginSubmitted fired") — the user sees that wiring is connected without needing real app logic.
+- [ ] **Message events fire visually**: clicking a widget with a `Message` event shows a notification with the message variant name (e.g., "LoginSubmitted fired") — the user sees that wiring is connected without needing real app logic. If the message has a toast reaction configured (§1.17), preview shows the actual configured toast instead of the debug notification.
 - [ ] **Device frame**: preview renders inside the active artboard dimensions (if set) with optional device bezel chrome, so the user sees exactly what the app looks like at the target size.
 - [ ] **Restart / reset**: button to reset all widget state (scroll positions, toggle values, text input contents, current screen) back to initial values.
 - [ ] **Exit to design**: Escape or clicking the preview toggle returns to design mode with the canvas position and selection preserved.
@@ -887,6 +888,104 @@ This is deliberately general. Loading/loaded/error is the motivating case, but t
 - §1.2 Canvas selection/editing infrastructure must be functional (state switcher builds on it)
 - §1.3 Inspector must be functional (states section lives in the inspector)
 - §1.5 Export must handle static trees before adding state enum generation
+
+### 1.17 Toast Reactions
+
+Toasts are ephemeral, fire-and-forget notifications — "Document saved", "Connection lost", "Item deleted (Undo)". They float above all content, auto-dismiss, and have no spatial relationship to the widget tree. A toast is not a widget you place on a canvas; it's a **side effect of a message firing**.
+
+#### Core Concept
+
+Toast reactions are configured at the **project level**, keyed to message names. When a message fires — whether from a widget event or from user code in `update()` — the runtime checks for a matching toast reaction and shows it. This is the same conceptual layer as `NavigateTo`: something that happens in response to an event, not something that occupies layout space.
+
+**Why project-level, not per-widget?** Messages are the seam between visual design and user logic. Multiple widgets across multiple screens can fire the same message. The toast is a property of "SaveCompleted happened", not of "this particular button was clicked." Configure once, works everywhere.
+
+**Why not a new `EventAction` variant?** A toast often pairs with a `Message` action — the button fires `SaveClicked`, user code runs, then fires `SaveCompleted` which triggers the toast. The toast reacts to the *outcome*, not the *intent*. Keeping toast reactions on messages (not widget events) means they compose naturally with user logic, and `EventAction` stays unchanged (no schema migration).
+
+#### Description Format
+
+- [ ] `Project` gains `toast_reactions: BTreeMap<String, ToastReaction>` — message name → toast configuration. Empty by default, `serde(skip_serializing_if = "BTreeMap::is_empty")`. Additive change, no schema version bump needed.
+- [ ] `ToastReaction` struct:
+  ```rust
+  pub struct ToastReaction {
+      pub text: String,                         // Toast message text
+      pub variant: ToastVariant,                // Info / Success / Warning / Error
+      pub duration_secs: f32,                   // Auto-dismiss delay (0 = manual dismiss only)
+      pub action: Option<ToastActionConfig>,    // Optional action button
+  }
+
+  pub struct ToastActionConfig {
+      pub label: String,                        // "Undo", "Retry", "View"
+      pub message: String,                      // Message to fire when tapped
+  }
+  ```
+- [ ] `ToastVariant` already exists in the description format (reused from the former `Widget::Toast`, which is removed).
+- [ ] **Remove `Widget::Toast` from the Widget enum.** A toast is not a canvas widget. The lumina-ui `toast()` function is what gets called in generated code; the builder never needs to place one in a layout tree.
+
+#### Inspector
+
+- [ ] **Toast section on messages**: when a widget event is bound to a `Message` action, the inspector shows a "Toast" section below the message name field. Toggle: "Show toast when this message fires."
+- [ ] **Toast configuration**: when enabled, the section expands to show:
+  - Text field for the toast message
+  - Variant picker (segmented control: Info / Success / Warning / Error)
+  - Duration slider (0.5s–10s, with a "sticky" option for 0 = manual dismiss)
+  - Optional action button: label text field + message name field (the message fired when the action is tapped)
+- [ ] **Inline toast preview**: the inspector renders a live preview of the configured toast below the configuration fields, using the actual lumina-ui `toast()` widget with the app theme. The user sees exactly what it will look like without it appearing on the canvas.
+- [ ] **Project-level toast list**: a "Toast Reactions" section in a project settings panel (or similar) shows all configured toast reactions across the project — useful for auditing which messages have toasts, editing them in one place, and catching orphaned reactions (message name no longer used by any widget).
+
+#### Export
+
+- [ ] **Toast handler function**: `ui.rs` exports a `toast_for_message()` function mapping message variants to toast configurations:
+  ```rust
+  pub fn toast_for_message(message: &Message) -> Option<ToastConfig> {
+      match message {
+          Message::SaveCompleted => Some(ToastConfig {
+              text: "Document saved".into(),
+              variant: ToastVariant::Success,
+              duration_secs: 3.0,
+              action: None,
+          }),
+          Message::ItemDeleted => Some(ToastConfig {
+              text: "Item deleted".into(),
+              variant: ToastVariant::Info,
+              duration_secs: 5.0,
+              action: Some(ToastActionConfig {
+                  label: "Undo".into(),
+                  message: "UndoDelete".into(),
+              }),
+          }),
+          _ => None,
+      }
+  }
+  ```
+- [ ] **AppState scaffolding**: `app.rs` scaffold includes a `ToastManager` (a signal holding `Vec<ActiveToast>` with auto-dismiss timers) in `AppState`. The update loop checks `toast_for_message()` after every `update()` call and enqueues matching toasts.
+- [ ] **Toast rendering**: the generated app renders active toasts in a floating overlay layer (absolute-positioned `VStack` at the top or bottom of the root `ZStack`), using lumina-ui's `toast()` widget. Toasts stack, animate in/out, and auto-dismiss.
+- [ ] **Code-driven toasts**: the `ToastManager` API is available to user code in `update()` for cases where toast logic depends on runtime conditions (e.g., show error toast only if the save failed). Builder-configured reactions handle the common case; the user code API handles everything else.
+
+#### Live Preview (§1.11 integration)
+
+- [ ] **Configured toast display**: when a message with a toast reaction fires in preview mode, show the actual configured toast (real styling, real variant, real duration) instead of the generic debug notification.
+- [ ] **Unconfigured message fallback**: messages without toast reactions still show the debug notification ("SaveClicked fired") as described in §1.11.
+- [ ] **Action button works in preview**: if a toast has an action button, tapping it fires the action's message — which may itself have a toast reaction, triggering a chain.
+
+#### Design Linting (§1.8 integration)
+
+- [ ] **Orphaned toast reactions**: warn if a toast reaction references a message name that no widget event in any screen currently fires. The reaction is harmless but likely stale.
+- [ ] **Missing toast for destructive actions**: optional lint — if a message name matches common destructive patterns (Delete, Remove, Clear) and has no toast reaction with an undo action, suggest adding one.
+
+#### Interactions with Other Sections
+
+- **§1.1 Description Format**: toast reactions extend `Project` with the `toast_reactions` field. `ToastVariant` is reused; `Widget::Toast` is removed.
+- **§1.3 Inspector**: the toast section follows the same collapsible pattern as events and style overrides.
+- **§1.5 Export**: `toast_for_message()` is a new generated code structure alongside the Screen enum and Message enum.
+- **§1.11 Live Preview**: preview mode uses configured toast reactions for visual feedback, falling back to debug notifications for unconfigured messages.
+- **§1.13 Repeaters**: message events inside repeaters include item-identity payloads — toast reactions on those messages can use the same text regardless of which item triggered them (the toast is about the action, not the item).
+- **§1.16 Node States**: state transitions in preview mode can trigger toast reactions if the transition is message-driven.
+
+#### Prerequisites
+
+- §1.1 Description Format core must be complete (toast reactions extend Project)
+- §1.3 Inspector event wiring must be functional (toast section builds on the message binding UI)
+- §1.5 Export must handle messages before adding toast handler generation
 
 ---
 
