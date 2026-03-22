@@ -7,13 +7,18 @@
 
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use lumina::{
     Color, DragData, EventResult, GesturePhase, Overflow, Signal, Style, StyleOverride, View,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
+use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::Theme;
-use lumina_ui::widgets::{self, ButtonVariant as UiButtonVariant, TextFieldState, drop_zone};
+use lumina_ui::widgets::{
+    self, ButtonVariant as UiButtonVariant, MenuEntry, TextFieldState, drop_zone, menu, menu_item,
+    menu_separator,
+};
 
 use crate::description::{
     AppTheme, BadgeVariant, ButtonVariant, NodeStyle, Project, Widget, WidgetNode,
@@ -167,6 +172,14 @@ pub struct CanvasState {
     /// Last known viewport (canvas area) dimensions.
     /// Tracked from pointer events for centering on zoom-to-fit.
     viewport_size: Signal<[f32; 2]>,
+
+    /// Shared context menu state — single menu for the entire canvas.
+    /// Target node ID (None = background right-click).
+    ctx_target: Signal<Option<String>>,
+    /// Context menu visibility.
+    ctx_visible: Signal<bool>,
+    /// Context menu position in window coordinates.
+    ctx_position: Signal<(f32, f32)>,
 }
 
 impl CanvasState {
@@ -182,6 +195,9 @@ impl CanvasState {
             marquee: Signal::new(MarqueeState::default()),
             cursor_local: Signal::new([0.0, 0.0]),
             viewport_size: Signal::new([0.0, 0.0]),
+            ctx_target: Signal::new(None),
+            ctx_visible: Signal::new(false),
+            ctx_position: Signal::new((0.0, 0.0)),
         }
     }
 
@@ -250,20 +266,6 @@ impl CanvasState {
             )
             .child(content);
 
-        // Canvas surface (panned + zoomed)
-        // Use absolute positioning for pan so hit testing moves with the content.
-        // Scale is still a visual transform (zoom affects rendering, not layout).
-        let surface = View::new()
-            .key("canvas-surface")
-            .style(
-                Style::new()
-                    .absolute()
-                    .left(pan_x)
-                    .top(pan_y)
-                    .subtree_scale(zoom),
-            )
-            .child(artboard);
-
         // Marquee selection overlay (rendered above the surface)
         let marquee_state = self.marquee.get();
         let marquee_overlay = if marquee_state.active {
@@ -275,8 +277,7 @@ impl CanvasState {
                     .top(my)
                     .width(mw)
                     .height(mh)
-                    .background(SELECTION_COLOR.with_alpha(0.1))
-                    .border(1.0, SELECTION_COLOR.with_alpha(0.5))
+                    .border(1.5, SELECTION_COLOR.with_alpha(0.6))
                     .pointer_events_none(),
             )
         } else {
@@ -285,9 +286,96 @@ impl CanvasState {
                 .style(Style::new().size(0.0, 0.0))
         };
 
+        // Canvas surface (panned + zoomed)
+        // Use absolute positioning for pan so hit testing moves with the content.
+        let surface = View::new()
+            .key("canvas-surface")
+            .style(
+                Style::new()
+                    .absolute()
+                    .left(pan_x)
+                    .top(pan_y)
+                    .subtree_scale(zoom),
+            )
+            .child(artboard);
+
+        // ── Shared context menu (single registration for entire canvas) ──
+        // Stable IDs created once per build — survive overlay content rebuilds
+        // so hover_style keys and keyboard navigation state persist each frame.
+        let stable_menu_id = format!("canvas-ctx-menu-{}", self.ctx_visible.get_untracked() as u8);
+        let stable_highlighted: Signal<Option<usize>> = Signal::new(None);
+
+        #[allow(clippy::arc_with_non_send_sync)]
+        let ctx_content: Arc<dyn Fn() -> View> = {
+            let canvas = self.clone();
+            let close_signal = self.ctx_visible.clone();
+            let stable_id = stable_menu_id;
+            let stable_hl = stable_highlighted;
+            Arc::new(move || {
+                let target = canvas.ctx_target.get_untracked();
+                let has_clipboard = !canvas.clipboard.get_untracked().nodes.is_empty();
+                let c = canvas.clone();
+
+                let items: Vec<MenuEntry> = if let Some(ref nid) = target {
+                    // Right-clicked on a node — full context menu
+                    let proj = canvas.project.get_untracked();
+                    let idx = canvas.active_screen.get_untracked();
+                    let (is_container, is_locked, is_hidden) = proj
+                        .screens
+                        .get(idx)
+                        .and_then(|s| s.root.find_node(nid))
+                        .map(|n| (n.widget.is_container(), n.locked, n.hidden))
+                        .unwrap_or((false, false, false));
+                    let lock_label = if is_locked { "Unlock" } else { "Lock" };
+                    let hide_label = if is_hidden { "Show" } else { "Hide" };
+                    let nid = nid.clone();
+
+                    vec![
+                        menu_item("Cut").shortcut("\u{2318}X").action({ let c = c.clone(); move || c.cut_selected() }).into(),
+                        menu_item("Copy").shortcut("\u{2318}C").action({ let c = c.clone(); move || c.copy_selected() }).into(),
+                        menu_item("Paste").shortcut("\u{2318}V").disabled(!has_clipboard).action({ let c = c.clone(); move || c.paste() }).into(),
+                        menu_item("Duplicate").shortcut("\u{2318}D").action({ let c = c.clone(); move || c.duplicate_selected() }).into(),
+                        menu_item("Delete").shortcut("\u{232B}").action({ let c = c.clone(); move || c.delete_selected() }).into(),
+                        menu_separator(),
+                        menu_item("Wrap in VStack").shortcut("\u{2318}G").action({ let c = c.clone(); move || c.wrap_selected_in(Widget::VStack { gap: Some(8.0) }) }).into(),
+                        menu_item("Wrap in HStack").action({ let c = c.clone(); move || c.wrap_selected_in(Widget::HStack { gap: Some(8.0) }) }).into(),
+                        menu_item("Wrap in ZStack").action({ let c = c.clone(); move || c.wrap_selected_in(Widget::ZStack) }).into(),
+                        menu_item("Wrap in Panel").action({ let c = c.clone(); move || c.wrap_selected_in(Widget::Panel { glass: None }) }).into(),
+                        menu_item("Unwrap").shortcut("\u{21E7}\u{2318}G").disabled(!is_container).action({ let c = c.clone(); move || c.unwrap_selected() }).into(),
+                        menu_separator(),
+                        menu_item(lock_label).action({ let c = c.clone(); let nid = nid.clone(); move || c.toggle_lock(&nid) }).into(),
+                        menu_item(hide_label).action({ let c = c.clone(); let nid = nid.clone(); move || c.toggle_hide(&nid) }).into(),
+                    ]
+                } else {
+                    // Right-clicked on empty canvas — paste only
+                    vec![
+                        menu_item("Paste").shortcut("\u{2318}V").disabled(!has_clipboard).action({ let c = c.clone(); move || c.paste() }).into(),
+                    ]
+                };
+
+                menu(items)
+                    .stable_id(stable_id.clone())
+                    .stable_highlighted(stable_hl.clone())
+                    .close_signal(&close_signal)
+                    .build()
+            })
+        };
+
+        let ctx_registration =
+            OverlayRegistration::ContextMenu(ContextMenuRegistration {
+                visible: self.ctx_visible.clone(),
+                position: self.ctx_position.clone(),
+                content: ctx_content,
+                placement: Alignment::BottomStart,
+                offset: 0.0,
+                flip: true,
+                dismiss_on_outside: true,
+            });
+
         // Canvas viewport (clips to bounds, handles pan/zoom + marquee events)
         View::new()
             .key("canvas-viewport")
+            .user_data(ctx_registration)
             .style(
                 Style::new()
                     .width_fill()
@@ -337,7 +425,10 @@ impl CanvasState {
                 let selection = self.selection.clone();
                 let marquee = self.marquee.clone();
                 move |event| {
-                    // Start marquee drag on empty canvas
+                    // Start marquee drag on empty canvas.
+                    // ConsumeAndCapture ensures pointer_move events stay on
+                    // the viewport for the entire drag, even when the cursor
+                    // passes over child widgets.
                     marquee.set(MarqueeState {
                         active: true,
                         start: [event.local_x, event.local_y],
@@ -347,7 +438,11 @@ impl CanvasState {
                     if !event.modifiers.shift {
                         selection.update(|s| s.clear());
                     }
-                    EventResult::Propagate
+                    // Capture ensures pointer_move stays on the viewport
+                    // for the entire marquee drag, even over child widgets.
+                    // Safe: this handler only fires on empty-canvas clicks
+                    // (widget clicks are consumed by widget wrappers first).
+                    EventResult::ConsumeAndCapture
                 }
             })
             .on_pointer_move({
@@ -404,6 +499,19 @@ impl CanvasState {
                         });
                     }
                     EventResult::Propagate
+                }
+            })
+            .on_context_menu({
+                let selection = self.selection.clone();
+                let ctx_target = self.ctx_target.clone();
+                let ctx_visible = self.ctx_visible.clone();
+                let ctx_position = self.ctx_position.clone();
+                move |e| {
+                    selection.update(|s| s.clear());
+                    ctx_target.set(None);
+                    ctx_position.set((e.x, e.y));
+                    ctx_visible.set(true);
+                    EventResult::Consume
                 }
             })
     }
@@ -541,6 +649,71 @@ impl CanvasState {
         });
     }
 
+    /// Cut selected nodes (copy + delete).
+    pub fn cut_selected(&self) {
+        self.copy_selected();
+        self.delete_selected();
+    }
+
+    /// Toggle locked state on a specific node.
+    pub fn toggle_lock(&self, node_id: &str) {
+        let id = node_id.to_string();
+        self.update_active_root(|root| {
+            if let Some(node) = root.find_node_mut(&id) {
+                node.locked = !node.locked;
+            }
+        });
+    }
+
+    /// Toggle hidden state on a specific node.
+    pub fn toggle_hide(&self, node_id: &str) {
+        let id = node_id.to_string();
+        self.update_active_root(|root| {
+            if let Some(node) = root.find_node_mut(&id) {
+                node.hidden = !node.hidden;
+            }
+        });
+    }
+
+    /// Wrap selected nodes in a specific container widget.
+    pub fn wrap_selected_in(&self, container: Widget) {
+        let sel = self.selection.get_untracked();
+        if sel.is_empty() {
+            return;
+        }
+
+        self.update_active_root(|root| {
+            let ids: Vec<String> = sel.iter().cloned().collect();
+
+            let Some(first_id) = ids.first() else {
+                return;
+            };
+            let Some((parent_children, first_idx)) = root.find_parent_of_mut(first_id) else {
+                return;
+            };
+
+            let mut indices: Vec<usize> = Vec::new();
+            for (i, child) in parent_children.iter().enumerate() {
+                if ids.contains(&child.id.0) {
+                    indices.push(i);
+                }
+            }
+            indices.sort();
+
+            let mut removed: Vec<WidgetNode> = Vec::new();
+            for &i in indices.iter().rev() {
+                removed.push(parent_children.remove(i));
+            }
+            removed.reverse();
+
+            let wrapper = WidgetNode::new(container.clone()).with_children(removed);
+            let insert_at = first_idx.min(parent_children.len());
+            parent_children.insert(insert_at, wrapper);
+        });
+
+        self.selection.update(|s| s.clear());
+    }
+
     /// Wrap selected nodes in a VStack container.
     pub fn wrap_selected(&self) {
         let sel = self.selection.get_untracked();
@@ -634,6 +807,36 @@ impl CanvasState {
             .map(|c| self.render_node(c, app_theme))
             .collect();
 
+        // Repeater preview: stamp out faded copies of the template children
+        let child_views = if let Some(repeater) = &node.repeater {
+            let extra = repeater.sample_count.saturating_sub(1);
+            if extra > 0 && !node.children.is_empty() {
+                let mut all = child_views;
+                for i in 0..extra {
+                    for child in &node.children {
+                        let preview = render_widget(&child.widget, &child.style, {
+                            child
+                                .children
+                                .iter()
+                                .map(|c| self.render_node(c, app_theme))
+                                .collect()
+                        }, app_theme)
+                            .with_style(|s| s.opacity(0.4));
+                        all.push(
+                            View::new()
+                                .key(format!("rep-{i}-{}", child.id.0))
+                                .child(preview)
+                        );
+                    }
+                }
+                all
+            } else {
+                child_views
+            }
+        } else {
+            child_views
+        };
+
         // Render the widget visual (pointer-events disabled), themed with the app theme
         let widget_view = render_widget(&node.widget, &node.style, child_views, app_theme);
 
@@ -643,7 +846,6 @@ impl CanvasState {
         let is_selected = self.selection.get_untracked().contains(&id);
 
         let mut wrapper = View::new()
-            .key(format!("sel-{}", id))
             .child(widget_view)
             .on_pointer_down({
                 let selection = self.selection.clone();
@@ -756,6 +958,30 @@ impl CanvasState {
             });
             wrapper = wrapper.draggable(drag_data);
         }
+
+        // ── Context menu (right-click) ──────────────────────────────────
+        // Each node writes to the shared context menu signals. The single
+        // ContextMenuRegistration on the viewport builds items dynamically.
+        wrapper = wrapper.on_context_menu({
+            let selection = self.selection.clone();
+            let ctx_target = self.ctx_target.clone();
+            let ctx_visible = self.ctx_visible.clone();
+            let ctx_position = self.ctx_position.clone();
+            let id = id.clone();
+            move |e| {
+                // Select this node if not already in the selection
+                selection.update(|s| {
+                    if !s.contains(&id) {
+                        s.clear();
+                        s.insert(id.clone());
+                    }
+                });
+                ctx_target.set(Some(id.clone()));
+                ctx_position.set((e.x, e.y));
+                ctx_visible.set(true);
+                EventResult::Consume
+            }
+        });
 
         wrapper
     }

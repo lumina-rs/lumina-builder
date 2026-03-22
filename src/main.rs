@@ -170,6 +170,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let canvas = ws.canvas.clone();
             move || canvas.delete_selected()
         })
+        .shortcut(Shortcut::new(Modifier::Primary, Key::X), "Cut", {
+            let canvas = ws.canvas.clone();
+            move || canvas.cut_selected()
+        })
         .shortcut(Shortcut::copy(), "Copy", {
             let canvas = ws.canvas.clone();
             move || canvas.copy_selected()
