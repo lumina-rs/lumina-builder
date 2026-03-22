@@ -51,7 +51,7 @@ Foundations complete: Studio theme (4 variants × 4 size presets), AppBuilder in
 
 Recently completed: Canvas section complete — drag-to-reorder/reparent (with ancestry checks), palette-to-canvas drag, marquee selection, selection handles with SE resize grip, app theme for canvas content (Frosted/Obsidian/HighContrast via `.theme()` per widget, status bar picker), zoom to fit/selection (Cmd+0/Cmd+1). **Canvas zoom fully working** — zoom-toward-cursor, trackpad pinch-to-zoom via `on_magnify`, proportional scroll-zoom, snap-to-round-percentages, visual zoom via lumina's `Style::subtree_scale()` primitive.
 
-Not yet started: export, undo/redo, toolbar, project save/load, design linting, build & distribute, artboards, overlay screens, missing widget variants, material editor, node states, toast reactions.
+Not yet started: export, undo/redo, toolbar, project save/load, design linting, build & distribute, artboards, overlay screens, missing widget variants, material editor, node states, toast reactions, confirmation guards, keyboard shortcuts, tooltips, form validation.
 
 ### Resolved Upstream Primitives
 
@@ -94,7 +94,7 @@ The serializable UI tree that is the source of truth for every design.
   - [x] `ListView` — scrollable list with selection state, item click handling, and optional virtualization. Chat messages, search results, notification feeds.
   - [x] `Breadcrumb` — navigation path with clickable segments and separator. File paths, wizard steps, hierarchical navigation.
   - [ ] ~~`Toast`~~ — **removed from Widget enum**. Toasts are ephemeral, message-driven notifications — not canvas widgets. They are configured as message reactions at the project level (see §1.17 Toast Reactions).
-  - [x] `Dialog` — modal dialog with title, body content, and action buttons. Confirm/alert/input variants. Designed content inside a modal overlay — distinct from the overlay screen concept (§1.14) which is about full custom screens presented modally.
+  - [ ] ~~`Dialog`~~ — **removed from Widget enum**. Standard confirm/alert dialogs are ephemeral, message-driven UI — not canvas widgets. Confirm dialogs are configured as confirmation guards on messages; alerts as acknowledgment reactions (see §1.18 Confirmation Guards). Custom-content modals use overlay screens (§1.14).
   - [x] `Menu` — popup menu with items, sections, separators, keyboard shortcuts. Context menus, action menus on buttons.
   - [x] `MenuBar` — horizontal menu bar with dropdown menus. App-level navigation for desktop UIs.
 - [ ] **Node states**: `states: BTreeMap<String, WidgetNode>` on `WidgetNode` — named visual variants that replace the node's subtree at runtime based on application state. The node itself is the default state; named states are complete alternate subtrees (e.g., "loading", "error", "empty"). Empty by default, `serde(skip_serializing_if = "BTreeMap::is_empty")`. See §1.16 for the full design.
@@ -152,7 +152,7 @@ The central workspace where widgets are placed and arranged.
 - [x] **Trackpad pinch-to-zoom**: `on_magnify` handler receives `MagnifyEvent` from lumina (winit `PinchGesture`). Incremental delta applied as `factor = 1.0 + delta`, snap on `GesturePhase::Ended`.
 - [x] **Proportional scroll-zoom factor**: trackpad (`precise=true`) scales by `1.0 - delta_y * 0.004` for smooth proportional zoom; mouse wheel uses discrete 5% steps.
 - [x] **Zoom step snapping**: `snap_zoom()` snaps to round levels (10%, 25%, 50%, 75%, 100%, 150%, 200%, 300%, 400%, 500%) within 2% threshold. Applied on discrete mouse wheel and magnify gesture end, not during continuous trackpad input.
-- [ ] **Empty container placeholders**: editor-only visual affordances for containers with no children. Empty stacks (VStack, HStack, ZStack) collapse to 0×0 under flexbox layout, making them invisible and impossible to interact with. The canvas must render placeholder representations so users can see, select, and drag content into empty containers.
+- [ ] **Empty container placeholders**: editor-only visual affordances for containers with no children. Empty stacks (VStack, HStack, ZStack), chrome containers (Toolbar, StatusBar), and Dialog all collapse to 0×0 under flexbox layout, making them invisible and impossible to interact with. The canvas must render placeholder representations so users can see, select, and drag content into empty containers.
   - [ ] **Minimum editor size**: empty containers render with a minimum bounding box (~44×44pt or similar) on canvas, even though the runtime container would be zero-sized. This is purely a design-time affordance — it does not affect the description format or exported code.
   - [ ] **Placeholder visual**: dashed border outline with the container type label ("VStack", "HStack", "ZStack") centered inside. Visually distinct from containers that have content — uses a subdued, editor-chrome style that clearly reads as scaffolding rather than designed content.
   - [ ] **Enlarged drop hit area**: the drop zone for empty containers extends beyond the placeholder visual bounds, making it forgiving to drag content into a small target. Active drop target highlights with the standard drop zone style.
@@ -204,6 +204,10 @@ Template-based Rust code generation.
 - [ ] **Repeater export**: containers with `RepeaterBinding` export as `for` loops over the bound collection. Bound properties resolve to `item.field` expressions. Message events inside repeaters include item-identity payloads (see §1.13)
 - [ ] **Node state export**: nodes with states export as `match` expressions on a generated state enum. Each state variant renders the alternate subtree designed for that state. The state enum and an initial value are scaffolded in `app.rs`; the user transitions between states in `update()` (see §1.16)
 - [ ] **Toast reaction export**: generate a `toast_for_message()` function that maps message variants to configured toasts. Scaffold a `ToastManager` in `AppState` and wire it into the update loop (see §1.17)
+- [ ] **Confirmation guard export**: generate dialog presentation + message branching for guarded messages. Scaffold a `DialogManager` in `AppState` (see §1.18)
+- [ ] **Keyboard shortcut export**: generate shortcut registrations mapping key combos to messages via lumina's shortcut system (see §1.19)
+- [ ] **Tooltip export**: widgets with tooltips export with `.tooltip("text")` builder calls (see §1.20)
+- [ ] **Validation export**: input widgets with validation rules export with `.validation(rules)` and error display. Scaffold validation state in `AppState` (see §1.21)
 - [ ] Generated code must be idiomatic, readable, and `cargo fmt`-clean
 - [ ] `include_bytes!` embedding for project assets
 
@@ -514,7 +518,10 @@ Interactive prototype mode — press Play and use the design as if it were the r
 - [ ] **Preview mode toggle**: toolbar button or keyboard shortcut (Cmd+P) switches the canvas from design mode to preview mode. Design chrome (selection handles, palette, inspector) hides; the artboard fills the center pane.
 - [ ] **Full widget interactivity**: scroll views scroll, buttons are clickable, toggles toggle, text inputs accept text, select dropdowns open. All widgets render with real lumina-ui behavior, not the pointer-events-disabled design-mode rendering.
 - [ ] **Navigation works**: clicking a widget with a `NavigateTo` event switches to the target screen with an optional transition animation. A floating "back" button or Escape returns to the previous screen. Current screen name shown in a minimal HUD.
-- [ ] **Message events fire visually**: clicking a widget with a `Message` event shows a notification with the message variant name (e.g., "LoginSubmitted fired") — the user sees that wiring is connected without needing real app logic. If the message has a toast reaction configured (§1.17), preview shows the actual configured toast instead of the debug notification.
+- [ ] **Message events fire visually**: clicking a widget with a `Message` event shows a notification with the message variant name (e.g., "LoginSubmitted fired") — the user sees that wiring is connected without needing real app logic. If the message has a toast reaction (§1.17), preview shows the actual configured toast. If the message has a confirmation guard (§1.18), preview shows the actual dialog.
+- [ ] **Keyboard shortcuts active**: project-level keyboard shortcuts (§1.19) fire their bound messages in preview mode, so the user can verify shortcut wiring.
+- [ ] **Tooltips visible on hover**: widgets with tooltips (§1.20) show them on hover in preview mode.
+- [ ] **Validation feedback**: input widgets with validation rules (§1.21) show real-time error states in preview — type invalid input and see the error message appear.
 - [ ] **Device frame**: preview renders inside the active artboard dimensions (if set) with optional device bezel chrome, so the user sees exactly what the app looks like at the target size.
 - [ ] **Restart / reset**: button to reset all widget state (scroll positions, toggle values, text input contents, current screen) back to initial values.
 - [ ] **Exit to design**: Escape or clicking the preview toggle returns to design mode with the canvas position and selection preserved.
@@ -643,7 +650,7 @@ vstack(
 
 Real apps layer UI on top of other UI — confirmation dialogs, settings sheets, navigation drawers, onboarding overlays. The builder's screen model (§1.1) handles page-to-page navigation, but has no way to express "present this screen on top of the current one." Overlay screens fill that gap: design the overlay content as a full screen, configure its presentation style, and see it composited over the underlying screen on the canvas.
 
-This is distinct from placing a `Dialog` or `Toast` widget inside a screen's tree. Those are individual, often ephemeral widgets with standard system chrome. An overlay screen is a **full custom screen** (its own widget tree, its own layout) that happens to be presented modally rather than as a page replacement. Think: a settings sheet with a complex form, a media viewer overlay, a multi-step wizard modal, a slide-in filter drawer.
+This is distinct from standard confirm/alert dialogs (§1.18 — message reactions, not canvas widgets) or toast notifications (§1.17 — also message reactions). An overlay screen is a **full custom screen** (its own widget tree, its own layout) that happens to be presented modally rather than as a page replacement. Think: a settings sheet with a complex form, a media viewer overlay, a multi-step wizard modal, a slide-in filter drawer.
 
 #### Presentation Styles
 
@@ -980,12 +987,344 @@ Toast reactions are configured at the **project level**, keyed to message names.
 - **§1.11 Live Preview**: preview mode uses configured toast reactions for visual feedback, falling back to debug notifications for unconfigured messages.
 - **§1.13 Repeaters**: message events inside repeaters include item-identity payloads — toast reactions on those messages can use the same text regardless of which item triggered them (the toast is about the action, not the item).
 - **§1.16 Node States**: state transitions in preview mode can trigger toast reactions if the transition is message-driven.
+- **§1.18 Confirmation Guards**: toasts and guards are both message reactions. A message can have both a guard and a toast — the guard fires first, and if confirmed, the toast shows after the message proceeds.
 
 #### Prerequisites
 
 - §1.1 Description Format core must be complete (toast reactions extend Project)
 - §1.3 Inspector event wiring must be functional (toast section builds on the message binding UI)
 - §1.5 Export must handle messages before adding toast handler generation
+
+### 1.18 Confirmation Guards
+
+Standard confirm/alert dialogs have the same problem as toasts (§1.17): they're ephemeral, message-driven UI that doesn't belong on a canvas. A "Delete this item?" confirmation appears in response to an action and either proceeds or cancels — it has no persistent layout position. `Widget::Dialog` is removed from the Widget enum; standard dialogs become **message reactions**.
+
+#### Core Concept
+
+A confirmation guard **intercepts a message before it reaches `update()`**. When the guarded message fires, the runtime shows a confirm dialog. If the user confirms, the message proceeds. If they cancel, it's swallowed. This is transparent to the user's `update()` code — by the time `DeleteItem` arrives, it's already been confirmed.
+
+This covers two patterns:
+
+- **Confirm guard**: "Are you sure you want to delete?" — Confirm proceeds, Cancel swallows. The user's `update()` only sees confirmed messages.
+- **Alert reaction**: "Error: could not save" — Acknowledge-only dialog (OK button), no branching. The message has already been handled; the dialog is informational. Like a blocking toast.
+
+Custom-content modals (a settings form, a multi-step wizard, a media viewer) are **overlay screens** (§1.14) — they have their own widget tree and are designed visually. Confirmation guards handle the standard chrome case that doesn't warrant designing a full screen.
+
+#### Description Format
+
+- [ ] `Project` gains `confirmation_guards: BTreeMap<String, ConfirmationGuard>` — message name → guard configuration. Empty by default, `serde(skip_serializing_if = "BTreeMap::is_empty")`.
+- [ ] `ConfirmationGuard` struct:
+  ```rust
+  pub struct ConfirmationGuard {
+      pub title: String,                        // Dialog title ("Delete Item")
+      pub message: String,                      // Body text ("This cannot be undone.")
+      pub variant: GuardVariant,                // Confirm or Alert
+      pub confirm_label: Option<String>,        // Default: "OK" / "Confirm"
+      pub cancel_label: Option<String>,         // Default: "Cancel" (Confirm only)
+      pub destructive: bool,                    // Style confirm button as destructive (red)
+      pub cancel_message: Option<String>,       // Optional: message to fire on cancel
+  }
+
+  pub enum GuardVariant {
+      Confirm,    // Confirm / Cancel — message proceeds only on confirm
+      Alert,      // OK only — message already handled, dialog is informational
+  }
+  ```
+- [ ] **Remove `Widget::Dialog` from the Widget enum.** `DialogVariant` type is replaced by `GuardVariant`. The lumina-ui `dialog()` function is what gets called in generated code.
+
+#### Inspector
+
+- [ ] **Guard section on messages**: when a widget event is bound to a `Message` action, the inspector shows a "Confirmation" section below the toast section (§1.17). Toggle: "Require confirmation before this message fires."
+- [ ] **Guard configuration**: when enabled, the section expands to show:
+  - Variant picker (Confirm / Alert)
+  - Title text field
+  - Body message text field
+  - Confirm button label (default: "OK" for Alert, "Confirm" for Confirm)
+  - Cancel button label (Confirm variant only, default: "Cancel")
+  - Destructive toggle (styles confirm button red — for delete/remove/clear actions)
+  - Optional cancel message field (fires a different message on cancel, e.g., `DeleteCancelled`)
+- [ ] **Inline dialog preview**: the inspector renders a miniature preview of the configured dialog below the configuration fields, using the actual lumina-ui `dialog()` widget with the app theme.
+- [ ] **Project-level guard list**: a "Confirmation Guards" section in the project settings panel shows all configured guards — useful for auditing which messages are guarded and editing them in one place.
+
+#### Export
+
+- [ ] **Guard handler function**: `ui.rs` exports a `guard_for_message()` function mapping message variants to guard configurations:
+  ```rust
+  pub fn guard_for_message(message: &Message) -> Option<ConfirmationGuard> {
+      match message {
+          Message::DeleteItem => Some(ConfirmationGuard {
+              title: "Delete Item".into(),
+              message: "This cannot be undone.".into(),
+              variant: GuardVariant::Confirm,
+              destructive: true,
+              cancel_message: None,
+              ..Default::default()
+          }),
+          _ => None,
+      }
+  }
+  ```
+- [ ] **DialogManager in AppState**: `app.rs` scaffold includes a `DialogManager` that intercepts guarded messages, presents the dialog, and either forwards the message to `update()` on confirm or swallows it (or fires `cancel_message`) on cancel.
+- [ ] **Dialog rendering**: the generated app renders active dialogs using lumina-ui's `dialog()` widget in a modal overlay layer, above toasts.
+- [ ] **Guard + toast ordering**: if a message has both a guard and a toast reaction, the guard fires first. The toast only shows after the message is confirmed and processed.
+
+#### Live Preview (§1.11 integration)
+
+- [ ] **Configured guard display**: when a guarded message fires in preview mode, show the actual configured dialog. Confirm proceeds (fires the message, which may also trigger a toast). Cancel swallows or fires the cancel message.
+- [ ] **Alert display**: alert-variant guards show the dialog with a single OK button. The underlying message has already been processed.
+
+#### Design Linting (§1.8 integration)
+
+- [ ] **Unguarded destructive actions**: optional lint — if a message name matches destructive patterns (Delete, Remove, Clear, Reset) and has no confirmation guard, suggest adding one.
+- [ ] **Orphaned guards**: warn if a guard references a message name that no widget event fires.
+
+#### Interactions with Other Sections
+
+- **§1.1 Description Format**: confirmation guards extend `Project` with the `confirmation_guards` field. `Widget::Dialog` is removed.
+- **§1.3 Inspector**: the guard section follows the same collapsible pattern as toast reactions.
+- **§1.5 Export**: `guard_for_message()` and `DialogManager` are new generated code structures.
+- **§1.11 Live Preview**: preview mode shows actual configured dialogs for guarded messages.
+- **§1.14 Overlay Screens**: overlay screens are for custom-content modals; confirmation guards are for standard chrome confirm/alert dialogs.
+- **§1.17 Toast Reactions**: a message can have both a guard and a toast. The guard fires first; the toast shows after confirmation.
+
+#### Prerequisites
+
+- §1.1 Description Format core must be complete (guards extend Project)
+- §1.3 Inspector event wiring must be functional (guard section builds on the message binding UI)
+- §1.5 Export must handle messages before adding guard generation
+- §1.17 Toast Reactions should be designed first (guards build on the same message-reaction pattern)
+
+### 1.19 Keyboard Shortcuts (User's App)
+
+The builder has its own keybindings (§1.7), but there's no way for users to configure keyboard shortcuts in their exported app. Real desktop applications have extensive shortcut systems — Cmd+S to save, Cmd+Z to undo, Escape to cancel, arrow keys to navigate. These are **app-level key bindings that fire messages**, not widget events. Like toast reactions and confirmation guards, they're project-level metadata on the message system.
+
+#### Core Concept
+
+A keyboard shortcut maps a key combination to a message name. When the user presses Cmd+S in the running app, it fires `SaveDocument` — the same message a "Save" button's `on_click` might fire. Shortcuts and widget events are equivalent message sources. This means shortcuts automatically get any toast reactions, confirmation guards, or other message-level behavior configured in the builder.
+
+#### Description Format
+
+- [ ] `Project` gains `keyboard_shortcuts: Vec<KeyboardShortcut>` — ordered list of app-level shortcuts. Empty by default, `serde(skip_serializing_if = "Vec::is_empty")`.
+- [ ] `KeyboardShortcut` struct:
+  ```rust
+  pub struct KeyboardShortcut {
+      pub key: String,              // "s", "z", "Delete", "Escape", "ArrowUp", etc.
+      pub modifiers: Vec<Modifier>, // Platform-aware modifier keys
+      pub message: String,          // Message to fire
+  }
+
+  pub enum Modifier {
+      Cmd,    // Cmd on macOS, Ctrl on Windows/Linux (platform-mapped)
+      Shift,
+      Alt,    // Option on macOS
+      Ctrl,   // Always Ctrl, even on macOS (rare, for terminal-style bindings)
+  }
+  ```
+- [ ] `Modifier::Cmd` is platform-mapped: exports as `Cmd` on macOS and `Ctrl` on Windows/Linux. This matches user expectations — "Cmd+S" means "the primary modifier + S" regardless of platform.
+
+#### Inspector
+
+- [ ] **Shortcut field on messages**: when a widget event is bound to a `Message` action, the inspector shows an optional "Keyboard Shortcut" field below the message name. Click to record a key combo (press the keys, the field captures them). Shows the formatted shortcut (e.g., "⌘S", "⇧⌘Z").
+- [ ] **Shortcut conflict detection**: if the recorded combo conflicts with an existing shortcut in the project, show an inline warning naming the conflict.
+- [ ] **Project-level shortcut list**: a "Keyboard Shortcuts" section in project settings shows all configured shortcuts in a table — key combo, message name, which widget(s) also fire that message. Sortable, searchable, editable.
+
+#### Export
+
+- [ ] **Shortcut registration**: `ui.rs` exports shortcut registrations using lumina's keyboard shortcut system:
+  ```rust
+  pub fn register_shortcuts(app: &mut App) {
+      app.shortcut(Cmd + Key::S, || Message::SaveDocument);
+      app.shortcut(Cmd + Shift + Key::Z, || Message::Redo);
+      app.shortcut(Key::Escape, || Message::Cancel);
+      app.shortcut(Key::Delete, || Message::DeleteSelected);
+  }
+  ```
+- [ ] **Shortcut labels in UI**: widgets whose messages also have keyboard shortcuts can optionally display the shortcut via lumina-ui's `shortcut_label()`. Export generates this automatically for menu items and buttons that share a message with a shortcut.
+
+#### Live Preview (§1.11 integration)
+
+- [ ] **Shortcuts active in preview**: all configured keyboard shortcuts fire their bound messages in preview mode. The user presses Cmd+S and sees the same toast/guard behavior as clicking the Save button.
+- [ ] **Shortcut overlay**: a floating HUD (or Cmd+/ toggle) shows all active shortcuts in preview — helps users discover what's wired.
+
+#### Design Linting (§1.8 integration)
+
+- [ ] **Duplicate shortcuts**: error if two shortcuts use the same key combo.
+- [ ] **Platform conflicts**: warn if a shortcut conflicts with common OS-level shortcuts (Cmd+Q, Cmd+H, Cmd+Tab) that the app won't be able to intercept.
+- [ ] **Orphaned shortcuts**: warn if a shortcut fires a message that no widget event also fires (the shortcut works but there's no visual affordance for it).
+
+#### Interactions with Other Sections
+
+- **§1.1 Description Format**: keyboard shortcuts extend `Project` with the `keyboard_shortcuts` field.
+- **§1.5 Export**: shortcut registration is generated code, plus automatic `shortcut_label()` on matching menu items/buttons.
+- **§1.7 User Preferences**: the builder's own shortcuts (§1.7) and the user's app shortcuts (§1.19) are completely separate systems. The builder's shortcuts are for the builder UI; the user's app shortcuts are part of the design and get exported.
+- **§1.11 Live Preview**: shortcuts are active in preview mode.
+- **§1.17 Toast Reactions**: shortcuts fire messages, which trigger toast reactions normally.
+- **§1.18 Confirmation Guards**: shortcuts fire messages, which trigger confirmation guards normally.
+- **§1.20 Tooltips**: tooltip shortcut hints auto-populate from configured shortcuts.
+
+#### Prerequisites
+
+- §1.1 Description Format core must be complete (shortcuts extend Project)
+- §1.5 Export must handle messages (shortcuts are another message source)
+- lumina must support programmatic shortcut registration (verify API exists)
+
+### 1.20 Tooltips
+
+lumina-ui has tooltip infrastructure, and the builder uses it internally (palette item tooltips). But there's no way for users to add tooltips to widgets in their designs. Tooltips are ephemeral and hover-triggered — they're a **property of a widget**, not a separate widget placed on the canvas.
+
+#### Core Concept
+
+Any widget can have a tooltip. The user configures it in the inspector: text, optional keyboard shortcut hint, placement preference. The tooltip renders on hover at runtime using lumina-ui's tooltip system. On the canvas, tooltips are invisible (they'd fire constantly while designing); they're visible in preview mode.
+
+#### Description Format
+
+- [ ] `WidgetNode` gains `tooltip: Option<TooltipConfig>` — default `None`, `serde(skip_serializing_if = "Option::is_none")`.
+- [ ] `TooltipConfig` struct:
+  ```rust
+  pub struct TooltipConfig {
+      pub text: String,                         // Tooltip text
+      pub shortcut: Option<String>,             // Optional shortcut hint (e.g., "⌘S")
+      pub placement: TooltipPlacement,          // Preferred position relative to widget
+  }
+
+  pub enum TooltipPlacement {
+      Above,     // Default
+      Below,
+      Left,
+      Right,
+  }
+  ```
+- [ ] **Auto-shortcut hint**: if the widget's message also has a keyboard shortcut (§1.19), the tooltip's `shortcut` field auto-populates with the formatted key combo. The user can override or clear it.
+
+#### Inspector
+
+- [ ] **Tooltip section**: a collapsible "Tooltip" section in the inspector, available on any widget. Shows a text field for the tooltip message, a shortcut hint field (auto-populated from §1.19 if available), and a placement picker.
+- [ ] **Inline preview**: a small tooltip preview renders below the configuration, showing the styled tooltip as it will appear at runtime.
+
+#### Canvas
+
+- [ ] **Tooltip indicator**: widgets with tooltips show a small tooltip icon (speech bubble badge) on their selection frame — unobtrusive, visible when selected. This lets the designer see which widgets have tooltips without hovering.
+- [ ] **No tooltip rendering on canvas**: tooltips do NOT render on hover during design mode. They would fire constantly while selecting and editing widgets, which would be distracting. Tooltips are verified in preview mode.
+
+#### Export
+
+- [ ] **Tooltip builder calls**: widgets with tooltips export with `.tooltip("text")` or `.tooltip_with_shortcut("text", "⌘S")` in their builder chain:
+  ```rust
+  button("Save")
+      .on_click(|| Message::SaveDocument)
+      .tooltip_with_shortcut("Save document", "⌘S")
+      .build()
+  ```
+- [ ] **Placement**: non-default placement exports as `.tooltip_placement(TooltipPlacement::Below)`.
+
+#### Live Preview (§1.11 integration)
+
+- [ ] **Tooltips visible on hover**: in preview mode, hovering over a widget with a tooltip shows it with real styling, delay, and placement — identical to the exported app behavior.
+
+#### Design Linting (§1.8 integration)
+
+- [ ] **Missing tooltips on icon buttons**: optional lint — `IconButton` widgets without tooltips are inaccessible (no visible label, no hover hint). Suggest adding a tooltip.
+- [ ] **Tooltip contrast**: verify tooltip text passes contrast checks against the tooltip background (theme-dependent).
+
+#### Interactions with Other Sections
+
+- **§1.1 Description Format**: tooltips extend `WidgetNode` with the `tooltip` field.
+- **§1.3 Inspector**: the tooltip section follows the same collapsible pattern as style overrides.
+- **§1.5 Export**: tooltip builder calls are appended to widget builder chains.
+- **§1.11 Live Preview**: tooltips render on hover in preview mode only.
+- **§1.19 Keyboard Shortcuts**: shortcut hints auto-populate from configured shortcuts.
+- **Phase 4 Accessibility**: tooltips improve accessibility — screen readers announce tooltip text as the widget's description.
+
+#### Prerequisites
+
+- §1.1 Description Format core must be complete (tooltips extend WidgetNode)
+- §1.3 Inspector must be functional
+- lumina-ui tooltip widget must support the builder pattern (`.tooltip()` on any view)
+
+### 1.21 Form Validation
+
+Every form in every app validates user input — required fields, email format, minimum length, numeric ranges. Without builder support, users drop to code for the most basic input checking. Validation rules are **properties of input widgets**, not separate canvas elements. Error states are reactive and conditional — a red border and error message appear when validation fails, not as permanent layout residents.
+
+#### Core Concept
+
+Input widgets (TextInput, TextArea, NumberInput, Select) can have **validation rules** configured in the inspector. Each rule specifies a condition and an error message. At runtime, validation runs on input change (or on blur/submit, configurable) and shows error feedback using lumina-ui's validation infrastructure. On the canvas, the designer sees a preview of the error state; in preview mode, validation runs live.
+
+#### Description Format
+
+- [ ] Input widget variants gain `validation: Vec<ValidationRule>` — empty by default, `serde(skip_serializing_if = "Vec::is_empty")`.
+- [ ] `ValidationRule` struct:
+  ```rust
+  pub struct ValidationRule {
+      pub rule: ValidationType,
+      pub message: String,          // Error message shown when validation fails
+  }
+
+  pub enum ValidationType {
+      Required,                     // Field must not be empty
+      MinLength(usize),             // Minimum character count
+      MaxLength(usize),             // Maximum character count
+      Pattern(String),              // Regex pattern (e.g., r"^\S+@\S+\.\S+$")
+      Email,                        // Built-in email format check
+      Url,                          // Built-in URL format check
+      Range { min: f64, max: f64 }, // Numeric range (NumberInput)
+  }
+  ```
+- [ ] **Validation trigger**: `validation_trigger: ValidationTrigger` on input widgets — `OnChange` (validate as the user types), `OnBlur` (validate when the field loses focus), `OnSubmit` (validate only when the form is submitted). Default: `OnBlur`.
+
+#### Inspector
+
+- [ ] **Validation section**: when an input widget is selected, a collapsible "Validation" section appears in the inspector. Shows the list of rules with add/remove buttons.
+- [ ] **Rule editors**: each rule has a `select` for type (Required, Min Length, Email, Pattern, etc.) and a `text_input` for the error message. Type-specific fields appear as needed: `number_input` for min/max length, `text_input` for regex pattern, `number_input` pair for range.
+- [ ] **Trigger picker**: `select` for validation trigger (On Change / On Blur / On Submit) below the rules list.
+- [ ] **Error state preview**: a toggle in the validation section shows the widget in its error state on the canvas — red border, error message below. This is a design-time preview, not live validation. The designer can verify the error state looks correct within their layout.
+
+#### Canvas
+
+- [ ] **Error state preview**: when the inspector's error preview toggle is on, the input renders with its error styling (red border from lumina-ui's validation system, error text below). This is similar to node state previewing (§1.16) but simpler — just a toggle between valid and error appearance.
+- [ ] **Validation badge**: input widgets with validation rules show a small checkmark or shield icon on their selection frame, indicating that validation is configured.
+
+#### Export
+
+- [ ] **Validation rules on widgets**: input widgets with validation export with `.validation(rules)` in their builder chain:
+  ```rust
+  text_input(&state.email)
+      .on_change(|v| Message::EmailChanged(v))
+      .validation(vec![
+          ValidationRule::required("Email is required"),
+          ValidationRule::email("Please enter a valid email"),
+      ])
+      .validation_trigger(ValidationTrigger::OnBlur)
+      .build()
+  ```
+- [ ] **Validation state in AppState**: scaffold includes `validation_state: ValidationState` for tracking which fields have errors. The generated view reads validation state to conditionally show error styling.
+- [ ] **Form-level validation**: if multiple inputs on a screen have validation rules, export generates a `validate_screen()` function that runs all rules and returns a combined result — useful for submit-button guards ("disable Submit until all fields pass").
+
+#### Live Preview (§1.11 integration)
+
+- [ ] **Live validation**: in preview mode, input widgets validate in real time according to their trigger setting. Type an invalid email and see the error message appear. Clear the required field and see the "required" error. The designer verifies the validation UX without exporting.
+- [ ] **Submit validation**: if a button's message has form-level validation, clicking it in preview runs all validations and shows errors on failing fields.
+
+#### Design Linting (§1.8 integration)
+
+- [ ] **Unvalidated required fields**: optional lint — input widgets that the user has named with patterns suggesting required data (e.g., name contains "email", "password", "name") but have no validation rules.
+- [ ] **Error message contrast**: verify error message text passes contrast checks against the background.
+- [ ] **Error text clipping**: warn if the error message would be clipped by the input's container (needs space below the input for the error text).
+
+#### Interactions with Other Sections
+
+- **§1.1 Description Format**: validation rules extend input widget variants with the `validation` field.
+- **§1.3 Inspector**: the validation section follows the same collapsible pattern as style overrides and events.
+- **§1.5 Export**: validation builder calls and `ValidationState` scaffolding are new generated code.
+- **§1.11 Live Preview**: validation runs live in preview mode.
+- **§1.13 Repeaters**: input widgets inside repeaters can have validation rules — each repeated instance validates independently. Export generates per-item validation state.
+- **§1.16 Node States**: a form container could use node states for form-level states (editing / submitting / submitted), with validation gating the transition from editing to submitting.
+- **§1.18 Confirmation Guards**: form submission can combine validation (all fields pass?) with a confirmation guard (are you sure?) — validation runs first, guard fires only if validation passes.
+
+#### Prerequisites
+
+- §1.1 Description Format input widget variants must exist
+- §1.3 Inspector must be functional
+- lumina-ui validation infrastructure must support the builder pattern (`.validation()` on input widgets)
 
 ---
 
@@ -1164,7 +1503,7 @@ All available features have Studio theme overrides implemented. Shared element t
 | Phase | Name | Key Deliverable | Status |
 |-------|------|----------------|--------|
 | 0 | Prerequisites | lumina-ui widgets + lumina drag-and-drop | ✅ Complete |
-| 1 | Core Builder | Description format, canvas, inspector, palette, export, workspace shell, editing operations, user preferences, design linting, build & distribute, artboards, repeaters & data binding, overlay screens, material editor | In progress (69/203 items) |
+| 1 | Core Builder | Description format, canvas, inspector, palette, export, workspace shell, editing operations, user preferences, design linting, build & distribute, artboards, repeaters & data binding, overlay screens, material editor, toast reactions, confirmation guards, keyboard shortcuts, tooltips, form validation | In progress |
 | 2 | Assets | Image/icon management, project asset sidebar | Not started |
 | 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens | Not started |
 | 4 | Accessibility | Live auditing overlay, simulation modes, AI assistant | Not started |
