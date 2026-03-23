@@ -3,6 +3,9 @@
 //! Ties together palette (left), canvas (center), and inspector (right)
 //! in a split-pane layout with toolbar and status bar.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use lumina::{EventResult, Signal, Style, View};
 use lumina_ui::layout::{label, vstack};
 use lumina_ui::theme::ThemeContext;
@@ -10,6 +13,7 @@ use lumina_ui::widgets::{
     self, menu_bar, menu_bar_item, menu_item, menu_separator, panel, scroll_view, split_view,
     status_bar,
 };
+use lumina_ui::ScrollState;
 
 use crate::canvas::CanvasState;
 use crate::description::{
@@ -374,6 +378,17 @@ pub struct Workspace {
 
     /// App theme dropdown open state.
     app_theme_open: Signal<bool>,
+
+    /// Scroll state for the screen list.
+    pub screen_list_scroll: Signal<ScrollState>,
+
+    // Layout-derived scroll bounds (Rc<Cell> to avoid reactive rebuild loops).
+    pub palette_content_h: Rc<Cell<f32>>,
+    pub palette_viewport_h: Rc<Cell<f32>>,
+    pub inspector_content_h: Rc<Cell<f32>>,
+    pub inspector_viewport_h: Rc<Cell<f32>>,
+    pub screen_content_h: Rc<Cell<f32>>,
+    pub screen_viewport_h: Rc<Cell<f32>>,
 }
 
 impl Workspace {
@@ -403,6 +418,13 @@ impl Workspace {
             inner_ratio: Signal::new(0.75),
             app_theme_idx,
             app_theme_open: Signal::new(false),
+            screen_list_scroll: Signal::new(ScrollState::new()),
+            palette_content_h: Rc::new(Cell::new(0.0)),
+            palette_viewport_h: Rc::new(Cell::new(0.0)),
+            inspector_content_h: Rc::new(Cell::new(0.0)),
+            inspector_viewport_h: Rc::new(Cell::new(0.0)),
+            screen_content_h: Rc::new(Cell::new(0.0)),
+            screen_viewport_h: Rc::new(Cell::new(0.0)),
         }
     }
 
@@ -629,6 +651,9 @@ impl Workspace {
 
         let content = vstack(items).gap(4.0).build();
         let scrollable = scroll_view(content)
+            .scroll(&self.screen_list_scroll)
+            .key_prefix("screens")
+            .external_bounds()
             .build()
             .with_style(|s| s.width_percent(100.0).height(200.0));
 

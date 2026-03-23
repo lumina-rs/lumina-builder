@@ -15,6 +15,7 @@ use lumina_ui::widgets::{
     self, SelectOption, TextFieldState, panel, scroll_view, select_items, select_option,
     text_input,
 };
+use lumina_ui::ScrollState;
 
 use crate::description::{
     AlignItems, BadgeVariant, ButtonVariant, ColorValue, Dimension, Edges, EventAction,
@@ -96,6 +97,8 @@ pub struct InspectorState {
     active_screen: Signal<usize>,
     selection: Signal<HashSet<String>>,
     cache: Rc<RefCell<EditorCache>>,
+    /// Scroll state for the inspector panel.
+    pub scroll: Signal<ScrollState>,
 }
 
 impl InspectorState {
@@ -109,6 +112,7 @@ impl InspectorState {
             active_screen,
             selection,
             cache: Rc::new(RefCell::new(EditorCache::default())),
+            scroll: Signal::new(ScrollState::new()),
         }
     }
 
@@ -134,7 +138,7 @@ impl InspectorState {
         let proj = self.project.get();
         let idx = self.active_screen.get();
         let Some(screen) = proj.screens.get(idx) else {
-            return build_panel(vec![header]);
+            return build_panel(vec![header], &self.scroll);
         };
         let doc = &screen.root;
 
@@ -146,7 +150,7 @@ impl InspectorState {
                     .font_size(small)
                     .color(tc.text_secondary)
                     .build(),
-            ]);
+            ], &self.scroll);
         }
 
         // Multi-selection
@@ -157,12 +161,12 @@ impl InspectorState {
                     .font_size(small)
                     .color(tc.text_secondary)
                     .build(),
-            ]);
+            ], &self.scroll);
         }
 
         // Single selection
         let Some(id) = sel.iter().next() else {
-            return build_panel(vec![header]);
+            return build_panel(vec![header], &self.scroll);
         };
         let Some(node) = doc.find_node(id) else {
             return build_panel(vec![
@@ -171,7 +175,7 @@ impl InspectorState {
                     .font_size(small)
                     .color(tc.text_secondary)
                     .build(),
-            ]);
+            ], &self.scroll);
         };
 
         // Ensure cache is for the current node
@@ -282,7 +286,7 @@ impl InspectorState {
             &*theme,
         ));
 
-        build_panel(items)
+        build_panel(items, &self.scroll)
     }
 }
 
@@ -290,12 +294,15 @@ impl InspectorState {
 // Panel Helper
 // =============================================================================
 
-fn build_panel(items: Vec<View>) -> View {
+fn build_panel(items: Vec<View>, scroll: &Signal<ScrollState>) -> View {
     let content = vstack(items)
         .gap(8.0)
         .build()
         .with_style(|s| s.width_percent(100.0).padding_vh(4.0, 8.0));
     let scrollable = scroll_view(content)
+        .scroll(scroll)
+        .key_prefix("inspector")
+        .external_bounds()
         .build()
         .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0));
 

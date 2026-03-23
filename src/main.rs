@@ -113,6 +113,95 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 canvas.center_in_viewport(est_viewport_w, est_viewport_h);
             }
         })
+        // ── Scroll infrastructure ────────────────────────────────────────
+        //
+        // Content/viewport heights live in Rc<Cell> (not the signal) so
+        // after_layout can update them without triggering reactive rebuilds.
+        // The tick callback reads these cells to set bounds before physics.
+        .on_tick({
+            let palette_scroll = ws.palette.scroll.clone();
+            let inspector_scroll = ws.inspector.scroll.clone();
+            let screen_scroll = ws.screen_list_scroll.clone();
+            let pal_ch = ws.palette_content_h.clone();
+            let pal_vh = ws.palette_viewport_h.clone();
+            let ins_ch = ws.inspector_content_h.clone();
+            let ins_vh = ws.inspector_viewport_h.clone();
+            let scr_ch = ws.screen_content_h.clone();
+            let scr_vh = ws.screen_viewport_h.clone();
+            move |dt| {
+                for (scroll_signal, ch, vh) in [
+                    (&palette_scroll, &pal_ch, &pal_vh),
+                    (&inspector_scroll, &ins_ch, &ins_vh),
+                    (&screen_scroll, &scr_ch, &scr_vh),
+                ] {
+                    let c = ch.get();
+                    let v = vh.get();
+                    let mut state = scroll_signal.get_untracked();
+                    // Always keep bounds current so on_scroll has correct limits.
+                    // Use set_quiet for bounds-only updates (PartialEq ignores
+                    // bounds, so set() would silently drop the write).
+                    state.set_bounds(0.0, 0.0, c, v);
+                    let max_scroll = (c - v).max(0.0);
+                    if max_scroll <= 0.0
+                        && state.offset().abs() < 0.1
+                        && state.velocity().abs() < 0.1
+                    {
+                        scroll_signal.set_quiet(state);
+                        continue;
+                    }
+                    state.tick(dt, c, v, 0.05);
+                    scroll_signal.set(state);
+                }
+            }
+        })
+        .after_layout({
+            let palette_scroll = ws.palette.scroll.clone();
+            let inspector_scroll = ws.inspector.scroll.clone();
+            let screen_scroll = ws.screen_list_scroll.clone();
+            let pal_ch = ws.palette_content_h.clone();
+            let pal_vh = ws.palette_viewport_h.clone();
+            let ins_ch = ws.inspector_content_h.clone();
+            let ins_vh = ws.inspector_viewport_h.clone();
+            let scr_ch = ws.screen_content_h.clone();
+            let scr_vh = ws.screen_viewport_h.clone();
+            move |tree| {
+                // Read layout sizes into cells AND directly onto the scroll
+                // state (via set_quiet — no reactive rebuild).
+                for (prefix, ch, vh, scroll) in [
+                    ("palette", &pal_ch, &pal_vh, &palette_scroll),
+                    ("inspector", &ins_ch, &ins_vh, &inspector_scroll),
+                    ("screens", &scr_ch, &scr_vh, &screen_scroll),
+                ] {
+                    let vp_key = format!("{prefix}-scroll-viewport");
+                    if let Some((_, content_h)) = tree.content_size_by_key(&vp_key) {
+                        ch.set(content_h);
+                    }
+                    if let Some((_, rect)) = tree.view_by_key(&vp_key) {
+                        vh.set(rect.height);
+                    }
+                    // Persist bounds onto the signal so on_scroll sees them
+                    let mut state = scroll.get_untracked();
+                    state.set_bounds(0.0, 0.0, ch.get(), vh.get());
+                    scroll.set_quiet(state);
+                }
+                // Apply scroll offsets to the tree (render-time, no rebuild)
+                tree.set_scroll_offset_by_key(
+                    "palette-scroll-content",
+                    0.0,
+                    -palette_scroll.get_untracked().offset(),
+                );
+                tree.set_scroll_offset_by_key(
+                    "inspector-scroll-content",
+                    0.0,
+                    -inspector_scroll.get_untracked().offset(),
+                );
+                tree.set_scroll_offset_by_key(
+                    "screens-scroll-content",
+                    0.0,
+                    -screen_scroll.get_untracked().offset(),
+                );
+            }
+        })
         // ── Theme shortcuts ────────────────────────────────────────────
         .shortcut(Shortcut::new(Modifier::Shift, Key::D), "Cycle theme", {
             let scheme = scheme.clone();

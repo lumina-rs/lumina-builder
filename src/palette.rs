@@ -12,6 +12,7 @@ use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
     IconSource, TextFieldState, draggable, icon, panel, scroll_view, text_input,
 };
+use lumina_ui::ScrollState;
 
 use crate::canvas::PaletteDragPayload;
 use crate::description::{Project, Widget, WidgetNode};
@@ -235,6 +236,8 @@ pub struct PaletteState {
     search: TextFieldState,
     /// Which categories are expanded (by name). All expanded by default.
     expanded: Signal<HashSet<&'static str>>,
+    /// Scroll state for the palette content.
+    pub scroll: Signal<ScrollState>,
 }
 
 impl PaletteState {
@@ -250,6 +253,7 @@ impl PaletteState {
             selection,
             search: TextFieldState::new(""),
             expanded: Signal::new(all_expanded),
+            scroll: Signal::new(ScrollState::new()),
         }
     }
 
@@ -335,6 +339,9 @@ impl PaletteState {
 
         let content = vstack(items).gap(2.0).build();
         let scrollable = scroll_view(content)
+            .scroll(&self.scroll)
+            .key_prefix("palette")
+            .external_bounds()
             .build()
             .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0));
 
