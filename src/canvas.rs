@@ -9,9 +9,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use lumina::{
-    Color, DragData, EventResult, GesturePhase, Overflow, Signal, Style, StyleOverride, View,
-};
+use lumina::{Color, DragData, EventResult, GesturePhase, Overflow, Signal, Style, StyleOverride, View};
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::Theme;
@@ -1384,13 +1382,17 @@ fn render_widget(
 
 /// Applies NodeStyle overrides to a rendered widget view.
 ///
-/// Uses `with_style` (Style) for visual properties like corner_radius,
-/// background, and border which are available on the Style struct.
+/// Applies all NodeStyle overrides to a rendered view via `with_style`.
+///
+/// Covers dimensions, spacing, flex, visual, alignment, and text_color.
+/// Font size and font weight are text-level properties applied per-widget
+/// in `render_widget`, not here.
 fn apply_node_style(view: View, style: &NodeStyle) -> View {
     if style.is_empty() {
         return view;
     }
 
+    // Pre-resolve color values outside the closure (ColorValue isn't Copy).
     let opacity = style.opacity;
     let corner_radius = style.corner_radius;
     let border_width = style.border_width;
@@ -1400,25 +1402,49 @@ fn apply_node_style(view: View, style: &NodeStyle) -> View {
         .and_then(|c| c.to_color())
         .unwrap_or(Color::hex(0x888888));
     let background = style.background.as_ref().and_then(|c| c.to_color());
+    let text_color = style.text_color.as_ref().and_then(|c| c.to_color());
     let flex_grow = style.flex_grow;
+    let flex_shrink = style.flex_shrink;
 
-    view.with_style(move |s| {
-        let mut s = s;
-        if let Some(o) = opacity {
-            s = s.opacity(o);
-        }
-        if let Some(r) = corner_radius {
-            s = s.corner_radius(r);
-        }
-        if let Some(bw) = border_width {
-            s = s.border(bw, border_color);
-        }
-        if let Some(bg) = background {
-            s = s.background(bg);
-        }
-        if let Some(fg) = flex_grow {
-            s = s.flex_grow(fg);
-        }
+    // Dimensions — lumina's types are used directly (no conversion needed).
+    let width = style.width;
+    let height = style.height;
+    let min_width = style.min_width;
+    let min_height = style.min_height;
+    let max_width = style.max_width;
+    let max_height = style.max_height;
+
+    // Spacing: [top, right, bottom, left] or None.
+    let padding = style.padding.as_ref().map(|e| e.to_array());
+    let margin = style.margin.as_ref().map(|e| e.to_array());
+
+    // Alignment — lumina's types used directly.
+    let align_items = style.align_items;
+    let justify_content = style.justify_content;
+
+    view.with_style(move |mut s| {
+        // Dimensions
+        if let Some(w) = width { s.width = w; }
+        if let Some(h) = height { s.height = h; }
+        if let Some(mw) = min_width { s.min_width = mw; }
+        if let Some(mh) = min_height { s.min_height = mh; }
+        if let Some(mw) = max_width { s.max_width = mw; }
+        if let Some(mh) = max_height { s.max_height = mh; }
+        // Spacing
+        if let Some(p) = padding { s.padding = p; }
+        if let Some(m) = margin { s.margin = m; }
+        // Flex
+        if let Some(fg) = flex_grow { s = s.flex_grow(fg); }
+        if let Some(fs) = flex_shrink { s = s.flex_shrink(fs); }
+        // Visual
+        if let Some(o) = opacity { s = s.opacity(o); }
+        if let Some(r) = corner_radius { s = s.corner_radius(r); }
+        if let Some(bw) = border_width { s = s.border(bw, border_color); }
+        if let Some(bg) = background { s = s.background(bg); }
+        if let Some(tc) = text_color { s = s.text_color(tc); }
+        // Alignment
+        if let Some(ai) = align_items { s = s.align(ai); }
+        if let Some(jc) = justify_content { s = s.justify(jc); }
         s
     })
 }

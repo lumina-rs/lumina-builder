@@ -17,7 +17,7 @@ path = "src/main.rs"
 devtools = ["lumina-ui/devtools"]
 
 [dependencies]
-lumina = { path = "../lumina" }
+lumina = { path = "../lumina", features = ["serde"] }
 lumina-ui = { path = "../lumina-ui" }
 
 # Windowing and GPU

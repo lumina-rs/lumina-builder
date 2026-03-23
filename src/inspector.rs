@@ -8,13 +8,17 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use lumina::{EventResult, FontWeight, Signal, View};
+use lumina::{Color, EventResult, FontWeight, Signal, View};
 use lumina_ui::layout::{divider, hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
-use lumina_ui::widgets::{self, TextFieldState, panel, scroll_view, text_input};
+use lumina_ui::widgets::{
+    self, SelectOption, TextFieldState, panel, scroll_view, select_items, select_option,
+    text_input,
+};
 
 use crate::description::{
-    BadgeVariant, ButtonVariant, EventAction, NodeStyle, Project, RepeaterBinding, Widget,
+    AlignItems, BadgeVariant, ButtonVariant, ColorValue, Dimension, Edges, EventAction,
+    FontWeight as DescFontWeight, JustifyContent, NodeStyle, Project, RepeaterBinding, Widget,
     WidgetNode,
 };
 
@@ -1120,7 +1124,7 @@ fn enum_editor(
         .on_change({
             let doc = doc.clone();
             let id = node_id.to_string();
-            move |idx: usize| {
+            move |idx: usize, _label: &str| {
                 doc.update_node(&id, move |node| {
                     updater(&mut node.widget, idx);
                 });
@@ -1285,6 +1289,424 @@ fn slider_row(
     vstack(vec![lbl, row]).gap(2.0).build()
 }
 
+/// Dimension editor — mode select (Default/Auto/Px/%) + number input for value.
+///
+/// Uses `select_items` with per-item `on_select` closures so each option
+/// carries its own write action. No index mapping.
+fn dimension_editor(
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    node_id: &str,
+    label_text: &str,
+    value: &Option<Dimension>,
+    theme: &dyn lumina_ui::theme::Theme,
+    updater: fn(&mut NodeStyle, Option<Dimension>),
+) -> View {
+    let body = theme.font_size();
+    let tc = theme.colors();
+
+    let (mode_idx, num_val) = match value {
+        None => (0usize, 0.0),
+        Some(Dimension::Auto) => (1, 0.0),
+        Some(Dimension::Px(v)) => (2, *v),
+        Some(Dimension::Percent(v)) => (3, *v),
+    };
+
+    let mode_sig = cache
+        .borrow_mut()
+        .enum_signal(&format!("__dim_mode_{label_text}__"), mode_idx);
+    let open_sig = cache
+        .borrow_mut()
+        .bool_signal(&format!("__dim_open_{label_text}__"), false);
+    let val_sig = cache
+        .borrow_mut()
+        .float_signal(&format!("__dim_val_{label_text}__"), num_val);
+
+    let lbl = label(label_text)
+        .font_size(body)
+        .color(tc.text_secondary)
+        .build();
+
+    // Build per-item on_select actions — each captures the val_sig to read
+    // the current number when switching to Px or %.
+    let make_option = |name: &str, dim_fn: fn(f32) -> Option<Dimension>| -> SelectOption {
+        select_option(name).on_select({
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            let vs = val_sig.clone();
+            move || {
+                let v = vs.get_untracked();
+                let dim = dim_fn(v);
+                let id = id.clone();
+                doc.update_node(&id, move |node| updater(&mut node.style, dim));
+            }
+        })
+    };
+
+    let options = vec![
+        select_option("Default").on_select({
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            move || {
+                let id = id.clone();
+                doc.update_node(&id, move |node| updater(&mut node.style, None));
+            }
+        }),
+        select_option("Auto").on_select({
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            move || {
+                let id = id.clone();
+                doc.update_node(&id, move |node| {
+                    updater(&mut node.style, Some(Dimension::Auto));
+                });
+            }
+        }),
+        make_option("Px", |v| Some(Dimension::Px(v))),
+        make_option("%", |v| Some(Dimension::Percent(v))),
+    ];
+
+    let mode_select = select_items(&options, &mode_sig)
+        .open_signal(&open_sig)
+        .theme(theme)
+        .build()
+        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+
+    let ni = widgets::number_input(&val_sig)
+        .step(1.0)
+        .precision(0)
+        .on_change({
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            let mode_sig = mode_sig.clone();
+            move |val: f32| {
+                let mode = mode_sig.get_untracked().unwrap_or(0);
+                let dim = match mode {
+                    2 => Some(Dimension::Px(val)),
+                    3 => Some(Dimension::Percent(val)),
+                    _ => return, // Default/Auto don't use the number
+                };
+                doc.update_node(&id, move |node| updater(&mut node.style, dim));
+            }
+        })
+        .build()
+        .with_style(|s| s.width(56.0).flex_shrink(0.0));
+
+    let row = hstack(vec![mode_select, ni])
+        .gap(4.0)
+        .build()
+        .with_style(|s| s.width_percent(100.0));
+    vstack(vec![lbl, row]).gap(2.0).build()
+}
+
+/// Edges editor — uniform or individual (T/R/B/L) number inputs for padding/margin.
+fn edges_editor(
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    node_id: &str,
+    label_text: &str,
+    value: &Option<Edges>,
+    theme: &dyn lumina_ui::theme::Theme,
+    updater: fn(&mut NodeStyle, Option<Edges>),
+) -> View {
+    let body = theme.font_size();
+    let tc = theme.colors();
+
+    let [top, right, bottom, left] = match value {
+        Some(edges) => edges.to_array(),
+        None => [0.0; 4],
+    };
+    let is_individual = matches!(value, Some(Edges::Individual { .. }));
+
+    let lbl = label(label_text)
+        .font_size(body)
+        .color(tc.text_secondary)
+        .build();
+
+    if is_individual {
+        // Four individual inputs
+        let names = ["T", "R", "B", "L"];
+        let vals = [top, right, bottom, left];
+        let mut row_items = Vec::new();
+        for (i, (name, &val)) in names.iter().zip(vals.iter()).enumerate() {
+            let sig = cache
+                .borrow_mut()
+                .float_signal(&format!("__edges_{label_text}_{i}__"), val);
+            let ni = widgets::number_input(&sig)
+                .step(1.0)
+                .precision(0)
+                .on_change({
+                    let doc = doc.clone();
+                    let id = node_id.to_string();
+                    let cache_ref = cache.clone();
+                    let label_t = label_text.to_string();
+                    move |_val: f32| {
+                        let c = cache_ref.borrow();
+                        let t = c.floats.get(&format!("__edges_{label_t}_0__"))
+                            .map(|s| s.get_untracked()).unwrap_or(0.0);
+                        let r = c.floats.get(&format!("__edges_{label_t}_1__"))
+                            .map(|s| s.get_untracked()).unwrap_or(0.0);
+                        let b = c.floats.get(&format!("__edges_{label_t}_2__"))
+                            .map(|s| s.get_untracked()).unwrap_or(0.0);
+                        let l = c.floats.get(&format!("__edges_{label_t}_3__"))
+                            .map(|s| s.get_untracked()).unwrap_or(0.0);
+                        drop(c);
+                        let all_zero = t.abs() < 0.001
+                            && r.abs() < 0.001
+                            && b.abs() < 0.001
+                            && l.abs() < 0.001;
+                        doc.update_node(&id, move |node| {
+                            updater(
+                                &mut node.style,
+                                if all_zero {
+                                    None
+                                } else {
+                                    Some(Edges::Individual {
+                                        top: t,
+                                        right: r,
+                                        bottom: b,
+                                        left: l,
+                                    })
+                                },
+                            );
+                        });
+                    }
+                })
+                .build()
+                .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+            let name_lbl = label(*name)
+                .font_size(body)
+                .color(tc.text_secondary)
+                .build();
+            row_items.push(vstack(vec![name_lbl, ni]).gap(1.0).build());
+        }
+
+        // Toggle back to uniform (using the current top value from cache)
+        let toggle = View::new()
+            .child(
+                widgets::checkbox(true, "Individual")
+                    .build()
+                    .with_style(|s| s.pointer_events_none()),
+            )
+            .on_pointer_down({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                let cache_ref = cache.clone();
+                let label_t = label_text.to_string();
+                move |_| {
+                    let v = cache_ref.borrow()
+                        .floats.get(&format!("__edges_{label_t}_0__"))
+                        .map(|s| s.get_untracked())
+                        .unwrap_or(0.0);
+                    doc.update_node(&id, move |node| {
+                        updater(
+                            &mut node.style,
+                            if v.abs() < 0.001 { None } else { Some(Edges::Uniform(v)) },
+                        );
+                    });
+                    EventResult::Consume
+                }
+            });
+
+        let grid = hstack(row_items)
+            .gap(4.0)
+            .build()
+            .with_style(|s| s.width_percent(100.0));
+        vstack(vec![lbl, toggle, grid]).gap(2.0).build()
+    } else {
+        // Uniform: single number input
+        let sig = cache
+            .borrow_mut()
+            .float_signal(&format!("__edges_{label_text}_uniform__"), top);
+        let ni = widgets::number_input(&sig)
+            .step(1.0)
+            .precision(0)
+            .on_change({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                move |val: f32| {
+                    doc.update_node(&id, move |node| {
+                        updater(
+                            &mut node.style,
+                            if val.abs() < 0.001 {
+                                None
+                            } else {
+                                Some(Edges::Uniform(val))
+                            },
+                        );
+                    });
+                }
+            })
+            .build()
+            .with_style(|s| s.width_percent(100.0));
+
+        // Toggle to individual (expanding uniform to all four sides)
+        let toggle = View::new()
+            .child(
+                widgets::checkbox(false, "Individual")
+                    .build()
+                    .with_style(|s| s.pointer_events_none()),
+            )
+            .on_pointer_down({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                let v = top;
+                move |_| {
+                    doc.update_node(&id, move |node| {
+                        updater(
+                            &mut node.style,
+                            if v.abs() < 0.001 {
+                                None
+                            } else {
+                                Some(Edges::Individual {
+                                    top: v,
+                                    right: v,
+                                    bottom: v,
+                                    left: v,
+                                })
+                            },
+                        );
+                    });
+                    EventResult::Consume
+                }
+            });
+
+        vstack(vec![lbl, ni, toggle]).gap(2.0).build()
+    }
+}
+
+/// Color editor — color picker swatch + Clear button.
+fn color_editor(
+    doc: &DocRef,
+    node_id: &str,
+    label_text: &str,
+    value: &Option<ColorValue>,
+    theme: &dyn lumina_ui::theme::Theme,
+    updater: fn(&mut NodeStyle, Option<ColorValue>),
+) -> View {
+    let body = theme.font_size();
+    let tc = theme.colors();
+
+    let color = value
+        .as_ref()
+        .and_then(|c| c.to_color())
+        .unwrap_or(Color::hex(0x888888));
+
+    let lbl = label(label_text)
+        .font_size(body)
+        .color(tc.text_secondary)
+        .build();
+
+    let picker = widgets::color_picker(color)
+        .swatch_size(24.0)
+        .on_change({
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            move |color: Color| {
+                let cv = ColorValue::from_color(color);
+                doc.update_node(&id, move |node| {
+                    updater(&mut node.style, Some(cv.clone()));
+                });
+            }
+        })
+        .theme(theme)
+        .build();
+
+    let clear = widgets::button("Clear")
+        .variant(lumina_ui::widgets::ButtonVariant::Ghost)
+        .theme(theme)
+        .build()
+        .on_pointer_down({
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            move |_| {
+                doc.update_node(&id, move |node| updater(&mut node.style, None));
+                EventResult::Consume
+            }
+        });
+
+    let row = hstack(vec![picker, clear])
+        .gap(4.0)
+        .build()
+        .with_style(|s| s.width_percent(100.0));
+
+    vstack(vec![lbl, row]).gap(2.0).build()
+}
+
+/// Select editor for NodeStyle enums — each option carries its own on_select action.
+fn style_select_editor(
+    cache: &Rc<RefCell<EditorCache>>,
+    label_text: &str,
+    options: Vec<SelectOption>,
+    current: usize,
+    theme: &dyn lumina_ui::theme::Theme,
+) -> View {
+    let body = theme.font_size();
+    let tc = theme.colors();
+
+    let sig = cache
+        .borrow_mut()
+        .enum_signal(&format!("__style_{label_text}__"), current);
+    let open = cache
+        .borrow_mut()
+        .bool_signal(&format!("__style_{label_text}_open__"), false);
+
+    let lbl = label(label_text)
+        .font_size(body)
+        .color(tc.text_secondary)
+        .build();
+
+    let sel = select_items(&options, &sig)
+        .open_signal(&open)
+        .theme(theme)
+        .build()
+        .with_style(|s| s.width_percent(100.0));
+
+    vstack(vec![lbl, sel]).gap(2.0).build()
+}
+
+/// Section label helper for subsection headers.
+fn section_label(text: &str, theme: &dyn lumina_ui::theme::Theme) -> View {
+    let tc = theme.colors();
+    let small = theme.small_size();
+    label(text)
+        .font_size(small)
+        .color(tc.text_secondary)
+        .build()
+        .with_style(|s| s.padding_top(4.0))
+}
+
+/// Builds a Vec of SelectOption with on_select closures for an `Option<T>` NodeStyle field.
+///
+/// First option is always "Default" (sets field to None). Remaining options map
+/// to specific enum variants.
+fn make_enum_options<T: Copy + 'static>(
+    doc: &DocRef,
+    node_id: &str,
+    variants: &[(&str, T)],
+    updater: fn(&mut NodeStyle, Option<T>),
+) -> Vec<SelectOption> {
+    let mut opts = vec![select_option("Default").on_select({
+        let doc = doc.clone();
+        let id = node_id.to_string();
+        move || {
+            let id = id.clone();
+            doc.update_node(&id, move |node| updater(&mut node.style, None));
+        }
+    })];
+    for &(name, value) in variants {
+        opts.push(select_option(name).on_select({
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            move || {
+                let id = id.clone();
+                doc.update_node(&id, move |node| updater(&mut node.style, Some(value)));
+            }
+        }));
+    }
+    opts
+}
+
 fn build_style_editors(
     project: &Signal<Project>,
     active_screen: &Signal<usize>,
@@ -1297,81 +1719,85 @@ fn build_style_editors(
         project: project.clone(),
         active_screen: active_screen.clone(),
     };
+    let body = theme.font_size();
+    let tc = theme.colors();
     let mut items = Vec::new();
 
-    items.push(slider_row(
-        &doc,
-        cache,
-        node_id,
-        "Opacity",
-        "__style_opacity__",
-        "style-opacity",
-        style.opacity.unwrap_or(1.0),
-        0.0,
-        1.0,
-        2,
-        theme,
-        |s, v| {
-            s.opacity = if (v - 1.0).abs() < 0.001 {
-                None
-            } else {
-                Some(v)
-            }
-        },
-        |v| (v - 1.0).abs() < 0.001,
+    // ── Dimensions ──────────────────────────────────────────────────────
+    items.push(section_label("Dimensions", theme));
+    for (name, value, updater) in [
+        ("Width", &style.width, NodeStyle::set_width as fn(&mut NodeStyle, Option<Dimension>)),
+        ("Height", &style.height, NodeStyle::set_height as _),
+        ("Min Width", &style.min_width, NodeStyle::set_min_width as _),
+        ("Min Height", &style.min_height, NodeStyle::set_min_height as _),
+        ("Max Width", &style.max_width, NodeStyle::set_max_width as _),
+        ("Max Height", &style.max_height, NodeStyle::set_max_height as _),
+    ] {
+        items.push(dimension_editor(&doc, cache, node_id, name, value, theme, updater));
+    }
+
+    // ── Spacing ─────────────────────────────────────────────────────────
+    items.push(section_label("Spacing", theme));
+    items.push(edges_editor(
+        &doc, cache, node_id, "Padding", &style.padding, theme,
+        |s, v| s.padding = v,
+    ));
+    items.push(edges_editor(
+        &doc, cache, node_id, "Margin", &style.margin, theme,
+        |s, v| s.margin = v,
     ));
 
+    // ── Flex ────────────────────────────────────────────────────────────
+    items.push(section_label("Flex", theme));
     items.push(slider_row(
-        &doc,
-        cache,
-        node_id,
-        "Corner Radius",
-        "__style_corner_radius__",
-        "style-corner-radius",
-        style.corner_radius.unwrap_or(0.0),
-        0.0,
-        32.0,
-        1,
-        theme,
-        |s, v| s.corner_radius = if v.abs() < 0.001 { None } else { Some(v) },
-        |v| v.abs() < 0.001,
-    ));
-
-    items.push(slider_row(
-        &doc,
-        cache,
-        node_id,
-        "Border Width",
-        "__style_border_width__",
-        "style-border-width",
-        style.border_width.unwrap_or(0.0),
-        0.0,
-        10.0,
-        1,
-        theme,
-        |s, v| s.border_width = if v.abs() < 0.001 { None } else { Some(v) },
-        |v| v.abs() < 0.001,
-    ));
-
-    items.push(slider_row(
-        &doc,
-        cache,
-        node_id,
-        "Flex Grow",
-        "__style_flex_grow__",
-        "style-flex-grow",
-        style.flex_grow.unwrap_or(0.0),
-        0.0,
-        10.0,
-        1,
-        theme,
+        &doc, cache, node_id, "Flex Grow",
+        "__style_flex_grow__", "style-flex-grow",
+        style.flex_grow.unwrap_or(0.0), 0.0, 10.0, 1, theme,
         |s, v| s.flex_grow = if v.abs() < 0.001 { None } else { Some(v) },
         |v| v.abs() < 0.001,
     ));
+    items.push(slider_row(
+        &doc, cache, node_id, "Flex Shrink",
+        "__style_flex_shrink__", "style-flex-shrink",
+        style.flex_shrink.unwrap_or(1.0), 0.0, 10.0, 1, theme,
+        |s, v| s.flex_shrink = if (v - 1.0).abs() < 0.001 { None } else { Some(v) },
+        |v| (v - 1.0).abs() < 0.001,
+    ));
 
-    // Font size (number input only — no slider needed)
-    let body = theme.font_size();
-    let tc = theme.colors();
+    // ── Visual ──────────────────────────────────────────────────────────
+    items.push(section_label("Visual", theme));
+    items.push(slider_row(
+        &doc, cache, node_id, "Opacity",
+        "__style_opacity__", "style-opacity",
+        style.opacity.unwrap_or(1.0), 0.0, 1.0, 2, theme,
+        |s, v| s.opacity = if (v - 1.0).abs() < 0.001 { None } else { Some(v) },
+        |v| (v - 1.0).abs() < 0.001,
+    ));
+    items.push(slider_row(
+        &doc, cache, node_id, "Corner Radius",
+        "__style_corner_radius__", "style-corner-radius",
+        style.corner_radius.unwrap_or(0.0), 0.0, 32.0, 1, theme,
+        |s, v| s.corner_radius = if v.abs() < 0.001 { None } else { Some(v) },
+        |v| v.abs() < 0.001,
+    ));
+    items.push(slider_row(
+        &doc, cache, node_id, "Border Width",
+        "__style_border_width__", "style-border-width",
+        style.border_width.unwrap_or(0.0), 0.0, 10.0, 1, theme,
+        |s, v| s.border_width = if v.abs() < 0.001 { None } else { Some(v) },
+        |v| v.abs() < 0.001,
+    ));
+    items.push(color_editor(
+        &doc, node_id, "Background", &style.background, theme,
+        |s, v| s.background = v,
+    ));
+    items.push(color_editor(
+        &doc, node_id, "Border Color", &style.border_color, theme,
+        |s, v| s.border_color = v,
+    ));
+
+    // ── Text ────────────────────────────────────────────────────────────
+    items.push(section_label("Text", theme));
     let fs_val = style.font_size.unwrap_or(14.0);
     let fs_sig = cache
         .borrow_mut()
@@ -1401,8 +1827,70 @@ fn build_style_editors(
         .gap(2.0)
         .build(),
     );
+    items.push(color_editor(
+        &doc, node_id, "Text Color", &style.text_color, theme,
+        |s, v| s.text_color = v,
+    ));
+    items.push(style_select_editor(
+        cache,
+        "Font Weight",
+        make_enum_options(&doc, node_id, &[
+            ("Normal", DescFontWeight::Normal),
+            ("Bold", DescFontWeight::Bold),
+        ], |s, v| s.font_weight = v),
+        match &style.font_weight {
+            None => 0,
+            Some(DescFontWeight::Normal) => 1,
+            Some(DescFontWeight::Bold) => 2,
+        },
+        theme,
+    ));
 
-    // Disabled checkbox
+    // ── Alignment ───────────────────────────────────────────────────────
+    items.push(section_label("Alignment", theme));
+    items.push(style_select_editor(
+        cache,
+        "Align Items",
+        make_enum_options(&doc, node_id, &[
+            ("Start", AlignItems::Start),
+            ("Center", AlignItems::Center),
+            ("End", AlignItems::End),
+            ("Stretch", AlignItems::Stretch),
+        ], |s, v| s.align_items = v),
+        match &style.align_items {
+            None => 0,
+            Some(AlignItems::Start) => 1,
+            Some(AlignItems::Center) => 2,
+            Some(AlignItems::End) => 3,
+            Some(AlignItems::Stretch) => 4,
+        },
+        theme,
+    ));
+    items.push(style_select_editor(
+        cache,
+        "Justify Content",
+        make_enum_options(&doc, node_id, &[
+            ("Start", JustifyContent::Start),
+            ("Center", JustifyContent::Center),
+            ("End", JustifyContent::End),
+            ("Space Between", JustifyContent::SpaceBetween),
+            ("Space Around", JustifyContent::SpaceAround),
+            ("Space Evenly", JustifyContent::SpaceEvenly),
+        ], |s, v| s.justify_content = v),
+        match &style.justify_content {
+            None => 0,
+            Some(JustifyContent::Start) => 1,
+            Some(JustifyContent::Center) => 2,
+            Some(JustifyContent::End) => 3,
+            Some(JustifyContent::SpaceBetween) => 4,
+            Some(JustifyContent::SpaceAround) => 5,
+            Some(JustifyContent::SpaceEvenly) => 6,
+        },
+        theme,
+    ));
+
+    // ── Interaction ─────────────────────────────────────────────────────
+    items.push(section_label("Interaction", theme));
     let disabled_val = style.disabled.unwrap_or(false);
     items.push(
         View::new()

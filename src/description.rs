@@ -49,6 +49,22 @@ impl ColorValue {
         Self(name.to_string())
     }
 
+    /// Creates a hex color value from a `Color` (linear → sRGB conversion).
+    pub fn from_color(color: lumina::Color) -> Self {
+        fn linear_to_srgb_u8(c: f32) -> u8 {
+            let srgb = if c <= 0.0031308 {
+                c * 12.92
+            } else {
+                1.055 * c.powf(1.0 / 2.4) - 0.055
+            };
+            (srgb.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+        }
+        let r = linear_to_srgb_u8(color.r);
+        let g = linear_to_srgb_u8(color.g);
+        let b = linear_to_srgb_u8(color.b);
+        Self(format!("#{r:02X}{g:02X}{b:02X}"))
+    }
+
     /// Returns `true` if this is a hex color (starts with `#`).
     pub fn is_hex(&self) -> bool {
         self.0.starts_with('#')
@@ -130,27 +146,9 @@ pub enum FontWeight {
     Bold,
 }
 
-/// Cross-axis alignment for flex containers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum AlignItems {
-    Start,
-    Center,
-    End,
-    #[default]
-    Stretch,
-}
-
-/// Main-axis alignment for flex containers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum JustifyContent {
-    #[default]
-    Start,
-    Center,
-    End,
-    SpaceBetween,
-    SpaceAround,
-    SpaceEvenly,
-}
+// AlignItems and JustifyContent are re-exported from lumina (with serde
+// derives behind the "serde" feature gate).
+pub use lumina::{AlignItems, JustifyContent};
 
 // =============================================================================
 // Event Actions
@@ -253,17 +251,9 @@ impl Default for RepeaterBinding {
 // Dimension & Edges
 // =============================================================================
 
-/// A dimensional value — pixels, percentage, or auto.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Dimension {
-    /// Fixed pixel value.
-    Px(f32),
-    /// Percentage of parent.
-    Percent(f32),
-    /// Automatic sizing.
-    Auto,
-}
+// Dimension is re-exported from lumina (with serde derives behind the
+// "serde" feature gate).
+pub use lumina::Dimension;
 
 /// Edge insets (padding or margin). Either uniform or per-side.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -367,6 +357,14 @@ impl NodeStyle {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
+
+    // Dimension setters — used by the inspector's dimension editor loop.
+    pub fn set_width(&mut self, v: Option<Dimension>) { self.width = v; }
+    pub fn set_height(&mut self, v: Option<Dimension>) { self.height = v; }
+    pub fn set_min_width(&mut self, v: Option<Dimension>) { self.min_width = v; }
+    pub fn set_min_height(&mut self, v: Option<Dimension>) { self.min_height = v; }
+    pub fn set_max_width(&mut self, v: Option<Dimension>) { self.max_width = v; }
+    pub fn set_max_height(&mut self, v: Option<Dimension>) { self.max_height = v; }
 }
 
 // =============================================================================

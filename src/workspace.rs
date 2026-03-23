@@ -508,7 +508,7 @@ impl Workspace {
             .on_change({
                 let project = self.project.clone();
                 let idx_sig = self.app_theme_idx.clone();
-                move |idx: usize| {
+                move |idx: usize, _label: &str| {
                     idx_sig.set(Some(idx));
                     project.update(|p| p.app_theme = AppTheme::from_index(idx));
                 }
