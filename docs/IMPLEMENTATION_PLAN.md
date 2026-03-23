@@ -49,7 +49,7 @@ Every widget the builder needs to both *use* in its chrome and *offer* on the pa
 
 Foundations complete: Studio theme (4 variants × 4 size presets), AppBuilder integration (signals, ThemeContext, shortcuts), security hardening (`#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]`), user preferences (scheme + size persist via `settings.json`).
 
-Recently completed: Canvas section complete — drag-to-reorder/reparent (with ancestry checks), palette-to-canvas drag, marquee selection, selection handles with SE resize grip, app theme for canvas content (Frosted/Obsidian/HighContrast via `.theme()` per widget, status bar picker), zoom to fit/selection (Cmd+0/Cmd+1). **Canvas zoom fully working** — zoom-toward-cursor, trackpad pinch-to-zoom via `on_magnify`, proportional scroll-zoom, snap-to-round-percentages, visual zoom via lumina's `Style::subtree_scale()` primitive.
+Recently completed: Full theme override section in inspector — all 23 NodeStyle fields with dimension/edges/color/enum editors, canvas rendering of all style overrides. Canvas section complete — drag-to-reorder/reparent (with ancestry checks), palette-to-canvas drag, marquee selection, selection handles with SE resize grip, app theme for canvas content (Frosted/Obsidian/HighContrast via `.theme()` per widget, status bar picker), zoom to fit/selection (Cmd+0/Cmd+1). **Canvas zoom fully working** — zoom-toward-cursor, trackpad pinch-to-zoom via `on_magnify`, proportional scroll-zoom, snap-to-round-percentages, visual zoom via lumina's `Style::subtree_scale()` primitive.
 
 Not yet started: export, undo/redo, toolbar, project save/load, design linting, build & distribute, artboards, overlay screens, missing widget variants, material editor, node states, toast reactions, confirmation guards, keyboard shortcuts, tooltips, form validation.
 
@@ -170,11 +170,11 @@ Typed property editing for the selected widget.
 - [x] Changes write back to the description format and the canvas updates in real time
 - [x] Read-only events display
 - [x] `slider` + `number_input` paired rows for ranges (opacity, corner radius, border width, flex grow) — unique keys per slider, values update live
-- [ ] `color_picker` for color properties (background, border_color, text_color)
+- [x] `color_picker` for color properties (background, border_color, text_color)
 - [x] **Widget name editor**: `text_input` at the top of the inspector with live `on_change` updates — drives tree panel label, generated code identifiers, and accessibility labels
 - [x] **Event wiring section**: lists bound events with remove button, shows add buttons for available unbound events per widget type (on_click, on_change, on_submit per widget). Events default to Message type.
 - [x] **Style override section**: slider+number_input rows for opacity, corner_radius, border_width, flex_grow; number_input for font_size; checkbox for disabled — values write to NodeStyle and render live on canvas
-- [ ] Full theme override section: per-widget style overrides for all NodeStyle fields including dimensions, spacing, alignment, colors
+- [x] **Full theme override section**: per-widget style overrides for all 23 NodeStyle fields organized into subsections (Dimensions, Spacing, Flex, Visual, Text, Alignment, Interaction). Editor types: dimension (Auto/Px/% select + number input), edges (uniform/individual), color (color_picker + clear), enum select (`select_items` with per-item `on_select` — no index mapping). Canvas `apply_node_style` renders all fields. Uses lumina's `Dimension`/`AlignItems`/`JustifyContent` directly via `serde` feature gate.
 
 ### 1.4 Palette
 
