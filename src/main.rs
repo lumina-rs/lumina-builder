@@ -172,8 +172,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ("inspector", &ins_ch, &ins_vh, &inspector_scroll),
                     ("screens", &scr_ch, &scr_vh, &screen_scroll),
                 ] {
+                    let content_key = format!("{prefix}-scroll-content");
                     let vp_key = format!("{prefix}-scroll-viewport");
-                    if let Some((_, content_h)) = tree.content_size_by_key(&vp_key) {
+                    if let Some((_, content_h)) = tree.content_size_by_key(&content_key) {
                         ch.set(content_h);
                     }
                     if let Some((_, rect)) = tree.view_by_key(&vp_key) {
