@@ -12,7 +12,7 @@ use lumina::{Color, EventResult, FontWeight, Signal, View};
 use lumina_ui::layout::{divider, hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
-    self, SelectOption, TextFieldState, panel, scroll_view, select_items, select_option,
+    self, Hsv, SelectOption, TextFieldState, panel, scroll_view, select_items, select_option,
     text_input,
 };
 use lumina_ui::ScrollState;
@@ -41,6 +41,8 @@ struct EditorCache {
     enums: HashMap<String, Signal<Option<usize>>>,
     /// Cached open/close signals for select dropdowns keyed by property name.
     bools: HashMap<String, Signal<bool>>,
+    /// Cached HSV signals for color pickers keyed by property name.
+    hsvs: HashMap<String, Signal<Hsv>>,
 }
 
 impl EditorCache {
@@ -52,6 +54,7 @@ impl EditorCache {
             self.floats.clear();
             self.enums.clear();
             self.bools.clear();
+            self.hsvs.clear();
         }
     }
 
@@ -78,6 +81,13 @@ impl EditorCache {
 
     fn bool_signal(&mut self, key: &str, value: bool) -> Signal<bool> {
         self.bools
+            .entry(key.to_string())
+            .or_insert_with(|| Signal::new(value))
+            .clone()
+    }
+
+    fn hsv_signal(&mut self, key: &str, value: Hsv) -> Signal<Hsv> {
+        self.hsvs
             .entry(key.to_string())
             .or_insert_with(|| Signal::new(value))
             .clone()
@@ -1585,6 +1595,7 @@ fn edges_editor(
 /// Color editor — color picker swatch + Clear button.
 fn color_editor(
     doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
     node_id: &str,
     label_text: &str,
     value: &Option<ColorValue>,
@@ -1599,6 +1610,10 @@ fn color_editor(
         .and_then(|c| c.to_color())
         .unwrap_or(Color::hex(0x888888));
 
+    let hsv_sig = cache
+        .borrow_mut()
+        .hsv_signal(&format!("__style_{label_text}__"), Hsv::from_color(color));
+
     let lbl = label(label_text)
         .font_size(body)
         .color(tc.text_secondary)
@@ -1606,6 +1621,7 @@ fn color_editor(
 
     let picker = widgets::color_picker(color)
         .swatch_size(24.0)
+        .signal(hsv_sig)
         .on_change({
             let doc = doc.clone();
             let id = node_id.to_string();
@@ -1795,11 +1811,11 @@ fn build_style_editors(
         |v| v.abs() < 0.001,
     ));
     items.push(color_editor(
-        &doc, node_id, "Background", &style.background, theme,
+        &doc, cache, node_id, "Background", &style.background, theme,
         |s, v| s.background = v,
     ));
     items.push(color_editor(
-        &doc, node_id, "Border Color", &style.border_color, theme,
+        &doc, cache, node_id, "Border Color", &style.border_color, theme,
         |s, v| s.border_color = v,
     ));
 
@@ -1835,7 +1851,7 @@ fn build_style_editors(
         .build(),
     );
     items.push(color_editor(
-        &doc, node_id, "Text Color", &style.text_color, theme,
+        &doc, cache, node_id, "Text Color", &style.text_color, theme,
         |s, v| s.text_color = v,
     ));
     items.push(style_select_editor(
