@@ -43,13 +43,17 @@ fn resolve_app_theme(app_theme: &AppTheme) -> Rc<dyn Theme> {
 }
 
 /// Minimum zoom level.
-const MIN_ZOOM: f32 = 0.1;
+///
+/// 25% is enough to see the full artboard structure without being so small
+/// that it becomes a useless speck. Combined with bounded panning, the user
+/// can always see meaningful content.
+const MIN_ZOOM: f32 = 0.25;
 
 /// Maximum zoom level.
 const MAX_ZOOM: f32 = 5.0;
 
 /// Round zoom levels that attract discrete scroll steps.
-const SNAP_LEVELS: &[f32] = &[0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0];
+const SNAP_LEVELS: &[f32] = &[0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0];
 
 /// Threshold for snapping (in zoom factor units, ~2%).
 const SNAP_THRESHOLD: f32 = 0.02;
@@ -88,6 +92,36 @@ fn apply_zoom_at(
     pan_x.update(|px| *px = cursor_x * (1.0 - ratio) + *px * ratio);
     pan_y.update(|py| *py = cursor_y * (1.0 - ratio) + *py * ratio);
     zoom.set(new_zoom);
+}
+
+/// Clamps pan so the artboard stays visible within the viewport.
+///
+/// Allows the artboard edge to reach the viewport center (50% margin),
+/// preventing the user from panning into unbounded void.
+fn clamp_pan(
+    pan_x: &Signal<f32>,
+    pan_y: &Signal<f32>,
+    artboard_w: f32,
+    artboard_h: f32,
+    zoom: f32,
+    viewport_w: f32,
+    viewport_h: f32,
+) {
+    let scaled_w = artboard_w * zoom;
+    let scaled_h = artboard_h * zoom;
+
+    // Allow artboard edge to reach viewport center
+    let margin_x = viewport_w * 0.5;
+    let margin_y = viewport_h * 0.5;
+
+    // Pan range: from (right edge of artboard at left margin) to (left edge at right margin)
+    let min_x = -(scaled_w - margin_x);
+    let max_x = viewport_w - margin_x;
+    let min_y = -(scaled_h - margin_y);
+    let max_y = viewport_h - margin_y;
+
+    pan_x.update(|px| *px = px.clamp(min_x, max_x));
+    pan_y.update(|py| *py = py.clamp(min_y, max_y));
 }
 
 // =============================================================================
@@ -210,6 +244,15 @@ impl CanvasState {
                 .set((viewport_w - screen.width * zoom) / 2.0);
             self.pan_y
                 .set((viewport_h - screen.height * zoom) / 2.0);
+            clamp_pan(
+                &self.pan_x,
+                &self.pan_y,
+                screen.width,
+                screen.height,
+                zoom,
+                viewport_w,
+                viewport_h,
+            );
         }
     }
 
@@ -387,6 +430,7 @@ impl CanvasState {
                 let pan_x = self.pan_x.clone();
                 let pan_y = self.pan_y.clone();
                 let cursor = self.cursor_local.clone();
+                let viewport = self.viewport_size.clone();
                 move |event| {
                     if event.modifiers.meta || event.modifiers.ctrl {
                         let [cx, cy] = cursor.get_untracked();
@@ -403,6 +447,10 @@ impl CanvasState {
                         pan_x.update(|x| *x += event.delta_x);
                         pan_y.update(|y| *y += event.delta_y);
                     }
+                    let [vw, vh] = viewport.get_untracked();
+                    if vw > 0.0 && vh > 0.0 {
+                        clamp_pan(&pan_x, &pan_y, screen_width, screen_height, zoom_sig.get_untracked(), vw, vh);
+                    }
                     EventResult::Consume
                 }
             })
@@ -411,11 +459,16 @@ impl CanvasState {
                 let pan_x = self.pan_x.clone();
                 let pan_y = self.pan_y.clone();
                 let cursor = self.cursor_local.clone();
+                let viewport = self.viewport_size.clone();
                 move |event| {
                     let [cx, cy] = cursor.get_untracked();
                     let factor = 1.0 + event.delta;
                     let snap = matches!(event.phase, GesturePhase::Ended);
                     apply_zoom_at(&zoom_sig, &pan_x, &pan_y, cx, cy, factor, snap);
+                    let [vw, vh] = viewport.get_untracked();
+                    if vw > 0.0 && vh > 0.0 {
+                        clamp_pan(&pan_x, &pan_y, screen_width, screen_height, zoom_sig.get_untracked(), vw, vh);
+                    }
                     EventResult::Consume
                 }
             })
@@ -523,6 +576,7 @@ impl CanvasState {
         if vw > 0.0 && vh > 0.0 {
             self.center_in_viewport(vw, vh);
         } else {
+            // No viewport dimensions known yet — reset to origin
             self.pan_x.set(0.0);
             self.pan_y.set(0.0);
         }
@@ -1664,11 +1718,19 @@ mod tests {
     }
 
     #[test]
-    fn apply_zoom_at_clamps() {
+    fn apply_zoom_at_clamps_max() {
         let canvas = test_canvas();
         // Try to zoom way beyond max
         apply_zoom_at(&canvas.zoom, &canvas.pan_x, &canvas.pan_y, 0.0, 0.0, 100.0, false);
         assert_eq!(canvas.zoom.get_untracked(), MAX_ZOOM);
+    }
+
+    #[test]
+    fn apply_zoom_at_clamps_min() {
+        let canvas = test_canvas();
+        // Try to zoom way below min
+        apply_zoom_at(&canvas.zoom, &canvas.pan_x, &canvas.pan_y, 0.0, 0.0, 0.01, false);
+        assert_eq!(canvas.zoom.get_untracked(), MIN_ZOOM);
     }
 
     #[test]
@@ -1820,5 +1882,106 @@ mod tests {
             assert_eq!(theme.index(), i);
             assert_eq!(AppTheme::from_index(i), *theme);
         }
+    }
+
+    // ======================================================================
+    // Zoom bounds
+    // ======================================================================
+
+    #[test]
+    fn zoom_bounds_are_reasonable() {
+        assert_eq!(MIN_ZOOM, 0.25);
+        assert_eq!(MAX_ZOOM, 5.0);
+        // Snap levels should all be within bounds
+        for &level in SNAP_LEVELS {
+            assert!(level >= MIN_ZOOM);
+            assert!(level <= MAX_ZOOM);
+        }
+    }
+
+    // ======================================================================
+    // clamp_pan — bounded canvas
+    // ======================================================================
+
+    #[test]
+    fn clamp_pan_allows_centered_artboard() {
+        // Artboard 400x300 at zoom 1.0 in an 800x600 viewport
+        // Centered pan = (800-400)/2=200, (600-300)/2=150
+        let pan_x = Signal::new(200.0);
+        let pan_y = Signal::new(150.0);
+        clamp_pan(&pan_x, &pan_y, 400.0, 300.0, 1.0, 800.0, 600.0);
+        assert!((pan_x.get_untracked() - 200.0).abs() < 0.1);
+        assert!((pan_y.get_untracked() - 150.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn clamp_pan_prevents_panning_into_void() {
+        // Try to pan artboard way off screen to the right
+        let pan_x = Signal::new(5000.0);
+        let pan_y = Signal::new(5000.0);
+        clamp_pan(&pan_x, &pan_y, 400.0, 300.0, 1.0, 800.0, 600.0);
+        // max_x = viewport_w - margin = 800 - 400 = 400
+        assert!(pan_x.get_untracked() <= 400.0);
+        // max_y = viewport_h - margin = 600 - 300 = 300
+        assert!(pan_y.get_untracked() <= 300.0);
+    }
+
+    #[test]
+    fn clamp_pan_prevents_panning_past_left() {
+        // Try to pan artboard way off to the left
+        let pan_x = Signal::new(-5000.0);
+        let pan_y = Signal::new(-5000.0);
+        clamp_pan(&pan_x, &pan_y, 400.0, 300.0, 1.0, 800.0, 600.0);
+        // min_x = -(scaled_w - margin) = -(400 - 400) = 0
+        assert!(pan_x.get_untracked() >= 0.0);
+        // min_y = -(scaled_h - margin) = -(300 - 300) = 0
+        assert!(pan_y.get_untracked() >= 0.0);
+    }
+
+    #[test]
+    fn clamp_pan_respects_zoom() {
+        // At zoom 2x, artboard takes 800x600 — in an 800x600 viewport
+        // margin = 400x300
+        // min_x = -(800 - 400) = -400, max_x = 800 - 400 = 400
+        let pan_x = Signal::new(-500.0);
+        let pan_y = Signal::new(0.0);
+        clamp_pan(&pan_x, &pan_y, 400.0, 300.0, 2.0, 800.0, 600.0);
+        assert!((pan_x.get_untracked() - (-400.0)).abs() < 0.1);
+    }
+
+    #[test]
+    fn clamp_pan_artboard_edge_reaches_center() {
+        // Key property: artboard edge can reach viewport center
+        // At zoom 1.0, artboard 400x300, viewport 800x600
+        // max_x = 800 - 400 = 400 (artboard left edge at viewport center)
+        let pan_x = Signal::new(400.0);
+        let pan_y = Signal::new(300.0);
+        clamp_pan(&pan_x, &pan_y, 400.0, 300.0, 1.0, 800.0, 600.0);
+        assert!((pan_x.get_untracked() - 400.0).abs() < 0.1);
+        assert!((pan_y.get_untracked() - 300.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn clamp_pan_small_artboard_large_viewport() {
+        // Tiny artboard (100x100) in large viewport (1000x1000) at zoom 1.0
+        // margin = 500x500
+        // min_x = -(100 - 500) = 400, max_x = 1000 - 500 = 500
+        // The artboard can be positioned anywhere from 400..500 on x
+        let pan_x = Signal::new(450.0);
+        let pan_y = Signal::new(450.0);
+        clamp_pan(&pan_x, &pan_y, 100.0, 100.0, 1.0, 1000.0, 1000.0);
+        assert!((pan_x.get_untracked() - 450.0).abs() < 0.1);
+        assert!((pan_y.get_untracked() - 450.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn clamp_pan_zoomed_out_artboard() {
+        // At zoom 0.5, artboard 400x300 → scaled 200x150, viewport 800x600
+        // margin = 400x300
+        // min_x = -(200 - 400) = 200, max_x = 800 - 400 = 400
+        let pan_x = Signal::new(100.0); // below min
+        let pan_y = Signal::new(100.0);
+        clamp_pan(&pan_x, &pan_y, 400.0, 300.0, 0.5, 800.0, 600.0);
+        assert!(pan_x.get_untracked() >= 200.0);
     }
 }
