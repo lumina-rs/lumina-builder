@@ -394,7 +394,7 @@ impl PreferencesState {
         items.push(
             widgets::text_input(&self.save_dir)
                 .key("prefs-save-dir")
-                .placeholder("~/Documents/Lumina Projects/")
+                .placeholder("Documents/Lumina Projects")
                 .build()
                 .with_style(|s| s.width_percent(100.0)),
         );

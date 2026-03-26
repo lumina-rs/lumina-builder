@@ -135,7 +135,9 @@ pub struct ProjectSettings {
 }
 
 fn default_save_dir() -> String {
-    let mut path = dirs::document_dir().unwrap_or_else(|| PathBuf::from("~"));
+    let mut path = dirs::document_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."));
     path.push("Lumina Projects");
     path.to_string_lossy().into_owned()
 }
