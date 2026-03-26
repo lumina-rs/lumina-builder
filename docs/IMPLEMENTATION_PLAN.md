@@ -2,7 +2,7 @@
 
 This document lays out the full roadmap for Lumina Builder, from foundational infrastructure through the long-term vision. Phases are roughly sequential but overlap where dependencies allow.
 
-**Last updated:** 2026-03-20
+**Last updated:** 2026-03-26
 
 ---
 
@@ -47,7 +47,7 @@ Every widget the builder needs to both *use* in its chrome and *offer* on the pa
 
 **Phase 1 is in progress.** Sections 1.1–1.4 are substantially complete. The builder has a multi-screen project architecture, full canvas editing operations (delete, copy/paste, duplicate, wrap/unwrap), a live inspector with property editors, style override sliders, event wiring, and widget naming. Per-item completion status is tracked in the section headings below.
 
-Foundations complete: Studio theme (4 variants × 4 size presets), AppBuilder integration (signals, ThemeContext, shortcuts), security hardening (`#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]`), user preferences (scheme + size persist via `settings.json`).
+Foundations complete: Studio theme (4 variants × 4 size presets), AppBuilder integration (signals, ThemeContext, shortcuts), security hardening (`#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]`), user preferences with full preferences dialog (appearance, project, and editor settings persist via `settings.json`, accessible via Cmd+,).
 
 Recently completed: Full theme override section in inspector — all 23 NodeStyle fields with dimension/edges/color/enum editors, canvas rendering of all style overrides. Canvas section complete — drag-to-reorder/reparent (with ancestry checks), palette-to-canvas drag, marquee selection, selection handles with SE resize grip, app theme for canvas content (Frosted/Obsidian/HighContrast via `.theme()` per widget, status bar picker), zoom to fit/selection (Cmd+0/Cmd+1). **Canvas zoom fully working** — zoom-toward-cursor, trackpad pinch-to-zoom via `on_magnify`, proportional scroll-zoom, snap-to-round-percentages, visual zoom via lumina's `Style::subtree_scale()` primitive.
 
@@ -250,23 +250,23 @@ Persistent settings that survive across sessions. The builder should feel like y
 - [x] **Theme scheme**: Light, Dark, True Black, High Contrast, or System (follows OS preference)
 - [x] **Size preset**: Compact, Default, Large, Extra Large
 - [x] Changes apply instantly via signal propagation — no restart required
-- [ ] **Accent color override**: swap amber for a user-chosen accent (must pass contrast checks against all surface levels)
-- [ ] **Canvas background**: option to use a custom neutral or match the OS window background
+- [x] **Accent color override**: UI and settings wired (toggle + hex input); contrast checks against surface levels not yet enforced
+- [x] **Canvas background**: ThemeDefault / SystemWindow / Custom hex — setting and UI complete
 
 #### Projects
 
-- [ ] **Default save directory**: where new projects are created (defaults to `~/Documents/Lumina Projects/`)
+- [x] **Default save directory**: where new projects are created (defaults to `~/Documents/Lumina Projects/`)
 - [ ] **Recent projects list**: ordered by last-opened timestamp, shown in the File menu and a welcome screen
 - [ ] **Auto-save**: on by default, configurable interval (default 60s), writes to a `.lumina-autosave` sidecar file so the original is never corrupted mid-write
 - [ ] **Project templates**: remember the last-used theme and canvas size for new projects
 
 #### Editor
 
-- [ ] **Grid**: visible by default, dot style, configurable spacing (default 8px)
-- [ ] **Snap to grid**: on by default, hold modifier key to temporarily disable
-- [ ] **Rulers**: visible by default, togglable
-- [ ] **Default zoom**: 100%, remembered per-project
-- [ ] **Pan inertia**: on/off (some users prefer immediate stop on trackpad release)
+- [x] **Grid**: visible toggle and configurable spacing (default 8px) — setting and UI complete
+- [x] **Snap to grid**: on by default — setting and UI complete; hold-modifier bypass not yet wired to canvas
+- [x] **Rulers**: visible toggle — setting and UI complete
+- [x] **Default zoom**: 100% — setting and UI complete; per-project memory not yet implemented
+- [x] **Pan inertia**: on/off — setting and UI complete
 
 #### Keyboard Shortcuts
 
@@ -276,10 +276,12 @@ Persistent settings that survive across sessions. The builder should feel like y
 
 #### Preferences UI
 
-- [ ] Accessible via menu bar (Edit > Preferences on Linux/Windows, app menu > Settings on macOS) and Cmd/Ctrl+,
-- [ ] `dialog` with `split_view` sidebar categories: Appearance, Projects, Editor, Shortcuts
-- [ ] Every preference shows its current value and default — one-click "Reset to default" per field and a global "Reset all"
-- [ ] `text_input` search/filter bar for finding settings by name or keyword
+- [x] Accessible via menu bar (Edit > Preferences) and Cmd+,
+- [x] Modal `dialog` with `split_view` sidebar categories: Appearance, Projects, Editor
+- [x] Global "Reset all to defaults" button; saves on close via "Done" button
+- [x] `text_input` search/filter bar (UI present, filtering not yet wired)
+- [ ] Per-field "Reset to default" buttons
+- [ ] Shortcuts category panel (blocked on keybindings implementation)
 
 ### 1.8 Design Linting
 
