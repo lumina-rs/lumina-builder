@@ -53,6 +53,19 @@ The builder separates visual design from behavioral logic. Users design visually
 - `export` — Template-based Rust code generation (`ui.rs` + `app.rs` scaffold)
 - `workspace` — Top-level split-pane layout tying everything together
 
+## UX Patterns
+
+**Before building any user-facing feature, read `docs/UX_PATTERNS.md`.** It covers interaction models (event handling, save semantics, keyboard navigation), widget selection, accessibility requirements, and structural conventions. Every rule exists because the wrong choice was made at least once.
+
+Key points that are easy to get wrong:
+- Use `on_click` for buttons and tabs, never `on_pointer_down` (breaks press-drag-cancel and keyboard activation).
+- Every modal needs a cancel path with snapshot/revert. "Done" is not a valid save button label.
+- Content that can overflow must be in a `scroll_view`, not just `overflow(Hidden)`.
+- Don't render non-functional UI (placeholder search bars, "coming soon" controls). Keep TODOs in code comments.
+- All custom interactive views need `role()` and `label()` for accessibility.
+
+Visual design rules remain in `docs/DESIGN_SYSTEM.md`.
+
 ## Decision Making
 
 ### Missing Primitives Over Workarounds
