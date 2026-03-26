@@ -252,12 +252,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         })
-        .shortcut(Shortcut::quit(), "Quit", || std::process::exit(0))
+        .shortcut(Shortcut::quit(), "Quit", || {
+            #[cfg(not(target_arch = "wasm32"))]
+            std::process::exit(0);
+        })
         // ── Preferences shortcut ─────────────────────────────────────
         .shortcut(Shortcut::new(Modifier::Primary, Key::Comma), "Preferences", {
-            let visible = prefs_state.visible.clone();
+            let prefs = prefs_state.clone();
             move || {
-                visible.update(|v| *v = !*v);
+                let is_open = prefs.visible.get();
+                if is_open {
+                    // Closing via shortcut acts like Cancel — revert to snapshot.
+                    if let Some(snapshot) = prefs.open_snapshot.get() {
+                        prefs.apply_settings(&snapshot);
+                    }
+                    prefs.open_snapshot.set(None);
+                    prefs.visible.set(false);
+                } else {
+                    prefs.visible.set(true);
+                }
             }
         })
         // ── Canvas editing shortcuts ───────────────────────────────────

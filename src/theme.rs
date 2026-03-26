@@ -371,6 +371,26 @@ impl SizePreset {
             Self::ExtraLarge => Self::Large,
         }
     }
+
+    /// Index for a select widget (0=Compact, 1=Default, 2=Large, 3=ExtraLarge).
+    pub fn to_index(self) -> usize {
+        match self {
+            Self::Compact => 0,
+            Self::Default => 1,
+            Self::Large => 2,
+            Self::ExtraLarge => 3,
+        }
+    }
+
+    /// Reconstruct from a select widget index.
+    pub fn from_index(idx: usize) -> Self {
+        match idx {
+            1 => Self::Default,
+            2 => Self::Large,
+            3 => Self::ExtraLarge,
+            _ => Self::Compact,
+        }
+    }
 }
 
 // =============================================================================

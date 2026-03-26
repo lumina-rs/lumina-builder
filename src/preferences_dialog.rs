@@ -1,16 +1,20 @@
 //! Preferences dialog — modal UI for editing user settings.
 //!
-//! A split-view dialog with category sidebar (Appearance, Projects, Editor)
+//! A two-column dialog with category sidebar (Appearance, Projects, Editor)
 //! and per-category property panels. Opened via Cmd+, or Edit > Preferences.
+//!
+//! Save model: changes are applied to signals immediately (live preview).
+//! "Save" persists to disk and closes. "Cancel" reverts all signals to
+//! the snapshot taken when the dialog was opened.
 
-use lumina::{EventResult, FontWeight, Overflow, Signal, Style, View};
+use lumina::{EventResult, FontWeight, Key, KeyEvent, Overflow, Role, Signal, Style, View};
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{self, NumberInputState, TextFieldState};
-use lumina_ui::{Modal, split_view};
+use lumina_ui::{scroll_view, Modal};
 
 use crate::preferences::{CanvasBackground, Settings};
-use crate::theme::{Scheme, SizePreset};
+use crate::theme::SizePreset;
 
 // =============================================================================
 // Preferences State
@@ -24,9 +28,6 @@ pub struct PreferencesState {
 
     /// Active category index (0=Appearance, 1=Projects, 2=Editor).
     category: Signal<usize>,
-
-    /// Search/filter text.
-    search: TextFieldState,
 
     // ── Appearance signals ───────────────────────────────────────────────
     scheme_idx: Signal<Option<usize>>,
@@ -49,51 +50,31 @@ pub struct PreferencesState {
     rulers_visible: Signal<bool>,
     default_zoom: NumberInputState,
     pan_inertia: Signal<bool>,
+
+    /// Snapshot of settings when the dialog was last opened, for cancel/revert.
+    pub open_snapshot: Signal<Option<Settings>>,
 }
 
 impl PreferencesState {
     /// Create preferences state from the current settings on disk.
     pub fn new(settings: &Settings) -> Self {
-        let scheme_idx = match &settings.appearance.scheme {
-            crate::preferences::SchemePreference::System => 0,
-            crate::preferences::SchemePreference::Fixed(s) => match s {
-                Scheme::Light => 1,
-                Scheme::Dark => 2,
-                Scheme::TrueBlack => 3,
-                Scheme::HighContrast => 4,
-            },
-        };
-        let size_idx = match settings.appearance.size_preset {
-            SizePreset::Compact => 0,
-            SizePreset::Default => 1,
-            SizePreset::Large => 2,
-            SizePreset::ExtraLarge => 3,
-        };
-        let canvas_bg_idx = settings.appearance.canvas_background.index();
-        let canvas_bg_custom = match &settings.appearance.canvas_background {
-            CanvasBackground::Custom(hex) => hex.clone(),
-            _ => String::new(),
-        };
-        let accent_text = settings
-            .appearance
-            .accent_color
-            .clone()
-            .unwrap_or_default();
-        let accent_enabled = settings.appearance.accent_color.is_some();
-
         Self {
             visible: Signal::new(false),
             category: Signal::new(0),
-            search: TextFieldState::new(""),
-            scheme_idx: Signal::new(Some(scheme_idx)),
+            scheme_idx: Signal::new(Some(settings.appearance.scheme.to_index())),
             scheme_open: Signal::new(false),
-            size_idx: Signal::new(Some(size_idx)),
+            size_idx: Signal::new(Some(settings.appearance.size_preset.to_index())),
             size_open: Signal::new(false),
-            canvas_bg_idx: Signal::new(Some(canvas_bg_idx)),
+            canvas_bg_idx: Signal::new(Some(settings.appearance.canvas_background.index())),
             canvas_bg_open: Signal::new(false),
-            canvas_bg_custom: TextFieldState::new(&canvas_bg_custom),
-            accent_color: TextFieldState::new(&accent_text),
-            accent_enabled: Signal::new(accent_enabled),
+            canvas_bg_custom: TextFieldState::new(match &settings.appearance.canvas_background {
+                CanvasBackground::Custom(hex) => hex.as_str(),
+                _ => "",
+            }),
+            accent_color: TextFieldState::new(
+                settings.appearance.accent_color.as_deref().unwrap_or(""),
+            ),
+            accent_enabled: Signal::new(settings.appearance.accent_color.is_some()),
             save_dir: TextFieldState::new(&settings.project.default_save_dir),
             grid_visible: Signal::new(settings.editor.grid_visible),
             grid_spacing: NumberInputState::new(settings.editor.grid_spacing),
@@ -101,6 +82,7 @@ impl PreferencesState {
             rulers_visible: Signal::new(settings.editor.rulers_visible),
             default_zoom: NumberInputState::new(settings.editor.default_zoom * 100.0),
             pan_inertia: Signal::new(settings.editor.pan_inertia),
+            open_snapshot: Signal::new(None),
         }
     }
 
@@ -108,25 +90,11 @@ impl PreferencesState {
     pub fn to_settings(&self) -> Settings {
         use crate::preferences::*;
 
-        let scheme = match self.scheme_idx.get_untracked().unwrap_or(0) {
-            1 => SchemePreference::Fixed(Scheme::Light),
-            2 => SchemePreference::Fixed(Scheme::Dark),
-            3 => SchemePreference::Fixed(Scheme::TrueBlack),
-            4 => SchemePreference::Fixed(Scheme::HighContrast),
-            _ => SchemePreference::System,
-        };
-        let size_preset = match self.size_idx.get_untracked().unwrap_or(0) {
-            1 => SizePreset::Default,
-            2 => SizePreset::Large,
-            3 => SizePreset::ExtraLarge,
-            _ => SizePreset::Compact,
-        };
+        let scheme = SchemePreference::from_index(self.scheme_idx.get_untracked().unwrap_or(0));
+        let size_preset = SizePreset::from_index(self.size_idx.get_untracked().unwrap_or(0));
         let canvas_background = match self.canvas_bg_idx.get_untracked().unwrap_or(0) {
             1 => CanvasBackground::SystemWindow,
-            2 => {
-                let hex = self.canvas_bg_custom.get_untracked();
-                CanvasBackground::Custom(hex)
-            }
+            2 => CanvasBackground::Custom(self.canvas_bg_custom.get_untracked()),
             _ => CanvasBackground::ThemeDefault,
         };
         let accent_color = if self.accent_enabled.get_untracked() {
@@ -158,54 +126,101 @@ impl PreferencesState {
         }
     }
 
+    /// Take a snapshot of current state (call when dialog opens).
+    pub fn snapshot(&self) {
+        self.open_snapshot.set(Some(self.to_settings()));
+    }
+
     /// Build the modal (headless — no trigger). Wire the signal externally.
     pub fn build(&self) -> View {
         let state = self.clone();
         Modal::new(&self.visible)
             .key("preferences-modal")
-            .content(move || state.build_dialog())
+            .content(move || {
+                // Snapshot on first build after becoming visible.
+                if state.open_snapshot.get().is_none() {
+                    state.snapshot();
+                }
+                state.build_dialog()
+            })
             .build()
     }
 
     fn build_dialog(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
+        let density = theme.density().scale;
 
         let body = theme.font_size();
 
         // ── Category sidebar ────────────────────────────────────────────
         let categories = ["Appearance", "Projects", "Editor"];
+        let cat_count = categories.len();
         let sidebar_items: Vec<View> = categories
             .iter()
             .enumerate()
             .map(|(i, name)| {
                 let is_active = self.category.get() == i;
                 let text_color = if is_active { tc.primary } else { tc.text };
-                let mut row = label(*name).font_size(body).color(text_color).build();
-                if is_active {
-                    row = row.with_style(|s| {
-                        s.background(tc.primary.with_alpha(0.1)).corner_radius(4.0)
-                    });
-                }
-                row = row
-                    .with_style(|s| {
-                        s.padding_vh(6.0, 8.0).width_percent(100.0)
+                let bg = if is_active {
+                    tc.primary.with_alpha(0.1)
+                } else {
+                    lumina::Color::TRANSPARENT
+                };
+                label(*name)
+                    .font_size(body)
+                    .color(text_color)
+                    .build()
+                    .with_style(move |s| {
+                        s.padding_vh(6.0, 8.0)
+                            .width_percent(100.0)
+                            .background(bg)
+                            .corner_radius(4.0)
                     })
-                    .on_pointer_down({
+                    .role(Role::Tab)
+                    .label(*name)
+                    .on_click({
                         let cat = self.category.clone();
-                        move |_| {
-                            cat.set(i);
-                            EventResult::Consume
-                        }
-                    });
-                row
+                        move || cat.set(i)
+                    })
             })
             .collect();
 
         let sidebar = vstack(sidebar_items)
             .gap(2.0)
             .build()
-            .with_style(|s| s.padding(12.0).width_percent(100.0));
+            .with_style(|s| {
+                s.padding(12.0)
+                    .width(160.0)
+                    .min_width(160.0)
+                    .flex_shrink(0.0)
+            })
+            .role(Role::Navigation)
+            .label("Settings categories")
+            .on_key_down({
+                let cat = self.category.clone();
+                move |e: &KeyEvent| {
+                    let Some(key) = e.key() else {
+                        return EventResult::Propagate;
+                    };
+                    let current = cat.get();
+                    match key {
+                        Key::Down | Key::Right => {
+                            if current + 1 < cat_count {
+                                cat.set(current + 1);
+                            }
+                            EventResult::Consume
+                        }
+                        Key::Up | Key::Left => {
+                            if current > 0 {
+                                cat.set(current - 1);
+                            }
+                            EventResult::Consume
+                        }
+                        _ => EventResult::Propagate,
+                    }
+                }
+            });
 
         // ── Content area ────────────────────────────────────────────────
         let content = match self.category.get() {
@@ -215,97 +230,135 @@ impl PreferencesState {
             _ => View::new(),
         };
 
-        let content_panel = vstack(vec![content])
+        let content_inner = vstack(vec![content])
             .build()
-            .with_style(|s| {
-                s.padding(16.0)
-                    .width_percent(100.0)
-                    .overflow(Overflow::Hidden)
-            });
+            .with_style(|s| s.padding(16.0).width_percent(100.0));
 
-        // ── Search bar ──────────────────────────────────────────────────
-        let search = widgets::text_input(&self.search)
-            .key("prefs-search")
-            .placeholder("Search settings\u{2026}")
+        let content_scroll = scroll_view(content_inner)
+            .key_prefix("prefs-content")
             .build()
-            .with_style(|s| s.width_percent(100.0));
+            .with_style(|s| s.flex_grow(1.0).min_height(0.0));
 
-        // ── Title + close ───────────────────────────────────────────────
+        let content_panel = View::new()
+            .style(
+                Style::new()
+                    .flex_grow(1.0)
+                    .min_width(0.0)
+                    .min_height(0.0)
+                    .column()
+                    .overflow(Overflow::Hidden),
+            )
+            .child(content_scroll)
+            .role(Role::TabPanel)
+            .label(categories[self.category.get().min(categories.len() - 1)]);
+
+        // ── Divider ─────────────────────────────────────────────────────
+        let divider = View::new().style(
+            Style::new()
+                .width(1.0)
+                .height_percent(100.0)
+                .background(tc.border),
+        );
+
+        // ── Body: sidebar | divider | content ───────────────────────────
+        let body_row = hstack(vec![sidebar, divider, content_panel])
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_height(0.0).width_percent(100.0));
+
+        // ── Title + buttons ─────────────────────────────────────────────
         let title = label("Preferences")
             .font_size(body + 4.0)
             .color(tc.text)
+            .weight(FontWeight::SemiBold)
             .build();
-        let close_btn = widgets::button("Done")
+
+        let cancel_btn = widgets::button("Cancel")
+            .variant(widgets::ButtonVariant::Ghost)
+            .build()
+            .on_click({
+                let state = self.clone();
+                move || {
+                    // Revert to snapshot
+                    if let Some(snapshot) = state.open_snapshot.get() {
+                        state.apply_settings(&snapshot);
+                    }
+                    state.open_snapshot.set(None);
+                    state.visible.set(false);
+                }
+            });
+
+        let save_btn = widgets::button("Save")
             .variant(widgets::ButtonVariant::Primary)
             .build()
-            .on_pointer_down({
-                let visible = self.visible.clone();
+            .on_click({
                 let state = self.clone();
-                move |_| {
+                move || {
                     let settings = state.to_settings();
                     if let Err(e) = settings.save() {
                         eprintln!("Failed to save preferences: {e}");
                     }
-                    visible.set(false);
-                    EventResult::Consume
+                    state.open_snapshot.set(None);
+                    state.visible.set(false);
                 }
             });
 
-        let header = hstack(vec![title, View::new().with_style(|s| s.flex_grow(1.0)), close_btn])
-            .build()
-            .with_style(|s| s.width_percent(100.0).padding_vh(0.0, 16.0).padding_top(16.0));
+        let header = hstack(vec![
+            title,
+            View::new().with_style(|s| s.flex_grow(1.0)),
+            cancel_btn,
+            save_btn,
+        ])
+        .gap(8.0)
+        .build()
+        .with_style(|s| s.width_percent(100.0).padding(16.0));
 
-        // ── Reset all button ────────────────────────────────────────────
+        // ── Footer: reset all ───────────────────────────────────────────
         let reset_btn = widgets::button("Reset All to Defaults")
             .variant(widgets::ButtonVariant::Ghost)
             .build()
-            .on_pointer_down({
+            .on_click({
                 let state = self.clone();
-                move |_| {
+                move || {
                     let defaults = Settings::default();
                     state.apply_settings(&defaults);
-                    EventResult::Consume
                 }
             });
 
-        let footer = hstack(vec![reset_btn, View::new().with_style(|s| s.flex_grow(1.0))])
-            .build()
-            .with_style(|s| s.width_percent(100.0).padding_vh(8.0, 16.0));
+        let footer = hstack(vec![
+            reset_btn,
+            View::new().with_style(|s| s.flex_grow(1.0)),
+        ])
+        .build()
+        .with_style(|s| s.width_percent(100.0).padding_vh(8.0, 16.0));
 
-        // ── Split view: sidebar | content ───────────────────────────────
-        let split_ratio = Signal::new(0.25);
-        let body_split = split_view(sidebar, content_panel)
-            .ratio(&split_ratio)
-            .min_first(120.0)
-            .max_first(200.0)
-            .min_second(300.0)
-            .build();
-
-        let body_area = View::new()
-            .style(
+        // ── Separator lines ─────────────────────────────────────────────
+        let sep = || {
+            View::new().style(
                 Style::new()
                     .width_percent(100.0)
-                    .flex_grow(1.0)
-                    .min_height(0.0)
-                    .overflow(Overflow::Hidden),
+                    .height(1.0)
+                    .background(tc.border),
             )
-            .child(body_split);
+        };
 
         // ── Dialog container ────────────────────────────────────────────
-        let search_row = search.with_style(|s| s.padding_vh(8.0, 16.0));
+        let dialog_w = (600.0 * density).round();
+        let dialog_h = (480.0 * density).round();
 
         View::new()
             .style(
                 Style::new()
-                    .width(600.0)
-                    .height(480.0)
+                    .width(dialog_w)
+                    .height(dialog_h)
                     .background(tc.surface_elevated)
                     .corner_radius(12.0)
                     .border(1.0, tc.border)
                     .overflow(Overflow::Hidden)
                     .column(),
             )
-            .children(vec![header, search_row, body_area, footer])
+            .children(vec![header, sep(), body_row, sep(), footer])
+            .role(Role::Dialog)
+            .label("Preferences")
     }
 
     // ── Category panels ──────────────────────────────────────────────────
@@ -316,7 +369,7 @@ impl PreferencesState {
 
         let mut items = Vec::new();
 
-        // Section: Color Scheme
+        // Color Scheme
         let scheme_labels = ["System", "Light", "Dark", "True Black", "High Contrast"];
         items.push(pref_row(
             "Color Scheme",
@@ -327,7 +380,7 @@ impl PreferencesState {
             small,
         ));
 
-        // Section: Size Preset
+        // Size Preset
         let size_labels = ["Compact", "Default", "Large", "Extra Large"];
         items.push(pref_row(
             "UI Size",
@@ -338,7 +391,7 @@ impl PreferencesState {
             small,
         ));
 
-        // Section: Accent Color
+        // Accent Color
         items.push(
             widgets::toggle(&self.accent_enabled, "Custom accent color")
                 .build(),
@@ -355,7 +408,7 @@ impl PreferencesState {
             ));
         }
 
-        // Section: Canvas Background
+        // Canvas Background
         let bg_labels = ["Theme Default", "System Window", "Custom"];
         items.push(pref_row(
             "Canvas Background",
@@ -422,19 +475,17 @@ impl PreferencesState {
         // Grid
         items.push(section_heading("Grid", tc.text, body));
         items.push(widgets::toggle(&self.grid_visible, "Show grid").build());
-        items.push(
-            pref_row(
-                "Spacing (px)",
-                widgets::number_input(&self.grid_spacing)
-                    .key("prefs-grid-spacing")
-                    .range(1.0, 64.0)
-                    .step(1.0)
-                    .precision(0)
-                    .build(),
-                tc.text_secondary,
-                small,
-            ),
-        );
+        items.push(pref_row(
+            "Spacing (px)",
+            widgets::number_input(&self.grid_spacing)
+                .key("prefs-grid-spacing")
+                .range(1.0, 64.0)
+                .step(1.0)
+                .precision(0)
+                .build(),
+            tc.text_secondary,
+            small,
+        ));
         items.push(widgets::toggle(&self.snap_to_grid, "Snap to grid").build());
 
         // Rulers
@@ -443,19 +494,17 @@ impl PreferencesState {
 
         // Zoom
         items.push(section_heading("Zoom", tc.text, body));
-        items.push(
-            pref_row(
-                "Default zoom (%)",
-                widgets::number_input(&self.default_zoom)
-                    .key("prefs-default-zoom")
-                    .range(25.0, 400.0)
-                    .step(25.0)
-                    .precision(0)
-                    .build(),
-                tc.text_secondary,
-                small,
-            ),
-        );
+        items.push(pref_row(
+            "Default zoom (%)",
+            widgets::number_input(&self.default_zoom)
+                .key("prefs-default-zoom")
+                .range(25.0, 400.0)
+                .step(25.0)
+                .precision(0)
+                .build(),
+            tc.text_secondary,
+            small,
+        ));
 
         // Pan
         items.push(section_heading("Pan", tc.text, body));
@@ -467,30 +516,13 @@ impl PreferencesState {
             .with_style(|s| s.width_percent(100.0))
     }
 
-    /// Apply a `Settings` snapshot back to all signals (used by Reset All).
-    fn apply_settings(&self, s: &Settings) {
-        use crate::preferences::SchemePreference;
+    /// Apply a `Settings` snapshot back to all signals (used by Reset All and Cancel).
+    pub fn apply_settings(&self, s: &Settings) {
+        self.scheme_idx.set(Some(s.appearance.scheme.to_index()));
+        self.size_idx.set(Some(s.appearance.size_preset.to_index()));
 
-        let scheme_idx = match &s.appearance.scheme {
-            SchemePreference::System => 0,
-            SchemePreference::Fixed(scheme) => match scheme {
-                Scheme::Light => 1,
-                Scheme::Dark => 2,
-                Scheme::TrueBlack => 3,
-                Scheme::HighContrast => 4,
-            },
-        };
-        self.scheme_idx.set(Some(scheme_idx));
-
-        let size_idx = match s.appearance.size_preset {
-            SizePreset::Compact => 0,
-            SizePreset::Default => 1,
-            SizePreset::Large => 2,
-            SizePreset::ExtraLarge => 3,
-        };
-        self.size_idx.set(Some(size_idx));
-
-        self.canvas_bg_idx.set(Some(s.appearance.canvas_background.index()));
+        self.canvas_bg_idx
+            .set(Some(s.appearance.canvas_background.index()));
         if let CanvasBackground::Custom(hex) = &s.appearance.canvas_background {
             self.canvas_bg_custom.set(hex);
         } else {
@@ -543,10 +575,10 @@ fn pref_row(
             .font_size(label_size)
             .color(label_color)
             .build()
-            .with_style(|s| s.width(120.0)),
+            .with_style(|s| s.min_width(120.0).flex_shrink(0.0)),
         control.with_style(|s| s.flex_grow(1.0)),
     ])
     .gap(8.0)
     .build()
-    .with_style(|s| s.width_percent(100.0))
+    .with_style(|s| s.width_percent(100.0).align(lumina::AlignItems::Center))
 }

@@ -277,9 +277,9 @@ Persistent settings that survive across sessions. The builder should feel like y
 #### Preferences UI
 
 - [x] Accessible via menu bar (Edit > Preferences) and Cmd+,
-- [x] Modal `dialog` with `split_view` sidebar categories: Appearance, Projects, Editor
-- [x] Global "Reset all to defaults" button; saves on close via "Done" button
-- [x] `text_input` search/filter bar (UI present, filtering not yet wired)
+- [x] Modal dialog with fixed sidebar categories: Appearance, Projects, Editor (scrollable content, density-scaled)
+- [x] Save/Cancel buttons with snapshot-on-open revert; "Reset all to defaults" button
+- [x] Keyboard navigation (arrow keys) and accessibility (Role::Dialog, Tab, TabPanel, Navigation)
 - [ ] Per-field "Reset to default" buttons
 - [ ] Shortcuts category panel (blocked on keybindings implementation)
 

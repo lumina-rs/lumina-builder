@@ -4,6 +4,7 @@
 //! struct with `#[serde(default)]` on every field so old config files load
 //! cleanly when new fields are added.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -15,7 +16,7 @@ use crate::theme::{Scheme, SizePreset};
 // =============================================================================
 
 /// Top-level settings structure, serialized to `settings.json`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     /// Schema version for forward compatibility.
     #[serde(default = "default_version")]
@@ -54,7 +55,7 @@ impl Default for Settings {
 // =============================================================================
 
 /// Appearance-related settings.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AppearanceSettings {
     /// Whether to follow the system color scheme or use a fixed scheme.
     #[serde(default)]
@@ -75,13 +76,37 @@ pub struct AppearanceSettings {
 }
 
 /// Whether the user wants to follow the OS color scheme or use a fixed one.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub enum SchemePreference {
     /// Follow the operating system's light/dark setting.
     #[default]
     System,
     /// Use a specific scheme regardless of OS setting.
     Fixed(Scheme),
+}
+
+impl SchemePreference {
+    /// Index for a select widget (0=System, 1=Light, 2=Dark, 3=TrueBlack, 4=HighContrast).
+    pub fn to_index(&self) -> usize {
+        match self {
+            Self::System => 0,
+            Self::Fixed(Scheme::Light) => 1,
+            Self::Fixed(Scheme::Dark) => 2,
+            Self::Fixed(Scheme::TrueBlack) => 3,
+            Self::Fixed(Scheme::HighContrast) => 4,
+        }
+    }
+
+    /// Reconstruct from a select widget index.
+    pub fn from_index(idx: usize) -> Self {
+        match idx {
+            1 => Self::Fixed(Scheme::Light),
+            2 => Self::Fixed(Scheme::Dark),
+            3 => Self::Fixed(Scheme::TrueBlack),
+            4 => Self::Fixed(Scheme::HighContrast),
+            _ => Self::System,
+        }
+    }
 }
 
 /// Canvas background style.
@@ -127,7 +152,7 @@ impl CanvasBackground {
 // =============================================================================
 
 /// Project-related settings.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectSettings {
     /// Default directory for new projects.
     #[serde(default = "default_save_dir")]
@@ -135,11 +160,18 @@ pub struct ProjectSettings {
 }
 
 fn default_save_dir() -> String {
-    let mut path = dirs::document_dir()
-        .or_else(dirs::home_dir)
-        .unwrap_or_else(|| PathBuf::from("."));
-    path.push("Lumina Projects");
-    path.to_string_lossy().into_owned()
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut path = dirs::document_dir()
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from("."));
+        path.push("Lumina Projects");
+        return path.to_string_lossy().into_owned();
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        "~/Lumina Projects".to_string()
+    }
 }
 
 impl Default for ProjectSettings {
@@ -155,7 +187,7 @@ impl Default for ProjectSettings {
 // =============================================================================
 
 /// Editor / canvas settings.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EditorSettings {
     /// Whether the grid is visible on the canvas.
     #[serde(default = "default_true")]
@@ -213,29 +245,43 @@ impl Default for EditorSettings {
 
 impl Settings {
     /// Load settings from disk. Returns defaults on any error (missing file,
-    /// parse error, permissions).
+    /// parse error, permissions). On web, always returns defaults.
     pub fn load() -> Self {
-        let path = config_path();
-        let bytes = match std::fs::read(&path) {
-            Ok(b) => b,
-            Err(_) => return Self::default(),
-        };
-        serde_json::from_slice(&bytes).unwrap_or_default()
+        #[cfg(target_arch = "wasm32")]
+        return Self::default();
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path = config_path();
+            let bytes = match std::fs::read(&path) {
+                Ok(b) => b,
+                Err(_) => return Self::default(),
+            };
+            serde_json::from_slice(&bytes).unwrap_or_default()
+        }
     }
 
     /// Save settings to disk. Creates the config directory if needed.
+    /// On web, this is a no-op.
     pub fn save(&self) -> Result<(), Box<dyn std::error::Error>> {
-        let path = config_path();
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+        #[cfg(target_arch = "wasm32")]
+        return Ok(());
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path = config_path();
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let json = serde_json::to_string_pretty(self)?;
+            std::fs::write(&path, json)?;
+            Ok(())
         }
-        let json = serde_json::to_string_pretty(self)?;
-        std::fs::write(&path, json)?;
-        Ok(())
     }
 }
 
 /// Returns the path to `settings.json` inside the platform config directory.
+#[cfg(not(target_arch = "wasm32"))]
 fn config_path() -> PathBuf {
     let mut path = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
     path.push("lumina-builder");
