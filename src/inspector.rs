@@ -12,8 +12,8 @@ use lumina::{Color, EventResult, FontWeight, Signal, View};
 use lumina_ui::layout::{divider, hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
-    self, Hsv, SelectOption, TextFieldState, panel, scroll_view, select_items, select_option,
-    text_input,
+    self, Hsv, NumberInputState, SelectOption, TextFieldState, panel, scroll_view, select_items,
+    select_option, text_input,
 };
 use lumina_ui::ScrollState;
 
@@ -37,6 +37,8 @@ struct EditorCache {
     text: HashMap<String, TextFieldState>,
     /// Cached f32 signals keyed by property name.
     floats: HashMap<String, Signal<f32>>,
+    /// Cached NumberInputState keyed by property name.
+    numbers: HashMap<String, NumberInputState>,
     /// Cached enum selection signals keyed by property name.
     enums: HashMap<String, Signal<Option<usize>>>,
     /// Cached open/close signals for select dropdowns keyed by property name.
@@ -52,6 +54,7 @@ impl EditorCache {
             self.node_id = Some(node_id.to_string());
             self.text.clear();
             self.floats.clear();
+            self.numbers.clear();
             self.enums.clear();
             self.bools.clear();
             self.hsvs.clear();
@@ -69,6 +72,13 @@ impl EditorCache {
         self.floats
             .entry(key.to_string())
             .or_insert_with(|| Signal::new(value))
+            .clone()
+    }
+
+    fn number_state(&mut self, key: &str, value: f32) -> NumberInputState {
+        self.numbers
+            .entry(key.to_string())
+            .or_insert_with(|| NumberInputState::new(value))
             .clone()
     }
 
@@ -1081,7 +1091,7 @@ fn text_editor(
     vstack(vec![lbl, input]).gap(2.0).build()
 }
 
-/// Numeric property editor — uses cached Signal<f32> so value persists.
+/// Numeric property editor — uses cached NumberInputState so value persists.
 fn number_editor(
     doc: &DocRef,
     cache: &Rc<RefCell<EditorCache>>,
@@ -1093,13 +1103,13 @@ fn number_editor(
 ) -> View {
     let body = theme.font_size();
     let tc = theme.colors();
-    let sig = cache.borrow_mut().float_signal(label_text, value);
+    let state = cache.borrow_mut().number_state(label_text, value);
 
     let lbl = label(label_text)
         .font_size(body)
         .color(tc.text_secondary)
         .build();
-    let input = widgets::number_input(&sig)
+    let input = widgets::number_input(&state)
         .on_change({
             let doc = doc.clone();
             let id = node_id.to_string();
@@ -1253,7 +1263,8 @@ fn slider_row(
 ) -> View {
     let body = theme.font_size();
     let tc = theme.colors();
-    let sig = cache.borrow_mut().float_signal(cache_key, value);
+    let num = cache.borrow_mut().number_state(cache_key, value);
+    let sig = num.signal();
 
     let lbl = label(label_text)
         .font_size(body)
@@ -1279,7 +1290,7 @@ fn slider_row(
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
-    let ni = widgets::number_input(&sig)
+    let ni = widgets::number_input(&num)
         .step(if precision == 0 {
             1.0
         } else {
@@ -1335,9 +1346,10 @@ fn dimension_editor(
     let open_sig = cache
         .borrow_mut()
         .bool_signal(&format!("__dim_open_{label_text}__"), false);
-    let val_sig = cache
+    let val_num = cache
         .borrow_mut()
-        .float_signal(&format!("__dim_val_{label_text}__"), num_val);
+        .number_state(&format!("__dim_val_{label_text}__"), num_val);
+    let val_sig = val_num.signal();
 
     let lbl = label(label_text)
         .font_size(body)
@@ -1389,7 +1401,7 @@ fn dimension_editor(
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
-    let ni = widgets::number_input(&val_sig)
+    let ni = widgets::number_input(&val_num)
         .step(1.0)
         .precision(0)
         .on_change({
@@ -1446,10 +1458,10 @@ fn edges_editor(
         let vals = [top, right, bottom, left];
         let mut row_items = Vec::new();
         for (i, (name, &val)) in names.iter().zip(vals.iter()).enumerate() {
-            let sig = cache
+            let num = cache
                 .borrow_mut()
-                .float_signal(&format!("__edges_{label_text}_{i}__"), val);
-            let ni = widgets::number_input(&sig)
+                .number_state(&format!("__edges_{label_text}_{i}__"), val);
+            let ni = widgets::number_input(&num)
                 .step(1.0)
                 .precision(0)
                 .on_change({
@@ -1459,13 +1471,13 @@ fn edges_editor(
                     let label_t = label_text.to_string();
                     move |_val: f32| {
                         let c = cache_ref.borrow();
-                        let t = c.floats.get(&format!("__edges_{label_t}_0__"))
+                        let t = c.numbers.get(&format!("__edges_{label_t}_0__"))
                             .map(|s| s.get_untracked()).unwrap_or(0.0);
-                        let r = c.floats.get(&format!("__edges_{label_t}_1__"))
+                        let r = c.numbers.get(&format!("__edges_{label_t}_1__"))
                             .map(|s| s.get_untracked()).unwrap_or(0.0);
-                        let b = c.floats.get(&format!("__edges_{label_t}_2__"))
+                        let b = c.numbers.get(&format!("__edges_{label_t}_2__"))
                             .map(|s| s.get_untracked()).unwrap_or(0.0);
-                        let l = c.floats.get(&format!("__edges_{label_t}_3__"))
+                        let l = c.numbers.get(&format!("__edges_{label_t}_3__"))
                             .map(|s| s.get_untracked()).unwrap_or(0.0);
                         drop(c);
                         let all_zero = t.abs() < 0.001
@@ -1512,7 +1524,7 @@ fn edges_editor(
                 let label_t = label_text.to_string();
                 move |_| {
                     let v = cache_ref.borrow()
-                        .floats.get(&format!("__edges_{label_t}_0__"))
+                        .numbers.get(&format!("__edges_{label_t}_0__"))
                         .map(|s| s.get_untracked())
                         .unwrap_or(0.0);
                     doc.update_node(&id, move |node| {
@@ -1532,10 +1544,10 @@ fn edges_editor(
         vstack(vec![lbl, toggle, grid]).gap(2.0).build()
     } else {
         // Uniform: single number input
-        let sig = cache
+        let num = cache
             .borrow_mut()
-            .float_signal(&format!("__edges_{label_text}_uniform__"), top);
-        let ni = widgets::number_input(&sig)
+            .number_state(&format!("__edges_{label_text}_uniform__"), top);
+        let ni = widgets::number_input(&num)
             .step(1.0)
             .precision(0)
             .on_change({
@@ -1822,16 +1834,16 @@ fn build_style_editors(
     // ── Text ────────────────────────────────────────────────────────────
     items.push(section_label("Text", theme));
     let fs_val = style.font_size.unwrap_or(14.0);
-    let fs_sig = cache
+    let fs_num = cache
         .borrow_mut()
-        .float_signal("__style_font_size__", fs_val);
+        .number_state("__style_font_size__", fs_val);
     items.push(
         vstack(vec![
             label("Font Size")
                 .font_size(body)
                 .color(tc.text_secondary)
                 .build(),
-            widgets::number_input(&fs_sig)
+            widgets::number_input(&fs_num)
                 .on_change({
                     let doc = doc.clone();
                     let id = node_id.to_string();
@@ -2046,16 +2058,16 @@ fn build_repeater_editors(
         );
 
         // Preview count
-        let count_sig = cache
+        let count_num = cache
             .borrow_mut()
-            .float_signal("__repeater_sample_count__", binding.sample_count as f32);
+            .number_state("__repeater_sample_count__", binding.sample_count as f32);
         items.push(
             vstack(vec![
                 label("Preview Count")
                     .font_size(body)
                     .color(tc.text_secondary)
                     .build(),
-                widgets::number_input(&count_sig)
+                widgets::number_input(&count_num)
                     .on_change({
                         let doc = doc.clone();
                         let id = node_id.to_string();

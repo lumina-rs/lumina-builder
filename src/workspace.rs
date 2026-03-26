@@ -22,6 +22,7 @@ use crate::description::{
 };
 use crate::inspector::InspectorState;
 use crate::palette::PaletteState;
+use crate::preferences_dialog::PreferencesState;
 
 // =============================================================================
 // Sample Design
@@ -379,6 +380,9 @@ pub struct Workspace {
     /// App theme dropdown open state.
     app_theme_open: Signal<bool>,
 
+    /// Preferences dialog state.
+    prefs: PreferencesState,
+
     /// Scroll state for the screen list.
     pub screen_list_scroll: Signal<ScrollState>,
 
@@ -393,7 +397,7 @@ pub struct Workspace {
 
 impl Workspace {
     /// Creates a new workspace with the given project.
-    pub fn new(project: Project) -> Self {
+    pub fn new(project: Project, prefs: PreferencesState) -> Self {
         let project = Signal::new(project);
         let active_screen = Signal::new(0);
         let canvas = CanvasState::new(project.clone(), active_screen.clone());
@@ -418,6 +422,7 @@ impl Workspace {
             inner_ratio: Signal::new(0.75),
             app_theme_idx,
             app_theme_open: Signal::new(false),
+            prefs,
             screen_list_scroll: Signal::new(ScrollState::new()),
             palette_content_h: Rc::new(Cell::new(0.0)),
             palette_viewport_h: Rc::new(Cell::new(0.0)),
@@ -468,6 +473,14 @@ impl Workspace {
                     menu_item("Redo")
                         .shortcut("\u{21E7}\u{2318}Z")
                         .disabled(true)
+                        .into(),
+                    menu_separator(),
+                    menu_item("Preferences\u{2026}")
+                        .shortcut("\u{2318},")
+                        .action({
+                            let visible = self.prefs.visible.clone();
+                            move || visible.set(true)
+                        })
                         .into(),
                 ],
             ),
@@ -571,6 +584,9 @@ impl Workspace {
             )
             .child(outer_split);
 
+        // Preferences modal (headless — controlled by signal)
+        let prefs_modal = self.prefs.build();
+
         // Root container fills the entire window
         View::new()
             .style(
@@ -579,7 +595,7 @@ impl Workspace {
                     .height_percent(100.0)
                     .column(),
             )
-            .children(vec![mb, main_area, sb])
+            .children(vec![mb, main_area, sb, prefs_modal])
     }
 
     /// Builds the screen list panel.

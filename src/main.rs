@@ -10,6 +10,7 @@ mod description;
 mod inspector;
 mod palette;
 mod preferences;
+mod preferences_dialog;
 mod theme;
 mod workspace;
 
@@ -21,6 +22,7 @@ use lumina_ui::icons::WidgetIcons;
 use lumina_ui::theme::ThemeContext;
 
 use crate::preferences::{SchemePreference, Settings};
+use crate::preferences_dialog::PreferencesState;
 use crate::theme::{Scheme, SizePreset, StudioTheme};
 use crate::workspace::Workspace;
 
@@ -41,17 +43,14 @@ fn save_preferences(
     manual: &Signal<bool>,
     size_preset: &Signal<SizePreset>,
 ) {
-    let settings = Settings {
-        version: 1,
-        appearance: preferences::AppearanceSettings {
-            scheme: if manual.get_untracked() {
-                SchemePreference::Fixed(scheme.get_untracked())
-            } else {
-                SchemePreference::System
-            },
-            size_preset: size_preset.get_untracked(),
-        },
+    // Load existing settings so we don't clobber project/editor prefs.
+    let mut settings = Settings::load();
+    settings.appearance.scheme = if manual.get_untracked() {
+        SchemePreference::Fixed(scheme.get_untracked())
+    } else {
+        SchemePreference::System
     };
+    settings.appearance.size_preset = size_preset.get_untracked();
     if let Err(e) = settings.save() {
         eprintln!("Failed to save preferences: {e}");
     }
@@ -83,8 +82,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let size_preset = Signal::new(settings.appearance.size_preset);
     let widget_icons: Rc<Cell<Option<WidgetIcons>>> = Rc::new(Cell::new(None));
 
+    // ── Preferences ────────────────────────────────────────────────────
+    let prefs_state = PreferencesState::new(&settings);
+
     // ── Workspace ───────────────────────────────────────────────────────
-    let ws = Workspace::new(workspace::sample_project());
+    let ws = Workspace::new(workspace::sample_project(), prefs_state.clone());
 
     // ── App ─────────────────────────────────────────────────────────────
     lumina_ui::app("Lumina Builder")
@@ -251,6 +253,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         .shortcut(Shortcut::quit(), "Quit", || std::process::exit(0))
+        // ── Preferences shortcut ─────────────────────────────────────
+        .shortcut(Shortcut::new(Modifier::Primary, Key::Comma), "Preferences", {
+            let visible = prefs_state.visible.clone();
+            move || {
+                visible.update(|v| *v = !*v);
+            }
+        })
         // ── Canvas editing shortcuts ───────────────────────────────────
         .shortcut(Shortcut::key_only(Key::Backspace), "Delete selected", {
             let canvas = ws.canvas.clone();

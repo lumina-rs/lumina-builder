@@ -1,8 +1,8 @@
 //! User preferences — persistent settings across sessions.
 //!
-//! Currently stores appearance settings (scheme preference and size preset).
-//! Structured for incremental expansion to editor, project, and shortcut
-//! settings later — new fields use `#[serde(default)]` so old files load cleanly.
+//! Stores appearance, project, and editor settings. Each section has its own
+//! struct with `#[serde(default)]` on every field so old config files load
+//! cleanly when new fields are added.
 
 use std::path::PathBuf;
 
@@ -15,15 +15,23 @@ use crate::theme::{Scheme, SizePreset};
 // =============================================================================
 
 /// Top-level settings structure, serialized to `settings.json`.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
     /// Schema version for forward compatibility.
     #[serde(default = "default_version")]
     pub version: u32,
 
-    /// Appearance settings (scheme, size preset).
+    /// Appearance settings (scheme, size preset, accent, canvas bg).
     #[serde(default)]
     pub appearance: AppearanceSettings,
+
+    /// Project-related settings.
+    #[serde(default)]
+    pub project: ProjectSettings,
+
+    /// Editor / canvas settings.
+    #[serde(default)]
+    pub editor: EditorSettings,
 }
 
 fn default_version() -> u32 {
@@ -35,12 +43,18 @@ impl Default for Settings {
         Self {
             version: 1,
             appearance: AppearanceSettings::default(),
+            project: ProjectSettings::default(),
+            editor: EditorSettings::default(),
         }
     }
 }
 
+// =============================================================================
+// Appearance
+// =============================================================================
+
 /// Appearance-related settings.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppearanceSettings {
     /// Whether to follow the system color scheme or use a fixed scheme.
     #[serde(default)]
@@ -49,16 +63,146 @@ pub struct AppearanceSettings {
     /// UI density / size preset.
     #[serde(default)]
     pub size_preset: SizePreset,
+
+    /// Optional accent color override as a hex string (e.g. "#E2BA5A").
+    /// `None` means use the theme default (amber).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_color: Option<String>,
+
+    /// Canvas background preference.
+    #[serde(default)]
+    pub canvas_background: CanvasBackground,
 }
 
 /// Whether the user wants to follow the OS color scheme or use a fixed one.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub enum SchemePreference {
     /// Follow the operating system's light/dark setting.
     #[default]
     System,
     /// Use a specific scheme regardless of OS setting.
     Fixed(Scheme),
+}
+
+/// Canvas background style.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CanvasBackground {
+    /// Use the theme's default canvas color.
+    #[default]
+    ThemeDefault,
+    /// Match the OS window background.
+    SystemWindow,
+    /// A user-chosen custom hex color.
+    Custom(String),
+}
+
+impl CanvasBackground {
+    /// All named variants for display in the preferences UI.
+    pub const NAMED: &'static [(&'static str, Self)] = &[
+        ("Theme Default", Self::ThemeDefault),
+        ("System Window", Self::SystemWindow),
+    ];
+
+    /// Human-readable label.
+    pub fn label(&self) -> &str {
+        match self {
+            Self::ThemeDefault => "Theme Default",
+            Self::SystemWindow => "System Window",
+            Self::Custom(_) => "Custom",
+        }
+    }
+
+    /// Index for a select widget (0 = ThemeDefault, 1 = SystemWindow, 2 = Custom).
+    pub fn index(&self) -> usize {
+        match self {
+            Self::ThemeDefault => 0,
+            Self::SystemWindow => 1,
+            Self::Custom(_) => 2,
+        }
+    }
+}
+
+// =============================================================================
+// Project
+// =============================================================================
+
+/// Project-related settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectSettings {
+    /// Default directory for new projects.
+    #[serde(default = "default_save_dir")]
+    pub default_save_dir: String,
+}
+
+fn default_save_dir() -> String {
+    let mut path = dirs::document_dir().unwrap_or_else(|| PathBuf::from("~"));
+    path.push("Lumina Projects");
+    path.to_string_lossy().into_owned()
+}
+
+impl Default for ProjectSettings {
+    fn default() -> Self {
+        Self {
+            default_save_dir: default_save_dir(),
+        }
+    }
+}
+
+// =============================================================================
+// Editor
+// =============================================================================
+
+/// Editor / canvas settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EditorSettings {
+    /// Whether the grid is visible on the canvas.
+    #[serde(default = "default_true")]
+    pub grid_visible: bool,
+
+    /// Grid spacing in logical pixels.
+    #[serde(default = "default_grid_spacing")]
+    pub grid_spacing: f32,
+
+    /// Whether widgets snap to the grid when dragged.
+    #[serde(default = "default_true")]
+    pub snap_to_grid: bool,
+
+    /// Whether rulers are visible along the edges.
+    #[serde(default = "default_true")]
+    pub rulers_visible: bool,
+
+    /// Default zoom level (1.0 = 100%).
+    #[serde(default = "default_zoom")]
+    pub default_zoom: f32,
+
+    /// Whether pan has inertia (momentum on trackpad release).
+    #[serde(default = "default_true")]
+    pub pan_inertia: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_grid_spacing() -> f32 {
+    8.0
+}
+
+fn default_zoom() -> f32 {
+    1.0
+}
+
+impl Default for EditorSettings {
+    fn default() -> Self {
+        Self {
+            grid_visible: true,
+            grid_spacing: 8.0,
+            snap_to_grid: true,
+            rulers_visible: true,
+            default_zoom: 1.0,
+            pan_inertia: true,
+        }
+    }
 }
 
 // =============================================================================
@@ -113,6 +257,14 @@ mod tests {
         assert_eq!(s.version, 1);
         assert!(matches!(s.appearance.scheme, SchemePreference::System));
         assert_eq!(s.appearance.size_preset, SizePreset::Compact);
+        assert!(s.appearance.accent_color.is_none());
+        assert_eq!(s.appearance.canvas_background, CanvasBackground::ThemeDefault);
+        assert!(s.editor.grid_visible);
+        assert!((s.editor.grid_spacing - 8.0).abs() < f32::EPSILON);
+        assert!(s.editor.snap_to_grid);
+        assert!(s.editor.rulers_visible);
+        assert!((s.editor.default_zoom - 1.0).abs() < f32::EPSILON);
+        assert!(s.editor.pan_inertia);
     }
 
     #[test]
@@ -130,7 +282,9 @@ mod tests {
             appearance: AppearanceSettings {
                 scheme: SchemePreference::System,
                 size_preset: SizePreset::Large,
+                ..Default::default()
             },
+            ..Default::default()
         };
         let json = serde_json::to_string(&original).unwrap();
         let restored: Settings = serde_json::from_str(&json).unwrap();
@@ -155,7 +309,9 @@ mod tests {
                 appearance: AppearanceSettings {
                     scheme: SchemePreference::Fixed(scheme),
                     size_preset: SizePreset::Default,
+                    ..Default::default()
                 },
+                ..Default::default()
             };
             let json = serde_json::to_string(&original).unwrap();
             let restored: Settings = serde_json::from_str(&json).unwrap();
@@ -173,6 +329,9 @@ mod tests {
         let s: Settings = serde_json::from_str(json).unwrap();
         assert!(matches!(s.appearance.scheme, SchemePreference::System));
         assert_eq!(s.appearance.size_preset, SizePreset::Compact);
+        // New sections default cleanly
+        assert!(s.editor.grid_visible);
+        assert!(s.editor.snap_to_grid);
     }
 
     #[test]
@@ -197,11 +356,70 @@ mod tests {
                 appearance: AppearanceSettings {
                     scheme: SchemePreference::System,
                     size_preset: size,
+                    ..Default::default()
                 },
+                ..Default::default()
             };
             let json = serde_json::to_string(&original).unwrap();
             let restored: Settings = serde_json::from_str(&json).unwrap();
             assert_eq!(restored.appearance.size_preset, size);
         }
+    }
+
+    #[test]
+    fn editor_settings_roundtrip() {
+        let original = Settings {
+            editor: EditorSettings {
+                grid_visible: false,
+                grid_spacing: 16.0,
+                snap_to_grid: false,
+                rulers_visible: false,
+                default_zoom: 1.5,
+                pan_inertia: false,
+            },
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&original).unwrap();
+        let restored: Settings = serde_json::from_str(&json).unwrap();
+        assert!(!restored.editor.grid_visible);
+        assert!((restored.editor.grid_spacing - 16.0).abs() < f32::EPSILON);
+        assert!(!restored.editor.snap_to_grid);
+        assert!(!restored.editor.rulers_visible);
+        assert!((restored.editor.default_zoom - 1.5).abs() < f32::EPSILON);
+        assert!(!restored.editor.pan_inertia);
+    }
+
+    #[test]
+    fn canvas_background_roundtrip() {
+        for bg in [
+            CanvasBackground::ThemeDefault,
+            CanvasBackground::SystemWindow,
+            CanvasBackground::Custom("#FF0000".to_string()),
+        ] {
+            let original = Settings {
+                appearance: AppearanceSettings {
+                    canvas_background: bg.clone(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let json = serde_json::to_string(&original).unwrap();
+            let restored: Settings = serde_json::from_str(&json).unwrap();
+            assert_eq!(restored.appearance.canvas_background, bg);
+        }
+    }
+
+    #[test]
+    fn accent_color_roundtrip() {
+        let original = Settings {
+            appearance: AppearanceSettings {
+                accent_color: Some("#FF5500".to_string()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&original).unwrap();
+        let restored: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.appearance.accent_color, Some("#FF5500".to_string()));
     }
 }

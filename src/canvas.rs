@@ -14,8 +14,8 @@ use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::Theme;
 use lumina_ui::widgets::{
-    self, ButtonVariant as UiButtonVariant, MenuEntry, TextFieldState, drop_zone, menu, menu_item,
-    menu_separator,
+    self, ButtonVariant as UiButtonVariant, MenuEntry, NumberInputState, TextFieldState, drop_zone,
+    menu, menu_item, menu_separator,
 };
 
 use crate::description::{
@@ -1113,8 +1113,8 @@ fn render_widget(
             step,
             precision,
         } => {
-            let sig = Signal::new(*value);
-            let mut ni = widgets::number_input(&sig).theme(theme);
+            let state = NumberInputState::new(*value);
+            let mut ni = widgets::number_input(&state).theme(theme);
             if let Some(st) = step {
                 ni = ni.step(*st);
             }
