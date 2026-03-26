@@ -1199,9 +1199,9 @@ impl StudioTheme {
             tooltip: TooltipTheme {
                 background: Some(match scheme {
                     Scheme::Light => light::SURFACE_0,
-                    Scheme::Dark => dark::SURFACE_1,
-                    Scheme::TrueBlack => trueblack::SURFACE_1,
-                    Scheme::HighContrast => highcontrast::SURFACE_1,
+                    Scheme::Dark => dark::SURFACE_0,
+                    Scheme::TrueBlack => trueblack::SURFACE_0,
+                    Scheme::HighContrast => highcontrast::SURFACE_0,
                 }),
                 text_color: Some(pal!(TEXT_PRIMARY)),
                 font_size: m.small,
