@@ -255,7 +255,7 @@ Persistent settings that survive across sessions. The builder should feel like y
 
 #### Projects
 
-- [x] **Default save directory**: where new projects are created (defaults to `~/Documents/Lumina Projects/`)
+- [x] **Default save directory**: where new projects are created (cross-platform via `dirs::document_dir` → `home_dir` → `.` fallback chain, defaults to `Documents/Lumina Projects`)
 - [ ] **Recent projects list**: ordered by last-opened timestamp, shown in the File menu and a welcome screen
 - [ ] **Auto-save**: on by default, configurable interval (default 60s), writes to a `.lumina-autosave` sidecar file so the original is never corrupted mid-write
 - [ ] **Project templates**: remember the last-used theme and canvas size for new projects
