@@ -57,7 +57,7 @@ The builder separates visual design from behavioral logic. Users design visually
 
 ## UX Patterns
 
-**Before building any user-facing feature, read `docs/UX_PATTERNS.md`.** It covers interaction models (event handling, save semantics, keyboard navigation), widget selection, accessibility requirements, and structural conventions. Every rule exists because the wrong choice was made at least once.
+**Before building any user-facing feature, read `../lumina-ui/docs/UX_PATTERNS.md`.** It covers interaction models (event handling, save semantics, keyboard navigation), widget selection, accessibility requirements, and structural conventions. Every rule exists because the wrong choice was made at least once.
 
 Key points that are easy to get wrong:
 - Use `on_click` for buttons and tabs, never `on_pointer_down` (breaks press-drag-cancel and keyboard activation).
