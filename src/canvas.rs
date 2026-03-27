@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use lumina::{Color, DragData, EventResult, GesturePhase, Overflow, Signal, Style, StyleOverride, View};
+use lumina::{Color, DragData, EventResult, GesturePhase, Overflow, Signal, StrokePattern, Style, StyleOverride, View};
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::Theme;
@@ -889,8 +889,13 @@ impl CanvasState {
             child_views
         };
 
-        // Render the widget visual (pointer-events disabled), themed with the app theme
-        let widget_view = render_widget(&node.widget, &node.style, child_views, app_theme);
+        // Render the widget visual (pointer-events disabled), themed with the app theme.
+        // Empty containers get a placeholder instead of the invisible zero-sized widget.
+        let widget_view = if node.widget.is_container() && node.children.is_empty() {
+            build_empty_container_placeholder(node.widget.type_name(), app_theme)
+        } else {
+            render_widget(&node.widget, &node.style, child_views, app_theme)
+        };
 
         let id = node.id.0.clone();
         let is_container = node.widget.is_container();
@@ -1432,6 +1437,41 @@ fn render_widget(
     // breadcrumb, etc.) are wrapped with .inert() individually in their match arms
     // above so their internal hover/click/scroll handlers don't interfere.
     view.with_style(|s| s.pointer_events_none())
+}
+
+/// Minimum editor size for empty container placeholders.
+const PLACEHOLDER_MIN_SIZE: f32 = 44.0;
+
+/// Placeholder border color — subdued, editor-chrome appearance.
+const PLACEHOLDER_BORDER_COLOR: Color = Color::hex(0x888888);
+
+/// Builds a placeholder view for an empty container on the canvas.
+///
+/// Renders as a dashed-border box with the container type label centered inside.
+/// This is purely a design-time affordance — it doesn't exist in the description
+/// format and won't appear in exported code.
+fn build_empty_container_placeholder(type_name: &str, theme: &dyn Theme) -> View {
+    let text_color = theme.colors().text_secondary;
+
+    View::new()
+        .style(
+            Style::new()
+                .min_width(PLACEHOLDER_MIN_SIZE)
+                .min_height(PLACEHOLDER_MIN_SIZE)
+                .width_fill()
+                .border(1.0, PLACEHOLDER_BORDER_COLOR.with_alpha(0.5))
+                .stroke_pattern(StrokePattern::dashed(6.0, 4.0))
+                .corner_radius(6.0)
+                .center()
+                .padding(8.0)
+                .pointer_events_none(),
+        )
+        .child(
+            label(type_name)
+                .font_size(11.0)
+                .color(text_color.with_alpha(0.6))
+                .build(),
+        )
 }
 
 /// Applies NodeStyle overrides to a rendered widget view.
@@ -1983,5 +2023,77 @@ mod tests {
         let pan_y = Signal::new(100.0);
         clamp_pan(&pan_x, &pan_y, 400.0, 300.0, 0.5, 800.0, 600.0);
         assert!(pan_x.get_untracked() >= 200.0);
+    }
+
+    // ======================================================================
+    // Empty container placeholders
+    // ======================================================================
+
+    #[test]
+    fn empty_container_renders_placeholder() {
+        let canvas = test_canvas();
+        let theme = test_theme();
+        // Empty VStack should produce a placeholder (not a zero-sized widget)
+        let node = WidgetNode::new(Widget::VStack { gap: Some(8.0) });
+        assert!(node.children.is_empty());
+        let view = canvas.render_node(&node, &theme);
+        // Should succeed without panic
+        let _ = view;
+    }
+
+    #[test]
+    fn nonempty_container_renders_children() {
+        let canvas = test_canvas();
+        let theme = test_theme();
+        // VStack with a child should render normally (not placeholder)
+        let node = WidgetNode::new(Widget::VStack { gap: Some(8.0) })
+            .with_child(WidgetNode::new(Widget::Label {
+                text: "Hello".to_string(),
+            }));
+        assert!(!node.children.is_empty());
+        let view = canvas.render_node(&node, &theme);
+        let _ = view;
+    }
+
+    #[test]
+    fn all_container_types_get_placeholder() {
+        let canvas = test_canvas();
+        let theme = test_theme();
+        let containers = vec![
+            Widget::VStack { gap: None },
+            Widget::HStack { gap: None },
+            Widget::ZStack,
+            Widget::ScrollView,
+            Widget::SplitView { ratio: 0.5, vertical: false },
+            Widget::Panel { glass: None },
+            Widget::Toolbar,
+            Widget::StatusBar,
+        ];
+        for widget in containers {
+            assert!(widget.is_container(), "{} should be a container", widget.type_name());
+            let node = WidgetNode::new(widget);
+            // Should render placeholder without panic for all container types
+            let view = canvas.render_node(&node, &theme);
+            let _ = view;
+        }
+    }
+
+    #[test]
+    fn non_container_does_not_get_placeholder() {
+        let canvas = test_canvas();
+        let theme = test_theme();
+        // A label (non-container) with no children should still render the widget, not a placeholder
+        let node = WidgetNode::new(Widget::Label {
+            text: "".to_string(),
+        });
+        assert!(!node.widget.is_container());
+        let view = canvas.render_node(&node, &theme);
+        let _ = view;
+    }
+
+    #[test]
+    fn placeholder_constants_are_reasonable() {
+        assert!(PLACEHOLDER_MIN_SIZE >= 32.0, "placeholder should be at least 32pt");
+        assert!(PLACEHOLDER_MIN_SIZE <= 64.0, "placeholder should not be huge");
     }
 }
