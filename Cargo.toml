@@ -17,23 +17,21 @@ path = "src/main.rs"
 devtools = ["lumina-ui/devtools"]
 
 [dependencies]
-lumina = { path = "../lumina", features = ["serde"] }
+lumina = { path = "../lumina", features = ["serde", "webgpu"] }
 lumina-ui = { path = "../lumina-ui" }
-
-# Windowing and GPU
-winit = "0.30.12"
-wgpu = "27.0.1"
-pollster = "0.4"
-
-# Logging
-env_logger = "0.11"
 
 # Serialization for UI description format
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# Unique identifiers for widget nodes
+uuid = { version = "1", features = ["v4", "js"] }
+
+# Desktop-only dependencies
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Platform directories for preferences
 dirs = "6"
 
-# Unique identifiers for widget nodes
-uuid = { version = "1", features = ["v4"] }
+# Web-only dependencies
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
