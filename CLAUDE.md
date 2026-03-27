@@ -9,11 +9,13 @@ Lumina Builder is a visual UI builder for the Lumina ecosystem — a drag-and-dr
 ## Build & Run
 
 ```bash
-cargo run          # build and run the app
-cargo build        # build only
+cargo run          # build and run the app (native)
+cargo build        # build only (native)
 cargo test         # run tests
 cargo clippy       # lint
 cargo fmt --check  # check formatting
+trunk serve        # build and serve for web (wasm32) at localhost:8080
+trunk build        # web production build to dist/
 ```
 
 **Requires sibling checkouts** of `lumina` and `lumina-ui` at `../lumina` and `../lumina-ui` (referenced as path dependencies in Cargo.toml).
