@@ -62,45 +62,63 @@ impl EditorCache {
     }
 
     fn text_state(&mut self, key: &str, value: &str) -> TextFieldState {
-        self.text
+        let state = self.text
             .entry(key.to_string())
-            .or_insert_with(|| TextFieldState::new(value))
-            .clone()
+            .or_insert_with(|| TextFieldState::new(value));
+        if state.get_untracked() != value {
+            state.set(value);
+        }
+        state.clone()
     }
 
     fn float_signal(&mut self, key: &str, value: f32) -> Signal<f32> {
-        self.floats
+        let sig = self.floats
             .entry(key.to_string())
-            .or_insert_with(|| Signal::new(value))
-            .clone()
+            .or_insert_with(|| Signal::new(value));
+        if sig.get_untracked() != value {
+            sig.set(value);
+        }
+        sig.clone()
     }
 
     fn number_state(&mut self, key: &str, value: f32) -> NumberInputState {
-        self.numbers
+        let state = self.numbers
             .entry(key.to_string())
-            .or_insert_with(|| NumberInputState::new(value))
-            .clone()
+            .or_insert_with(|| NumberInputState::new(value));
+        if state.get_untracked() != value {
+            state.set(value);
+        }
+        state.clone()
     }
 
     fn enum_signal(&mut self, key: &str, value: usize) -> Signal<Option<usize>> {
-        self.enums
+        let sig = self.enums
             .entry(key.to_string())
-            .or_insert_with(|| Signal::new(Some(value)))
-            .clone()
+            .or_insert_with(|| Signal::new(Some(value)));
+        if sig.get_untracked() != Some(value) {
+            sig.set(Some(value));
+        }
+        sig.clone()
     }
 
     fn bool_signal(&mut self, key: &str, value: bool) -> Signal<bool> {
-        self.bools
+        let sig = self.bools
             .entry(key.to_string())
-            .or_insert_with(|| Signal::new(value))
-            .clone()
+            .or_insert_with(|| Signal::new(value));
+        if sig.get_untracked() != value {
+            sig.set(value);
+        }
+        sig.clone()
     }
 
     fn hsv_signal(&mut self, key: &str, value: Hsv) -> Signal<Hsv> {
-        self.hsvs
+        let sig = self.hsvs
             .entry(key.to_string())
-            .or_insert_with(|| Signal::new(value))
-            .clone()
+            .or_insert_with(|| Signal::new(value));
+        if sig.get_untracked() != value {
+            sig.set(value);
+        }
+        sig.clone()
     }
 }
 
@@ -1611,6 +1629,7 @@ fn color_editor(
     node_id: &str,
     label_text: &str,
     value: &Option<ColorValue>,
+    default: Color,
     theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut NodeStyle, Option<ColorValue>),
 ) -> View {
@@ -1620,7 +1639,7 @@ fn color_editor(
     let color = value
         .as_ref()
         .and_then(|c| c.to_color())
-        .unwrap_or(Color::hex(0x888888));
+        .unwrap_or(default);
 
     let hsv_sig = cache
         .borrow_mut()
@@ -1823,11 +1842,11 @@ fn build_style_editors(
         |v| v.abs() < 0.001,
     ));
     items.push(color_editor(
-        &doc, cache, node_id, "Background", &style.background, theme,
+        &doc, cache, node_id, "Background", &style.background, tc.surface, theme,
         |s, v| s.background = v,
     ));
     items.push(color_editor(
-        &doc, cache, node_id, "Border Color", &style.border_color, theme,
+        &doc, cache, node_id, "Border Color", &style.border_color, tc.border, theme,
         |s, v| s.border_color = v,
     ));
 
@@ -1863,7 +1882,7 @@ fn build_style_editors(
         .build(),
     );
     items.push(color_editor(
-        &doc, cache, node_id, "Text Color", &style.text_color, theme,
+        &doc, cache, node_id, "Text Color", &style.text_color, tc.text, theme,
         |s, v| s.text_color = v,
     ));
     items.push(style_select_editor(

@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use lumina::{Color, DragData, EventResult, GesturePhase, Overflow, Signal, StrokePattern, Style, StyleOverride, View};
+use lumina::{Color, DragData, EventResult, FontWeight, GesturePhase, Overflow, Signal, StrokePattern, Style, StyleOverride, View};
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::Theme;
@@ -19,7 +19,8 @@ use lumina_ui::widgets::{
 };
 
 use crate::description::{
-    AppTheme, BadgeVariant, ButtonVariant, NodeStyle, Project, Widget, WidgetNode,
+    AppTheme, BadgeVariant, ButtonVariant, FontWeight as DescFontWeight, NodeStyle, Project,
+    Widget, WidgetNode,
 };
 
 // =============================================================================
@@ -1109,10 +1110,14 @@ fn render_widget(
                 ButtonVariant::Ghost => UiButtonVariant::Ghost,
                 ButtonVariant::Danger => UiButtonVariant::Danger,
             };
-            widgets::button(text)
-                .variant(ui_variant)
-                .theme(theme)
-                .build()
+            let mut b = widgets::button(text).variant(ui_variant).theme(theme);
+            if let Some(size) = style.font_size {
+                b = b.font_size(size);
+            }
+            if let Some(DescFontWeight::Bold) = style.font_weight {
+                b = b.font_weight(FontWeight::Bold);
+            }
+            b.build()
         }
         Widget::Checkbox {
             label: lbl,
@@ -1207,6 +1212,9 @@ fn render_widget(
             if let Some(size) = style.font_size {
                 l = l.font_size(size);
             }
+            if let Some(DescFontWeight::Bold) = style.font_weight {
+                l = l.weight(FontWeight::Bold);
+            }
             let color = style
                 .text_color
                 .as_ref()
@@ -1279,13 +1287,24 @@ fn render_widget(
                 BadgeVariant::Warning => widgets::BadgeVariant::Warning,
                 BadgeVariant::Error => widgets::BadgeVariant::Error,
             };
-            widgets::badge(text)
-                .variant(ui_variant)
-                .theme(theme)
-                .build()
+            let mut b = widgets::badge(text).variant(ui_variant).theme(theme);
+            if let Some(size) = style.font_size {
+                b = b.font_size(size);
+            }
+            if let Some(DescFontWeight::Bold) = style.font_weight {
+                b = b.font_weight(FontWeight::Bold);
+            }
+            b.build()
         }
         Widget::Chip { text, selected } => {
-            widgets::chip(text).selected(*selected).theme(theme).build()
+            let mut c = widgets::chip(text).selected(*selected).theme(theme);
+            if let Some(size) = style.font_size {
+                c = c.font_size(size);
+            }
+            if let Some(DescFontWeight::Bold) = style.font_weight {
+                c = c.font_weight(FontWeight::Bold);
+            }
+            c.build()
         }
 
         // ── Data ────────────────────────────────────────────────────────
@@ -1516,6 +1535,8 @@ fn apply_node_style(view: View, style: &NodeStyle) -> View {
     let align_items = style.align_items;
     let justify_content = style.justify_content;
 
+    let disabled = matches!(style.disabled, Some(true));
+
     view.with_style(move |mut s| {
         // Dimensions
         if let Some(w) = width { s.width = w; }
@@ -1539,6 +1560,8 @@ fn apply_node_style(view: View, style: &NodeStyle) -> View {
         // Alignment
         if let Some(ai) = align_items { s = s.align(ai); }
         if let Some(jc) = justify_content { s = s.justify(jc); }
+        // Disabled
+        if disabled { let o = s.opacity; s = s.opacity(o * 0.5); }
         s
     })
 }
