@@ -93,6 +93,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .maximized(true)
         .min_size(800, 500)
         .scroll(false)
+        .on_key_event({
+            let space_held = ws.canvas.space_held.clone();
+            let pan_dragging = ws.canvas.pan_dragging.clone();
+            move |key, pressed, _mods| {
+                if key == Key::Space {
+                    space_held.set(pressed);
+                    // If Space released mid-drag, end the pan-drag
+                    if !pressed {
+                        pan_dragging.set(false);
+                    }
+                }
+            }
+        })
         .on_setup({
             let scheme = scheme.clone();
             let size_preset = size_preset.clone();

@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use lumina::{Color, DragData, EventResult, FontWeight, GesturePhase, Overflow, Signal, StrokePattern, Style, StyleOverride, View};
+use lumina::{Color, CursorStyle, DragData, EventResult, FontWeight, GesturePhase, Overflow, Signal, StrokePattern, Style, StyleOverride, View};
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::Theme;
@@ -206,6 +206,16 @@ pub struct CanvasState {
     /// Tracked from pointer events for centering on zoom-to-fit.
     viewport_size: Signal<[f32; 2]>,
 
+    /// Whether the Space key is currently held (set by global key event callback).
+    /// When true, pointer-down starts a pan-drag instead of marquee selection.
+    pub space_held: Signal<bool>,
+
+    /// Whether a Space+drag pan is in progress.
+    pub pan_dragging: Signal<bool>,
+
+    /// Pointer position at last pan-drag update (viewport-local coords).
+    pan_drag_last: Signal<[f32; 2]>,
+
     /// Shared context menu state — single menu for the entire canvas.
     /// Target node ID (None = background right-click).
     ctx_target: Signal<Option<String>>,
@@ -228,6 +238,9 @@ impl CanvasState {
             marquee: Signal::new(MarqueeState::default()),
             cursor_local: Signal::new([0.0, 0.0]),
             viewport_size: Signal::new([0.0, 0.0]),
+            space_held: Signal::new(false),
+            pan_dragging: Signal::new(false),
+            pan_drag_last: Signal::new([0.0, 0.0]),
             ctx_target: Signal::new(None),
             ctx_visible: Signal::new(false),
             ctx_position: Signal::new((0.0, 0.0)),
@@ -330,15 +343,21 @@ impl CanvasState {
 
         // Canvas surface (panned + zoomed)
         // Use absolute positioning for pan so hit testing moves with the content.
+        // When Space is held for pan-drag, disable hit testing on the entire surface
+        // so pointer events fall through to the viewport handler instead of being
+        // consumed by individual widget click handlers.
+        let space_held = self.space_held.get();
+        let mut surface_style = Style::new()
+            .absolute()
+            .left(pan_x)
+            .top(pan_y)
+            .subtree_scale(zoom);
+        if space_held {
+            surface_style = surface_style.inert();
+        }
         let surface = View::new()
             .key("canvas-surface")
-            .style(
-                Style::new()
-                    .absolute()
-                    .left(pan_x)
-                    .top(pan_y)
-                    .subtree_scale(zoom),
-            )
+            .style(surface_style)
             .child(artboard);
 
         // ── Shared context menu (single registration for entire canvas) ──
@@ -415,6 +434,14 @@ impl CanvasState {
             });
 
         // Canvas viewport (clips to bounds, handles pan/zoom + marquee events)
+        let viewport_cursor = if self.pan_dragging.get() {
+            CursorStyle::Grabbing
+        } else if self.space_held.get() {
+            CursorStyle::Grab
+        } else {
+            CursorStyle::Default
+        };
+
         View::new()
             .key("canvas-viewport")
             .user_data(ctx_registration)
@@ -423,7 +450,8 @@ impl CanvasState {
                     .width_fill()
                     .flex_grow(1.0)
                     .overflow(Overflow::Hidden)
-                    .background(pasteboard),
+                    .background(pasteboard)
+                    .cursor(viewport_cursor),
             )
             .children(vec![surface, marquee_overlay])
             .on_scroll({
@@ -476,7 +504,17 @@ impl CanvasState {
             .on_pointer_down({
                 let selection = self.selection.clone();
                 let marquee = self.marquee.clone();
+                let space_held = self.space_held.clone();
+                let pan_dragging = self.pan_dragging.clone();
+                let pan_drag_last = self.pan_drag_last.clone();
                 move |event| {
+                    // Space+click: start pan-drag instead of marquee
+                    if space_held.get_untracked() {
+                        pan_dragging.set(true);
+                        pan_drag_last.set([event.local_x, event.local_y]);
+                        return EventResult::ConsumeAndCapture;
+                    }
+
                     // Start marquee drag on empty canvas.
                     // ConsumeAndCapture ensures pointer_move events stay on
                     // the viewport for the entire drag, even when the cursor
@@ -501,11 +539,32 @@ impl CanvasState {
                 let marquee = self.marquee.clone();
                 let cursor = self.cursor_local.clone();
                 let viewport_size = self.viewport_size.clone();
+                let pan_dragging = self.pan_dragging.clone();
+                let pan_drag_last = self.pan_drag_last.clone();
+                let pan_x = self.pan_x.clone();
+                let pan_y = self.pan_y.clone();
+                let zoom_sig = self.zoom.clone();
                 move |event| {
                     // Track cursor for zoom-toward-pointer
                     cursor.set([event.local_x, event.local_y]);
                     // Track viewport dimensions for centering
                     viewport_size.set([event.view_width, event.view_height]);
+
+                    // Pan-drag: update pan offsets by pointer delta
+                    if pan_dragging.get_untracked() && event.buttons_down & 1 != 0 {
+                        let [lx, ly] = pan_drag_last.get_untracked();
+                        let dx = event.local_x - lx;
+                        let dy = event.local_y - ly;
+                        pan_x.update(|x| *x += dx);
+                        pan_y.update(|y| *y += dy);
+                        pan_drag_last.set([event.local_x, event.local_y]);
+                        let [vw, vh] = viewport_size.get_untracked();
+                        if vw > 0.0 && vh > 0.0 {
+                            clamp_pan(&pan_x, &pan_y, screen_width, screen_height, zoom_sig.get_untracked(), vw, vh);
+                        }
+                        return EventResult::Consume;
+                    }
+
                     // Update marquee rect while primary button held
                     if event.buttons_down & 1 != 0 {
                         marquee.update(|m| {
@@ -522,7 +581,14 @@ impl CanvasState {
                 let selection = self.selection.clone();
                 let project = self.project.clone();
                 let active_screen = self.active_screen.clone();
+                let pan_dragging = self.pan_dragging.clone();
                 move |_event| {
+                    // End pan-drag if active
+                    if pan_dragging.get_untracked() {
+                        pan_dragging.set(false);
+                        return EventResult::Consume;
+                    }
+
                     let m = marquee.get_untracked();
                     marquee.update(|m| m.active = false);
 
