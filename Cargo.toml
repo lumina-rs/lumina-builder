@@ -27,6 +27,9 @@ serde_json = "1"
 # Unique identifiers for widget nodes
 uuid = { version = "1", features = ["v4", "js"] }
 
+# Cross-platform Instant (works on wasm32)
+web-time = "1.1"
+
 # Desktop-only dependencies
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Platform directories for preferences

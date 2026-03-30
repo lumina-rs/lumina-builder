@@ -16,6 +16,7 @@ mod workspace;
 
 use std::cell::Cell;
 use std::rc::Rc;
+use web_time::Instant;
 
 use lumina::{ColorScheme, Key, Modifier, Shortcut, Signal};
 use lumina_ui::icons::WidgetIcons;
@@ -216,6 +217,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     0.0,
                     -screen_scroll.get_untracked().offset(),
                 );
+            }
+        })
+        // ── FPS counter ─────────────────────────────────────────────────
+        .on_frame({
+            let fps = ws.fps.clone();
+            let mut last_update = Instant::now();
+            let mut frame_count = 0u32;
+            move |_tree| {
+                frame_count += 1;
+                let elapsed = last_update.elapsed().as_secs_f32();
+                if elapsed >= 0.5 {
+                    fps.set((frame_count as f32 / elapsed).round() as u32);
+                    frame_count = 0;
+                    last_update = Instant::now();
+                }
             }
         })
         // ── Theme shortcuts ────────────────────────────────────────────
