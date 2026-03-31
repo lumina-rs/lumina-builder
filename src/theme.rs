@@ -715,36 +715,37 @@ impl StudioTheme {
             };
         }
 
-        // True black / High contrast: zero shadows, borders carry structure
-        let panel_shadow = match scheme {
-            Scheme::Light => 6.0,
-            Scheme::Dark => 8.0,
-            Scheme::TrueBlack | Scheme::HighContrast => 0.0,
+        // Shadow presets are resolved through shadow_preset(level) so that
+        // changing the ladder propagates everywhere. We snapshot the levels
+        // we need here since shadow_preset() requires &self.
+        //
+        // Mapping (from DESIGN_SYSTEM.md):
+        //   Panels, toolbar      → Sm  (base chrome)
+        //   Tooltips, toasts     → Md  (floating notifications)
+        //   Menus, selects       → Lg  (popovers)
+        //   Dialogs              → Xl  (modals)
+        let no_shadows = matches!(scheme, Scheme::TrueBlack | Scheme::HighContrast);
+        let alpha_scale = if scheme == Scheme::Dark { 2.0 } else { 1.0 };
+
+        let shadow_sm = if no_shadows {
+            ShadowPreset::NONE
+        } else {
+            ShadowPreset { softness: 6.0, color: Color::linear(0.0, 0.0, 0.0, 0.08 * alpha_scale), offset: [0.0, 2.0] }
         };
-        let panel_shadow_alpha = match scheme {
-            Scheme::Light => 0.08,
-            Scheme::Dark => 0.25,
-            Scheme::TrueBlack | Scheme::HighContrast => 0.0,
+        let shadow_md = if no_shadows {
+            ShadowPreset::NONE
+        } else {
+            ShadowPreset { softness: 8.0, color: Color::linear(0.0, 0.0, 0.0, 0.10 * alpha_scale), offset: [0.0, 2.0] }
         };
-        let toast_shadow = match scheme {
-            Scheme::Light => 12.0,
-            Scheme::Dark => 12.0,
-            Scheme::TrueBlack | Scheme::HighContrast => 0.0,
+        let shadow_lg = if no_shadows {
+            ShadowPreset::NONE
+        } else {
+            ShadowPreset { softness: 16.0, color: Color::linear(0.0, 0.0, 0.0, 0.12 * alpha_scale), offset: [0.0, 4.0] }
         };
-        let toast_shadow_alpha = match scheme {
-            Scheme::Light => 0.08,
-            Scheme::Dark => 0.25,
-            Scheme::TrueBlack | Scheme::HighContrast => 0.0,
-        };
-        let select_shadow = match scheme {
-            Scheme::Light => 16.0,
-            Scheme::Dark => 16.0,
-            Scheme::TrueBlack | Scheme::HighContrast => 0.0,
-        };
-        let select_shadow_alpha = match scheme {
-            Scheme::Light => 0.12,
-            Scheme::Dark => 0.25,
-            Scheme::TrueBlack | Scheme::HighContrast => 0.0,
+        let shadow_xl = if no_shadows {
+            ShadowPreset::NONE
+        } else {
+            ShadowPreset { softness: 24.0, color: Color::linear(0.0, 0.0, 0.0, 0.18 * alpha_scale), offset: [0.0, 6.0] }
         };
 
         Self {
@@ -918,8 +919,8 @@ impl StudioTheme {
                         color: pal!(ACCENT),
                         border_width: 0.0,
                         border_color: Color::TRANSPARENT,
-                        shadow_softness: 4.0,
-                        shadow_color: pal!(ACCENT).with_alpha(0.3),
+                        shadow_softness: if no_shadows { 0.0 } else { 4.0 },
+                        shadow_color: if no_shadows { Color::TRANSPARENT } else { pal!(ACCENT).with_alpha(0.3) },
                         shadow_offset: [0.0, 1.0],
                         material: ThumbMaterial::Solid,
                     }),
@@ -964,8 +965,8 @@ impl StudioTheme {
                 border_width: 1.0,
                 background: Some(pal!(SURFACE_1)),
                 border_color: Some(pal!(BORDER)),
-                shadow: panel_shadow,
-                shadow_color: Some(Color::linear(0.0, 0.0, 0.0, panel_shadow_alpha)),
+                shadow: shadow_sm.softness,
+                shadow_color: Some(shadow_sm.color),
                 glass_blur: 0.0,
             },
 
@@ -987,8 +988,8 @@ impl StudioTheme {
                 menu_border_width: 1.0,
                 menu_padding: m.menu_padding,
                 menu_min_width: m.menu_min_width,
-                menu_shadow: select_shadow,
-                menu_shadow_color: Color::linear(0.0, 0.0, 0.0, select_shadow_alpha),
+                menu_shadow: shadow_lg.softness,
+                menu_shadow_color: shadow_lg.color,
                 menu_background: Some(match scheme {
                     Scheme::Light => light::CANVAS,
                     Scheme::Dark => dark::SURFACE_1,
@@ -1039,8 +1040,8 @@ impl StudioTheme {
                 corner_radius: 6.0,
                 background: Some(pal!(SURFACE_1)),
                 text_color: Some(pal!(TEXT_PRIMARY)),
-                shadow: toast_shadow,
-                shadow_color: Some(Color::linear(0.0, 0.0, 0.0, toast_shadow_alpha)),
+                shadow: shadow_md.softness,
+                shadow_color: Some(shadow_md.color),
                 font_size: m.body,
                 max_width: m.toast_max_width,
                 dismiss_placement: ControlPlacement::Inline,
@@ -1071,8 +1072,8 @@ impl StudioTheme {
                 border_width: 1.0,
                 padding: m.menu_padding,
                 min_width: m.menu_min_width,
-                shadow: select_shadow,
-                shadow_color: Color::linear(0.0, 0.0, 0.0, select_shadow_alpha),
+                shadow: shadow_lg.softness,
+                shadow_color: shadow_lg.color,
                 background: Some(match scheme {
                     Scheme::Light => light::CANVAS,
                     Scheme::Dark => dark::SURFACE_1,
@@ -1230,7 +1231,7 @@ impl StudioTheme {
                 corner_radius: 4.0,
                 shadow_level: match scheme {
                     Scheme::TrueBlack | Scheme::HighContrast => ShadowLevel::None,
-                    _ => ShadowLevel::Sm,
+                    _ => ShadowLevel::Md,
                 },
                 arrow_size: 6.0,
                 border_width: 1.0,
@@ -1269,11 +1270,7 @@ impl StudioTheme {
                 corner_radius: 8.0,
                 button_gap: 8.0,
                 section_gap: 16.0,
-                shadow: match scheme {
-                    Scheme::Light => 16.0,
-                    Scheme::Dark => 16.0,
-                    Scheme::TrueBlack | Scheme::HighContrast => 0.0,
-                },
+                shadow: shadow_xl.softness,
                 background: Some(match scheme {
                     Scheme::Light => light::CANVAS,
                     Scheme::Dark => dark::SURFACE_1,
@@ -1398,7 +1395,7 @@ impl Theme for StudioTheme {
         self.widget_icons = Some(icons);
     }
     fn shadow_preset(&self, level: ShadowLevel) -> ShadowPreset {
-        // True Black and High Contrast: zero shadows
+        // True Black and High Contrast: zero shadows — borders carry structure
         if matches!(self.scheme, Scheme::TrueBlack | Scheme::HighContrast) {
             return ShadowPreset::NONE;
         }
@@ -1407,6 +1404,11 @@ impl Theme for StudioTheme {
         } else {
             1.0
         };
+        // Aligned with DESIGN_SYSTEM.md shadow spec:
+        //   Sm  = base chrome (panels)       — 6px blur, 2px y-offset
+        //   Md  = tooltips, toasts           — 8px blur, 2px y-offset
+        //   Lg  = popovers (menus, selects)  — 16px blur, 4px y-offset
+        //   Xl  = modals (dialogs)           — 24px blur, 6px y-offset
         match level {
             ShadowLevel::None => ShadowPreset::NONE,
             ShadowLevel::Xs => ShadowPreset {
@@ -1415,9 +1417,9 @@ impl Theme for StudioTheme {
                 offset: [0.0, 0.5],
             },
             ShadowLevel::Sm => ShadowPreset {
-                softness: 4.0,
+                softness: 6.0,
                 color: Color::linear(0.0, 0.0, 0.0, 0.08 * alpha_scale),
-                offset: [0.0, 1.0],
+                offset: [0.0, 2.0],
             },
             ShadowLevel::Md => ShadowPreset {
                 softness: 8.0,
@@ -1425,14 +1427,14 @@ impl Theme for StudioTheme {
                 offset: [0.0, 2.0],
             },
             ShadowLevel::Lg => ShadowPreset {
-                softness: 12.0,
+                softness: 16.0,
                 color: Color::linear(0.0, 0.0, 0.0, 0.12 * alpha_scale),
                 offset: [0.0, 4.0],
             },
             ShadowLevel::Xl => ShadowPreset {
-                softness: 16.0,
-                color: Color::linear(0.0, 0.0, 0.0, 0.15 * alpha_scale),
-                offset: [0.0, 5.0],
+                softness: 24.0,
+                color: Color::linear(0.0, 0.0, 0.0, 0.18 * alpha_scale),
+                offset: [0.0, 6.0],
             },
         }
     }
