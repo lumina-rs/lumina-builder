@@ -7,7 +7,7 @@ description = "Visual UI builder for Lumina"
 license = "MIT OR Apache-2.0"
 keywords = ["ui", "gui", "lumina", "builder", "visual-editor"]
 categories = ["gui", "graphics", "development-tools"]
-rust-version = "1.88"
+rust-version = "1.94"
 
 [[bin]]
 name = "lumina-builder"
