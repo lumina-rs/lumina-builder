@@ -420,7 +420,11 @@ impl PaletteState {
 // Add Widget
 // =============================================================================
 
-/// Adds a new widget to the project's active screen. Targets the selected container, or root.
+/// Adds a new widget to the project's active screen.
+///
+/// When exactly one selected node is a container, inserts into it.
+/// Otherwise (no selection, multi-selection, or no containers) inserts at root.
+/// Selects the newly added widget so the user sees where it landed.
 fn add_widget_to_project(
     project: &Signal<Project>,
     active_screen: &Signal<usize>,
@@ -431,7 +435,9 @@ fn add_widget_to_project(
     let sel_ids = sel.get_untracked();
     let idx = active_screen.get_untracked();
 
-    project.update(move |proj| {
+    let new_id: std::cell::Cell<Option<String>> = std::cell::Cell::new(None);
+
+    project.update(|proj| {
         let Some(screen) = proj.screens.get_mut(idx) else {
             return;
         };
@@ -439,19 +445,26 @@ fn add_widget_to_project(
         let Some(widget) = Widget::default_for_type(&type_name) else {
             return;
         };
-        let new_node = WidgetNode::new(widget);
+        let node = WidgetNode::new(widget);
+        new_id.set(Some(node.id.0.clone()));
 
-        // Try to add to the first selected container
-        for id in &sel_ids {
+        // Insert into the sole selected container, if unambiguous
+        if sel_ids.len() == 1 {
+            let id = sel_ids.iter().next().unwrap();
             if let Some(parent) = root.find_node_mut(id)
                 && parent.widget.is_container()
             {
-                parent.children.push(new_node);
+                parent.children.push(node);
                 return;
             }
         }
 
         // Fall back: add to root
-        root.children.push(new_node);
+        root.children.push(node);
     });
+
+    // Select the new widget so the user sees where it landed
+    if let Some(id) = new_id.into_inner() {
+        sel.set(HashSet::from([id]));
+    }
 }
