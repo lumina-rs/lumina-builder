@@ -9,7 +9,7 @@ use std::rc::Rc;
 #[cfg(feature = "profiler")]
 use web_time::Instant;
 
-use lumina::{EventResult, Signal, Style, View};
+use lumina::{CursorStyle, EventResult, Key, KeyEvent, Role, Signal, Style, StyleOverride, View};
 use lumina_ui::layout::{label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
@@ -628,7 +628,13 @@ impl Workspace {
         let proj = self.project.get();
         let active_idx = self.active_screen.get();
 
-        let mut items: Vec<View> = vec![label("Screens").font_size(body).color(tc.text).build()];
+        let mut items: Vec<View> = vec![
+            label("Screens")
+                .font_size(body)
+                .color(tc.text)
+                .build()
+                .role(Role::Heading { level: 2 }),
+        ];
 
         for (i, screen) in proj.screens.iter().enumerate() {
             let is_active = i == active_idx;
@@ -639,26 +645,39 @@ impl Workspace {
             };
 
             let text_color = if is_active { tc.primary } else { tc.text };
+            let bg = if is_active {
+                tc.primary.with_alpha(0.1)
+            } else {
+                lumina::Color::TRANSPARENT
+            };
 
             let mut row = label(&screen_label)
                 .font_size(body)
                 .color(text_color)
-                .build();
+                .build()
+                .with_style(move |s| {
+                    s.padding_vh(4.0, 8.0)
+                        .width_percent(100.0)
+                        .background(bg)
+                        .corner_radius(4.0)
+                        .cursor(CursorStyle::Pointer)
+                })
+                .hover_style(
+                    StyleOverride::new().background(tc.text.with_alpha(0.06)),
+                );
 
-            if is_active {
-                row =
-                    row.with_style(|s| s.background(tc.primary.with_alpha(0.1)).corner_radius(4.0));
-            }
-
-            row = row.on_pointer_down({
-                let active_screen = self.active_screen.clone();
-                let selection = self.canvas.selection.clone();
-                move |_| {
-                    active_screen.set(i);
-                    selection.update(|s| s.clear());
-                    EventResult::Consume
-                }
-            });
+            row = row
+                .role(Role::ListItem)
+                .label(&screen.name)
+                .on_click_event({
+                    let active_screen = self.active_screen.clone();
+                    let selection = self.canvas.selection.clone();
+                    move |_| {
+                        active_screen.set(i);
+                        selection.update(|s| s.clear());
+                        EventResult::Consume
+                    }
+                });
 
             items.push(row);
         }
@@ -668,7 +687,7 @@ impl Workspace {
             widgets::button("+ Screen")
                 .variant(widgets::ButtonVariant::Ghost)
                 .build()
-                .on_pointer_down({
+                .on_click_event({
                     let project = self.project.clone();
                     let active_screen = self.active_screen.clone();
                     move |_| {
@@ -687,17 +706,51 @@ impl Workspace {
                 }),
         );
 
-        let content = vstack(items).gap(4.0).build();
+        let screen_count = proj.screens.len();
+        let content = vstack(items)
+            .gap(4.0)
+            .build()
+            .role(Role::List)
+            .label("Screens");
         let scrollable = scroll_view(content)
             .scroll(&self.screen_list_scroll)
             .key_prefix("screens")
             .external_bounds()
             .build()
-            .with_style(|s| s.width_percent(100.0).height(200.0));
+            .with_style(|s| s.width_percent(100.0).height(200.0 * theme.density().scale))
+            .on_key_down({
+                let active = self.active_screen.clone();
+                let selection = self.canvas.selection.clone();
+                move |e: &KeyEvent| {
+                    let Some(key) = e.key() else {
+                        return EventResult::Propagate;
+                    };
+                    let current = active.get();
+                    match key {
+                        Key::Down => {
+                            if current + 1 < screen_count {
+                                active.set(current + 1);
+                                selection.update(|s| s.clear());
+                            }
+                            EventResult::Consume
+                        }
+                        Key::Up => {
+                            if current > 0 {
+                                active.set(current - 1);
+                                selection.update(|s| s.clear());
+                            }
+                            EventResult::Consume
+                        }
+                        _ => EventResult::Propagate,
+                    }
+                }
+            });
 
         panel()
             .corner_radius(0.0)
             .build(vec![scrollable])
             .with_style(|s| s.width_percent(100.0))
+            .role(Role::Navigation)
+            .label("Screen list")
     }
 }

@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use lumina::{AlignItems, CursorStyle, DragData, FontWeight, Signal, Style, View};
+use lumina::{AlignItems, CursorStyle, DragData, FontWeight, Role, Signal, Style, View};
 use lumina_ui::layout::{label, vstack};
 use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::ThemeContext;
@@ -264,7 +264,11 @@ impl PaletteState {
         let body = theme.font_size();
         let small = theme.small_size();
 
-        let header = label("Palette").font_size(body).color(tc.text).build();
+        let header = label("Palette")
+            .font_size(body)
+            .color(tc.text)
+            .build()
+            .role(Role::Heading { level: 2 });
 
         let search_bar = text_input(&self.search)
             .placeholder("Search widgets\u{2026}")
@@ -316,6 +320,8 @@ impl PaletteState {
                         .padding_top(4.0),
                 )
                 .children(vec![chevron_view, cat_label])
+                .role(Role::Button)
+                .label(cat_name)
                 .on_click({
                     let expanded_sig = self.expanded.clone();
                     move || {
@@ -349,6 +355,8 @@ impl PaletteState {
             .corner_radius(0.0)
             .build(vec![scrollable])
             .with_style(|s| s.width_percent(100.0).height_percent(100.0))
+            .role(Role::Navigation)
+            .label("Widget palette")
     }
 
     /// Builds a single widget item row — draggable, with tooltip, and click-to-add.
@@ -391,6 +399,8 @@ impl PaletteState {
                     .cursor(CursorStyle::Pointer),
             )
             .child(with_tooltip)
+            .role(Role::ListItem)
+            .label(widget_name)
             .on_click(move || {
                 add_widget_to_project(&project, &active_screen, &sel, &name);
             });

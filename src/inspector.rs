@@ -11,7 +11,7 @@ use std::rc::Rc;
 #[cfg(feature = "profiler")]
 use web_time::Instant;
 
-use lumina::{Color, EventResult, FontWeight, Signal, View};
+use lumina::{Color, EventResult, FontWeight, Role, Signal, View};
 use lumina_ui::layout::{divider, hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
@@ -177,7 +177,11 @@ impl InspectorState {
         let body = theme.font_size();
         let small = theme.small_size();
 
-        let header = label("Inspector").font_size(body).color(tc.text).build();
+        let header = label("Inspector")
+            .font_size(body)
+            .color(tc.text)
+            .build()
+            .role(Role::Heading { level: 2 });
         let sel = self.selection.get();
         let proj = self.project.get();
         let idx = self.active_screen.get();
@@ -222,11 +226,18 @@ impl InspectorState {
             ], &self.scroll);
         };
 
-        // Ensure cache is for the current node
+        // Ensure cache is for the current node; reset scroll if selection changed
         #[cfg(feature = "profiler")]
         let cache_start = Instant::now();
 
-        self.cache.borrow_mut().ensure_for(id);
+        {
+            let mut cache = self.cache.borrow_mut();
+            let node_changed = cache.node_id.as_deref() != Some(id);
+            cache.ensure_for(id);
+            if node_changed {
+                self.scroll.set(ScrollState::new());
+            }
+        }
 
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("inspector:cache_invalidation", cache_start.elapsed());
@@ -378,6 +389,8 @@ fn build_panel(items: Vec<View>, scroll: &Signal<ScrollState>) -> View {
         .corner_radius(0.0)
         .build(vec![scrollable])
         .with_style(|s| s.width_percent(100.0).height_percent(100.0))
+        .role(Role::Group)
+        .label("Inspector")
 }
 
 // =============================================================================
@@ -1223,7 +1236,7 @@ fn bool_editor(
         .build()
         .with_style(|s| s.pointer_events_none());
 
-    View::new().child(cb).on_pointer_down({
+    View::new().child(cb).on_click_event({
         let doc = doc.clone();
         let id = node_id.to_string();
         let new_val = !value;
@@ -1565,7 +1578,7 @@ fn edges_editor(
                     .build()
                     .with_style(|s| s.pointer_events_none()),
             )
-            .on_pointer_down({
+            .on_click_event({
                 let doc = doc.clone();
                 let id = node_id.to_string();
                 let cache_ref = cache.clone();
@@ -1624,7 +1637,7 @@ fn edges_editor(
                     .build()
                     .with_style(|s| s.pointer_events_none()),
             )
-            .on_pointer_down({
+            .on_click_event({
                 let doc = doc.clone();
                 let id = node_id.to_string();
                 let v = top;
@@ -1700,7 +1713,7 @@ fn color_editor(
         .variant(lumina_ui::widgets::ButtonVariant::Ghost)
         .theme(theme)
         .build()
-        .on_pointer_down({
+        .on_click_event({
             let doc = doc.clone();
             let id = node_id.to_string();
             move |_| {
@@ -1758,6 +1771,7 @@ fn section_label(text: &str, theme: &dyn lumina_ui::theme::Theme) -> View {
         .color(tc.text_secondary)
         .build()
         .with_style(|s| s.padding_top(4.0))
+        .role(Role::Heading { level: 3 })
 }
 
 /// Builds a Vec of SelectOption with on_select closures for an `Option<T>` NodeStyle field.
@@ -1983,7 +1997,7 @@ fn build_style_editors(
                     .build()
                     .with_style(|s| s.pointer_events_none()),
             )
-            .on_pointer_down({
+            .on_click_event({
                 let doc = doc.clone();
                 let id = node_id.to_string();
                 let new_val = !disabled_val;
@@ -2029,7 +2043,7 @@ fn build_repeater_editors(
                     .build()
                     .with_style(|s| s.pointer_events_none()),
             )
-            .on_pointer_down({
+            .on_click_event({
                 let doc = doc.clone();
                 let id = node_id.to_string();
                 move |_| {
@@ -2235,7 +2249,7 @@ fn build_event_editors(
             widgets::button("x")
                 .variant(widgets::ButtonVariant::Ghost)
                 .build()
-                .on_pointer_down({
+                .on_click_event({
                     let doc = doc.clone();
                     let id = node_id.to_string();
                     let ev = event_name.clone();
@@ -2263,7 +2277,7 @@ fn build_event_editors(
             widgets::button(&format!("+ {ev_name}"))
                 .variant(widgets::ButtonVariant::Ghost)
                 .build()
-                .on_pointer_down({
+                .on_click_event({
                     let doc = doc.clone();
                     let id = node_id.to_string();
                     let ev = ev_name.to_string();
