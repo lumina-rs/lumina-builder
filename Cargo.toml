@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [features]
 devtools = ["lumina-ui/devtools"]
+profiler = ["lumina/profiler", "lumina-ui/profiler"]
 
 [dependencies]
 lumina = { path = "../lumina", features = ["serde", "webgpu"] }

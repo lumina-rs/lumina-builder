@@ -8,6 +8,9 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+#[cfg(feature = "profiler")]
+use web_time::Instant;
+
 use lumina::{Color, EventResult, FontWeight, Signal, View};
 use lumina_ui::layout::{divider, hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
@@ -166,6 +169,9 @@ impl InspectorState {
 
     /// Builds the inspector panel view.
     pub fn build(&self) -> View {
+        #[cfg(feature = "profiler")]
+        let build_start = Instant::now();
+
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
         let body = theme.font_size();
@@ -217,7 +223,13 @@ impl InspectorState {
         };
 
         // Ensure cache is for the current node
+        #[cfg(feature = "profiler")]
+        let cache_start = Instant::now();
+
         self.cache.borrow_mut().ensure_for(id);
+
+        #[cfg(feature = "profiler")]
+        lumina_ui::record_build_phase("inspector:cache_invalidation", cache_start.elapsed());
 
         let mut items = vec![header];
 
@@ -240,6 +252,9 @@ impl InspectorState {
         ));
 
         // Properties section
+        #[cfg(feature = "profiler")]
+        let props_start = Instant::now();
+
         let props = build_property_editors(
             &self.project,
             &self.active_screen,
@@ -248,6 +263,10 @@ impl InspectorState {
             &node.widget,
             &*theme,
         );
+
+        #[cfg(feature = "profiler")]
+        lumina_ui::record_build_phase("inspector:property_editors", props_start.elapsed());
+
         if !props.is_empty() {
             items.push(divider().build());
             items.push(
@@ -268,6 +287,9 @@ impl InspectorState {
         }
 
         // Style overrides section
+        #[cfg(feature = "profiler")]
+        let style_start = Instant::now();
+
         items.push(divider().build());
         items.push(
             label("Style Overrides")
@@ -284,6 +306,9 @@ impl InspectorState {
             &node.style,
             &*theme,
         ));
+
+        #[cfg(feature = "profiler")]
+        lumina_ui::record_build_phase("inspector:style_editors", style_start.elapsed());
 
         // Repeater section (containers only)
         if node.widget.is_container() {
@@ -324,7 +349,12 @@ impl InspectorState {
             &*theme,
         ));
 
-        build_panel(items, &self.scroll)
+        let result = build_panel(items, &self.scroll);
+
+        #[cfg(feature = "profiler")]
+        lumina_ui::record_build_phase("inspector:build", build_start.elapsed());
+
+        result
     }
 }
 

@@ -9,6 +9,9 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
+#[cfg(feature = "profiler")]
+use web_time::Instant;
+
 use lumina::{Color, CursorStyle, DragData, EventResult, FontWeight, GesturePhase, Overflow, Signal, StrokePattern, Style, StyleOverride, View};
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
@@ -22,6 +25,21 @@ use crate::description::{
     AppTheme, BadgeVariant, ButtonVariant, FontWeight as DescFontWeight, NodeStyle, Project,
     Widget, WidgetNode,
 };
+
+// =============================================================================
+// Profiler Counters
+// =============================================================================
+
+#[cfg(feature = "profiler")]
+use std::cell::Cell;
+
+#[cfg(feature = "profiler")]
+thread_local! {
+    /// Number of `render_node()` calls in the current build pass.
+    static RENDER_NODE_COUNT: Cell<u32> = const { Cell::new(0) };
+    /// Maximum recursion depth reached in `render_node()`.
+    static RENDER_NODE_MAX_DEPTH: Cell<u32> = const { Cell::new(0) };
+}
 
 // =============================================================================
 // Canvas State
@@ -303,7 +321,19 @@ impl CanvasState {
         );
 
         // Render the design tree with selection wrappers, using the app theme
+        #[cfg(feature = "profiler")]
+        RENDER_NODE_COUNT.set(0);
+        #[cfg(feature = "profiler")]
+        let tree_start = Instant::now();
+
         let content = self.render_node(root, app_theme);
+
+        #[cfg(feature = "profiler")]
+        lumina_ui::record_build_phase("canvas:render_tree", tree_start.elapsed());
+
+        // Compose: artboard, marquee, zoom transform, scroll/pan, context menu
+        #[cfg(feature = "profiler")]
+        let compose_start = Instant::now();
 
         // Artboard — the bounded app viewport showing screen dimensions
         let artboard = View::new()
@@ -442,7 +472,7 @@ impl CanvasState {
             CursorStyle::Default
         };
 
-        View::new()
+        let composed = View::new()
             .key("canvas-viewport")
             .user_data(ctx_registration)
             .style(
@@ -631,7 +661,12 @@ impl CanvasState {
                     ctx_visible.set(true);
                     EventResult::Consume
                 }
-            })
+            });
+
+        #[cfg(feature = "profiler")]
+        lumina_ui::record_build_phase("canvas:compose", compose_start.elapsed());
+
+        composed
     }
 
     // ── Zoom Operations ────────────────────────────────────────────────
@@ -914,6 +949,9 @@ impl CanvasState {
 
     /// Renders a WidgetNode with selection, drag, and drop wrappers.
     fn render_node(&self, node: &WidgetNode, app_theme: &dyn Theme) -> View {
+        #[cfg(feature = "profiler")]
+        RENDER_NODE_COUNT.set(RENDER_NODE_COUNT.get() + 1);
+
         // Skip hidden nodes
         if node.hidden {
             return View::new().style(Style::new().size(0.0, 0.0));
@@ -927,6 +965,9 @@ impl CanvasState {
             .collect();
 
         // Repeater preview: stamp out faded copies of the template children
+        #[cfg(feature = "profiler")]
+        let repeater_start = Instant::now();
+
         let child_views = if let Some(repeater) = &node.repeater {
             let extra = repeater.sample_count.saturating_sub(1);
             if extra > 0 && !node.children.is_empty() {
@@ -955,6 +996,15 @@ impl CanvasState {
         } else {
             child_views
         };
+
+        #[cfg(feature = "profiler")]
+        {
+            let dur = repeater_start.elapsed();
+            // Only record if the repeater actually expanded copies (avoid noise)
+            if dur.as_micros() > 5 {
+                lumina_ui::record_build_phase("canvas:repeater_expand", dur);
+            }
+        }
 
         // Render the widget visual (pointer-events disabled), themed with the app theme.
         // Empty containers get a placeholder instead of the invisible zero-sized widget.

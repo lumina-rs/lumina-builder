@@ -6,6 +6,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+#[cfg(feature = "profiler")]
+use web_time::Instant;
+
 use lumina::{EventResult, Signal, Style, View};
 use lumina_ui::layout::{label, vstack};
 use lumina_ui::theme::ThemeContext;
@@ -442,6 +445,9 @@ impl Workspace {
         let theme = ThemeContext::current_theme();
 
         // ── Menu bar ─────────────────────────────────────────────────────
+        #[cfg(feature = "profiler")]
+        let menu_start = Instant::now();
+
         let mb = menu_bar(vec![
             menu_bar_item(
                 "File",
@@ -506,8 +512,17 @@ impl Workspace {
         ])
         .build();
 
-        // ── Screen list (above palette) ─────────────────────────────────
+        #[cfg(feature = "profiler")]
+        lumina_ui::record_build_phase("workspace:menu_bar", menu_start.elapsed());
+
+        // ── Screen list (above palette) ────────────────────────��────────
+        #[cfg(feature = "profiler")]
+        let screen_list_start = Instant::now();
+
         let screen_list = self.build_screen_list();
+
+        #[cfg(feature = "profiler")]
+        lumina_ui::record_build_phase("workspace:screen_list", screen_list_start.elapsed());
 
         // ── Palette (left sidebar) ──────────────────────────────────────
         let palette_panel = self.palette.build();
@@ -524,6 +539,9 @@ impl Workspace {
         let inspector_panel = self.inspector.build();
 
         // ── Status bar ──────────────────────────────────────────────────
+        #[cfg(feature = "profiler")]
+        let status_start = Instant::now();
+
         let zoom_pct = (self.canvas.zoom.get() * 100.0) as u32;
         let sel_count = self.canvas.selection.get().len();
         let proj = self.project.get();
@@ -565,7 +583,10 @@ impl Workspace {
             ])
             .build();
 
-        // ── Layout: [palette | canvas | inspector] | status ─────────────
+        #[cfg(feature = "profiler")]
+        lumina_ui::record_build_phase("workspace:status_bar", status_start.elapsed());
+
+        // ── Layout: [palette | canvas | inspector] | status ─────────���───
         let inner_split = split_view(canvas_view, inspector_panel)
             .ratio(&self.inner_ratio)
             .min_first(200.0)

@@ -145,6 +145,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let scr_ch = ws.screen_content_h.clone();
             let scr_vh = ws.screen_viewport_h.clone();
             move |dt| {
+                #[cfg(feature = "profiler")]
+                let scroll_start = Instant::now();
+
                 for (scroll_signal, ch, vh) in [
                     (&palette_scroll, &pal_ch, &pal_vh),
                     (&inspector_scroll, &ins_ch, &ins_vh),
@@ -168,6 +171,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     state.tick(dt, c, v, 0.05);
                     scroll_signal.set(state);
                 }
+
+                #[cfg(feature = "profiler")]
+                lumina_ui::record_build_phase("scroll:physics", scroll_start.elapsed());
             }
         })
         .after_layout({
