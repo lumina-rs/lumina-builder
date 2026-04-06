@@ -1,5 +1,6 @@
 # Build artifacts
 /target
+/dist
 
 # Library crate — consumers use their own lock file
 Cargo.lock
