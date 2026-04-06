@@ -16,7 +16,6 @@ mod workspace;
 
 use std::cell::Cell;
 use std::rc::Rc;
-use web_time::Instant;
 
 use lumina::{ColorScheme, Key, Modifier, Shortcut, Signal};
 use lumina_ui::icons::WidgetIcons;
@@ -146,7 +145,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let scr_vh = ws.screen_viewport_h.clone();
             move |dt| {
                 #[cfg(feature = "profiler")]
-                let scroll_start = Instant::now();
+                let scroll_start = web_time::Instant::now();
 
                 for (scroll_signal, ch, vh) in [
                     (&palette_scroll, &pal_ch, &pal_vh),
@@ -223,31 +222,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     0.0,
                     -screen_scroll.get_untracked().offset(),
                 );
-            }
-        })
-        // ── Frame time ───────────────────────────────────────────────────
-        .on_frame({
-            let frame_time_ms = ws.frame_time_ms.clone();
-            let mut last_frame = Instant::now();
-            let mut samples = Vec::<f32>::with_capacity(60);
-            let mut cursor = 0usize;
-            move |_tree| {
-                let now = Instant::now();
-                let delta_s = now.duration_since(last_frame).as_secs_f32();
-                last_frame = now;
-
-                let delta_ms = delta_s * 1000.0;
-                if samples.len() < 60 {
-                    samples.push(delta_ms);
-                } else {
-                    samples[cursor] = delta_ms;
-                }
-                cursor = (cursor + 1) % 60;
-
-                let avg = samples.iter().sum::<f32>() / samples.len() as f32;
-                // Round to 0.1 ms so the signal only triggers rebuilds on visible change.
-                let rounded = (avg * 10.0).round() / 10.0;
-                frame_time_ms.set(rounded);
             }
         })
         // ── Theme shortcuts ────────────────────────────────────────────

@@ -389,8 +389,6 @@ pub struct Workspace {
     /// Scroll state for the screen list.
     pub screen_list_scroll: Signal<ScrollState>,
 
-    /// Rolling average frame time in ms (updated by the app's on_frame callback).
-    pub frame_time_ms: Signal<f32>,
 
     // Layout-derived scroll bounds (Rc<Cell> to avoid reactive rebuild loops).
     pub palette_content_h: Rc<Cell<f32>>,
@@ -429,7 +427,6 @@ impl Workspace {
             app_theme_idx,
             app_theme_open: Signal::new(false),
             prefs,
-            frame_time_ms: Signal::new(0.0),
             screen_list_scroll: Signal::new(ScrollState::new()),
             palette_content_h: Rc::new(Cell::new(0.0)),
             palette_viewport_h: Rc::new(Cell::new(0.0)),
@@ -572,14 +569,12 @@ impl Workspace {
             })
             .build();
 
-        let frame_label = format!("{:.1} ms", self.frame_time_ms.get());
         let sb = status_bar()
             .left(vec![label(&status_left).font_size(small).build()])
             .center(vec![label(screen_name).font_size(small).build()])
             .right(vec![
                 theme_select,
                 label(format!("{zoom_pct}%")).font_size(small).build(),
-                label(&frame_label).font_size(small).build(),
             ])
             .build();
 
