@@ -124,6 +124,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     crate::icons::TreeIcons::set_current(tree_icons);
                 }
 
+                // Load toolbar icons (cursor, hand).
+                if let Some(toolbar_icons) = crate::icons::ToolbarIcons::load(cx.renderer) {
+                    crate::icons::ToolbarIcons::set_current(toolbar_icons);
+                }
+
                 // Center the artboard in the estimated canvas viewport area.
                 // The canvas occupies the center of a split layout:
                 //   outer_ratio=0.15 (left sidebar), inner_ratio=0.75 (canvas portion)
@@ -397,6 +402,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 move || canvas.zoom_to_selection()
             },
         )
+        // ── Tool mode shortcuts ────────────────────────────────────────
+        .shortcut(Shortcut::key_only(Key::V), "Selection tool", {
+            let tool_mode = ws.canvas.tool_mode.clone();
+            move || tool_mode.set(canvas::ToolMode::Select)
+        })
+        .shortcut(Shortcut::key_only(Key::H), "Hand tool", {
+            let tool_mode = ws.canvas.tool_mode.clone();
+            move || tool_mode.set(canvas::ToolMode::Pan)
+        })
         // ── Build UI ────────────────────────────────────────────────────
         .build({
             let scheme = scheme.clone();

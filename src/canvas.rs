@@ -63,6 +63,15 @@ fn resolve_app_theme(app_theme: &AppTheme) -> Rc<dyn Theme> {
     }
 }
 
+/// Active tool mode for the canvas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolMode {
+    /// Default: click to select, drag for marquee selection.
+    Select,
+    /// Persistent pan mode: click-drag pans the canvas.
+    Pan,
+}
+
 /// Minimum zoom level.
 ///
 /// 25% is enough to see the full artboard structure without being so small
@@ -92,7 +101,7 @@ fn snap_zoom(zoom: f32) -> f32 {
 /// Applies a zoom factor anchored at the given cursor position (viewport-local).
 ///
 /// Adjusts pan so that the canvas point under the cursor stays fixed.
-fn apply_zoom_at(
+pub(crate) fn apply_zoom_at(
     zoom: &Signal<f32>,
     pan_x: &Signal<f32>,
     pan_y: &Signal<f32>,
@@ -224,10 +233,13 @@ pub struct CanvasState {
 
     /// Last known viewport (canvas area) dimensions.
     /// Tracked from pointer events for centering on zoom-to-fit.
-    viewport_size: Signal<[f32; 2]>,
+    pub(crate) viewport_size: Signal<[f32; 2]>,
+
+    /// Active tool mode (Select or Pan). Set by toolbar buttons or V/H keys.
+    pub tool_mode: Signal<ToolMode>,
 
     /// Whether the Space key is currently held (set by global key event callback).
-    /// When true, pointer-down starts a pan-drag instead of marquee selection.
+    /// Temporarily activates pan mode regardless of tool_mode.
     pub space_held: Signal<bool>,
 
     /// Whether a Space+drag pan is in progress.
@@ -265,6 +277,7 @@ impl CanvasState {
             marquee: Signal::new(MarqueeState::default()),
             cursor_local: Signal::new([0.0, 0.0]),
             viewport_size: Signal::new([0.0, 0.0]),
+            tool_mode: Signal::new(ToolMode::Select),
             space_held: Signal::new(false),
             pan_dragging: Signal::new(false),
             pan_drag_last: Signal::new([0.0, 0.0]),
@@ -383,16 +396,18 @@ impl CanvasState {
 
         // Canvas surface (panned + zoomed)
         // Use absolute positioning for pan so hit testing moves with the content.
-        // When Space is held for pan-drag, disable hit testing on the entire surface
-        // so pointer events fall through to the viewport handler instead of being
-        // consumed by individual widget click handlers.
+        // When panning (Space held or Pan tool active), disable hit testing on the
+        // entire surface so pointer events fall through to the viewport handler
+        // instead of being consumed by individual widget click handlers.
         let space_held = self.space_held.get();
+        let pan_tool = self.tool_mode.get() == ToolMode::Pan;
+        let panning = space_held || pan_tool;
         let mut surface_style = Style::new()
             .absolute()
             .left(pan_x)
             .top(pan_y)
             .subtree_scale(zoom);
-        if space_held {
+        if panning {
             surface_style = surface_style.inert();
         }
         let surface = View::new()
@@ -476,7 +491,7 @@ impl CanvasState {
         // Canvas viewport (clips to bounds, handles pan/zoom + marquee events)
         let viewport_cursor = if self.pan_dragging.get() {
             CursorStyle::Grabbing
-        } else if self.space_held.get() {
+        } else if panning {
             CursorStyle::Grab
         } else {
             CursorStyle::Default
@@ -545,11 +560,12 @@ impl CanvasState {
                 let selection = self.selection.clone();
                 let marquee = self.marquee.clone();
                 let space_held = self.space_held.clone();
+                let tool_mode = self.tool_mode.clone();
                 let pan_dragging = self.pan_dragging.clone();
                 let pan_drag_last = self.pan_drag_last.clone();
                 move |event| {
-                    // Space+click: start pan-drag instead of marquee
-                    if space_held.get_untracked() {
+                    // Pan mode (Space held or Pan tool): start pan-drag
+                    if space_held.get_untracked() || tool_mode.get_untracked() == ToolMode::Pan {
                         pan_dragging.set(true);
                         pan_drag_last.set([event.local_x, event.local_y]);
                         return EventResult::ConsumeAndCapture;

@@ -219,7 +219,7 @@ The top-level application layout.
 - [x] `menu_bar` with File (new, open, save, export), Edit (undo, redo), View (zoom, theme switching) — full keyboard navigation via lumina-ui's armed-mode hover switching
 - [x] `status_bar` with selection count and zoom %
 - [x] Sample design document for initial content
-- [ ] Toolbar: `hstack` of `icon_button`s — selection mode, hand/pan mode, zoom controls, alignment tools, theme switcher, export button
+- [x] **Toolbar**: lumina-ui `toolbar()` widget with tool-mode toggles (Selection/Hand with active highlight, V/H shortcuts) and zoom controls (in/out/fit/selection using WidgetIcons). Custom cursor and hand SVGs in `src/icons/`. `ToolMode` enum on `CanvasState` — persistent pan mode coexists with Space-to-pan (temporary override). Remaining: alignment tools, theme switcher, export button (blocked on respective features)
 - [x] **Screen list**: panel above the palette showing all screens — click to switch active screen, add-screen button, start screen indicator. Workspace uses `Signal<Project>` + `Signal<usize>` shared across canvas/inspector/palette.
 - [ ] Screen list enhancements: right-click context menu for rename/delete/reorder, drag to reorder, set-as-start
 - [x] **Widget tree panel** ("Layers"): hierarchical `tree_view` of the active screen's widget tree — click to select, eye icon to toggle visibility, lock icon to prevent edits, shows widget name (or type if unnamed). Uses lumina-ui `tree_view` with `trailing_actions` for eye/lock toggles, 17 custom SVG type icons via `EmbeddedIconSet`, pinned header above scrolling content. Remaining: drag to reorder/reparent, double-click to rename

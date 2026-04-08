@@ -10,7 +10,7 @@ use std::rc::Rc;
 use lumina::TextureId;
 use lumina_ui::widgets::{EmbeddedIconSet, IconSource, IconSet};
 
-// SVG bytes embedded at compile time.
+// SVG bytes embedded at compile time — tree panel icons.
 const STACK_V_SVG: &[u8] = include_bytes!("stack_v.svg");
 const STACK_H_SVG: &[u8] = include_bytes!("stack_h.svg");
 const STACK_Z_SVG: &[u8] = include_bytes!("stack_z.svg");
@@ -28,6 +28,10 @@ const DIVIDER_SVG: &[u8] = include_bytes!("divider.svg");
 const IMAGE_SVG: &[u8] = include_bytes!("image.svg");
 const NAV_SVG: &[u8] = include_bytes!("nav.svg");
 const CUSTOM_SVG: &[u8] = include_bytes!("custom.svg");
+
+// SVG bytes embedded at compile time — toolbar icons.
+const CURSOR_SVG: &[u8] = include_bytes!("cursor.svg");
+const HAND_SVG: &[u8] = include_bytes!("hand.svg");
 
 /// Loaded tree panel icons, mapping category names to texture IDs.
 #[derive(Clone)]
@@ -123,11 +127,48 @@ impl TreeIcons {
 }
 
 // =============================================================================
+// Toolbar Icons
+// =============================================================================
+
+/// Loaded toolbar icons for tool-mode buttons.
+#[derive(Clone, Copy)]
+pub struct ToolbarIcons {
+    pub cursor: TextureId,
+    pub hand: TextureId,
+}
+
+impl ToolbarIcons {
+    /// Registers, rasterizes, and returns the toolbar icon set.
+    pub fn load(renderer: &mut lumina::Renderer) -> Option<Self> {
+        let mut set = EmbeddedIconSet::new(16);
+        set.register("cursor", CURSOR_SVG)
+            .register("hand", HAND_SVG);
+
+        let loaded = set.load(renderer);
+        if loaded == 0 {
+            return None;
+        }
+
+        let cursor = match set.get("cursor") {
+            Some(IconSource::Texture(id)) => id,
+            _ => return None,
+        };
+        let hand = match set.get("hand") {
+            Some(IconSource::Texture(id)) => id,
+            _ => return None,
+        };
+
+        Some(Self { cursor, hand })
+    }
+}
+
+// =============================================================================
 // Thread-local ambient state
 // =============================================================================
 
 thread_local! {
     static CURRENT: RefCell<Option<TreeIcons>> = const { RefCell::new(None) };
+    static CURRENT_TOOLBAR: std::cell::Cell<Option<ToolbarIcons>> = const { std::cell::Cell::new(None) };
 }
 
 impl TreeIcons {
@@ -139,5 +180,17 @@ impl TreeIcons {
     /// Returns the current tree icons, if loaded.
     pub fn current() -> Option<TreeIcons> {
         CURRENT.with(|c| c.borrow().clone())
+    }
+}
+
+impl ToolbarIcons {
+    /// Sets the current toolbar icons (call once after loading).
+    pub fn set_current(icons: ToolbarIcons) {
+        CURRENT_TOOLBAR.with(|c| c.set(Some(icons)));
+    }
+
+    /// Returns the current toolbar icons, if loaded.
+    pub fn current() -> Option<ToolbarIcons> {
+        CURRENT_TOOLBAR.with(|c| c.get())
     }
 }

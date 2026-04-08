@@ -10,19 +10,21 @@ use std::rc::Rc;
 use web_time::Instant;
 
 use lumina::{CursorStyle, EventResult, Key, KeyEvent, Role, Signal, Style, StyleOverride, View};
+use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::{divider, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
-    self, menu_bar, menu_bar_item, menu_item, menu_separator, panel, scroll_view, split_view,
-    status_bar,
+    self, icon, menu_bar, menu_bar_item, menu_item, menu_separator, panel, scroll_view, split_view,
+    status_bar, toolbar, IconSource, ToolbarItem,
 };
 use lumina_ui::ScrollState;
 
-use crate::canvas::CanvasState;
+use crate::canvas::{CanvasState, ToolMode, apply_zoom_at};
 use crate::description::{
     AppTheme, BadgeVariant, ButtonVariant, ColorValue, NodeStyle, Project, Screen, Widget,
     WidgetNode,
 };
+use crate::icons::ToolbarIcons;
 use crate::inspector::InspectorState;
 use crate::palette::PaletteState;
 use crate::preferences_dialog::PreferencesState;
@@ -634,6 +636,9 @@ impl Workspace {
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("workspace:menu_bar", menu_start.elapsed());
 
+        // ── Toolbar ──────────────────────────────────────────────────────
+        let tb = self.build_toolbar();
+
         // ── Screen list (above palette) ────────────────────────��────────
         #[cfg(feature = "profiler")]
         let screen_list_start = Instant::now();
@@ -750,7 +755,144 @@ impl Workspace {
                     .height_percent(100.0)
                     .column(),
             )
-            .children(vec![mb, main_area, sb, prefs_modal])
+            .children(vec![mb, tb, main_area, sb, prefs_modal])
+    }
+
+    /// Builds the toolbar: tool-mode toggles + zoom controls.
+    fn build_toolbar(&self) -> View {
+        let theme = ThemeContext::current_theme();
+        let tc = theme.colors();
+        let active_mode = self.canvas.tool_mode.get();
+        let widget_icons = WidgetIcons::current();
+        let toolbar_icons = ToolbarIcons::current();
+
+        // Active tool highlight color.
+        let active_bg = tc.primary.with_alpha(0.15);
+        let icon_size = theme.toolbar().icon_size;
+        let btn_size = theme.toolbar().height - 8.0;
+        let btn_radius = theme.toolbar().item_radius;
+
+        // ── Tool-mode toggle buttons (custom views for active state) ────
+        let tool_btn = |source: IconSource,
+                        lbl: &str,
+                        is_active: bool,
+                        mode: ToolMode|
+         -> ToolbarItem {
+            let color = tc.text;
+            let icon_view = icon(source).size(icon_size).color(color).build();
+
+            let bg = if is_active {
+                active_bg
+            } else {
+                lumina::Color::TRANSPARENT
+            };
+
+            let btn = View::new()
+                .style(
+                    Style::new()
+                        .width(btn_size)
+                        .height(btn_size)
+                        .center()
+                        .corner_radius(btn_radius)
+                        .background(bg)
+                        .cursor(CursorStyle::Pointer),
+                )
+                .hover_style(StyleOverride::new().background(if is_active {
+                    active_bg
+                } else {
+                    tc.hover_overlay
+                }))
+                .child(icon_view)
+                .role(Role::Button)
+                .label(lbl)
+                .on_click({
+                    let tool_mode = self.canvas.tool_mode.clone();
+                    move || tool_mode.set(mode)
+                });
+
+            ToolbarItem::custom(btn)
+        };
+
+        // Cursor and hand icons from toolbar icon set, with fallback to
+        // arrow icons from WidgetIcons.
+        let cursor_source = toolbar_icons
+            .map(|ti| IconSource::Texture(ti.cursor))
+            .or_else(|| widget_icons.map(|wi| IconSource::Texture(wi.arrow_up)))
+            .unwrap_or(IconSource::Texture(lumina::TextureId(0)));
+
+        let hand_source = toolbar_icons
+            .map(|ti| IconSource::Texture(ti.hand))
+            .or_else(|| widget_icons.map(|wi| IconSource::Texture(wi.drag_handle)))
+            .unwrap_or(IconSource::Texture(lumina::TextureId(0)));
+
+        let select_btn = tool_btn(
+            cursor_source,
+            "Selection tool (V)",
+            active_mode == ToolMode::Select,
+            ToolMode::Select,
+        );
+        let pan_btn = tool_btn(
+            hand_source,
+            "Hand tool (H)",
+            active_mode == ToolMode::Pan,
+            ToolMode::Pan,
+        );
+
+        // ── Zoom controls ───────────────────────────────────────────────
+        let mut items = vec![select_btn, pan_btn, ToolbarItem::Separator];
+
+        if let Some(wi) = widget_icons {
+            items.push(ToolbarItem::icon(
+                IconSource::Texture(wi.zoom_in),
+                "Zoom in",
+                {
+                    let zoom = self.canvas.zoom.clone();
+                    let pan_x = self.canvas.pan_x.clone();
+                    let pan_y = self.canvas.pan_y.clone();
+                    let viewport = self.canvas.viewport_size.clone();
+                    move || {
+                        let [vw, vh] = viewport.get_untracked();
+                        let cx = vw / 2.0;
+                        let cy = vh / 2.0;
+                        apply_zoom_at(&zoom, &pan_x, &pan_y, cx, cy, 1.15, true);
+                    }
+                },
+            ));
+            items.push(ToolbarItem::icon(
+                IconSource::Texture(wi.zoom_out),
+                "Zoom out",
+                {
+                    let zoom = self.canvas.zoom.clone();
+                    let pan_x = self.canvas.pan_x.clone();
+                    let pan_y = self.canvas.pan_y.clone();
+                    let viewport = self.canvas.viewport_size.clone();
+                    move || {
+                        let [vw, vh] = viewport.get_untracked();
+                        let cx = vw / 2.0;
+                        let cy = vh / 2.0;
+                        apply_zoom_at(&zoom, &pan_x, &pan_y, cx, cy, 1.0 / 1.15, true);
+                    }
+                },
+            ));
+            items.push(ToolbarItem::icon(
+                IconSource::Texture(wi.fullscreen),
+                "Zoom to fit (\u{2318}0)",
+                {
+                    let canvas = self.canvas.clone();
+                    move || canvas.zoom_to_fit()
+                },
+            ));
+            items.push(ToolbarItem::icon(
+                IconSource::Texture(wi.fullscreen_exit),
+                "Zoom to selection (\u{2318}1)",
+                {
+                    let canvas = self.canvas.clone();
+                    move || canvas.zoom_to_selection()
+                },
+            ));
+        }
+
+        toolbar(items).build()
     }
 
     /// Builds the screen list panel.
