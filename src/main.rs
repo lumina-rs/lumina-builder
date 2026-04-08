@@ -137,12 +137,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let palette_scroll = ws.palette.scroll.clone();
             let inspector_scroll = ws.inspector.scroll.clone();
             let screen_scroll = ws.screen_list_scroll.clone();
+            let prefs_scroll = ws.prefs.scroll.clone();
             let pal_ch = ws.palette_content_h.clone();
             let pal_vh = ws.palette_viewport_h.clone();
             let ins_ch = ws.inspector_content_h.clone();
             let ins_vh = ws.inspector_viewport_h.clone();
             let scr_ch = ws.screen_content_h.clone();
             let scr_vh = ws.screen_viewport_h.clone();
+            let prf_ch = ws.prefs_content_h.clone();
+            let prf_vh = ws.prefs_viewport_h.clone();
             move |dt| {
                 #[cfg(feature = "profiler")]
                 let scroll_start = web_time::Instant::now();
@@ -151,6 +154,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     (&palette_scroll, &pal_ch, &pal_vh),
                     (&inspector_scroll, &ins_ch, &ins_vh),
                     (&screen_scroll, &scr_ch, &scr_vh),
+                    (&prefs_scroll, &prf_ch, &prf_vh),
                 ] {
                     let c = ch.get();
                     let v = vh.get();
@@ -179,12 +183,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let palette_scroll = ws.palette.scroll.clone();
             let inspector_scroll = ws.inspector.scroll.clone();
             let screen_scroll = ws.screen_list_scroll.clone();
+            let prefs_scroll = ws.prefs.scroll.clone();
             let pal_ch = ws.palette_content_h.clone();
             let pal_vh = ws.palette_viewport_h.clone();
             let ins_ch = ws.inspector_content_h.clone();
             let ins_vh = ws.inspector_viewport_h.clone();
             let scr_ch = ws.screen_content_h.clone();
             let scr_vh = ws.screen_viewport_h.clone();
+            let prf_ch = ws.prefs_content_h.clone();
+            let prf_vh = ws.prefs_viewport_h.clone();
             move |tree| {
                 // Read layout sizes into cells AND directly onto the scroll
                 // state (via set_quiet — no reactive rebuild).
@@ -192,6 +199,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ("palette", &pal_ch, &pal_vh, &palette_scroll),
                     ("inspector", &ins_ch, &ins_vh, &inspector_scroll),
                     ("screens", &scr_ch, &scr_vh, &screen_scroll),
+                    ("prefs-content", &prf_ch, &prf_vh, &prefs_scroll),
                 ] {
                     let content_key = format!("{prefix}-scroll-content");
                     let vp_key = format!("{prefix}-scroll-viewport");
@@ -221,6 +229,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "screens-scroll-content",
                     0.0,
                     -screen_scroll.get_untracked().offset(),
+                );
+                tree.set_scroll_offset_by_key(
+                    "prefs-content-scroll-content",
+                    0.0,
+                    -prefs_scroll.get_untracked().offset(),
                 );
             }
         })

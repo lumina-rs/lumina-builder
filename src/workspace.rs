@@ -384,7 +384,7 @@ pub struct Workspace {
     app_theme_open: Signal<bool>,
 
     /// Preferences dialog state.
-    prefs: PreferencesState,
+    pub prefs: PreferencesState,
 
     /// Scroll state for the screen list.
     pub screen_list_scroll: Signal<ScrollState>,
@@ -397,6 +397,9 @@ pub struct Workspace {
     pub inspector_viewport_h: Rc<Cell<f32>>,
     pub screen_content_h: Rc<Cell<f32>>,
     pub screen_viewport_h: Rc<Cell<f32>>,
+
+    pub prefs_content_h: Rc<Cell<f32>>,
+    pub prefs_viewport_h: Rc<Cell<f32>>,
 }
 
 impl Workspace {
@@ -434,6 +437,8 @@ impl Workspace {
             inspector_viewport_h: Rc::new(Cell::new(0.0)),
             screen_content_h: Rc::new(Cell::new(0.0)),
             screen_viewport_h: Rc::new(Cell::new(0.0)),
+            prefs_content_h: Rc::new(Cell::new(0.0)),
+            prefs_viewport_h: Rc::new(Cell::new(0.0)),
         }
     }
 

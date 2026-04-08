@@ -11,7 +11,7 @@ use lumina::{EventResult, FontWeight, Key, KeyEvent, Overflow, Role, Signal, Sty
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{self, NumberInputState, TextFieldState};
-use lumina_ui::{scroll_view, Modal};
+use lumina_ui::{scroll_view, Modal, ScrollState};
 
 use crate::preferences::{CanvasBackground, Settings};
 use crate::theme::SizePreset;
@@ -51,6 +51,9 @@ pub struct PreferencesState {
     default_zoom: NumberInputState,
     pan_inertia: Signal<bool>,
 
+    /// Scroll state for the content panel.
+    pub scroll: Signal<ScrollState>,
+
     /// Snapshot of settings when the dialog was last opened, for cancel/revert.
     pub open_snapshot: Signal<Option<Settings>>,
 }
@@ -82,6 +85,7 @@ impl PreferencesState {
             rulers_visible: Signal::new(settings.editor.rulers_visible),
             default_zoom: NumberInputState::new(settings.editor.default_zoom * 100.0),
             pan_inertia: Signal::new(settings.editor.pan_inertia),
+            scroll: Signal::new(ScrollState::new()),
             open_snapshot: Signal::new(None),
         }
     }
@@ -235,9 +239,10 @@ impl PreferencesState {
             .with_style(|s| s.padding(16.0).width_percent(100.0));
 
         let content_scroll = scroll_view(content_inner)
+            .fill()
+            .scroll(&self.scroll)
             .key_prefix("prefs-content")
-            .build()
-            .with_style(|s| s.flex_grow(1.0).min_height(0.0));
+            .build();
 
         let content_panel = View::new()
             .style(
