@@ -25,6 +25,7 @@ use crate::description::{
     FontWeight as DescFontWeight, JustifyContent, NodeStyle, Project, RepeaterBinding, Widget,
     WidgetNode,
 };
+use crate::undo::UndoStack;
 
 // =============================================================================
 // Per-Selection State Cache
@@ -137,6 +138,7 @@ pub struct InspectorState {
     project: Signal<Project>,
     active_screen: Signal<usize>,
     selection: Signal<HashSet<String>>,
+    undo: Rc<RefCell<UndoStack>>,
     cache: Rc<RefCell<EditorCache>>,
     /// Scroll state for the inspector panel.
     pub scroll: Signal<ScrollState>,
@@ -147,11 +149,13 @@ impl InspectorState {
         project: Signal<Project>,
         active_screen: Signal<usize>,
         selection: Signal<HashSet<String>>,
+        undo: Rc<RefCell<UndoStack>>,
     ) -> Self {
         Self {
             project,
             active_screen,
             selection,
+            undo,
             cache: Rc::new(RefCell::new(EditorCache::default())),
             scroll: Signal::new(ScrollState::new()),
         }
@@ -256,6 +260,7 @@ impl InspectorState {
         items.push(name_editor(
             &self.project,
             &self.active_screen,
+            &self.undo,
             &self.cache,
             id,
             node.name.as_deref().unwrap_or(""),
@@ -269,6 +274,7 @@ impl InspectorState {
         let props = build_property_editors(
             &self.project,
             &self.active_screen,
+            &self.undo,
             &self.cache,
             id,
             &node.widget,
@@ -312,6 +318,7 @@ impl InspectorState {
         items.extend(build_style_editors(
             &self.project,
             &self.active_screen,
+            &self.undo,
             &self.cache,
             id,
             &node.style,
@@ -334,6 +341,7 @@ impl InspectorState {
             items.extend(build_repeater_editors(
                 &self.project,
                 &self.active_screen,
+                &self.undo,
                 &self.cache,
                 id,
                 node.repeater.as_ref(),
@@ -353,6 +361,7 @@ impl InspectorState {
         items.extend(build_event_editors(
             &self.project,
             &self.active_screen,
+            &self.undo,
             &self.cache,
             id,
             &node.events,
@@ -400,6 +409,7 @@ fn build_panel(items: Vec<View>, scroll: &Signal<ScrollState>) -> View {
 fn build_property_editors(
     project: &Signal<Project>,
     active_screen: &Signal<usize>,
+    undo: &Rc<RefCell<UndoStack>>,
     cache: &Rc<RefCell<EditorCache>>,
     node_id: &str,
     widget: &Widget,
@@ -408,6 +418,7 @@ fn build_property_editors(
     let doc = DocRef {
         project: project.clone(),
         active_screen: active_screen.clone(),
+        undo: undo.clone(),
     };
     match widget {
         // ── Layout ──────────────────────────────────────────────────────
@@ -1098,12 +1109,14 @@ fn build_property_editors(
 struct DocRef {
     project: Signal<Project>,
     active_screen: Signal<usize>,
+    undo: Rc<RefCell<UndoStack>>,
 }
 
 impl DocRef {
     fn update_node(&self, id: &str, f: impl FnOnce(&mut WidgetNode) + 'static) {
         let idx = self.active_screen.get_untracked();
         let id = id.to_string();
+        self.undo.borrow_mut().push(self.project.get_untracked());
         self.project.update(move |proj| {
             if let Some(screen) = proj.screens.get_mut(idx) {
                 if let Some(node) = screen.root.find_node_mut(&id) {
@@ -1257,6 +1270,7 @@ fn bool_editor(
 fn name_editor(
     project: &Signal<Project>,
     active_screen: &Signal<usize>,
+    undo: &Rc<RefCell<UndoStack>>,
     cache: &Rc<RefCell<EditorCache>>,
     node_id: &str,
     current_name: &str,
@@ -1275,6 +1289,7 @@ fn name_editor(
         .on_change({
             let project = project.clone();
             let active_screen = active_screen.clone();
+            let undo = undo.clone();
             let id = node_id.to_string();
             move |new_text: &str| {
                 let name = if new_text.is_empty() {
@@ -1284,6 +1299,7 @@ fn name_editor(
                 };
                 let idx = active_screen.get_untracked();
                 let id = id.clone();
+                undo.borrow_mut().push(project.get_untracked());
                 project.update(move |proj| {
                     if let Some(screen) = proj.screens.get_mut(idx) {
                         if let Some(node) = screen.root.find_node_mut(&id) {
@@ -1808,6 +1824,7 @@ fn make_enum_options<T: Copy + 'static>(
 fn build_style_editors(
     project: &Signal<Project>,
     active_screen: &Signal<usize>,
+    undo: &Rc<RefCell<UndoStack>>,
     cache: &Rc<RefCell<EditorCache>>,
     node_id: &str,
     style: &NodeStyle,
@@ -1816,6 +1833,7 @@ fn build_style_editors(
     let doc = DocRef {
         project: project.clone(),
         active_screen: active_screen.clone(),
+        undo: undo.clone(),
     };
     let body = theme.font_size();
     let tc = theme.colors();
@@ -2020,6 +2038,7 @@ fn build_style_editors(
 fn build_repeater_editors(
     project: &Signal<Project>,
     active_screen: &Signal<usize>,
+    undo: &Rc<RefCell<UndoStack>>,
     cache: &Rc<RefCell<EditorCache>>,
     node_id: &str,
     repeater: Option<&RepeaterBinding>,
@@ -2030,6 +2049,7 @@ fn build_repeater_editors(
     let doc = DocRef {
         project: project.clone(),
         active_screen: active_screen.clone(),
+        undo: undo.clone(),
     };
     let mut items = Vec::new();
 
@@ -2215,6 +2235,7 @@ fn available_events(widget: &Widget) -> &'static [&'static str] {
 fn build_event_editors(
     project: &Signal<Project>,
     active_screen: &Signal<usize>,
+    undo: &Rc<RefCell<UndoStack>>,
     _cache: &Rc<RefCell<EditorCache>>,
     node_id: &str,
     events: &std::collections::BTreeMap<String, EventAction>,
@@ -2227,6 +2248,7 @@ fn build_event_editors(
     let doc = DocRef {
         project: project.clone(),
         active_screen: active_screen.clone(),
+        undo: undo.clone(),
     };
     let mut items = Vec::new();
     let avail = available_events(widget);

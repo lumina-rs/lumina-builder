@@ -5,6 +5,7 @@
 //! Renders the live widget tree from the description format on a pannable,
 //! zoomable surface. Click to select, shift-click for multi-select.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,6 +26,7 @@ use crate::description::{
     AppTheme, BadgeVariant, ButtonVariant, FontWeight as DescFontWeight, NodeStyle, Project,
     Widget, WidgetNode,
 };
+use crate::undo::UndoStack;
 
 // =============================================================================
 // Profiler Counters
@@ -241,10 +243,17 @@ pub struct CanvasState {
     ctx_visible: Signal<bool>,
     /// Context menu position in window coordinates.
     ctx_position: Signal<(f32, f32)>,
+
+    /// Undo stack (shared with workspace — not reactive, internal bookkeeping).
+    pub undo: Rc<RefCell<UndoStack>>,
 }
 
 impl CanvasState {
-    pub fn new(project: Signal<Project>, active_screen: Signal<usize>) -> Self {
+    pub fn new(
+        project: Signal<Project>,
+        active_screen: Signal<usize>,
+        undo: Rc<RefCell<UndoStack>>,
+    ) -> Self {
         Self {
             project,
             active_screen,
@@ -262,6 +271,7 @@ impl CanvasState {
             ctx_target: Signal::new(None),
             ctx_visible: Signal::new(false),
             ctx_position: Signal::new((0.0, 0.0)),
+            undo,
         }
     }
 
@@ -697,6 +707,14 @@ impl CanvasState {
 
     // ── Canvas Operations ──────────────────────────────────────────────
 
+    /// Pushes the current project state onto the undo stack.
+    ///
+    /// Call before any mutation that should be undoable.
+    fn snapshot_for_undo(&self) {
+        let current = self.project.get_untracked();
+        self.undo.borrow_mut().push(current);
+    }
+
     /// Helper to mutate the active screen's root.
     fn update_active_root(&self, f: impl FnOnce(&mut WidgetNode)) {
         let idx = self.active_screen.get_untracked();
@@ -733,6 +751,7 @@ impl CanvasState {
             .collect();
 
         if !ids_to_delete.is_empty() {
+            self.snapshot_for_undo();
             self.update_active_root(|root| {
                 for id in &ids_to_delete {
                     root.remove_node(id);
@@ -769,6 +788,7 @@ impl CanvasState {
         let sel = self.selection.get_untracked();
         let target_id = sel.iter().next().cloned();
 
+        self.snapshot_for_undo();
         self.update_active_root(|root| {
             let cloned: Vec<WidgetNode> = cb.nodes.iter().map(|n| n.deep_clone()).collect();
             // Try to paste into selected container
@@ -792,6 +812,7 @@ impl CanvasState {
             return;
         }
 
+        self.snapshot_for_undo();
         self.update_active_root(|root| {
             let ids: Vec<String> = sel.iter().cloned().collect();
             for id in &ids {
@@ -811,6 +832,7 @@ impl CanvasState {
 
     /// Toggle locked state on a specific node.
     pub fn toggle_lock(&self, node_id: &str) {
+        self.snapshot_for_undo();
         let id = node_id.to_string();
         self.update_active_root(|root| {
             if let Some(node) = root.find_node_mut(&id) {
@@ -821,6 +843,7 @@ impl CanvasState {
 
     /// Toggle hidden state on a specific node.
     pub fn toggle_hide(&self, node_id: &str) {
+        self.snapshot_for_undo();
         let id = node_id.to_string();
         self.update_active_root(|root| {
             if let Some(node) = root.find_node_mut(&id) {
@@ -836,6 +859,7 @@ impl CanvasState {
             return;
         }
 
+        self.snapshot_for_undo();
         self.update_active_root(|root| {
             let ids: Vec<String> = sel.iter().cloned().collect();
 
@@ -875,6 +899,7 @@ impl CanvasState {
             return;
         }
 
+        self.snapshot_for_undo();
         self.update_active_root(|root| {
             let ids: Vec<String> = sel.iter().cloned().collect();
 
@@ -922,6 +947,7 @@ impl CanvasState {
         let id = sel.iter().next().cloned();
         let Some(id) = id else { return };
 
+        self.snapshot_for_undo();
         self.update_active_root(|root| {
             // Check if the node is a container with children
             let is_container_with_children = root
@@ -1071,6 +1097,7 @@ impl CanvasState {
                     let project = self.project.clone();
                     let active_screen = self.active_screen.clone();
                     let selection = self.selection.clone();
+                    let undo = self.undo.clone();
                     let container_id = id.clone();
                     move |data, _x, _y| {
                         if let Some(payload) = data.get::<CanvasDragPayload>() {
@@ -1081,6 +1108,7 @@ impl CanvasState {
                             let idx = active_screen.get_untracked();
                             let target_id = container_id.clone();
                             let sel_id = dragged_id.clone();
+                            undo.borrow_mut().push(project.get_untracked());
                             project.update(move |proj| {
                                 let Some(screen) = proj.screens.get_mut(idx) else {
                                     return;
@@ -1091,7 +1119,7 @@ impl CanvasState {
                                     .is_some_and(|d| d.is_ancestor_of(&target_id))
                                 {
                                     return;
-                                }
+                                };
                                 let Some(removed) = screen.root.remove_node(&dragged_id) else {
                                     return;
                                 };
@@ -1107,6 +1135,7 @@ impl CanvasState {
                             let widget = payload.widget.clone();
                             let idx = active_screen.get_untracked();
                             let target_id = container_id.clone();
+                            undo.borrow_mut().push(project.get_untracked());
                             project.update(move |proj| {
                                 if let Some(screen) = proj.screens.get_mut(idx)
                                     && let Some(target) = screen.root.find_node_mut(&target_id)
@@ -1453,7 +1482,7 @@ fn render_widget(
                 .collect();
             let tc = theme.colors();
             let body = theme.font_size();
-            widgets::tree_view(&nodes, move |data, _depth| {
+            widgets::tree_view(&nodes, move |data, _depth, _selected| {
                 label(data.as_str()).font_size(body).color(tc.text).build()
             })
             .theme(theme)
@@ -1779,7 +1808,8 @@ mod tests {
     fn test_canvas() -> CanvasState {
         let project = Signal::new(Project::new("Test"));
         let active_screen = Signal::new(0);
-        CanvasState::new(project, active_screen)
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        CanvasState::new(project, active_screen, undo)
     }
 
     fn test_theme() -> lumina_ui::theme::FrostedTheme {

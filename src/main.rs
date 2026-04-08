@@ -7,11 +7,14 @@
 
 mod canvas;
 mod description;
+mod icons;
 mod inspector;
 mod palette;
 mod preferences;
 mod preferences_dialog;
 mod theme;
+mod tree_panel;
+mod undo;
 mod workspace;
 
 use std::cell::Cell;
@@ -116,6 +119,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 widget_icons.set(icons);
                 set_studio_theme(scheme.get_untracked(), size_preset.get_untracked(), icons);
 
+                // Load tree panel icons (widget type indicators).
+                if let Some(tree_icons) = crate::icons::TreeIcons::load(cx.renderer) {
+                    crate::icons::TreeIcons::set_current(tree_icons);
+                }
+
                 // Center the artboard in the estimated canvas viewport area.
                 // The canvas occupies the center of a split layout:
                 //   outer_ratio=0.15 (left sidebar), inner_ratio=0.75 (canvas portion)
@@ -137,12 +145,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let palette_scroll = ws.palette.scroll.clone();
             let inspector_scroll = ws.inspector.scroll.clone();
             let screen_scroll = ws.screen_list_scroll.clone();
+            let layers_scroll = ws.tree_panel.scroll.clone();
             let pal_ch = ws.palette_content_h.clone();
             let pal_vh = ws.palette_viewport_h.clone();
             let ins_ch = ws.inspector_content_h.clone();
             let ins_vh = ws.inspector_viewport_h.clone();
             let scr_ch = ws.screen_content_h.clone();
             let scr_vh = ws.screen_viewport_h.clone();
+            let lay_ch = ws.layers_content_h.clone();
+            let lay_vh = ws.layers_viewport_h.clone();
             move |dt| {
                 #[cfg(feature = "profiler")]
                 let scroll_start = web_time::Instant::now();
@@ -151,6 +162,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     (&palette_scroll, &pal_ch, &pal_vh),
                     (&inspector_scroll, &ins_ch, &ins_vh),
                     (&screen_scroll, &scr_ch, &scr_vh),
+                    (&layers_scroll, &lay_ch, &lay_vh),
                 ] {
                     let c = ch.get();
                     let v = vh.get();
@@ -179,12 +191,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let palette_scroll = ws.palette.scroll.clone();
             let inspector_scroll = ws.inspector.scroll.clone();
             let screen_scroll = ws.screen_list_scroll.clone();
+            let layers_scroll = ws.tree_panel.scroll.clone();
             let pal_ch = ws.palette_content_h.clone();
             let pal_vh = ws.palette_viewport_h.clone();
             let ins_ch = ws.inspector_content_h.clone();
             let ins_vh = ws.inspector_viewport_h.clone();
             let scr_ch = ws.screen_content_h.clone();
             let scr_vh = ws.screen_viewport_h.clone();
+            let lay_ch = ws.layers_content_h.clone();
+            let lay_vh = ws.layers_viewport_h.clone();
             move |tree| {
                 // Read layout sizes into cells AND directly onto the scroll
                 // state (via set_quiet — no reactive rebuild).
@@ -192,6 +207,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ("palette", &pal_ch, &pal_vh, &palette_scroll),
                     ("inspector", &ins_ch, &ins_vh, &inspector_scroll),
                     ("screens", &scr_ch, &scr_vh, &screen_scroll),
+                    ("layers", &lay_ch, &lay_vh, &layers_scroll),
                 ] {
                     let content_key = format!("{prefix}-scroll-content");
                     let vp_key = format!("{prefix}-scroll-viewport");
@@ -221,6 +237,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "screens-scroll-content",
                     0.0,
                     -screen_scroll.get_untracked().offset(),
+                );
+                tree.set_scroll_offset_by_key(
+                    "layers-scroll-content",
+                    0.0,
+                    -layers_scroll.get_untracked().offset(),
                 );
             }
         })
@@ -292,6 +313,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         })
+        // ── Undo/Redo shortcuts ──────────────────────────────────────────
+        .shortcut(Shortcut::new(Modifier::Primary, Key::Z), "Undo", {
+            let ws = ws.clone();
+            move || ws.undo()
+        })
+        .shortcut(
+            Shortcut::with_modifiers([Modifier::Primary, Modifier::Shift], Key::Z),
+            "Redo",
+            {
+                let ws = ws.clone();
+                move || ws.redo()
+            },
+        )
         // ── Canvas editing shortcuts ───────────────────────────────────
         .shortcut(Shortcut::key_only(Key::Backspace), "Delete selected", {
             let canvas = ws.canvas.clone();
