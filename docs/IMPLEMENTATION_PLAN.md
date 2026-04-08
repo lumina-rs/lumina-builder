@@ -45,7 +45,7 @@ Every widget the builder needs to both *use* in its chrome and *offer* on the pa
 
 ## Current State
 
-**Phase 1 is in progress.** Sections 1.1–1.4 are complete. Section 1.6 (Workspace Shell) is actively in progress — undo/redo and the layers tree panel are done. Section 1.7 (User Preferences) is mostly complete. Per-item completion status is tracked in the section headings below.
+**Phase 1 is in progress.** Sections 1.1–1.4 are complete. Section 1.6 (Workspace Shell) is actively in progress — toolbar (tool modes, zoom, alignment/distribution with tooltips), undo/redo, layers tree panel, canvas context menus, and keyboard shortcuts are done. Section 1.7 (User Preferences) is mostly complete. Per-item completion status is tracked in the section headings below.
 
 Foundations complete: Studio theme (4 variants × 4 size presets), AppBuilder integration (signals, ThemeContext, shortcuts), security hardening (`#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]`), user preferences with full preferences dialog (appearance, project, and editor settings persist via `settings.json`, accessible via Cmd+,).
 
