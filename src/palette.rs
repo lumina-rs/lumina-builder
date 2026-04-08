@@ -3,7 +3,9 @@
 //! Categorized list of all 36 widget types with collapsible categories,
 //! search/filter, drag-to-canvas, and tooltip previews.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use lumina::{AlignItems, CursorStyle, DragData, FontWeight, Role, Signal, Style, View};
 use lumina_ui::layout::{label, vstack};
@@ -16,6 +18,7 @@ use lumina_ui::ScrollState;
 
 use crate::canvas::PaletteDragPayload;
 use crate::description::{Project, Widget, WidgetNode};
+use crate::undo::UndoStack;
 
 // =============================================================================
 // Widget Catalog
@@ -233,6 +236,7 @@ pub struct PaletteState {
     project: Signal<Project>,
     active_screen: Signal<usize>,
     selection: Signal<HashSet<String>>,
+    undo: Rc<RefCell<UndoStack>>,
     search: TextFieldState,
     /// Which categories are expanded (by name). All expanded by default.
     expanded: Signal<HashSet<&'static str>>,
@@ -245,12 +249,14 @@ impl PaletteState {
         project: Signal<Project>,
         active_screen: Signal<usize>,
         selection: Signal<HashSet<String>>,
+        undo: Rc<RefCell<UndoStack>>,
     ) -> Self {
         let all_expanded: HashSet<&'static str> = CATEGORIES.iter().map(|c| c.name).collect();
         Self {
             project,
             active_screen,
             selection,
+            undo,
             search: TextFieldState::new(""),
             expanded: Signal::new(all_expanded),
             scroll: Signal::new(ScrollState::new()),
@@ -372,6 +378,7 @@ impl PaletteState {
         let project = self.project.clone();
         let active_screen = self.active_screen.clone();
         let sel = self.selection.clone();
+        let undo = self.undo.clone();
         let name = widget_name.to_string();
 
         // Tooltip anchors on the text itself so the arrow points at the label,
@@ -402,7 +409,7 @@ impl PaletteState {
             .role(Role::ListItem)
             .label(widget_name)
             .on_click(move || {
-                add_widget_to_project(&project, &active_screen, &sel, &name);
+                add_widget_to_project(&project, &active_screen, &sel, &undo, &name);
             });
 
         // Draggable wraps the row
@@ -429,6 +436,7 @@ fn add_widget_to_project(
     project: &Signal<Project>,
     active_screen: &Signal<usize>,
     sel: &Signal<HashSet<String>>,
+    undo: &Rc<RefCell<UndoStack>>,
     type_name: &str,
 ) {
     let type_name = type_name.to_string();
@@ -437,6 +445,7 @@ fn add_widget_to_project(
 
     let new_id: std::cell::Cell<Option<String>> = std::cell::Cell::new(None);
 
+    undo.borrow_mut().push(project.get_untracked());
     project.update(|proj| {
         let Some(screen) = proj.screens.get_mut(idx) else {
             return;
@@ -450,7 +459,10 @@ fn add_widget_to_project(
 
         // Insert into the sole selected container, if unambiguous
         if sel_ids.len() == 1 {
-            let id = sel_ids.iter().next().unwrap();
+            let Some(id) = sel_ids.iter().next() else {
+                root.children.push(node);
+                return;
+            };
             if let Some(parent) = root.find_node_mut(id)
                 && parent.widget.is_container()
             {

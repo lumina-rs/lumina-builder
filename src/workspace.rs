@@ -3,14 +3,14 @@
 //! Ties together palette (left), canvas (center), and inspector (right)
 //! in a split-pane layout with toolbar and status bar.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 #[cfg(feature = "profiler")]
 use web_time::Instant;
 
 use lumina::{CursorStyle, EventResult, Key, KeyEvent, Role, Signal, Style, StyleOverride, View};
-use lumina_ui::layout::{label, vstack};
+use lumina_ui::layout::{divider, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
     self, menu_bar, menu_bar_item, menu_item, menu_separator, panel, scroll_view, split_view,
@@ -26,6 +26,8 @@ use crate::description::{
 use crate::inspector::InspectorState;
 use crate::palette::PaletteState;
 use crate::preferences_dialog::PreferencesState;
+use crate::tree_panel::TreePanelState;
+use crate::undo::UndoStack;
 
 // =============================================================================
 // Sample Design
@@ -371,6 +373,9 @@ pub struct Workspace {
     /// Inspector sidebar state.
     pub inspector: InspectorState,
 
+    /// Layers tree panel state.
+    pub tree_panel: TreePanelState,
+
     /// Split ratio for palette (left) vs content (right).
     outer_ratio: Signal<f32>,
 
@@ -386,6 +391,9 @@ pub struct Workspace {
     /// Preferences dialog state.
     pub prefs: PreferencesState,
 
+    /// Undo/redo history stack (not reactive — internal bookkeeping).
+    pub undo: Rc<RefCell<UndoStack>>,
+
     /// Scroll state for the screen list.
     pub screen_list_scroll: Signal<ScrollState>,
 
@@ -397,9 +405,10 @@ pub struct Workspace {
     pub inspector_viewport_h: Rc<Cell<f32>>,
     pub screen_content_h: Rc<Cell<f32>>,
     pub screen_viewport_h: Rc<Cell<f32>>,
-
     pub prefs_content_h: Rc<Cell<f32>>,
     pub prefs_viewport_h: Rc<Cell<f32>>,
+    pub layers_content_h: Rc<Cell<f32>>,
+    pub layers_viewport_h: Rc<Cell<f32>>,
 }
 
 impl Workspace {
@@ -407,16 +416,25 @@ impl Workspace {
     pub fn new(project: Project, prefs: PreferencesState) -> Self {
         let project = Signal::new(project);
         let active_screen = Signal::new(0);
-        let canvas = CanvasState::new(project.clone(), active_screen.clone());
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let canvas = CanvasState::new(project.clone(), active_screen.clone(), undo.clone());
         let palette = PaletteState::new(
             project.clone(),
             active_screen.clone(),
             canvas.selection.clone(),
+            undo.clone(),
         );
         let inspector = InspectorState::new(
             project.clone(),
             active_screen.clone(),
             canvas.selection.clone(),
+            undo.clone(),
+        );
+        let tree_panel = TreePanelState::new(
+            project.clone(),
+            active_screen.clone(),
+            canvas.selection.clone(),
+            undo.clone(),
         );
         let app_theme_idx = Signal::new(Some(project.get_untracked().app_theme.index()));
         Self {
@@ -425,11 +443,13 @@ impl Workspace {
             canvas,
             palette,
             inspector,
+            tree_panel,
             outer_ratio: Signal::new(0.15),
             inner_ratio: Signal::new(0.75),
             app_theme_idx,
             app_theme_open: Signal::new(false),
             prefs,
+            undo,
             screen_list_scroll: Signal::new(ScrollState::new()),
             palette_content_h: Rc::new(Cell::new(0.0)),
             palette_viewport_h: Rc::new(Cell::new(0.0)),
@@ -439,6 +459,57 @@ impl Workspace {
             screen_viewport_h: Rc::new(Cell::new(0.0)),
             prefs_content_h: Rc::new(Cell::new(0.0)),
             prefs_viewport_h: Rc::new(Cell::new(0.0)),
+            layers_content_h: Rc::new(Cell::new(0.0)),
+            layers_viewport_h: Rc::new(Cell::new(0.0)),
+        }
+    }
+
+    /// Snapshots the current project and applies a mutation (undoable).
+    ///
+    /// Use this for mutations that originate outside the canvas (palette clicks,
+    /// screen management, inspector edits) to ensure they're captured in the
+    /// undo history.
+    pub fn do_action(&self, f: impl FnOnce(&mut Project)) {
+        let current = self.project.get_untracked();
+        self.undo.borrow_mut().push(current);
+        self.project.update(f);
+    }
+
+    /// Undoes the last action, restoring the previous project state.
+    pub fn undo(&self) {
+        let current = self.project.get_untracked();
+        // Borrow must be dropped before project.set() triggers a rebuild.
+        let restored = self.undo.borrow_mut().undo(current);
+        if let Some(restored) = restored {
+            self.project.set(restored);
+            self.validate_selection();
+        }
+    }
+
+    /// Redoes the last undone action.
+    pub fn redo(&self) {
+        let current = self.project.get_untracked();
+        let restored = self.undo.borrow_mut().redo(current);
+        if let Some(restored) = restored {
+            self.project.set(restored);
+            self.validate_selection();
+        }
+    }
+
+    /// Removes selected node IDs that no longer exist in the project.
+    fn validate_selection(&self) {
+        let proj = self.project.get();
+        let idx = self.active_screen.get_untracked();
+        let Some(screen) = proj.screens.get(idx) else {
+            self.canvas.selection.update(|s| s.clear());
+            return;
+        };
+        self.canvas.selection.update(|sel| {
+            sel.retain(|id| screen.root.find_node(id).is_some());
+        });
+        // Clamp active screen index if screens were removed.
+        if idx >= proj.screens.len() && !proj.screens.is_empty() {
+            self.active_screen.set(proj.screens.len() - 1);
         }
     }
 
@@ -477,24 +548,70 @@ impl Workspace {
             ),
             menu_bar_item(
                 "Edit",
-                vec![
-                    menu_item("Undo")
-                        .shortcut("\u{2318}Z")
-                        .disabled(true)
-                        .into(),
-                    menu_item("Redo")
-                        .shortcut("\u{21E7}\u{2318}Z")
-                        .disabled(true)
-                        .into(),
-                    menu_separator(),
-                    menu_item("Preferences\u{2026}")
-                        .shortcut("\u{2318},")
-                        .action({
-                            let visible = self.prefs.visible.clone();
-                            move || visible.set(true)
-                        })
-                        .into(),
-                ],
+                {
+                    let can_undo = self.undo.borrow().can_undo();
+                    let can_redo = self.undo.borrow().can_redo();
+                    vec![
+                        menu_item("Undo")
+                            .shortcut("\u{2318}Z")
+                            .disabled(!can_undo)
+                            .action({
+                                let undo = self.undo.clone();
+                                let project = self.project.clone();
+                                let selection = self.canvas.selection.clone();
+                                let active_screen = self.active_screen.clone();
+                                move || {
+                                    let current = project.get_untracked();
+                                    let restored = undo.borrow_mut().undo(current);
+                                    if let Some(restored) = restored {
+                                        project.set(restored.clone());
+                                        let idx = active_screen.get_untracked();
+                                        if let Some(screen) = restored.screens.get(idx) {
+                                            selection.update(|sel| {
+                                                sel.retain(|id| {
+                                                    screen.root.find_node(id).is_some()
+                                                });
+                                            });
+                                        }
+                                    }
+                                }
+                            })
+                            .into(),
+                        menu_item("Redo")
+                            .shortcut("\u{21E7}\u{2318}Z")
+                            .disabled(!can_redo)
+                            .action({
+                                let undo = self.undo.clone();
+                                let project = self.project.clone();
+                                let selection = self.canvas.selection.clone();
+                                let active_screen = self.active_screen.clone();
+                                move || {
+                                    let current = project.get_untracked();
+                                    let restored = undo.borrow_mut().redo(current);
+                                    if let Some(restored) = restored {
+                                        project.set(restored.clone());
+                                        let idx = active_screen.get_untracked();
+                                        if let Some(screen) = restored.screens.get(idx) {
+                                            selection.update(|sel| {
+                                                sel.retain(|id| {
+                                                    screen.root.find_node(id).is_some()
+                                                });
+                                            });
+                                        }
+                                    }
+                                }
+                            })
+                            .into(),
+                        menu_separator(),
+                        menu_item("Preferences\u{2026}")
+                            .shortcut("\u{2318},")
+                            .action({
+                                let visible = self.prefs.visible.clone();
+                                move || visible.set(true)
+                            })
+                            .into(),
+                    ]
+                },
             ),
             menu_bar_item(
                 "View",
@@ -526,13 +643,22 @@ impl Workspace {
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("workspace:screen_list", screen_list_start.elapsed());
 
+        // ── Layers tree panel ───────────────────────────────────────────
+        let layers_panel = self.tree_panel.build();
+
         // ── Palette (left sidebar) ──────────────────────────────────────
         let palette_panel = self.palette.build();
 
-        // ── Left sidebar: screen list + palette ─────────────────────────
-        let left_sidebar = vstack(vec![screen_list, palette_panel])
-            .build()
-            .with_style(|s| s.width_percent(100.0).height_percent(100.0));
+        // ── Left sidebar: screen list | layers | palette ─────────────────
+        let left_sidebar = vstack(vec![
+            screen_list,
+            divider().build(),
+            layers_panel,
+            divider().build(),
+            palette_panel,
+        ])
+        .build()
+        .with_style(|s| s.width_percent(100.0).height_percent(100.0));
 
         // ── Canvas (center) ─────────────────────────────────────────────
         let canvas_view = self.canvas.build_active();
@@ -567,8 +693,10 @@ impl Workspace {
             .on_change({
                 let project = self.project.clone();
                 let idx_sig = self.app_theme_idx.clone();
+                let undo = self.undo.clone();
                 move |idx: usize, _label: &str| {
                     idx_sig.set(Some(idx));
+                    undo.borrow_mut().push(project.get_untracked());
                     project.update(|p| p.app_theme = AppTheme::from_index(idx));
                 }
             })
@@ -695,12 +823,14 @@ impl Workspace {
                 .on_click_event({
                     let project = self.project.clone();
                     let active_screen = self.active_screen.clone();
+                    let undo = self.undo.clone();
                     move |_| {
                         let new_idx;
                         {
                             let proj = project.get();
                             new_idx = proj.screens.len();
                         }
+                        undo.borrow_mut().push(project.get_untracked());
                         project.update(|proj| {
                             let name = format!("Screen {}", proj.screens.len() + 1);
                             proj.screens.push(Screen::new(&name));
