@@ -12,6 +12,7 @@ use web_time::Instant;
 use lumina::{CursorStyle, EventResult, Key, KeyEvent, Role, Signal, Style, StyleOverride, View};
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::{divider, label, vstack};
+use lumina_ui::overlay::{Alignment as OverlayAlignment, Tooltip};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
     self, icon, menu_bar, menu_bar_item, menu_item, menu_separator, panel, scroll_view, split_view,
@@ -775,6 +776,7 @@ impl Workspace {
         // ── Tool-mode toggle buttons (custom views for active state) ────
         let tool_btn = |source: IconSource,
                         lbl: &str,
+                        tip: &str,
                         is_active: bool,
                         mode: ToolMode|
          -> ToolbarItem {
@@ -810,7 +812,13 @@ impl Workspace {
                     move || tool_mode.set(mode)
                 });
 
-            ToolbarItem::custom(btn)
+            let wrapped = Tooltip::new(tip)
+                .key(format!("tb-{lbl}"))
+                .trigger(btn)
+                .placement(OverlayAlignment::Bottom)
+                .build();
+
+            ToolbarItem::custom(wrapped)
         };
 
         // Cursor and hand icons from toolbar icon set, with fallback to
@@ -827,12 +835,14 @@ impl Workspace {
 
         let select_btn = tool_btn(
             cursor_source,
+            "Selection tool",
             "Selection tool (V)",
             active_mode == ToolMode::Select,
             ToolMode::Select,
         );
         let pan_btn = tool_btn(
             hand_source,
+            "Hand tool",
             "Hand tool (H)",
             active_mode == ToolMode::Pan,
             ToolMode::Pan,
@@ -857,7 +867,7 @@ impl Workspace {
                         apply_zoom_at(&zoom, &pan_x, &pan_y, cx, cy, 1.15, true);
                     }
                 },
-            ));
+            ).with_tooltip("Zoom in"));
             items.push(ToolbarItem::icon(
                 IconSource::Texture(wi.zoom_out),
                 "Zoom out",
@@ -873,23 +883,23 @@ impl Workspace {
                         apply_zoom_at(&zoom, &pan_x, &pan_y, cx, cy, 1.0 / 1.15, true);
                     }
                 },
-            ));
+            ).with_tooltip("Zoom out"));
             items.push(ToolbarItem::icon(
                 IconSource::Texture(wi.fullscreen),
-                "Zoom to fit (\u{2318}0)",
+                "Zoom to fit",
                 {
                     let canvas = self.canvas.clone();
                     move || canvas.zoom_to_fit()
                 },
-            ));
+            ).with_tooltip("Zoom to fit (\u{2318}0)"));
             items.push(ToolbarItem::icon(
                 IconSource::Texture(wi.fullscreen_exit),
-                "Zoom to selection (\u{2318}1)",
+                "Zoom to selection",
                 {
                     let canvas = self.canvas.clone();
                     move || canvas.zoom_to_selection()
                 },
-            ));
+            ).with_tooltip("Zoom to selection (\u{2318}1)"));
         }
 
         // ── Alignment & distribution ─────────────────────────────────────
@@ -899,29 +909,37 @@ impl Workspace {
             items.push(ToolbarItem::Separator);
 
             let align_btn =
-                |source: IconSource, lbl: &str, action: AlignAction| -> ToolbarItem {
+                |source: IconSource,
+                 lbl: &str,
+                 tip: &str,
+                 action: AlignAction|
+                 -> ToolbarItem {
                     if can_align {
                         ToolbarItem::icon(source, lbl, {
                             let canvas = self.canvas.clone();
                             move || canvas.align_selected(action)
                         })
+                        .with_tooltip(tip)
                     } else {
-                        ToolbarItem::icon_disabled(source, lbl)
+                        ToolbarItem::icon_disabled(source, lbl).with_tooltip(tip)
                     }
                 };
 
             items.push(align_btn(
                 IconSource::Texture(ti.align_left),
                 "Align left",
+                "Align left",
                 AlignAction::Left,
             ));
             items.push(align_btn(
                 IconSource::Texture(ti.align_center_h),
                 "Align center horizontal",
+                "Align center",
                 AlignAction::CenterH,
             ));
             items.push(align_btn(
                 IconSource::Texture(ti.align_right),
+                "Align right",
                 "Align right",
                 AlignAction::Right,
             ));
@@ -931,15 +949,18 @@ impl Workspace {
             items.push(align_btn(
                 IconSource::Texture(ti.align_top),
                 "Align top",
+                "Align top",
                 AlignAction::Top,
             ));
             items.push(align_btn(
                 IconSource::Texture(ti.align_center_v),
                 "Align center vertical",
+                "Align middle",
                 AlignAction::CenterV,
             ));
             items.push(align_btn(
                 IconSource::Texture(ti.align_bottom),
+                "Align bottom",
                 "Align bottom",
                 AlignAction::Bottom,
             ));
@@ -949,11 +970,13 @@ impl Workspace {
             items.push(align_btn(
                 IconSource::Texture(ti.distribute_h),
                 "Distribute horizontal",
+                "Distribute horizontally",
                 AlignAction::DistributeH,
             ));
             items.push(align_btn(
                 IconSource::Texture(ti.distribute_v),
                 "Distribute vertical",
+                "Distribute vertically",
                 AlignAction::DistributeV,
             ));
         }
