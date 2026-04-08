@@ -45,7 +45,7 @@ Every widget the builder needs to both *use* in its chrome and *offer* on the pa
 
 ## Current State
 
-**Phase 1 is in progress.** Sections 1.1–1.4 are complete. The builder has a multi-screen project architecture, full canvas editing operations (delete, copy/paste, duplicate, wrap/unwrap), a live inspector with property editors, style override sliders, event wiring, and widget naming. Per-item completion status is tracked in the section headings below.
+**Phase 1 is in progress.** Sections 1.1–1.4 are complete. Section 1.6 (Workspace Shell) is actively in progress — undo/redo and the layers tree panel are done. Section 1.7 (User Preferences) is mostly complete. Per-item completion status is tracked in the section headings below.
 
 Foundations complete: Studio theme (4 variants × 4 size presets), AppBuilder integration (signals, ThemeContext, shortcuts), security hardening (`#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]`), user preferences with full preferences dialog (appearance, project, and editor settings persist via `settings.json`, accessible via Cmd+,).
 
@@ -222,13 +222,14 @@ The top-level application layout.
 - [ ] Toolbar: `hstack` of `icon_button`s — selection mode, hand/pan mode, zoom controls, alignment tools, theme switcher, export button
 - [x] **Screen list**: panel above the palette showing all screens — click to switch active screen, add-screen button, start screen indicator. Workspace uses `Signal<Project>` + `Signal<usize>` shared across canvas/inspector/palette.
 - [ ] Screen list enhancements: right-click context menu for rename/delete/reorder, drag to reorder, set-as-start
-- [ ] **Widget tree panel** ("Layers"): hierarchical `tree_view` of the active screen's widget tree — click to select, drag to reorder/reparent, eye icon to toggle visibility, lock icon to prevent edits, shows widget name (or type if unnamed), double-click to rename
+- [x] **Widget tree panel** ("Layers"): hierarchical `tree_view` of the active screen's widget tree — click to select, eye icon to toggle visibility, lock icon to prevent edits, shows widget name (or type if unnamed). Uses lumina-ui `tree_view` with `trailing_actions` for eye/lock toggles, 17 custom SVG type icons via `EmbeddedIconSet`, pinned header above scrolling content. Remaining: drag to reorder/reparent, double-click to rename
 - [x] **Context menus** (canvas): right-click on canvas nodes — Cut, Copy, Paste, Duplicate, Delete, Wrap in Container (HStack/VStack/ZStack/Panel), Unwrap, Lock/Unlock, Hide/Show. Right-click on empty canvas — Paste. Single shared ContextMenuRegistration with per-item `.action()` callbacks and stable menu IDs for hover state.
 - [ ] **Context menus** (remaining): tree panel context menu, Move to Screen, Rename
 - [ ] **Alignment & distribution tools**: toolbar buttons and keyboard shortcuts — align selected widgets (left/center/right/top/middle/bottom), distribute evenly (horizontal/vertical). Operates on multi-selection within a shared container.
-- [ ] **Undo/redo**: command-pattern stack operating on description format diffs — every user action (add, delete, move, edit property, rename) is a reversible command. Cmd+Z / Cmd+Shift+Z. Clear indication of undo depth in the Edit menu.
+- [x] **Undo/redo**: snapshot-based `UndoStack` (200-level depth, `Rc<RefCell>` shared across components) — every project mutation snapshots before applying. Cmd+Z / Cmd+Shift+Z wired as app shortcuts and Edit menu items with dynamic enable/disable. Canvas, palette, inspector, screen management, and tree panel operations all undoable.
 - [x] **Keyboard shortcuts for editing** (partial): Delete/Backspace (delete), Cmd+X/C/V/D (cut/copy/paste/duplicate), Cmd+G/Shift+Cmd+G (wrap/unwrap)
-- [ ] **Keyboard shortcuts for editing** (remaining): arrow keys (nudge in tree order), Escape (select parent), Tab/Shift+Tab (select next/prev sibling), Cmd+0 (zoom to fit), Cmd+1 (zoom to selection)
+- [x] **Keyboard shortcuts for editing** (zoom): Cmd+0 (zoom to fit), Cmd+1 (zoom to selection)
+- [ ] **Keyboard shortcuts for editing** (remaining): arrow keys (nudge in tree order), Escape (select parent), Tab/Shift+Tab (select next/prev sibling)
 - [ ] **Search in project**: Cmd+F opens a search bar — find widgets by name, type, or property value across all screens. Results are clickable (navigates to screen + selects widget).
 - [ ] **Welcome screen**: shown on launch when no project is open — recent projects list, "New Project" with template picker, "Open Project" file dialog
 - [ ] Project save/load (JSON serialization of the full description tree + metadata — now includes all screens)
