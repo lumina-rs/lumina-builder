@@ -32,6 +32,14 @@ const CUSTOM_SVG: &[u8] = include_bytes!("custom.svg");
 // SVG bytes embedded at compile time — toolbar icons.
 const CURSOR_SVG: &[u8] = include_bytes!("cursor.svg");
 const HAND_SVG: &[u8] = include_bytes!("hand.svg");
+const ALIGN_LEFT_SVG: &[u8] = include_bytes!("align_left.svg");
+const ALIGN_CENTER_H_SVG: &[u8] = include_bytes!("align_center_h.svg");
+const ALIGN_RIGHT_SVG: &[u8] = include_bytes!("align_right.svg");
+const ALIGN_TOP_SVG: &[u8] = include_bytes!("align_top.svg");
+const ALIGN_CENTER_V_SVG: &[u8] = include_bytes!("align_center_v.svg");
+const ALIGN_BOTTOM_SVG: &[u8] = include_bytes!("align_bottom.svg");
+const DISTRIBUTE_H_SVG: &[u8] = include_bytes!("distribute_h.svg");
+const DISTRIBUTE_V_SVG: &[u8] = include_bytes!("distribute_v.svg");
 
 /// Loaded tree panel icons, mapping category names to texture IDs.
 #[derive(Clone)]
@@ -130,11 +138,19 @@ impl TreeIcons {
 // Toolbar Icons
 // =============================================================================
 
-/// Loaded toolbar icons for tool-mode buttons.
+/// Loaded toolbar icons for tool-mode and alignment buttons.
 #[derive(Clone, Copy)]
 pub struct ToolbarIcons {
     pub cursor: TextureId,
     pub hand: TextureId,
+    pub align_left: TextureId,
+    pub align_center_h: TextureId,
+    pub align_right: TextureId,
+    pub align_top: TextureId,
+    pub align_center_v: TextureId,
+    pub align_bottom: TextureId,
+    pub distribute_h: TextureId,
+    pub distribute_v: TextureId,
 }
 
 impl ToolbarIcons {
@@ -142,23 +158,40 @@ impl ToolbarIcons {
     pub fn load(renderer: &mut lumina::Renderer) -> Option<Self> {
         let mut set = EmbeddedIconSet::new(16);
         set.register("cursor", CURSOR_SVG)
-            .register("hand", HAND_SVG);
+            .register("hand", HAND_SVG)
+            .register("align_left", ALIGN_LEFT_SVG)
+            .register("align_center_h", ALIGN_CENTER_H_SVG)
+            .register("align_right", ALIGN_RIGHT_SVG)
+            .register("align_top", ALIGN_TOP_SVG)
+            .register("align_center_v", ALIGN_CENTER_V_SVG)
+            .register("align_bottom", ALIGN_BOTTOM_SVG)
+            .register("distribute_h", DISTRIBUTE_H_SVG)
+            .register("distribute_v", DISTRIBUTE_V_SVG);
 
         let loaded = set.load(renderer);
         if loaded == 0 {
             return None;
         }
 
-        let cursor = match set.get("cursor") {
-            Some(IconSource::Texture(id)) => id,
-            _ => return None,
-        };
-        let hand = match set.get("hand") {
-            Some(IconSource::Texture(id)) => id,
-            _ => return None,
+        let tex = |name: &str| -> Option<TextureId> {
+            match set.get(name) {
+                Some(IconSource::Texture(id)) => Some(id),
+                _ => None,
+            }
         };
 
-        Some(Self { cursor, hand })
+        Some(Self {
+            cursor: tex("cursor")?,
+            hand: tex("hand")?,
+            align_left: tex("align_left")?,
+            align_center_h: tex("align_center_h")?,
+            align_right: tex("align_right")?,
+            align_top: tex("align_top")?,
+            align_center_v: tex("align_center_v")?,
+            align_bottom: tex("align_bottom")?,
+            distribute_h: tex("distribute_h")?,
+            distribute_v: tex("distribute_v")?,
+        })
     }
 }
 

@@ -72,6 +72,125 @@ pub enum ToolMode {
     Pan,
 }
 
+/// An alignment or distribution action requested by the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlignAction {
+    Left,
+    CenterH,
+    Right,
+    Top,
+    CenterV,
+    Bottom,
+    DistributeH,
+    DistributeV,
+}
+
+/// Which CSS-like property an alignment resolves to.
+enum AlignProperty {
+    AlignItems,
+    JustifyContent,
+}
+
+/// Resolved value for alignment.
+enum AlignValue {
+    Start,
+    Center,
+    End,
+    SpaceEvenly,
+}
+
+impl AlignValue {
+    fn into_align_items(self) -> lumina::AlignItems {
+        match self {
+            AlignValue::Start => lumina::AlignItems::Start,
+            AlignValue::Center => lumina::AlignItems::Center,
+            AlignValue::End => lumina::AlignItems::End,
+            // SpaceEvenly has no AlignItems equivalent — use Center as fallback.
+            AlignValue::SpaceEvenly => lumina::AlignItems::Center,
+        }
+    }
+
+    fn into_justify_content(self) -> lumina::JustifyContent {
+        match self {
+            AlignValue::Start => lumina::JustifyContent::Start,
+            AlignValue::Center => lumina::JustifyContent::Center,
+            AlignValue::End => lumina::JustifyContent::End,
+            AlignValue::SpaceEvenly => lumina::JustifyContent::SpaceEvenly,
+        }
+    }
+}
+
+impl AlignAction {
+    /// Resolves this alignment action to a property and value, given the parent's axis.
+    ///
+    /// In an HStack (row): horizontal = main axis (justify), vertical = cross axis (align).
+    /// In a VStack (column): vertical = main axis (justify), horizontal = cross axis (align).
+    fn resolve(self, is_row: bool) -> (AlignProperty, AlignValue) {
+        match self {
+            // Horizontal alignment
+            AlignAction::Left => {
+                if is_row {
+                    (AlignProperty::JustifyContent, AlignValue::Start)
+                } else {
+                    (AlignProperty::AlignItems, AlignValue::Start)
+                }
+            }
+            AlignAction::CenterH => {
+                if is_row {
+                    (AlignProperty::JustifyContent, AlignValue::Center)
+                } else {
+                    (AlignProperty::AlignItems, AlignValue::Center)
+                }
+            }
+            AlignAction::Right => {
+                if is_row {
+                    (AlignProperty::JustifyContent, AlignValue::End)
+                } else {
+                    (AlignProperty::AlignItems, AlignValue::End)
+                }
+            }
+            // Vertical alignment
+            AlignAction::Top => {
+                if is_row {
+                    (AlignProperty::AlignItems, AlignValue::Start)
+                } else {
+                    (AlignProperty::JustifyContent, AlignValue::Start)
+                }
+            }
+            AlignAction::CenterV => {
+                if is_row {
+                    (AlignProperty::AlignItems, AlignValue::Center)
+                } else {
+                    (AlignProperty::JustifyContent, AlignValue::Center)
+                }
+            }
+            AlignAction::Bottom => {
+                if is_row {
+                    (AlignProperty::AlignItems, AlignValue::End)
+                } else {
+                    (AlignProperty::JustifyContent, AlignValue::End)
+                }
+            }
+            // Distribution
+            AlignAction::DistributeH => {
+                if is_row {
+                    (AlignProperty::JustifyContent, AlignValue::SpaceEvenly)
+                } else {
+                    // Cross-axis distribution — no direct equivalent; center as best effort.
+                    (AlignProperty::AlignItems, AlignValue::Center)
+                }
+            }
+            AlignAction::DistributeV => {
+                if is_row {
+                    (AlignProperty::AlignItems, AlignValue::Center)
+                } else {
+                    (AlignProperty::JustifyContent, AlignValue::SpaceEvenly)
+                }
+            }
+        }
+    }
+}
+
 /// Minimum zoom level.
 ///
 /// 25% is enough to see the full artboard structure without being so small
@@ -719,6 +838,72 @@ impl CanvasState {
             return;
         }
         self.zoom.set(1.0);
+    }
+
+    // ── Alignment Operations ──────────────────────────────────────────
+
+    /// Returns whether alignment tools should be enabled:
+    /// at least one node selected, and its parent is a flow container.
+    pub fn can_align(&self) -> bool {
+        let sel = self.selection.get_untracked();
+        if sel.is_empty() {
+            return false;
+        }
+        let proj = self.project.get_untracked();
+        let idx = self.active_screen.get_untracked();
+        let Some(screen) = proj.screens.get(idx) else {
+            return false;
+        };
+        let first_id = sel.iter().next().cloned();
+        let Some(first_id) = first_id else {
+            return false;
+        };
+        // Check if parent is a flow container (HStack or VStack).
+        screen.root.find_parent_of(&first_id).is_some_and(|(parent, _)| {
+            matches!(parent.widget, Widget::VStack { .. } | Widget::HStack { .. })
+        })
+    }
+
+    /// Applies an alignment action to the parent container of the selected nodes.
+    ///
+    /// Alignment sets the parent's `align_items` or `justify_content` based on:
+    /// - The requested direction (horizontal or vertical)
+    /// - The parent's axis (HStack = row, VStack = column)
+    pub fn align_selected(&self, align: AlignAction) {
+        let sel = self.selection.get_untracked();
+        if sel.is_empty() {
+            return;
+        }
+        let first_id = match sel.iter().next() {
+            Some(id) => id.clone(),
+            None => return,
+        };
+
+        // Find parent and determine its axis.
+        let proj = self.project.get_untracked();
+        let idx = self.active_screen.get_untracked();
+        let Some(screen) = proj.screens.get(idx) else { return };
+        let Some((parent, _)) = screen.root.find_parent_of(&first_id) else { return };
+
+        let is_row = matches!(parent.widget, Widget::HStack { .. });
+
+        // Determine which property to set.
+        let (property, value) = align.resolve(is_row);
+
+        // Apply to the parent node's style.
+        let parent_id = parent.id.0.clone();
+        self.snapshot_for_undo();
+        self.update_active_root(|root| {
+            let Some(parent_node) = root.find_node_mut(&parent_id) else { return };
+            match property {
+                AlignProperty::AlignItems => {
+                    parent_node.style.align_items = Some(value.into_align_items());
+                }
+                AlignProperty::JustifyContent => {
+                    parent_node.style.justify_content = Some(value.into_justify_content());
+                }
+            }
+        });
     }
 
     // ── Canvas Operations ──────────────────────────────────────────────
@@ -1819,7 +2004,8 @@ fn build_selection_handles() -> Vec<View> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::description::{NodeId, Project, Widget, WidgetNode};
+    use crate::description::{Project, Widget, WidgetNode};
+    use lumina::{AlignItems, JustifyContent};
 
     fn test_canvas() -> CanvasState {
         let project = Signal::new(Project::new("Test"));
@@ -2280,5 +2466,136 @@ mod tests {
     fn placeholder_constants_are_reasonable() {
         assert!(PLACEHOLDER_MIN_SIZE >= 32.0, "placeholder should be at least 32pt");
         assert!(PLACEHOLDER_MIN_SIZE <= 64.0, "placeholder should not be huge");
+    }
+
+    // ── Alignment tests ──────────────────────────────────────────────
+
+    #[test]
+    fn align_resolve_vstack_left() {
+        let (prop, val) = AlignAction::Left.resolve(false);
+        assert!(matches!(prop, AlignProperty::AlignItems));
+        assert!(matches!(val, AlignValue::Start));
+    }
+
+    #[test]
+    fn align_resolve_hstack_left() {
+        let (prop, val) = AlignAction::Left.resolve(true);
+        assert!(matches!(prop, AlignProperty::JustifyContent));
+        assert!(matches!(val, AlignValue::Start));
+    }
+
+    #[test]
+    fn align_resolve_vstack_bottom() {
+        let (prop, val) = AlignAction::Bottom.resolve(false);
+        assert!(matches!(prop, AlignProperty::JustifyContent));
+        assert!(matches!(val, AlignValue::End));
+    }
+
+    #[test]
+    fn align_resolve_hstack_top() {
+        let (prop, val) = AlignAction::Top.resolve(true);
+        assert!(matches!(prop, AlignProperty::AlignItems));
+        assert!(matches!(val, AlignValue::Start));
+    }
+
+    #[test]
+    fn align_resolve_distribute_h_in_hstack() {
+        let (prop, val) = AlignAction::DistributeH.resolve(true);
+        assert!(matches!(prop, AlignProperty::JustifyContent));
+        assert!(matches!(val, AlignValue::SpaceEvenly));
+    }
+
+    #[test]
+    fn align_resolve_distribute_v_in_vstack() {
+        let (prop, val) = AlignAction::DistributeV.resolve(false);
+        assert!(matches!(prop, AlignProperty::JustifyContent));
+        assert!(matches!(val, AlignValue::SpaceEvenly));
+    }
+
+    #[test]
+    fn can_align_empty_selection() {
+        let canvas = test_canvas();
+        assert!(!canvas.can_align());
+    }
+
+    #[test]
+    fn can_align_with_selection_in_vstack() {
+        let canvas = test_canvas();
+        let child = WidgetNode::new(Widget::Label { text: "hi".into() });
+        let child_id = child.id.0.clone();
+        let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(child);
+        canvas.project.update(|p| p.screens[0].root = root);
+        canvas.selection.update(|s| { s.insert(child_id); });
+        assert!(canvas.can_align());
+    }
+
+    #[test]
+    fn can_align_false_for_non_flow_parent() {
+        let canvas = test_canvas();
+        let child = WidgetNode::new(Widget::Label { text: "hi".into() });
+        let child_id = child.id.0.clone();
+        let root = WidgetNode::new(Widget::ZStack).with_child(child);
+        canvas.project.update(|p| p.screens[0].root = root);
+        canvas.selection.update(|s| { s.insert(child_id); });
+        assert!(!canvas.can_align());
+    }
+
+    #[test]
+    fn align_selected_sets_parent_align_items() {
+        let canvas = test_canvas();
+        let child = WidgetNode::new(Widget::Label { text: "hi".into() });
+        let child_id = child.id.0.clone();
+        let vstack = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(child);
+        let vstack_id = vstack.id.0.clone();
+        canvas.project.update(|p| p.screens[0].root = vstack);
+        canvas.selection.update(|s| { s.insert(child_id); });
+
+        canvas.align_selected(AlignAction::Right);
+
+        let proj = canvas.project.get_untracked();
+        let parent = proj.screens[0].root.find_node(&vstack_id);
+        assert_eq!(parent.map(|n| n.style.align_items), Some(Some(AlignItems::End)));
+    }
+
+    #[test]
+    fn align_selected_sets_parent_justify_content() {
+        let canvas = test_canvas();
+        let child = WidgetNode::new(Widget::Label { text: "hi".into() });
+        let child_id = child.id.0.clone();
+        let hstack = WidgetNode::new(Widget::HStack { gap: Some(8.0) }).with_child(child);
+        let hstack_id = hstack.id.0.clone();
+        canvas.project.update(|p| p.screens[0].root = hstack);
+        canvas.selection.update(|s| { s.insert(child_id); });
+
+        canvas.align_selected(AlignAction::Left);
+
+        let proj = canvas.project.get_untracked();
+        let parent = proj.screens[0].root.find_node(&hstack_id);
+        assert_eq!(parent.map(|n| n.style.justify_content), Some(Some(JustifyContent::Start)));
+    }
+
+    #[test]
+    fn align_selected_is_undoable() {
+        let canvas = test_canvas();
+        let child = WidgetNode::new(Widget::Label { text: "hi".into() });
+        let child_id = child.id.0.clone();
+        let vstack = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(child);
+        let vstack_id = vstack.id.0.clone();
+        canvas.project.update(|p| p.screens[0].root = vstack);
+        canvas.selection.update(|s| { s.insert(child_id); });
+
+        canvas.align_selected(AlignAction::CenterH);
+
+        // Parent should now have align_items: Center
+        let proj = canvas.project.get_untracked();
+        assert_eq!(proj.screens[0].root.find_node(&vstack_id).map(|n| n.style.align_items), Some(Some(AlignItems::Center)));
+
+        // Undo should restore to None
+        assert!(canvas.undo.borrow().can_undo());
+        let current = canvas.project.get_untracked();
+        let restored = canvas.undo.borrow_mut().undo(current);
+        assert!(restored.is_some());
+        let restored = restored.unwrap();
+        assert_eq!(restored.screens[0].root.find_node(&vstack_id).map(|n| n.style.align_items), Some(None));
     }
 }

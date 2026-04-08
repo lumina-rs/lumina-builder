@@ -19,7 +19,7 @@ use lumina_ui::widgets::{
 };
 use lumina_ui::ScrollState;
 
-use crate::canvas::{CanvasState, ToolMode, apply_zoom_at};
+use crate::canvas::{AlignAction, CanvasState, ToolMode, apply_zoom_at};
 use crate::description::{
     AppTheme, BadgeVariant, ButtonVariant, ColorValue, NodeStyle, Project, Screen, Widget,
     WidgetNode,
@@ -889,6 +889,72 @@ impl Workspace {
                     let canvas = self.canvas.clone();
                     move || canvas.zoom_to_selection()
                 },
+            ));
+        }
+
+        // ── Alignment & distribution ─────────────────────────────────────
+        if let Some(ti) = toolbar_icons {
+            let can_align = self.canvas.can_align();
+
+            items.push(ToolbarItem::Separator);
+
+            let align_btn =
+                |source: IconSource, lbl: &str, action: AlignAction| -> ToolbarItem {
+                    if can_align {
+                        ToolbarItem::icon(source, lbl, {
+                            let canvas = self.canvas.clone();
+                            move || canvas.align_selected(action)
+                        })
+                    } else {
+                        ToolbarItem::icon_disabled(source, lbl)
+                    }
+                };
+
+            items.push(align_btn(
+                IconSource::Texture(ti.align_left),
+                "Align left",
+                AlignAction::Left,
+            ));
+            items.push(align_btn(
+                IconSource::Texture(ti.align_center_h),
+                "Align center horizontal",
+                AlignAction::CenterH,
+            ));
+            items.push(align_btn(
+                IconSource::Texture(ti.align_right),
+                "Align right",
+                AlignAction::Right,
+            ));
+
+            items.push(ToolbarItem::Separator);
+
+            items.push(align_btn(
+                IconSource::Texture(ti.align_top),
+                "Align top",
+                AlignAction::Top,
+            ));
+            items.push(align_btn(
+                IconSource::Texture(ti.align_center_v),
+                "Align center vertical",
+                AlignAction::CenterV,
+            ));
+            items.push(align_btn(
+                IconSource::Texture(ti.align_bottom),
+                "Align bottom",
+                AlignAction::Bottom,
+            ));
+
+            items.push(ToolbarItem::Separator);
+
+            items.push(align_btn(
+                IconSource::Texture(ti.distribute_h),
+                "Distribute horizontal",
+                AlignAction::DistributeH,
+            ));
+            items.push(align_btn(
+                IconSource::Texture(ti.distribute_v),
+                "Distribute vertical",
+                AlignAction::DistributeV,
             ));
         }
 
