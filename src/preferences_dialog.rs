@@ -90,8 +90,28 @@ impl PreferencesState {
         }
     }
 
-    /// Snapshot current signal values into a `Settings` struct for saving.
+    /// Snapshot current signal values into a `Settings` struct.
+    ///
+    /// Used for the cancel/revert snapshot — only the dialog-managed fields
+    /// need to round-trip back into the dialog's signals via [`apply_settings`].
+    /// Fields the dialog doesn't manage (e.g., `recent_projects`) are reset
+    /// to their defaults here, so callers writing to disk should use
+    /// [`apply_to`](Self::apply_to) instead to preserve those.
+    ///
+    /// [`apply_settings`]: Self::apply_settings
     pub fn to_settings(&self) -> Settings {
+        let mut s = Settings::default();
+        self.apply_to(&mut s);
+        s
+    }
+
+    /// Mutates `target` in place with the dialog-managed fields, leaving
+    /// any other fields (e.g., `recent_projects`) untouched.
+    ///
+    /// This is the version to use when persisting changes — callers should
+    /// load the latest settings from disk, call `apply_to`, then save, so
+    /// state owned by other subsystems isn't clobbered.
+    pub fn apply_to(&self, target: &mut Settings) {
         use crate::preferences::*;
 
         let scheme = SchemePreference::from_index(self.scheme_idx.get_untracked().unwrap_or(0));
@@ -108,26 +128,19 @@ impl PreferencesState {
             None
         };
 
-        Settings {
-            version: 1,
-            appearance: AppearanceSettings {
-                scheme,
-                size_preset,
-                accent_color,
-                canvas_background,
-            },
-            project: ProjectSettings {
-                default_save_dir: self.save_dir.get_untracked(),
-            },
-            editor: EditorSettings {
-                grid_visible: self.grid_visible.get_untracked(),
-                grid_spacing: self.grid_spacing.get_untracked(),
-                snap_to_grid: self.snap_to_grid.get_untracked(),
-                rulers_visible: self.rulers_visible.get_untracked(),
-                default_zoom: self.default_zoom.get_untracked() / 100.0,
-                pan_inertia: self.pan_inertia.get_untracked(),
-            },
-        }
+        target.appearance.scheme = scheme;
+        target.appearance.size_preset = size_preset;
+        target.appearance.accent_color = accent_color;
+        target.appearance.canvas_background = canvas_background;
+
+        target.project.default_save_dir = self.save_dir.get_untracked();
+
+        target.editor.grid_visible = self.grid_visible.get_untracked();
+        target.editor.grid_spacing = self.grid_spacing.get_untracked();
+        target.editor.snap_to_grid = self.snap_to_grid.get_untracked();
+        target.editor.rulers_visible = self.rulers_visible.get_untracked();
+        target.editor.default_zoom = self.default_zoom.get_untracked() / 100.0;
+        target.editor.pan_inertia = self.pan_inertia.get_untracked();
     }
 
     /// Take a snapshot of current state (call when dialog opens).
@@ -298,7 +311,11 @@ impl PreferencesState {
             .on_click({
                 let state = self.clone();
                 move || {
-                    let settings = state.to_settings();
+                    // Load fresh from disk so fields the dialog doesn't
+                    // manage (recent_projects, etc.) aren't clobbered by
+                    // anything written since the dialog was opened.
+                    let mut settings = Settings::load();
+                    state.apply_to(&mut settings);
                     if let Err(e) = settings.save() {
                         eprintln!("Failed to save preferences: {e}");
                     }
@@ -444,7 +461,6 @@ impl PreferencesState {
     fn build_projects(&self, theme: &dyn lumina_ui::theme::Theme) -> View {
         let tc = theme.colors();
         let body = theme.font_size();
-        let small = theme.small_size();
 
         let mut items = Vec::new();
 
@@ -455,13 +471,6 @@ impl PreferencesState {
                 .placeholder("Documents/Lumina Projects")
                 .build()
                 .with_style(|s| s.width_percent(100.0)),
-        );
-
-        items.push(
-            label("More project settings (recent projects, auto-save, templates) coming soon.")
-                .font_size(small)
-                .color(tc.text_tertiary)
-                .build(),
         );
 
         vstack(items)

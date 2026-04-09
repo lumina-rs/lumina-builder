@@ -1,0 +1,538 @@
+//! Version history dialog — modal UI for browsing and restoring snapshots.
+//!
+//! Shows the snapshot list (left) and a details panel (right). The user
+//! picks a snapshot and clicks Restore to replace the current project with
+//! that version.
+//!
+//! Uses [`crate::version_history`] for the storage layer; this module is
+//! pure UI + selection state.
+
+#![cfg(not(target_arch = "wasm32"))]
+
+use std::rc::Rc;
+
+use lumina::{
+    AlignItems, Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View,
+};
+use lumina_ui::layout::{hstack, label, vstack};
+use lumina_ui::theme::{ThemeColors, ThemeContext};
+use lumina_ui::widgets::{self, scroll_view, ButtonVariant};
+use lumina_ui::{Modal, ModalBackdrop, ScrollState};
+
+use crate::description::Project;
+use crate::version_history::{self, SnapshotEntry};
+
+// =============================================================================
+// State
+// =============================================================================
+
+/// Reactive state for the version history dialog.
+#[derive(Clone)]
+pub struct VersionHistoryState {
+    /// Whether the dialog is currently shown.
+    pub visible: Signal<bool>,
+    /// Index into the most-recently-fetched snapshot list. `None` until the
+    /// user clicks a row, or after the underlying list changes.
+    pub selected: Signal<Option<usize>>,
+    /// Scroll position for the snapshot list.
+    pub scroll: Signal<ScrollState>,
+}
+
+impl VersionHistoryState {
+    pub fn new() -> Self {
+        Self {
+            visible: Signal::new(false),
+            selected: Signal::new(None),
+            scroll: Signal::new(ScrollState::new()),
+        }
+    }
+
+    /// Opens the dialog and clears any previous selection.
+    pub fn open(&self) {
+        self.selected.set(None);
+        self.visible.set(true);
+    }
+}
+
+impl Default for VersionHistoryState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// =============================================================================
+// Actions
+// =============================================================================
+
+/// Callbacks the dialog invokes in response to user input.
+#[derive(Clone)]
+pub struct VersionHistoryActions {
+    /// Restore the given project state, replacing the current workspace
+    /// project. The dialog passes the loaded snapshot — the workspace
+    /// decides how to merge it (typically via `replace_project`).
+    pub restore: Rc<dyn Fn(Project)>,
+}
+
+// =============================================================================
+// Build
+// =============================================================================
+
+/// Builds the version history modal. Pass the current snapshot list (read
+/// from the workspace's project file).
+pub fn build_version_history(
+    state: &VersionHistoryState,
+    actions: &VersionHistoryActions,
+    snapshots: &[SnapshotEntry],
+) -> View {
+    let state = state.clone();
+    let actions = actions.clone();
+    let snapshots: Vec<SnapshotEntry> = snapshots.to_vec();
+    Modal::new(&state.visible)
+        .key("version-history-modal")
+        .content(move || build_dialog(&state, &actions, &snapshots))
+        .backdrop(ModalBackdrop::Blur {
+            radius: 4.0,
+            tint: Some(Color::BLACK.with_alpha(0.45)),
+        })
+        .dismiss_on_escape(true)
+        .dismiss_on_outside(true)
+        .build()
+}
+
+fn build_dialog(
+    state: &VersionHistoryState,
+    actions: &VersionHistoryActions,
+    snapshots: &[SnapshotEntry],
+) -> View {
+    let theme = ThemeContext::current_theme();
+    let tc = theme.colors();
+    let density = theme.density().scale;
+    let body = theme.font_size();
+    let small = theme.small_size();
+
+    // ── Header ──────────────────────────────────────────────────────────
+    let title = label("Version History")
+        .font_size(body + 4.0)
+        .color(tc.text)
+        .weight(FontWeight::SemiBold)
+        .build();
+
+    let subtitle_text = if snapshots.is_empty() {
+        "No snapshots yet. Save the project to start a history.".to_string()
+    } else {
+        format!("{} snapshot{} stored alongside this project.",
+            snapshots.len(),
+            if snapshots.len() == 1 { "" } else { "s" })
+    };
+    let subtitle = label(&subtitle_text)
+        .font_size(small)
+        .color(tc.text_secondary)
+        .build();
+
+    let header_text = vstack(vec![title, subtitle]).gap(2.0).build();
+
+    let header = hstack(vec![
+        header_text,
+        View::new().with_style(|s| s.flex_grow(1.0)),
+    ])
+    .build()
+    .with_style(|s| s.width_percent(100.0).padding(20.0));
+
+    // ── Snapshot list ───────────────────────────────────────────────────
+    let selected_idx = state.selected.get();
+
+    let body_view: View = if snapshots.is_empty() {
+        empty_state(tc, small)
+    } else {
+        let rows: Vec<View> = snapshots
+            .iter()
+            .enumerate()
+            .map(|(i, snap)| {
+                snapshot_row(
+                    i,
+                    snap,
+                    selected_idx == Some(i),
+                    state.selected.clone(),
+                    tc,
+                    body,
+                    small,
+                )
+            })
+            .collect();
+
+        let list = vstack(rows)
+            .gap(2.0)
+            .build()
+            .with_style(|s| s.width_percent(100.0));
+
+        let scrollable = scroll_view(list)
+            .scroll(&state.scroll)
+            .key_prefix("version-history-list")
+            .build()
+            .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0));
+
+        let details = build_details(snapshots, selected_idx, tc, body, small);
+
+        // Stretch both columns vertically — `hstack` defaults to centering
+        // its children on the cross axis, which would leave the details
+        // panel floating in the middle of the dialog body.
+        hstack(vec![scrollable, details])
+            .gap(16.0)
+            .align(AlignItems::Stretch)
+            .build()
+            .with_style(|s| {
+                s.width_percent(100.0)
+                    .flex_grow(1.0)
+                    .min_height(0.0)
+                    .padding_vh(12.0, 16.0)
+            })
+    };
+
+    // ── Footer ──────────────────────────────────────────────────────────
+    let cancel_btn = widgets::button("Cancel")
+        .variant(ButtonVariant::Ghost)
+        .build()
+        .on_click({
+            let visible = state.visible.clone();
+            move || visible.set(false)
+        });
+
+    let restore_enabled = selected_idx.is_some()
+        && selected_idx
+            .and_then(|i| snapshots.get(i))
+            .is_some();
+
+    // Disabled state must be set on the builder before .build(); the
+    // returned View has no disabled toggle. Build the button via two
+    // arms — same body, different `disabled` value — and only attach the
+    // click handler when it can actually fire.
+    let restore_btn = if restore_enabled {
+        widgets::button("Restore Selected")
+            .variant(ButtonVariant::Primary)
+            .disabled(false)
+            .build()
+            .on_click({
+                let visible = state.visible.clone();
+                let selected = state.selected.clone();
+                let snapshots = snapshots.to_vec();
+                let restore = actions.restore.clone();
+                move || {
+                    let Some(idx) = selected.get_untracked() else {
+                        return;
+                    };
+                    let Some(snap) = snapshots.get(idx) else {
+                        return;
+                    };
+                    match snap.load() {
+                        Ok(project) => {
+                            restore(project);
+                            visible.set(false);
+                        }
+                        Err(e) => {
+                            lumina::FileDialog::error(
+                                "Failed to Restore Snapshot",
+                                &e.to_string(),
+                            );
+                        }
+                    }
+                }
+            })
+    } else {
+        widgets::button("Restore Selected")
+            .variant(ButtonVariant::Primary)
+            .disabled(true)
+            .build()
+    };
+
+    let footer = hstack(vec![
+        View::new().with_style(|s| s.flex_grow(1.0)),
+        cancel_btn,
+        restore_btn,
+    ])
+    .gap(8.0)
+    .build()
+    .with_style(|s| s.width_percent(100.0).padding(16.0));
+
+    // ── Container ───────────────────────────────────────────────────────
+    let dialog_w = (640.0 * density).round();
+    let dialog_h = (480.0 * density).round();
+
+    View::new()
+        .style(
+            Style::new()
+                .width(dialog_w)
+                .height(dialog_h)
+                .background(tc.surface_elevated)
+                .corner_radius(12.0)
+                .border(1.0, tc.border)
+                .overflow(Overflow::Hidden)
+                .column(),
+        )
+        .children(vec![
+            header,
+            separator(tc),
+            body_view,
+            separator(tc),
+            footer,
+        ])
+        .role(Role::Dialog)
+        .label("Version History")
+}
+
+// =============================================================================
+// Helpers
+// =============================================================================
+
+fn separator(tc: &ThemeColors) -> View {
+    View::new().style(
+        Style::new()
+            .width_percent(100.0)
+            .height(1.0)
+            .background(tc.border),
+    )
+}
+
+fn snapshot_row(
+    index: usize,
+    snap: &SnapshotEntry,
+    is_selected: bool,
+    selected_signal: Signal<Option<usize>>,
+    tc: &ThemeColors,
+    body: f32,
+    small: f32,
+) -> View {
+    let label_text = version_history::format_timestamp_label(&snap.timestamp);
+    let size_text = format_bytes(snap.size_bytes);
+
+    let title_view = label(&label_text)
+        .font_size(body)
+        .color(tc.text)
+        .weight(FontWeight::SemiBold)
+        .build();
+
+    let size_view = label(&size_text)
+        .font_size(small)
+        .color(tc.text_tertiary)
+        .build();
+
+    let left = vstack(vec![title_view, size_view])
+        .gap(2.0)
+        .build()
+        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+
+    let bg = if is_selected {
+        tc.primary.with_alpha(0.12)
+    } else {
+        Color::TRANSPARENT
+    };
+
+    hstack(vec![left])
+        .build()
+        .with_style(move |s| {
+            s.width_percent(100.0)
+                .padding_vh(8.0, 12.0)
+                .corner_radius(6.0)
+                .background(bg)
+                .cursor(CursorStyle::Pointer)
+        })
+        .hover_style(StyleOverride::new().background(if is_selected {
+            tc.primary.with_alpha(0.18)
+        } else {
+            tc.hover_overlay
+        }))
+        .role(Role::ListItem)
+        .label(&label_text)
+        .on_click(move || selected_signal.set(Some(index)))
+}
+
+fn build_details(
+    snapshots: &[SnapshotEntry],
+    selected: Option<usize>,
+    tc: &ThemeColors,
+    body: f32,
+    small: f32,
+) -> View {
+    let panel_style = |s: Style| {
+        s.width(220.0)
+            .padding(16.0)
+            .background(tc.surface)
+            .border(1.0, tc.border)
+            .min_height(0.0)
+    };
+
+    let entry = match selected.and_then(|i| snapshots.get(i)) {
+        Some(e) => e,
+        None => {
+            return View::new()
+                .style(panel_style(Style::new().column()))
+                .child(
+                    label("Select a snapshot to see details.")
+                        .font_size(small)
+                        .color(tc.text_tertiary)
+                        .build(),
+                );
+        }
+    };
+
+    // Try to load it for the metadata; if it fails, show a graceful fallback.
+    let header = label(version_history::format_timestamp_label(&entry.timestamp))
+        .font_size(body)
+        .color(tc.text)
+        .weight(FontWeight::SemiBold)
+        .build();
+
+    let mut items: Vec<View> = vec![header];
+
+    match entry.load() {
+        Ok(project) => {
+            items.push(detail_row("Project", &project.metadata.name, tc, small));
+            items.push(detail_row(
+                "Screens",
+                &project.screens.len().to_string(),
+                tc,
+                small,
+            ));
+            let widget_count = project.screens.iter().map(|s| count_widgets(&s.root)).sum::<usize>();
+            items.push(detail_row("Widgets", &widget_count.to_string(), tc, small));
+            items.push(detail_row("Size", &format_bytes(entry.size_bytes), tc, small));
+        }
+        Err(e) => {
+            items.push(
+                label("Couldn't read this snapshot")
+                    .font_size(small)
+                    .color(tc.error)
+                    .build(),
+            );
+            items.push(
+                label(e.to_string())
+                    .font_size(small)
+                    .color(tc.text_tertiary)
+                    .build(),
+            );
+        }
+    }
+
+    View::new()
+        .style(panel_style(Style::new().column()))
+        .children(vec![
+            vstack(items)
+                .gap(8.0)
+                .build()
+                .with_style(|s| s.width_percent(100.0)),
+        ])
+}
+
+fn detail_row(label_text: &str, value: &str, tc: &ThemeColors, small: f32) -> View {
+    let lbl = label(label_text)
+        .font_size(small)
+        .color(tc.text_tertiary)
+        .build();
+    let val = label(value)
+        .font_size(small)
+        .color(tc.text)
+        .build();
+    vstack(vec![lbl, val])
+        .gap(2.0)
+        .build()
+        .with_style(|s| s.width_percent(100.0))
+}
+
+fn empty_state(tc: &ThemeColors, small: f32) -> View {
+    let icon = label("\u{2014}")
+        .font_size(small + 6.0)
+        .color(tc.text_tertiary)
+        .build();
+    let text = label("No snapshots yet")
+        .font_size(small + 1.0)
+        .color(tc.text_secondary)
+        .weight(FontWeight::SemiBold)
+        .build();
+    let hint = label("Save the project to start a history.")
+        .font_size(small)
+        .color(tc.text_tertiary)
+        .build();
+    vstack(vec![icon, text, hint])
+        .gap(6.0)
+        .build()
+        .with_style(|s| {
+            s.width_percent(100.0)
+                .flex_grow(1.0)
+                .center()
+                .padding(24.0)
+        })
+}
+
+/// Recursively counts every widget node in a tree.
+fn count_widgets(node: &crate::description::WidgetNode) -> usize {
+    1 + node.children.iter().map(count_widgets).sum::<usize>()
+}
+
+/// Formats a byte count as a short human-readable string.
+/// Coarse on purpose — exact byte counts aren't useful in this context.
+fn format_bytes(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = KB * 1024;
+    if bytes < KB {
+        format!("{bytes} B")
+    } else if bytes < MB {
+        format!("{:.1} KB", bytes as f64 / KB as f64)
+    } else {
+        format!("{:.1} MB", bytes as f64 / MB as f64)
+    }
+}
+
+// =============================================================================
+// Tests
+// =============================================================================
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::description::{Widget, WidgetNode};
+
+    #[test]
+    fn version_history_state_starts_hidden() {
+        let s = VersionHistoryState::new();
+        assert!(!s.visible.get_untracked());
+        assert!(s.selected.get_untracked().is_none());
+    }
+
+    #[test]
+    fn open_clears_selection_and_shows() {
+        let s = VersionHistoryState::new();
+        s.selected.set(Some(3));
+        s.open();
+        assert!(s.visible.get_untracked());
+        assert!(s.selected.get_untracked().is_none());
+    }
+
+    #[test]
+    fn count_widgets_includes_root_and_children() {
+        let tree = WidgetNode::new(Widget::VStack { gap: None })
+            .with_child(WidgetNode::new(Widget::Label {
+                text: "a".to_string(),
+            }))
+            .with_child(
+                WidgetNode::new(Widget::HStack { gap: None })
+                    .with_child(WidgetNode::new(Widget::Label {
+                        text: "b".to_string(),
+                    }))
+                    .with_child(WidgetNode::new(Widget::Label {
+                        text: "c".to_string(),
+                    })),
+            );
+        // 1 root + 1 label + 1 hstack + 2 labels = 5
+        assert_eq!(count_widgets(&tree), 5);
+    }
+
+    #[test]
+    fn format_bytes_thresholds() {
+        assert_eq!(format_bytes(0), "0 B");
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(1024), "1.0 KB");
+        assert_eq!(format_bytes(2048), "2.0 KB");
+        assert_eq!(format_bytes(1024 * 1024), "1.0 MB");
+        assert_eq!(format_bytes(1024 * 1024 * 3 / 2), "1.5 MB");
+    }
+}

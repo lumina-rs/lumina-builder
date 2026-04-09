@@ -1,0 +1,337 @@
+//! Project file I/O — read, write, and dirty tracking for `.lumina` files.
+//!
+//! The on-disk format is the [`Project`] struct serialized as pretty-printed
+//! JSON. Pretty-printing is intentional: project files round-trip cleanly
+//! through git, diffs are human-readable, and a user inspecting a corrupted
+//! file in a text editor can recover from it.
+//!
+//! Dirty tracking compares the current project to a snapshot taken at the
+//! last successful save or open. Cheap (one structural equality check on
+//! rebuild) and free of out-of-band bookkeeping — every mutation path is
+//! captured automatically without each call site needing to remember to
+//! flip a flag.
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::{Path, PathBuf};
+
+#[cfg(not(target_arch = "wasm32"))]
+use lumina::FileFilter;
+
+use crate::description::Project;
+
+/// Extension used for Lumina project files.
+pub const FILE_EXTENSION: &str = "lumina";
+
+/// File filter for open/save dialogs.
+#[cfg(not(target_arch = "wasm32"))]
+pub const FILE_FILTER: FileFilter = FileFilter::new("Lumina Project", &["lumina"]);
+
+// =============================================================================
+// Errors
+// =============================================================================
+
+/// Errors that can occur when reading or writing a project file.
+#[derive(Debug)]
+pub enum ProjectFileError {
+    /// Filesystem I/O failure (missing file, permission denied, disk full).
+    Io(std::io::Error),
+    /// JSON parse / serialize failure (corrupted file, schema mismatch).
+    Parse(serde_json::Error),
+}
+
+impl std::fmt::Display for ProjectFileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(e) => write!(f, "{e}"),
+            Self::Parse(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for ProjectFileError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(e) => Some(e),
+            Self::Parse(e) => Some(e),
+        }
+    }
+}
+
+impl From<std::io::Error> for ProjectFileError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+impl From<serde_json::Error> for ProjectFileError {
+    fn from(e: serde_json::Error) -> Self {
+        Self::Parse(e)
+    }
+}
+
+// =============================================================================
+// Pure I/O
+// =============================================================================
+
+/// Reads and deserializes a project from disk.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_project(path: &Path) -> Result<Project, ProjectFileError> {
+    let bytes = std::fs::read(path)?;
+    let project: Project = serde_json::from_slice(&bytes)?;
+    Ok(project)
+}
+
+/// Serializes and writes a project to disk as pretty-printed JSON.
+///
+/// Creates parent directories if they don't exist. Writes via a temporary
+/// sibling file and atomic rename so a crash mid-write can't corrupt an
+/// existing project file — readers either see the previous version or the
+/// new one, never a half-written tree.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_project(path: &Path, project: &Project) -> Result<(), ProjectFileError> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_string_pretty(project)?;
+
+    // Atomic write: stage to a sibling temp file, then rename into place.
+    // `rename` is atomic on POSIX and on Windows when staying within the
+    // same volume, which is the case here because the temp file lives next
+    // to the target.
+    let tmp = tmp_sibling(path);
+    std::fs::write(&tmp, json)?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        // Best-effort cleanup of the staging file.
+        let _ = std::fs::remove_file(&tmp);
+        return Err(ProjectFileError::Io(e));
+    }
+    Ok(())
+}
+
+/// Returns a sibling path with `.tmp` appended for atomic-write staging.
+#[cfg(not(target_arch = "wasm32"))]
+fn tmp_sibling(path: &Path) -> PathBuf {
+    let mut name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_else(|| std::ffi::OsString::from("project"));
+    name.push(".tmp");
+    path.with_file_name(name)
+}
+
+// =============================================================================
+// Project File State
+// =============================================================================
+
+/// Tracks the current project's on-disk identity and dirty state.
+///
+/// `clean_state` is the project as it existed at the last successful save
+/// or open. The dirty flag is derived by comparing the current project to
+/// this snapshot, which keeps every mutation path automatically tracked
+/// without needing to instrument call sites.
+#[derive(Debug, Clone)]
+pub struct ProjectFile {
+    /// Path on disk, or `None` for an unsaved project.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub path: Option<PathBuf>,
+
+    /// Project state at last save / open — used for dirty comparison.
+    pub clean_state: Project,
+}
+
+impl ProjectFile {
+    /// Creates a new file state for a freshly-opened project that has not
+    /// yet been saved to disk.
+    pub fn untitled(project: &Project) -> Self {
+        Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            path: None,
+            clean_state: project.clone(),
+        }
+    }
+
+    /// Creates a file state for a project that was just loaded from `path`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn loaded(path: PathBuf, project: &Project) -> Self {
+        Self {
+            path: Some(path),
+            clean_state: project.clone(),
+        }
+    }
+
+    /// Returns `true` if the current project differs from the last saved
+    /// or loaded snapshot.
+    pub fn is_dirty(&self, current: &Project) -> bool {
+        &self.clean_state != current
+    }
+
+    /// Marks the given project state as the new clean baseline.
+    pub fn mark_clean(&mut self, project: &Project) {
+        self.clean_state = project.clone();
+    }
+
+    /// Returns the file's display name: the file stem (without extension)
+    /// if it has been saved, otherwise the project metadata name.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn display_name(&self, project: &Project) -> String {
+        self.path
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| project.metadata.name.clone())
+    }
+
+    /// On wasm where there is no filesystem, the display name is always
+    /// the project metadata name.
+    #[cfg(target_arch = "wasm32")]
+    pub fn display_name(&self, project: &Project) -> String {
+        project.metadata.name.clone()
+    }
+}
+
+// =============================================================================
+// Tests
+// =============================================================================
+
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crate::description::{Widget, WidgetNode};
+
+    /// Returns a unique test path under the system temp directory so the
+    /// suite can run in parallel without stomping on shared state.
+    fn temp_path(stem: &str) -> PathBuf {
+        let mut p = std::env::temp_dir();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        p.push(format!("lumina-builder-test-{stem}-{nanos}.{FILE_EXTENSION}"));
+        p
+    }
+
+    /// Removes the file at `path` if it exists, ignoring "not found" errors.
+    fn cleanup(path: &Path) {
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn write_then_read_round_trips() {
+        let path = temp_path("roundtrip");
+        let mut original = Project::new("Roundtrip");
+        original.screens[0].root = WidgetNode::new(Widget::VStack { gap: Some(12.0) })
+            .with_child(WidgetNode::new(Widget::Label {
+                text: "hello".to_string(),
+            }));
+
+        write_project(&path, &original).unwrap();
+        let restored = read_project(&path).unwrap();
+        assert_eq!(restored, original);
+
+        cleanup(&path);
+    }
+
+    #[test]
+    fn read_missing_file_returns_io_error() {
+        let path = temp_path("missing");
+        let err = read_project(&path).unwrap_err();
+        assert!(matches!(err, ProjectFileError::Io(_)));
+    }
+
+    #[test]
+    fn read_invalid_json_returns_parse_error() {
+        let path = temp_path("invalid");
+        std::fs::write(&path, b"{not valid json").unwrap();
+        let err = read_project(&path).unwrap_err();
+        assert!(matches!(err, ProjectFileError::Parse(_)));
+        cleanup(&path);
+    }
+
+    #[test]
+    fn write_creates_parent_directories() {
+        let mut dir = std::env::temp_dir();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        dir.push(format!("lumina-builder-test-nested-{nanos}"));
+        dir.push("subdir");
+        let path = dir.join(format!("project.{FILE_EXTENSION}"));
+
+        let project = Project::new("Nested");
+        write_project(&path, &project).unwrap();
+        assert!(path.exists());
+
+        // Cleanup the whole nested tree.
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn write_is_atomic_no_temp_file_left_behind() {
+        let path = temp_path("atomic");
+        let project = Project::new("Atomic");
+        write_project(&path, &project).unwrap();
+
+        let tmp = tmp_sibling(&path);
+        assert!(!tmp.exists(), "temp staging file should not survive a successful write");
+        assert!(path.exists());
+
+        cleanup(&path);
+    }
+
+    #[test]
+    fn untitled_starts_clean_against_self() {
+        let project = Project::new("Untitled");
+        let file = ProjectFile::untitled(&project);
+        assert!(!file.is_dirty(&project));
+    }
+
+    #[test]
+    fn mutation_marks_dirty() {
+        let project = Project::new("App");
+        let file = ProjectFile::untitled(&project);
+
+        let mut mutated = project.clone();
+        mutated.metadata.name = "App!".to_string();
+
+        assert!(file.is_dirty(&mutated));
+    }
+
+    #[test]
+    fn mark_clean_resets_dirty() {
+        let project = Project::new("App");
+        let mut file = ProjectFile::untitled(&project);
+
+        let mut mutated = project.clone();
+        mutated.metadata.name = "App!".to_string();
+        assert!(file.is_dirty(&mutated));
+
+        file.mark_clean(&mutated);
+        assert!(!file.is_dirty(&mutated));
+
+        // And the new state is the new baseline.
+        let mut mutated_again = mutated.clone();
+        mutated_again.metadata.name = "App!!".to_string();
+        assert!(file.is_dirty(&mutated_again));
+    }
+
+    #[test]
+    fn display_name_uses_file_stem_when_loaded() {
+        let project = Project::new("ignored");
+        let path = PathBuf::from("/tmp/MyDesign.lumina");
+        let file = ProjectFile::loaded(path, &project);
+        assert_eq!(file.display_name(&project), "MyDesign");
+    }
+
+    #[test]
+    fn display_name_falls_back_to_metadata_when_untitled() {
+        let project = Project::new("Untitled Project");
+        let file = ProjectFile::untitled(&project);
+        assert_eq!(file.display_name(&project), "Untitled Project");
+    }
+}

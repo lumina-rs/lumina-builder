@@ -151,12 +151,67 @@ impl CanvasBackground {
 // Project
 // =============================================================================
 
+/// Maximum number of recent projects to remember.
+pub const MAX_RECENT_PROJECTS: usize = 10;
+
 /// Project-related settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectSettings {
     /// Default directory for new projects.
     #[serde(default = "default_save_dir")]
     pub default_save_dir: String,
+
+    /// Recently opened projects, most-recent first. Capped at
+    /// [`MAX_RECENT_PROJECTS`]; older entries are dropped on insert.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_projects: Vec<RecentProject>,
+}
+
+/// A reference to a previously-opened project file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecentProject {
+    /// Absolute path to the project file.
+    pub path: String,
+    /// Unix timestamp (seconds) of the last open or save.
+    pub last_opened: u64,
+}
+
+impl ProjectSettings {
+    /// Inserts or promotes a path to the front of the recent list.
+    ///
+    /// Existing entries with the same path are removed before insertion so a
+    /// recently-touched project always lands at position 0 with no duplicate
+    /// stale entry trailing behind it. The list is then trimmed to
+    /// [`MAX_RECENT_PROJECTS`].
+    pub fn touch_recent(&mut self, path: impl Into<String>) {
+        let path = path.into();
+        self.recent_projects.retain(|r| r.path != path);
+        self.recent_projects.insert(
+            0,
+            RecentProject {
+                path,
+                last_opened: now_unix_seconds(),
+            },
+        );
+        if self.recent_projects.len() > MAX_RECENT_PROJECTS {
+            self.recent_projects.truncate(MAX_RECENT_PROJECTS);
+        }
+    }
+
+    /// Removes any recent project entry matching `path`. Used when a recent
+    /// entry is found to no longer exist on disk.
+    pub fn forget_recent(&mut self, path: &str) {
+        self.recent_projects.retain(|r| r.path != path);
+    }
+}
+
+/// Returns the current Unix timestamp in seconds, or `0` on systems where
+/// the clock is somehow before 1970 (only possible on misconfigured devices).
+fn now_unix_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn default_save_dir() -> String {
@@ -178,6 +233,7 @@ impl Default for ProjectSettings {
     fn default() -> Self {
         Self {
             default_save_dir: default_save_dir(),
+            recent_projects: Vec::new(),
         }
     }
 }
@@ -469,5 +525,69 @@ mod tests {
         let json = serde_json::to_string(&original).unwrap();
         let restored: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(restored.appearance.accent_color, Some("#FF5500".to_string()));
+    }
+
+    // ── Recent Projects ────────────────────────────────────────────────
+
+    #[test]
+    fn touch_recent_inserts_at_front() {
+        let mut p = ProjectSettings::default();
+        p.touch_recent("/a.lumina");
+        p.touch_recent("/b.lumina");
+        assert_eq!(p.recent_projects.len(), 2);
+        assert_eq!(p.recent_projects[0].path, "/b.lumina");
+        assert_eq!(p.recent_projects[1].path, "/a.lumina");
+    }
+
+    #[test]
+    fn touch_recent_promotes_existing_entry() {
+        let mut p = ProjectSettings::default();
+        p.touch_recent("/a.lumina");
+        p.touch_recent("/b.lumina");
+        p.touch_recent("/a.lumina"); // promote
+        assert_eq!(p.recent_projects.len(), 2);
+        assert_eq!(p.recent_projects[0].path, "/a.lumina");
+        assert_eq!(p.recent_projects[1].path, "/b.lumina");
+    }
+
+    #[test]
+    fn touch_recent_caps_at_max() {
+        let mut p = ProjectSettings::default();
+        for i in 0..(MAX_RECENT_PROJECTS + 5) {
+            p.touch_recent(format!("/p{i}.lumina"));
+        }
+        assert_eq!(p.recent_projects.len(), MAX_RECENT_PROJECTS);
+        // The most recently touched should be at the front.
+        assert_eq!(
+            p.recent_projects[0].path,
+            format!("/p{}.lumina", MAX_RECENT_PROJECTS + 4)
+        );
+        // The oldest survivor is the (MAX+5 - MAX = 5)th from the start.
+        assert_eq!(p.recent_projects[MAX_RECENT_PROJECTS - 1].path, "/p5.lumina");
+    }
+
+    #[test]
+    fn forget_recent_removes_matching_entry() {
+        let mut p = ProjectSettings::default();
+        p.touch_recent("/a.lumina");
+        p.touch_recent("/b.lumina");
+        p.forget_recent("/a.lumina");
+        assert_eq!(p.recent_projects.len(), 1);
+        assert_eq!(p.recent_projects[0].path, "/b.lumina");
+    }
+
+    #[test]
+    fn recent_projects_roundtrip() {
+        let mut p = ProjectSettings::default();
+        p.touch_recent("/a.lumina");
+        p.touch_recent("/b.lumina");
+        let s = Settings {
+            project: p,
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&s).unwrap();
+        let restored: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.project.recent_projects.len(), 2);
+        assert_eq!(restored.project.recent_projects[0].path, "/b.lumina");
     }
 }

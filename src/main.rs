@@ -12,9 +12,15 @@ mod inspector;
 mod palette;
 mod preferences;
 mod preferences_dialog;
+mod project_file;
 mod theme;
 mod tree_panel;
 mod undo;
+#[cfg(not(target_arch = "wasm32"))]
+mod version_history;
+#[cfg(not(target_arch = "wasm32"))]
+mod version_history_dialog;
+mod welcome;
 mod workspace;
 
 use std::cell::Cell;
@@ -89,7 +95,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let prefs_state = PreferencesState::new(&settings);
 
     // ── Workspace ───────────────────────────────────────────────────────
-    let ws = Workspace::new(workspace::sample_project(), prefs_state.clone());
+    // Start with a blank Untitled project — the welcome screen offers
+    // "Try the Sample" as an explicit action for users who want the demo.
+    let initial_project = description::Project::new("Untitled");
+    let ws = Workspace::new(initial_project, prefs_state.clone(), settings);
 
     // ── App ─────────────────────────────────────────────────────────────
     lumina_ui::app("Lumina Builder")
@@ -314,6 +323,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             #[cfg(not(target_arch = "wasm32"))]
             std::process::exit(0);
         })
+        // ── File shortcuts ───────────────────────────────────────────────
+        .shortcut(Shortcut::new(Modifier::Primary, Key::N), "New project", {
+            let ws = ws.clone();
+            move || ws.new_project()
+        })
+        .shortcut(Shortcut::new(Modifier::Primary, Key::O), "Open project", {
+            let ws = ws.clone();
+            move || ws.open_project()
+        })
+        .shortcut(Shortcut::new(Modifier::Primary, Key::S), "Save", {
+            let ws = ws.clone();
+            move || {
+                ws.save();
+            }
+        })
+        .shortcut(
+            Shortcut::with_modifiers([Modifier::Primary, Modifier::Shift], Key::S),
+            "Save As\u{2026}",
+            {
+                let ws = ws.clone();
+                move || {
+                    ws.save_as();
+                }
+            },
+        )
         // ── Preferences shortcut ─────────────────────────────────────
         .shortcut(Shortcut::new(Modifier::Primary, Key::Comma), "Preferences", {
             let prefs = prefs_state.clone();
@@ -418,10 +452,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let widget_icons = widget_icons.clone();
             let ws = ws.clone();
 
-            move |_cx| {
+            move |cx| {
                 let s = scheme.get();
                 let sp = size_preset.get();
                 set_studio_theme(s, sp, widget_icons.get());
+
+                // Reflect dirty state and current file in the window title.
+                // Reading these signals here also subscribes the build
+                // closure to them, so saving / opening triggers a rebuild
+                // — which is what surfaces the new title to the OS.
+                cx.window().set_title(&ws.window_title());
 
                 ws.build()
             }

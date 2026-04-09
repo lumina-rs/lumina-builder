@@ -45,13 +45,13 @@ Every widget the builder needs to both *use* in its chrome and *offer* on the pa
 
 ## Current State
 
-**Phase 1 is in progress.** Sections 1.1–1.4 are complete. Section 1.6 (Workspace Shell) is actively in progress — toolbar (tool modes, zoom, alignment/distribution with tooltips), undo/redo, layers tree panel, canvas context menus, and keyboard shortcuts are done. Section 1.7 (User Preferences) is mostly complete. Per-item completion status is tracked in the section headings below.
+**Phase 1 is in progress.** Sections 1.1–1.4 are complete. Section 1.6 (Workspace Shell) is actively in progress — toolbar (tool modes, zoom, alignment/distribution with tooltips), undo/redo, layers tree panel, canvas context menus, keyboard shortcuts, **project save/load**, **welcome screen**, and **version history** are done. Section 1.7 (User Preferences) is mostly complete (recent projects list now active). Per-item completion status is tracked in the section headings below.
 
 Foundations complete: Studio theme (4 variants × 4 size presets), AppBuilder integration (signals, ThemeContext, shortcuts), security hardening (`#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]`), user preferences with full preferences dialog (appearance, project, and editor settings persist via `settings.json`, accessible via Cmd+,).
 
 Recently completed: Full theme override section in inspector — all 23 NodeStyle fields with dimension/edges/color/enum editors, canvas rendering of all style overrides. **Canvas section (1.2) fully complete** — drag-to-reorder/reparent (with ancestry checks), palette-to-canvas drag, marquee selection, selection handles, empty container placeholders (dashed-border with type label, 44pt minimum size), app theme for canvas content (Frosted/Obsidian/HighContrast via `.theme()` per widget, status bar picker), zoom to fit/selection (Cmd+0/Cmd+1). **Canvas zoom fully working** — zoom-toward-cursor, trackpad pinch-to-zoom via `on_magnify`, proportional scroll-zoom, snap-to-round-percentages, visual zoom via lumina's `Style::subtree_scale()` primitive.
 
-Not yet started: export, undo/redo, toolbar, project save/load, design linting, build & distribute, artboards, overlay screens, missing widget variants, material editor, node states, toast reactions, confirmation guards, keyboard shortcuts, tooltips, form validation.
+Not yet started: export, design linting, build & distribute, artboards, overlay screens, material editor, node states, toast reactions, confirmation guards, custom widgets, repeaters, tooltips on user widgets, form validation.
 
 ### Resolved Upstream Primitives
 
@@ -231,9 +231,9 @@ The top-level application layout.
 - [x] **Keyboard shortcuts for editing** (zoom): Cmd+0 (zoom to fit), Cmd+1 (zoom to selection)
 - [ ] **Keyboard shortcuts for editing** (remaining): arrow keys (nudge in tree order), Escape (select parent), Tab/Shift+Tab (select next/prev sibling)
 - [ ] **Search in project**: Cmd+F opens a search bar — find widgets by name, type, or property value across all screens. Results are clickable (navigates to screen + selects widget).
-- [ ] **Welcome screen**: shown on launch when no project is open — recent projects list, "New Project" with template picker, "Open Project" file dialog
-- [ ] Project save/load (JSON serialization of the full description tree + metadata — now includes all screens)
-- [ ] **Version history**: persistent history beyond undo/redo — browse timestamped snapshots, preview and restore previous versions. Stored alongside the project file.
+- [x] **Welcome screen**: shown on launch — quick start (New / Open / Sample) and recent projects list. Modal overlay; dismissable via Escape or "Continue without a project". Re-summonable via File > Welcome. Recent projects also exposed via File > Open Recent submenu.
+- [x] **Project save/load**: JSON serialization of the full description tree + metadata via `.lumina` files. Atomic writes (staged temp file + rename), File menu wired (New / Open / Save / Save As) with Cmd+N/O/S/Shift+S shortcuts. Dirty state tracked by comparing current project to last-saved snapshot; surfaces in window title and status bar. Confirm-discard guards on destructive actions. Recent projects bookkeeping. **Note**: template picker for "New Project" not yet implemented (templates are a Phase 1.7 follow-up).
+- [x] **Version history**: persistent timestamped snapshots stored in a sidecar `<project>.lumina.history/` directory next to the file. Written automatically on every save, capped at 50 entries per project, copied along on Save As. Browse / restore via File > Version History dialog with metadata details (project name, screen count, widget count, snapshot size). Restore is undoable.
 
 ### 1.7 User Preferences
 
@@ -257,7 +257,7 @@ Persistent settings that survive across sessions. The builder should feel like y
 #### Projects
 
 - [x] **Default save directory**: where new projects are created (cross-platform via `dirs::document_dir` → `home_dir` → `.` fallback chain, defaults to `Documents/Lumina Projects`)
-- [ ] **Recent projects list**: ordered by last-opened timestamp, shown in the File menu and a welcome screen
+- [x] **Recent projects list**: ordered by last-opened timestamp, capped at 10. Updated on save and open. Surfaced in the welcome screen's right column and in `File > Open Recent`. Stored in `settings.json`. Self-heals — entries that 404 when clicked are dropped from the list.
 - [ ] **Auto-save**: on by default, configurable interval (default 60s), writes to a `.lumina-autosave` sidecar file so the original is never corrupted mid-write
 - [ ] **Project templates**: remember the last-used theme and canvas size for new projects
 
