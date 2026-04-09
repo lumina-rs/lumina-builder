@@ -1027,8 +1027,12 @@ impl StudioTheme {
                 active_text: Some(pal!(TEXT_PRIMARY)),
                 inactive_text: Some(pal!(TEXT_SECONDARY)),
                 hover_background: Some(pal!(SURFACE_3)),
-                border_width: 1.0,
-                border_color: Some(pal!(BORDER)),
+                // Single rule beneath the tab bar — matches the upstream
+                // migration to per-edge borders (lumina-ui 05cf805).
+                border_top: None,
+                border_right: None,
+                border_bottom: Some((1.0, pal!(BORDER))),
+                border_left: None,
                 indicator_radius: 1.0,
                 font_size: m.body,
             },
