@@ -857,6 +857,91 @@ impl Widget {
             Widget::Custom { .. } => "Custom",
         }
     }
+
+    /// Returns any user-visible text embedded in this widget's properties,
+    /// joined with spaces. Used by project-wide search to match against
+    /// the content a user would see on screen. Returns an empty string for
+    /// container widgets and widgets without any text props.
+    ///
+    /// The output is stable enough for substring matching; it isn't
+    /// intended to be rendered directly. Callers should lowercase it
+    /// themselves if doing a case-insensitive compare.
+    pub fn searchable_text(&self) -> String {
+        let mut parts: Vec<&str> = Vec::new();
+        match self {
+            Widget::Button { text, .. } => parts.push(text),
+            Widget::Checkbox { label, .. } => parts.push(label),
+            Widget::Toggle { label, .. } => parts.push(label),
+            Widget::RadioGroup { options, .. } => {
+                for o in options { parts.push(o); }
+            }
+            Widget::TextInput { placeholder, value } => {
+                parts.push(placeholder);
+                parts.push(value);
+            }
+            Widget::TextArea { placeholder, value, .. } => {
+                parts.push(placeholder);
+                parts.push(value);
+            }
+            Widget::Select { options, placeholder, .. } => {
+                parts.push(placeholder);
+                for o in options { parts.push(o); }
+            }
+            Widget::Label { text } => parts.push(text),
+            Widget::Image { alt, .. } => parts.push(alt),
+            Widget::Icon { name, .. } => parts.push(name),
+            Widget::Tabs { labels, .. } => {
+                for l in labels { parts.push(l); }
+            }
+            Widget::ProgressBar { label, .. } => {
+                if let Some(l) = label { parts.push(l); }
+            }
+            Widget::Badge { text, .. } => parts.push(text),
+            Widget::Chip { text, .. } => parts.push(text),
+            Widget::TreeView { items } | Widget::ListView { items } => {
+                for i in items { parts.push(i); }
+            }
+            Widget::Breadcrumb { segments, .. } => {
+                for s in segments { parts.push(s); }
+            }
+            Widget::MenuBar { labels } => {
+                for l in labels { parts.push(l); }
+            }
+            Widget::Spinner { label, .. } => {
+                if let Some(l) = label { parts.push(l); }
+            }
+            Widget::RichLabel { text } => parts.push(text),
+            Widget::IconButton { icon, label, .. } => {
+                parts.push(icon);
+                parts.push(label);
+            }
+            Widget::Menu { items } => {
+                for i in items { parts.push(i); }
+            }
+            Widget::Custom { type_name, .. } => parts.push(type_name),
+            // Structural widgets with no user-facing text.
+            Widget::VStack { .. }
+            | Widget::HStack { .. }
+            | Widget::ZStack
+            | Widget::Spacer { .. }
+            | Widget::Divider { .. }
+            | Widget::ScrollView
+            | Widget::SplitView { .. }
+            | Widget::Panel { .. }
+            | Widget::Slider { .. }
+            | Widget::NumberInput { .. }
+            | Widget::ColorPicker
+            | Widget::Table { .. }
+            | Widget::Toolbar
+            | Widget::StatusBar => {}
+        }
+        parts
+            .iter()
+            .filter(|p| !p.is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
 }
 
 // =============================================================================
@@ -1329,6 +1414,109 @@ impl Project {
         }
         broken
     }
+
+    /// Performs a case-insensitive substring search across every widget
+    /// in every screen. Matches against the widget's display name (custom
+    /// `name` or fallback type name), its type, and any embedded text
+    /// content returned by [`Widget::searchable_text`].
+    ///
+    /// Returns results in tree order, screen by screen. An empty query
+    /// returns an empty vector — search is opt-in, not "show everything".
+    pub fn search(&self, query: &str) -> Vec<SearchHit> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        let needle = trimmed.to_lowercase();
+        let mut hits = Vec::new();
+        for (screen_idx, screen) in self.screens.iter().enumerate() {
+            collect_hits(&needle, screen_idx, &screen.name, &screen.root, &mut hits);
+        }
+        hits
+    }
+}
+
+/// A single match returned by [`Project::search`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchHit {
+    /// Index of the screen that contains the match.
+    pub screen_idx: usize,
+    /// Name of that screen (for display in result rows).
+    pub screen_name: String,
+    /// The matching node's ID — navigation target.
+    pub node_id: String,
+    /// The node's display name (custom name or widget type fallback).
+    pub display_name: String,
+    /// The widget type name (e.g., "Button").
+    pub type_name: &'static str,
+    /// A short excerpt of the matched text content, if it was the text
+    /// (not the display name or type) that matched. `None` if the match
+    /// came from the display name or type alone.
+    pub snippet: Option<String>,
+}
+
+/// Walks a widget subtree collecting search hits. `needle` must already
+/// be lowercased by the caller.
+fn collect_hits(
+    needle: &str,
+    screen_idx: usize,
+    screen_name: &str,
+    node: &WidgetNode,
+    hits: &mut Vec<SearchHit>,
+) {
+    let display = node.display_name().to_string();
+    let type_name = node.widget.type_name();
+    let searchable = node.widget.searchable_text();
+
+    let name_match = display.to_lowercase().contains(needle);
+    let type_match = type_name.to_lowercase().contains(needle);
+    let text_match = !searchable.is_empty() && searchable.to_lowercase().contains(needle);
+
+    if name_match || type_match || text_match {
+        let snippet = if text_match && !name_match {
+            Some(excerpt_around(&searchable, needle, 40))
+        } else {
+            None
+        };
+        hits.push(SearchHit {
+            screen_idx,
+            screen_name: screen_name.to_string(),
+            node_id: node.id.0.clone(),
+            display_name: display,
+            type_name,
+            snippet,
+        });
+    }
+
+    for child in &node.children {
+        collect_hits(needle, screen_idx, screen_name, child, hits);
+    }
+}
+
+/// Extracts a short window of text around the first occurrence of `needle`
+/// (case-insensitive) in `haystack`, so the result row can show context
+/// without wrapping. Falls back to the trimmed full string if `needle`
+/// doesn't occur (should only happen in boundary / unicode edge cases).
+fn excerpt_around(haystack: &str, needle: &str, max_len: usize) -> String {
+    let lower = haystack.to_lowercase();
+    let Some(pos) = lower.find(needle) else {
+        return haystack.chars().take(max_len).collect();
+    };
+    // Convert byte positions to char boundaries. Widget text is typically
+    // short enough that this quick pass is fine.
+    let chars: Vec<(usize, char)> = haystack.char_indices().collect();
+    let start_char = chars.iter().rposition(|(i, _)| *i <= pos).unwrap_or(0);
+    let half = max_len / 2;
+    let from = start_char.saturating_sub(half);
+    let to = (start_char + half).min(chars.len());
+    let mut out: String = chars[from..to].iter().map(|(_, c)| *c).collect();
+    if from > 0 {
+        out.insert(0, '\u{2026}');
+    }
+    if to < chars.len() {
+        out.push('\u{2026}');
+    }
+    out
 }
 
 /// A navigation reference that points to a screen that doesn't exist.
@@ -1929,6 +2117,93 @@ mod tests {
         );
 
         assert!(project.broken_nav_refs().is_empty());
+    }
+
+    #[test]
+    fn searchable_text_includes_button_label() {
+        let w = Widget::Button { text: "Save Changes".into(), variant: ButtonVariant::Primary };
+        assert_eq!(w.searchable_text(), "Save Changes");
+    }
+
+    #[test]
+    fn searchable_text_joins_radio_options() {
+        let w = Widget::RadioGroup { options: vec!["Yes".into(), "No".into()], selected: 0 };
+        assert_eq!(w.searchable_text(), "Yes No");
+    }
+
+    #[test]
+    fn searchable_text_empty_for_structural_widgets() {
+        assert!(Widget::VStack { gap: None }.searchable_text().is_empty());
+        assert!(Widget::ZStack.searchable_text().is_empty());
+        assert!(Widget::Panel { glass: None }.searchable_text().is_empty());
+    }
+
+    #[test]
+    fn project_search_empty_query_returns_empty() {
+        let project = Project::new("App");
+        assert!(project.search("").is_empty());
+        assert!(project.search("   ").is_empty());
+    }
+
+    #[test]
+    fn project_search_matches_display_name() {
+        let mut project = Project::new("App");
+        let mut node = WidgetNode::new(Widget::Label { text: "Hi".into() });
+        node.name = Some("Hero Title".into());
+        project.screens[0].root = WidgetNode::new(Widget::VStack { gap: None }).with_child(node);
+
+        let hits = project.search("hero");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].display_name, "Hero Title");
+        assert!(hits[0].snippet.is_none(), "display-name match has no snippet");
+    }
+
+    #[test]
+    fn project_search_matches_widget_type() {
+        let mut project = Project::new("App");
+        project.screens[0].root = WidgetNode::new(Widget::VStack { gap: None })
+            .with_child(WidgetNode::new(Widget::Button {
+                text: "Click".into(),
+                variant: ButtonVariant::Primary,
+            }));
+        let hits = project.search("button");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].type_name, "Button");
+    }
+
+    #[test]
+    fn project_search_matches_button_text_with_snippet() {
+        let mut project = Project::new("App");
+        project.screens[0].root = WidgetNode::new(Widget::VStack { gap: None })
+            .with_child(WidgetNode::new(Widget::Button {
+                text: "Save Changes".into(),
+                variant: ButtonVariant::Primary,
+            }));
+        let hits = project.search("save");
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].snippet.as_ref().is_some_and(|s| s.contains("Save")));
+    }
+
+    #[test]
+    fn project_search_spans_multiple_screens() {
+        let mut project = Project::new("App");
+        let mut screen2 = Screen::new("Settings");
+        screen2.root = WidgetNode::new(Widget::Label { text: "Settings".into() });
+        project.screens.push(screen2);
+
+        let hits = project.search("settings");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].screen_idx, 1);
+        assert_eq!(hits[0].screen_name, "Settings");
+    }
+
+    #[test]
+    fn project_search_is_case_insensitive() {
+        let mut project = Project::new("App");
+        project.screens[0].root = WidgetNode::new(Widget::Label { text: "HELLO".into() });
+        assert_eq!(project.search("hello").len(), 1);
+        assert_eq!(project.search("HELLO").len(), 1);
+        assert_eq!(project.search("Hello").len(), 1);
     }
 
     #[test]

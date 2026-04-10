@@ -9,14 +9,19 @@ use std::rc::Rc;
 #[cfg(feature = "profiler")]
 use web_time::Instant;
 
-use lumina::{CursorStyle, EventResult, Key, KeyEvent, Role, Signal, Style, StyleOverride, View};
+use std::sync::Arc;
+
+use lumina::{CursorStyle, DragData, EventResult, Key, KeyEvent, Role, Signal, Style, StyleOverride, View};
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::{divider, label, vstack};
-use lumina_ui::overlay::{Alignment as OverlayAlignment, Tooltip};
+use lumina_ui::overlay::{
+    Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration, Tooltip,
+};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
-    self, icon, menu_bar, menu_bar_item, menu_item, menu_separator, panel, scroll_view, split_view,
-    status_bar, toolbar, IconSource, MenuEntry, ToolbarItem,
+    self, drop_zone, icon, menu, menu_bar, menu_bar_item, menu_item, menu_separator, panel,
+    scroll_view, split_view, status_bar, text_input, toolbar, IconSource, MenuEntry,
+    TextFieldState, ToolbarItem,
 };
 use lumina_ui::ScrollState;
 
@@ -37,6 +42,30 @@ use crate::undo::UndoStack;
 
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{FileDialog, FileDialogConfig};
+
+// =============================================================================
+// Screen naming helpers
+// =============================================================================
+
+/// Finds the lowest-numbered name of the form `"{base}"`, `"{base} 2"`,
+/// `"{base} 3"`, ... that isn't already taken by an existing screen. Used
+/// by Add Screen / Duplicate Screen to keep names unique without making
+/// the user type one by hand.
+fn unique_screen_name(project: &Project, base: &str) -> String {
+    let taken: std::collections::HashSet<&str> =
+        project.screens.iter().map(|s| s.name.as_str()).collect();
+    if !taken.contains(base) {
+        return base.to_string();
+    }
+    let mut n = 2;
+    loop {
+        let candidate = format!("{base} {n}");
+        if !taken.contains(candidate.as_str()) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
 
 // =============================================================================
 // Sample Design
@@ -461,6 +490,26 @@ pub struct Workspace {
     /// Scroll state for the screen list.
     pub screen_list_scroll: Signal<ScrollState>,
 
+    // ── Screen list context menu + rename state ────────────────────────────
+    /// Whether the screen list context menu is visible.
+    screen_ctx_visible: Signal<bool>,
+    /// Window-space position for the context menu anchor.
+    screen_ctx_position: Signal<(f32, f32)>,
+    /// Index of the screen the context menu was opened for.
+    screen_ctx_target: Signal<Option<usize>>,
+    /// Index of the screen currently being inline-renamed (None = idle).
+    pub screen_rename_target: Signal<Option<usize>>,
+    /// Editable buffer backing the screen rename input.
+    screen_rename_buffer: TextFieldState,
+
+    // ── Project search (Cmd+F) ─────────────────────────────────────────────
+    /// Whether the search palette is visible.
+    pub search_visible: Signal<bool>,
+    /// Editable buffer for the search query. Changes trigger a rebuild and
+    /// refilter of the results list.
+    pub search_query: TextFieldState,
+    /// Scroll state for the search results list.
+    search_results_scroll: Signal<ScrollState>,
 
     // Layout-derived scroll bounds (Rc<Cell> to avoid reactive rebuild loops).
     pub palette_content_h: Rc<Cell<f32>>,
@@ -501,12 +550,7 @@ impl Workspace {
             canvas.selection.clone(),
             undo.clone(),
         );
-        let tree_panel = TreePanelState::new(
-            project.clone(),
-            active_screen.clone(),
-            canvas.selection.clone(),
-            undo.clone(),
-        );
+        let tree_panel = TreePanelState::new(canvas.clone());
         let app_theme_idx = Signal::new(Some(project.get_untracked().app_theme.index()));
         Self {
             project,
@@ -528,6 +572,14 @@ impl Workspace {
             #[cfg(not(target_arch = "wasm32"))]
             version_history: crate::version_history_dialog::VersionHistoryState::new(),
             screen_list_scroll: Signal::new(ScrollState::new()),
+            screen_ctx_visible: Signal::new(false),
+            screen_ctx_position: Signal::new((0.0, 0.0)),
+            screen_ctx_target: Signal::new(None),
+            screen_rename_target: Signal::new(None),
+            screen_rename_buffer: TextFieldState::new(""),
+            search_visible: Signal::new(false),
+            search_query: TextFieldState::new(""),
+            search_results_scroll: Signal::new(ScrollState::new()),
             palette_content_h: Rc::new(Cell::new(0.0)),
             palette_viewport_h: Rc::new(Cell::new(0.0)),
             inspector_content_h: Rc::new(Cell::new(0.0)),
@@ -571,6 +623,183 @@ impl Workspace {
             self.project.set(restored);
             self.validate_selection();
         }
+    }
+
+    // ── Screen operations ──────────────────────────────────────────────────
+    //
+    // All screen ops go through `do_action` so they land in one undo history
+    // alongside canvas edits. They keep `active_screen` in sync: when a
+    // screen is deleted, inserted, or reordered, the active index is
+    // adjusted so the same screen stays selected (or a reasonable neighbor
+    // takes over if the active one was removed).
+
+    /// Appends a new blank screen named "Screen N" (next unused N) and
+    /// switches the active index to it.
+    pub fn add_screen(&self) {
+        let next_idx;
+        {
+            let proj = self.project.get_untracked();
+            next_idx = proj.screens.len();
+        }
+        self.do_action(|proj| {
+            let name = unique_screen_name(proj, "Screen");
+            proj.screens.push(Screen::new(&name));
+        });
+        self.active_screen.set_unchecked(next_idx);
+        self.canvas.selection.update(|s| s.clear());
+    }
+
+    /// Renames the screen at `idx`. Trims surrounding whitespace and no-ops
+    /// on empty or unchanged names. Updates all navigation references.
+    pub fn rename_screen(&self, idx: usize, new_name: &str) {
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let old_name = {
+            let proj = self.project.get_untracked();
+            proj.screens.get(idx).map(|s| s.name.clone())
+        };
+        let Some(old_name) = old_name else { return };
+        if old_name == trimmed {
+            return;
+        }
+        // Prevent collision: if another screen already owns this name, skip
+        // silently — the inline rename UI should have shown a warning first
+        // rather than land here, but the invariant is worth enforcing.
+        let already_taken = {
+            let proj = self.project.get_untracked();
+            proj.screens
+                .iter()
+                .enumerate()
+                .any(|(i, s)| i != idx && s.name == trimmed)
+        };
+        if already_taken {
+            return;
+        }
+        let new_name = trimmed.to_string();
+        self.do_action(move |proj| {
+            proj.rename_screen(&old_name, &new_name);
+        });
+    }
+
+    /// Duplicates the screen at `idx`, inserting the copy right after it
+    /// with a disambiguated name ("Name Copy", or "Name Copy 2" if taken).
+    /// The duplicate becomes the active screen.
+    pub fn duplicate_screen(&self, idx: usize) {
+        let (name, screen) = {
+            let proj = self.project.get_untracked();
+            let Some(screen) = proj.screens.get(idx) else {
+                return;
+            };
+            (screen.name.clone(), screen.clone())
+        };
+        let copy_name = unique_screen_name(&self.project.get_untracked(), &format!("{name} Copy"));
+        self.do_action(move |proj| {
+            let mut copy = screen.clone();
+            copy.name = copy_name;
+            // A duplicated screen is never the start screen — the original
+            // keeps that role to avoid two "start" screens in the project.
+            copy.is_start = false;
+            // Refresh node IDs inside the cloned tree so selection/undo
+            // don't collide with the source screen.
+            copy.root = copy.root.deep_clone();
+            let insert_at = (idx + 1).min(proj.screens.len());
+            proj.screens.insert(insert_at, copy);
+        });
+        self.active_screen.set_unchecked(idx + 1);
+        self.canvas.selection.update(|s| s.clear());
+    }
+
+    /// Deletes the screen at `idx`. Refuses to delete the last remaining
+    /// screen so the project always has at least one. If the deleted screen
+    /// was the active one, the neighbor to its left takes over (or right,
+    /// if it was at index 0).
+    pub fn delete_screen(&self, idx: usize) {
+        let screen_count = self.project.get_untracked().screens.len();
+        if screen_count <= 1 {
+            return;
+        }
+        let was_start = self
+            .project
+            .get_untracked()
+            .screens
+            .get(idx)
+            .map(|s| s.is_start)
+            .unwrap_or(false);
+        self.do_action(move |proj| {
+            if idx >= proj.screens.len() {
+                return;
+            }
+            proj.screens.remove(idx);
+            // If the removed screen was the start screen, promote the first
+            // remaining screen so the project still has a designated entry.
+            if was_start && !proj.screens.is_empty() {
+                proj.screens[0].is_start = true;
+            }
+        });
+        // Clamp active screen and clear selection since the active tree
+        // may have changed.
+        let active = self.active_screen.get_untracked();
+        let new_len = self.project.get_untracked().screens.len();
+        if new_len > 0 && active >= new_len {
+            self.active_screen.set_unchecked(new_len - 1);
+        } else if active > idx {
+            self.active_screen.set_unchecked(active - 1);
+        } else if active == idx {
+            // Stay put — the screen that was to the right of the deleted
+            // one now occupies the same index, unless we ran off the end.
+            let clamped = active.min(new_len.saturating_sub(1));
+            self.active_screen.set_unchecked(clamped);
+        }
+        self.canvas.selection.update(|s| s.clear());
+    }
+
+    /// Moves a screen from `from` to `to`, keeping the currently active
+    /// screen in view even if its index shifts as a result of the move.
+    pub fn move_screen(&self, from: usize, to: usize) {
+        let screen_count = self.project.get_untracked().screens.len();
+        if from == to || from >= screen_count || to >= screen_count {
+            return;
+        }
+        let active_before = self.active_screen.get_untracked();
+        self.do_action(move |proj| {
+            let screen = proj.screens.remove(from);
+            let insert_at = to.min(proj.screens.len());
+            proj.screens.insert(insert_at, screen);
+        });
+        // Recompute the active index so the same screen stays selected.
+        let new_active = if active_before == from {
+            to
+        } else if from < active_before && to >= active_before {
+            active_before - 1
+        } else if from > active_before && to <= active_before {
+            active_before + 1
+        } else {
+            active_before
+        };
+        self.active_screen.set_unchecked(new_active);
+    }
+
+    /// Marks the screen at `idx` as the start screen, unsetting the flag on
+    /// any other screen that previously held it. A project always has
+    /// exactly one start screen.
+    pub fn set_start_screen(&self, idx: usize) {
+        let already_start = self
+            .project
+            .get_untracked()
+            .screens
+            .get(idx)
+            .map(|s| s.is_start)
+            .unwrap_or(false);
+        if already_start {
+            return;
+        }
+        self.do_action(move |proj| {
+            for (i, screen) in proj.screens.iter_mut().enumerate() {
+                screen.is_start = i == idx;
+            }
+        });
     }
 
     /// Removes selected node IDs that no longer exist in the project.
@@ -1237,6 +1466,12 @@ impl Workspace {
             .min_second(400.0)
             .build();
 
+        // Search palette floats above the canvas when Cmd+F is active.
+        // It lives *inside* main_area so it anchors to the workspace rather
+        // than the whole window (the menu bar / toolbar shouldn't intrude
+        // under the search card).
+        let search_palette = self.build_search_palette();
+
         // Main area fills all remaining vertical space
         let main_area = View::new()
             .style(
@@ -1272,6 +1507,7 @@ impl Workspace {
                 tb,
                 main_area,
                 sb,
+                search_palette,
                 prefs_modal,
                 welcome_modal,
                 history_modal,
@@ -1447,19 +1683,19 @@ impl Workspace {
             items.push(align_btn(
                 IconSource::Texture(ti.align_left),
                 "Align left",
-                "Align left",
+                "Align left (\u{2318}\u{2325}\u{2190})",
                 AlignAction::Left,
             ));
             items.push(align_btn(
                 IconSource::Texture(ti.align_center_h),
                 "Align center horizontal",
-                "Align center",
+                "Align center (\u{2318}\u{2325}H)",
                 AlignAction::CenterH,
             ));
             items.push(align_btn(
                 IconSource::Texture(ti.align_right),
                 "Align right",
-                "Align right",
+                "Align right (\u{2318}\u{2325}\u{2192})",
                 AlignAction::Right,
             ));
 
@@ -1468,19 +1704,19 @@ impl Workspace {
             items.push(align_btn(
                 IconSource::Texture(ti.align_top),
                 "Align top",
-                "Align top",
+                "Align top (\u{2318}\u{2325}\u{2191})",
                 AlignAction::Top,
             ));
             items.push(align_btn(
                 IconSource::Texture(ti.align_center_v),
                 "Align center vertical",
-                "Align middle",
+                "Align middle (\u{2318}\u{2325}M)",
                 AlignAction::CenterV,
             ));
             items.push(align_btn(
                 IconSource::Texture(ti.align_bottom),
                 "Align bottom",
-                "Align bottom",
+                "Align bottom (\u{2318}\u{2325}\u{2193})",
                 AlignAction::Bottom,
             ));
 
@@ -1503,13 +1739,23 @@ impl Workspace {
         toolbar(items).build()
     }
 
-    /// Builds the screen list panel.
+    /// Builds the screen list panel — header, draggable rows with inline
+    /// rename + context menu, and an Add Screen button.
+    ///
+    /// Each row is both draggable (`ScreenDragPayload` carrying the source
+    /// index) and a drop_zone that accepts the same payload. Dropping on
+    /// a row inserts the dragged screen at that index. Right-click opens
+    /// a single shared ContextMenuRegistration registered on the outer
+    /// panel; menu actions dispatch to [`Workspace::rename_screen`] and
+    /// friends so they share one undo history with canvas edits.
     fn build_screen_list(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
         let body = theme.font_size();
         let proj = self.project.get();
         let active_idx = self.active_screen.get();
+        let screen_count = proj.screens.len();
+        let rename_target = self.screen_rename_target.get();
 
         let mut items: Vec<View> = vec![
             label("Screens")
@@ -1520,49 +1766,12 @@ impl Workspace {
         ];
 
         for (i, screen) in proj.screens.iter().enumerate() {
-            let is_active = i == active_idx;
-            let screen_label = if screen.is_start {
-                format!("* {}", screen.name)
-            } else {
-                screen.name.clone()
-            };
-
-            let text_color = if is_active { tc.primary } else { tc.text };
-            let bg = if is_active {
-                tc.primary.with_alpha(0.1)
-            } else {
-                lumina::Color::TRANSPARENT
-            };
-
-            let mut row = label(&screen_label)
-                .font_size(body)
-                .color(text_color)
-                .build()
-                .with_style(move |s| {
-                    s.padding_vh(4.0, 8.0)
-                        .width_percent(100.0)
-                        .background(bg)
-                        .corner_radius(4.0)
-                        .cursor(CursorStyle::Pointer)
-                })
-                .hover_style(
-                    StyleOverride::new().background(tc.text.with_alpha(0.06)),
-                );
-
-            row = row
-                .role(Role::ListItem)
-                .label(&screen.name)
-                .on_click_event({
-                    let active_screen = self.active_screen.clone();
-                    let selection = self.canvas.selection.clone();
-                    move |_| {
-                        active_screen.set(i);
-                        selection.update(|s| s.clear());
-                        EventResult::Consume
-                    }
-                });
-
-            items.push(row);
+            items.push(self.build_screen_row(
+                i,
+                screen,
+                active_idx == i,
+                rename_target == Some(i),
+            ));
         }
 
         // Add screen button
@@ -1571,27 +1780,14 @@ impl Workspace {
                 .variant(widgets::ButtonVariant::Ghost)
                 .build()
                 .on_click_event({
-                    let project = self.project.clone();
-                    let active_screen = self.active_screen.clone();
-                    let undo = self.undo.clone();
+                    let ws = self.clone();
                     move |_| {
-                        let new_idx;
-                        {
-                            let proj = project.get();
-                            new_idx = proj.screens.len();
-                        }
-                        undo.borrow_mut().push(project.get_untracked());
-                        project.update(|proj| {
-                            let name = format!("Screen {}", proj.screens.len() + 1);
-                            proj.screens.push(Screen::new(&name));
-                        });
-                        active_screen.set_unchecked(new_idx);
+                        ws.add_screen();
                         EventResult::Consume
                     }
                 }),
         );
 
-        let screen_count = proj.screens.len();
         let content = vstack(items)
             .gap(4.0)
             .build()
@@ -1631,11 +1827,773 @@ impl Workspace {
                 }
             });
 
+        let ctx_registration = self.build_screen_context_menu_registration();
+
         panel()
             .corner_radius(0.0)
             .build(vec![scrollable])
             .with_style(|s| s.width_percent(100.0))
+            .user_data(ctx_registration)
             .role(Role::Navigation)
             .label("Screen list")
+    }
+
+    /// Builds a single screen list row — either a label (with start-screen
+    /// dot, drag + drop, right-click) or an inline text_input when the row
+    /// is currently being renamed.
+    fn build_screen_row(
+        &self,
+        i: usize,
+        screen: &Screen,
+        is_active: bool,
+        is_renaming: bool,
+    ) -> View {
+        let theme = ThemeContext::current_theme();
+        let tc = theme.colors().clone();
+        let body = theme.font_size();
+        let small = theme.small_size();
+        let text_color = if is_active { tc.primary } else { tc.text };
+        let bg = if is_active {
+            tc.primary.with_alpha(0.1)
+        } else {
+            lumina::Color::TRANSPARENT
+        };
+        let hover_bg = tc.text.with_alpha(0.06);
+        let a11y_label = screen.name.clone();
+
+        // Body content: either an inline text_input (rename mode) or a
+        // label (optionally prefixed with the start-screen indicator dot).
+        let content: View = if is_renaming {
+            let ws = self.clone();
+            text_input(&self.screen_rename_buffer)
+                .request_focus()
+                .on_submit({
+                    let ws = ws.clone();
+                    move |_| ws.commit_screen_rename()
+                })
+                .on_blur({
+                    let ws = ws.clone();
+                    move || ws.commit_screen_rename()
+                })
+                .build()
+                .with_style(|s| s.width_percent(100.0).flex_grow(1.0))
+        } else if screen.is_start {
+            // Start screen gets a primary-colored dot as an affordance —
+            // same visual language as the dirty-file bullet in the status
+            // bar, so the two "state markers" feel consistent.
+            let dot = View::new().style(
+                Style::new()
+                    .width(6.0)
+                    .height(6.0)
+                    .corner_radius(3.0)
+                    .background(tc.primary),
+            );
+            let lbl = label(&screen.name)
+                .font_size(body)
+                .color(text_color)
+                .build();
+            // Narrow accessibility hint appended to the name so assistive
+            // technology conveys the indicator's meaning without leaning
+            // on the visual dot.
+            let hint = label("start")
+                .font_size(small)
+                .color(tc.text_secondary)
+                .build();
+            View::new()
+                .style(
+                    Style::new()
+                        .row()
+                        .gap(6.0)
+                        .align(lumina::AlignItems::Center)
+                        .width_percent(100.0),
+                )
+                .children(vec![dot, lbl, hint])
+        } else {
+            label(&screen.name)
+                .font_size(body)
+                .color(text_color)
+                .build()
+                .with_style(|s| s.flex_grow(1.0))
+        };
+
+        let mut row = View::new()
+            .style(
+                Style::new()
+                    .row()
+                    .align(lumina::AlignItems::Center)
+                    .padding_vh(4.0, 8.0)
+                    .width_percent(100.0)
+                    .background(bg)
+                    .corner_radius(4.0)
+                    .cursor(CursorStyle::Pointer),
+            )
+            .child(content)
+            .role(Role::ListItem)
+            .label(&a11y_label);
+
+        // Hover affordance only applies when not in rename mode — an
+        // actively edited row shouldn't flicker under the cursor.
+        if !is_renaming {
+            row = row.hover_style(StyleOverride::new().background(hover_bg));
+        }
+
+        // Click to activate (not applicable in rename mode — the text_input
+        // captures its own clicks).
+        if !is_renaming {
+            row = row.on_click_event({
+                let active = self.active_screen.clone();
+                let selection = self.canvas.selection.clone();
+                move |_| {
+                    active.set(i);
+                    selection.update(|s| s.clear());
+                    EventResult::Consume
+                }
+            });
+
+            // Right-click: open the shared context menu anchored at the
+            // click position with this row's index as the target.
+            row = row.on_context_menu({
+                let ctx_visible = self.screen_ctx_visible.clone();
+                let ctx_pos = self.screen_ctx_position.clone();
+                let ctx_target = self.screen_ctx_target.clone();
+                let active = self.active_screen.clone();
+                let selection = self.canvas.selection.clone();
+                move |e| {
+                    // Mirror Finder/VS Code: right-click selects the row.
+                    active.set(i);
+                    selection.update(|s| s.clear());
+                    ctx_target.set(Some(i));
+                    ctx_pos.set((e.x, e.y));
+                    ctx_visible.set(true);
+                    EventResult::Consume
+                }
+            });
+        }
+
+        // Draggable + drop zone for reorder. Wrap before draggable so the
+        // drop_zone sees the drag payload before the draggable handler.
+        let drop_highlight = StyleOverride {
+            border_width: Some(1.5),
+            border_color: Some(tc.primary.with_alpha(0.7)),
+            background: Some(tc.primary.with_alpha(0.08)),
+            ..StyleOverride::default()
+        };
+        let mut row = drop_zone(row)
+            .accepts_fn(|data| data.get::<ScreenDragPayload>().is_some())
+            .on_drop({
+                let ws = self.clone();
+                move |data, _x, _y| {
+                    if let Some(payload) = data.get::<ScreenDragPayload>() {
+                        ws.move_screen(payload.from_index, i);
+                        return EventResult::Consume;
+                    }
+                    EventResult::Propagate
+                }
+            })
+            .highlight_style(drop_highlight)
+            .build();
+
+        // Make the row draggable (unless we're actively renaming it — in
+        // that case the text_input owns the interactions).
+        if !is_renaming {
+            row = row.draggable(DragData::new(ScreenDragPayload { from_index: i }));
+        }
+
+        row
+    }
+
+    /// Builds the ContextMenuRegistration for the screen list — shared
+    /// across all rows so there's only one overlay to position and dismiss.
+    fn build_screen_context_menu_registration(&self) -> OverlayRegistration {
+        #[allow(clippy::arc_with_non_send_sync)]
+        let content: Arc<dyn Fn() -> View> = {
+            let ws = self.clone();
+            Arc::new(move || ws.build_screen_context_menu_content())
+        };
+        OverlayRegistration::ContextMenu(ContextMenuRegistration {
+            visible: self.screen_ctx_visible.clone(),
+            position: self.screen_ctx_position.clone(),
+            content,
+            placement: OverlayAlignment::BottomStart,
+            offset: 0.0,
+            flip: true,
+            dismiss_on_outside: true,
+        })
+    }
+
+    fn build_screen_context_menu_content(&self) -> View {
+        let close_signal = self.screen_ctx_visible.clone();
+        let target = self.screen_ctx_target.get_untracked();
+
+        let items: Vec<MenuEntry> = if let Some(idx) = target {
+            let proj = self.project.get_untracked();
+            let screen_count = proj.screens.len();
+            let is_start = proj.screens.get(idx).is_some_and(|s| s.is_start);
+            let is_only = screen_count <= 1;
+            let is_first = idx == 0;
+            let is_last = idx + 1 >= screen_count;
+
+            let rename_ws = self.clone();
+            let dup_ws = self.clone();
+            let start_ws = self.clone();
+            let up_ws = self.clone();
+            let down_ws = self.clone();
+            let del_ws = self.clone();
+
+            vec![
+                menu_item("Rename\u{2026}")
+                    .action(move || rename_ws.begin_screen_rename(idx))
+                    .into(),
+                menu_item("Duplicate")
+                    .action(move || dup_ws.duplicate_screen(idx))
+                    .into(),
+                menu_separator(),
+                menu_item("Set as Start Screen")
+                    .disabled(is_start)
+                    .action(move || start_ws.set_start_screen(idx))
+                    .into(),
+                menu_separator(),
+                menu_item("Move Up")
+                    .disabled(is_first)
+                    .action(move || up_ws.move_screen(idx, idx.saturating_sub(1)))
+                    .into(),
+                menu_item("Move Down")
+                    .disabled(is_last)
+                    .action(move || down_ws.move_screen(idx, idx + 1))
+                    .into(),
+                menu_separator(),
+                menu_item("Delete")
+                    .disabled(is_only)
+                    .action(move || del_ws.delete_screen(idx))
+                    .into(),
+            ]
+        } else {
+            // Nothing targeted — fall back to a single Add Screen item so
+            // the empty-space right-click still does something useful.
+            let add_ws = self.clone();
+            vec![menu_item("Add Screen")
+                .action(move || add_ws.add_screen())
+                .into()]
+        };
+
+        menu(items).close_signal(&close_signal).build()
+    }
+
+    /// Begins an inline rename for the screen at `idx`. Seeds the rename
+    /// buffer with the screen's current name.
+    pub fn begin_screen_rename(&self, idx: usize) {
+        let name = self
+            .project
+            .get_untracked()
+            .screens
+            .get(idx)
+            .map(|s| s.name.clone())
+            .unwrap_or_default();
+        self.screen_rename_buffer.set(&name);
+        self.screen_rename_target.set(Some(idx));
+    }
+
+    /// Commits any pending screen rename. No-op if none in progress.
+    pub fn commit_screen_rename(&self) {
+        if let Some(idx) = self.screen_rename_target.get_untracked() {
+            let value = self.screen_rename_buffer.get();
+            self.rename_screen(idx, &value);
+            self.screen_rename_target.set(None);
+        }
+    }
+
+    /// Cancels any pending screen rename without committing.
+    pub fn cancel_screen_rename(&self) {
+        self.screen_rename_target.set(None);
+    }
+
+    // ── Project search (Cmd+F) ─────────────────────────────────────────────
+
+    /// Toggles the search palette. When opening, the query is cleared so
+    /// Cmd+F always starts fresh rather than resuming a previous search.
+    /// The text_input auto-focuses via its `.focused(true)` flag during the
+    /// next build pass.
+    pub fn toggle_search(&self) {
+        let visible = self.search_visible.get_untracked();
+        if visible {
+            self.close_search();
+        } else {
+            self.open_search();
+        }
+    }
+
+    /// Opens the search palette and resets the query.
+    pub fn open_search(&self) {
+        self.search_query.set("");
+        self.search_visible.set(true);
+    }
+
+    /// Closes the search palette without selecting anything.
+    pub fn close_search(&self) {
+        self.search_visible.set(false);
+    }
+
+    /// Jumps to a search hit: activates its screen, selects the node,
+    /// zooms-to-selection so it lands in view, and closes the palette.
+    fn pick_search_hit(&self, hit: &crate::description::SearchHit) {
+        let proj = self.project.get_untracked();
+        if proj.screens.get(hit.screen_idx).is_none() {
+            // Result stale — refuse rather than panic.
+            return;
+        }
+        self.active_screen.set_unchecked(hit.screen_idx);
+        let mut sel = std::collections::HashSet::new();
+        sel.insert(hit.node_id.clone());
+        self.canvas.selection.set(sel);
+        self.canvas.zoom_to_selection();
+        self.close_search();
+    }
+
+    /// Builds the search palette — a floating card positioned near the top
+    /// of the main area that shows the query input plus a scrollable result
+    /// list. Renders as an empty stub when `search_visible` is false so the
+    /// parent layout doesn't have to conditionally swap children.
+    fn build_search_palette(&self) -> View {
+        if !self.search_visible.get() {
+            return View::new();
+        }
+
+        let theme = ThemeContext::current_theme();
+        let tc = theme.colors();
+        let body = theme.font_size();
+        let small = theme.small_size();
+
+        // Query input — autofocuses on open so the user can start typing
+        // immediately. Pressing Enter picks the first hit; Escape closes.
+        let ws_submit = self.clone();
+        let input = text_input(&self.search_query)
+            .placeholder("Search widgets by name, type, or text\u{2026}")
+            .request_focus()
+            .on_submit(move |_| {
+                let proj = ws_submit.project.get_untracked();
+                let hits = proj.search(&ws_submit.search_query.get());
+                if let Some(first) = hits.first() {
+                    ws_submit.pick_search_hit(first);
+                }
+            })
+            .build()
+            .with_style(|s| s.width_percent(100.0));
+
+        // Header row: icon + input + close hint.
+        let header = View::new()
+            .style(
+                Style::new()
+                    .row()
+                    .gap(8.0)
+                    .align(lumina::AlignItems::Center)
+                    .padding(12.0)
+                    .width_percent(100.0),
+            )
+            .child(input);
+
+        // Results list. Live-filtered against the query. We cap the visible
+        // set to something reasonable so a 1-char query on a huge project
+        // can't bog the build down.
+        let query = self.search_query.get();
+        let proj = self.project.get();
+        let hits = proj.search(&query);
+        let result_count = hits.len();
+        const MAX_VISIBLE_RESULTS: usize = 50;
+
+        let results_view: View = if query.trim().is_empty() {
+            // Idle state: tell the user what they can search for.
+            label("Start typing to search widgets across all screens.")
+                .font_size(small)
+                .color(tc.text_secondary)
+                .build()
+                .with_style(|s| s.padding(12.0))
+        } else if hits.is_empty() {
+            label("No widgets match your search.")
+                .font_size(small)
+                .color(tc.text_secondary)
+                .build()
+                .with_style(|s| s.padding(12.0))
+        } else {
+            let mut rows: Vec<View> = Vec::new();
+            for hit in hits.iter().take(MAX_VISIBLE_RESULTS) {
+                rows.push(self.build_search_result_row(hit, tc, body, small));
+            }
+            if result_count > MAX_VISIBLE_RESULTS {
+                rows.push(
+                    label(format!(
+                        "\u{2026} and {} more (refine your search)",
+                        result_count - MAX_VISIBLE_RESULTS
+                    ))
+                    .font_size(small)
+                    .color(tc.text_secondary)
+                    .build()
+                    .with_style(|s| s.padding(8.0)),
+                );
+            }
+            scroll_view(
+                vstack(rows)
+                    .gap(0.0)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0)),
+            )
+            .scroll(&self.search_results_scroll)
+            .key_prefix("search-results")
+            .external_bounds()
+            .build()
+            .with_style(|s| s.width_percent(100.0).max_height(360.0))
+        };
+
+        // Card — floating panel, limited width, anchored near the top.
+        // The shadow and elevated surface read as "above the canvas."
+        let card = panel()
+            .corner_radius(10.0)
+            .build(vec![header, divider().build(), results_view])
+            .with_style(|s| {
+                s.width(520.0)
+                    .background(tc.surface_elevated)
+                    .border(1.0, tc.border)
+                    .shadow(32.0, lumina::Color::BLACK.with_alpha(0.25), [0.0, 12.0])
+            })
+            .role(Role::Dialog)
+            .label("Search project");
+
+        // Positioning wrapper: absolute, stretches the full width of the
+        // main area so we can center the card with flex justify. The outer
+        // view disables hit-testing so canvas clicks pass through except
+        // where the card itself sits.
+        View::new()
+            .style(
+                Style::new()
+                    .absolute()
+                    .left(0.0)
+                    .right(0.0)
+                    .top(80.0)
+                    .row()
+                    .justify(lumina::JustifyContent::Center)
+                    .pointer_events_none(),
+            )
+            .child(card.with_style(|s| s.pointer_events(true)))
+    }
+
+    /// Builds one clickable row in the search results list.
+    fn build_search_result_row(
+        &self,
+        hit: &crate::description::SearchHit,
+        tc: &lumina_ui::theme::ThemeColors,
+        body: f32,
+        small: f32,
+    ) -> View {
+        let display = hit.display_name.clone();
+        let subtitle = match &hit.snippet {
+            Some(snippet) => format!("{} \u{2022} {} \u{2022} {}", hit.type_name, hit.screen_name, snippet),
+            None => format!("{} \u{2022} {}", hit.type_name, hit.screen_name),
+        };
+
+        let main_line = label(&display)
+            .font_size(body)
+            .color(tc.text)
+            .build();
+        let sub_line = label(&subtitle)
+            .font_size(small)
+            .color(tc.text_secondary)
+            .build();
+
+        let content = vstack(vec![main_line, sub_line])
+            .gap(2.0)
+            .build()
+            .with_style(|s| s.width_percent(100.0));
+
+        View::new()
+            .style(
+                Style::new()
+                    .row()
+                    .align(lumina::AlignItems::Center)
+                    .width_percent(100.0)
+                    .padding_vh(8.0, 12.0)
+                    .cursor(CursorStyle::Pointer),
+            )
+            .child(content)
+            .hover_style(StyleOverride::new().background(tc.text.with_alpha(0.06)))
+            .on_click_event({
+                let ws = self.clone();
+                let hit = hit.clone();
+                move |_| {
+                    ws.pick_search_hit(&hit);
+                    EventResult::Consume
+                }
+            })
+            .role(Role::ListItem)
+            .label(&hit.display_name)
+    }
+}
+
+/// Drag payload for reordering screens in the screen list. Carries the
+/// source index so the drop handler can compute the new ordering.
+#[derive(Clone, Debug)]
+struct ScreenDragPayload {
+    from_index: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::preferences::Settings;
+    use crate::preferences_dialog::PreferencesState;
+
+    fn test_workspace() -> Workspace {
+        let project = Project::new("Test");
+        let settings = Settings::default();
+        let prefs = PreferencesState::new(&settings);
+        Workspace::new(project, prefs, settings)
+    }
+
+    fn names(ws: &Workspace) -> Vec<String> {
+        ws.project
+            .get_untracked()
+            .screens
+            .iter()
+            .map(|s| s.name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn unique_screen_name_respects_existing() {
+        let mut project = Project::new("P");
+        project.screens[0].name = "Screen".into();
+        project.screens.push(Screen::new("Screen 2"));
+        assert_eq!(unique_screen_name(&project, "Screen"), "Screen 3");
+        assert_eq!(unique_screen_name(&project, "Other"), "Other");
+    }
+
+    #[test]
+    fn add_screen_appends_and_activates() {
+        let ws = test_workspace();
+        let before = ws.project.get_untracked().screens.len();
+
+        ws.add_screen();
+
+        let after = ws.project.get_untracked().screens.len();
+        assert_eq!(after, before + 1);
+        assert_eq!(ws.active_screen.get_untracked(), after - 1);
+        assert!(ws.undo.borrow().can_undo(), "add_screen must be undoable");
+    }
+
+    #[test]
+    fn add_screen_picks_unique_name() {
+        let ws = test_workspace();
+        // Rename the initial screen to "Screen" so the next add should
+        // pick "Screen 2" — verifying the unique-name helper is plumbed.
+        ws.project.update(|p| p.screens[0].name = "Screen".into());
+        ws.add_screen();
+        let n = names(&ws);
+        assert_eq!(n, vec!["Screen", "Screen 2"]);
+    }
+
+    #[test]
+    fn rename_screen_commits_trimmed_name() {
+        let ws = test_workspace();
+        ws.rename_screen(0, "  Hero  ");
+        assert_eq!(ws.project.get_untracked().screens[0].name, "Hero");
+    }
+
+    #[test]
+    fn rename_screen_rejects_duplicate() {
+        let ws = test_workspace();
+        ws.add_screen(); // project now has 2 screens
+        ws.project.update(|p| p.screens[1].name = "Taken".into());
+        ws.rename_screen(0, "Taken");
+        // Index 0 must not have been renamed because index 1 already owns
+        // that name — silent rejection, not a panic.
+        assert_ne!(ws.project.get_untracked().screens[0].name, "Taken");
+    }
+
+    #[test]
+    fn rename_screen_empty_is_noop() {
+        let ws = test_workspace();
+        let before = ws.project.get_untracked().screens[0].name.clone();
+        ws.rename_screen(0, "   ");
+        assert_eq!(ws.project.get_untracked().screens[0].name, before);
+        assert!(!ws.undo.borrow().can_undo());
+    }
+
+    #[test]
+    fn duplicate_screen_inserts_after_with_copy_suffix() {
+        let ws = test_workspace();
+        ws.project.update(|p| p.screens[0].name = "Dashboard".into());
+        ws.duplicate_screen(0);
+        let n = names(&ws);
+        assert_eq!(n, vec!["Dashboard", "Dashboard Copy"]);
+        assert_eq!(ws.active_screen.get_untracked(), 1);
+    }
+
+    #[test]
+    fn duplicate_screen_bumps_copy_name_when_colliding() {
+        let ws = test_workspace();
+        ws.project.update(|p| {
+            p.screens[0].name = "A".into();
+            p.screens.push(Screen::new("A Copy"));
+        });
+        ws.duplicate_screen(0);
+        let n = names(&ws);
+        assert_eq!(n, vec!["A", "A Copy 2", "A Copy"]);
+    }
+
+    #[test]
+    fn delete_screen_refuses_last_one() {
+        let ws = test_workspace();
+        assert_eq!(ws.project.get_untracked().screens.len(), 1);
+        ws.delete_screen(0);
+        assert_eq!(ws.project.get_untracked().screens.len(), 1, "last screen must survive");
+    }
+
+    #[test]
+    fn delete_screen_promotes_new_start_if_needed() {
+        let ws = test_workspace();
+        // Make screen 0 the start, add two more. Delete screen 0 and
+        // check that screen 1 (now at index 0) inherits the start flag.
+        ws.project.update(|p| p.screens[0].is_start = true);
+        ws.add_screen();
+        ws.add_screen();
+        ws.delete_screen(0);
+        assert!(ws.project.get_untracked().screens[0].is_start);
+    }
+
+    #[test]
+    fn delete_screen_updates_active_index() {
+        let ws = test_workspace();
+        ws.add_screen();
+        ws.add_screen();
+        assert_eq!(ws.project.get_untracked().screens.len(), 3);
+        ws.active_screen.set_unchecked(2);
+        ws.delete_screen(0);
+        // Active should shift left by one since a lower-indexed screen was removed.
+        assert_eq!(ws.active_screen.get_untracked(), 1);
+    }
+
+    #[test]
+    fn move_screen_reorders() {
+        let ws = test_workspace();
+        ws.project.update(|p| p.screens[0].name = "A".into());
+        ws.add_screen();
+        ws.add_screen();
+        ws.project.update(|p| {
+            p.screens[1].name = "B".into();
+            p.screens[2].name = "C".into();
+        });
+        ws.move_screen(0, 2);
+        assert_eq!(names(&ws), vec!["B", "C", "A"]);
+    }
+
+    #[test]
+    fn move_screen_keeps_active_in_view() {
+        let ws = test_workspace();
+        ws.add_screen();
+        ws.add_screen();
+        // Active = screen at index 1. Moving index 0 → 2 should shift
+        // active to index 0 (since the screen at 1 now sits at 0).
+        ws.active_screen.set_unchecked(1);
+        ws.move_screen(0, 2);
+        assert_eq!(ws.active_screen.get_untracked(), 0);
+    }
+
+    #[test]
+    fn set_start_screen_unsets_others() {
+        let ws = test_workspace();
+        ws.add_screen();
+        ws.add_screen();
+        ws.project.update(|p| p.screens[0].is_start = true);
+
+        ws.set_start_screen(2);
+
+        let proj = ws.project.get_untracked();
+        assert!(!proj.screens[0].is_start);
+        assert!(!proj.screens[1].is_start);
+        assert!(proj.screens[2].is_start);
+    }
+
+    #[test]
+    fn screen_rename_flow_commits_buffer() {
+        let ws = test_workspace();
+        ws.begin_screen_rename(0);
+        ws.screen_rename_buffer.set("Renamed");
+        ws.commit_screen_rename();
+        assert!(ws.screen_rename_target.get_untracked().is_none());
+        assert_eq!(ws.project.get_untracked().screens[0].name, "Renamed");
+    }
+
+    #[test]
+    fn screen_rename_cancel_discards_buffer() {
+        let ws = test_workspace();
+        let before = ws.project.get_untracked().screens[0].name.clone();
+        ws.begin_screen_rename(0);
+        ws.screen_rename_buffer.set("Junk");
+        ws.cancel_screen_rename();
+        assert!(ws.screen_rename_target.get_untracked().is_none());
+        assert_eq!(ws.project.get_untracked().screens[0].name, before);
+    }
+
+    // ── Search ─────────────────────────────────────────────────────────
+    #[test]
+    fn toggle_search_flips_visibility_and_resets_query() {
+        let ws = test_workspace();
+        ws.search_query.set("stale");
+        ws.toggle_search();
+        assert!(ws.search_visible.get_untracked());
+        assert_eq!(ws.search_query.get(), "", "open must reset the query");
+        ws.toggle_search();
+        assert!(!ws.search_visible.get_untracked());
+    }
+
+    #[test]
+    fn pick_search_hit_jumps_to_screen_and_selects_node() {
+        let ws = test_workspace();
+        // Project: screen 0 has a label, screen 1 has a button named "Save".
+        ws.add_screen();
+        let save_node = WidgetNode::new(Widget::Button {
+            text: "Save".into(),
+            variant: crate::description::ButtonVariant::Primary,
+        });
+        let save_id = save_node.id.0.clone();
+        ws.project.update(|p| {
+            p.screens[1].root = WidgetNode::new(Widget::VStack { gap: None })
+                .with_child(save_node);
+        });
+
+        // Search for "Save" and pick the first hit.
+        let hits = ws.project.get_untracked().search("Save");
+        assert_eq!(hits.len(), 1);
+        ws.open_search();
+        ws.pick_search_hit(&hits[0]);
+
+        assert_eq!(ws.active_screen.get_untracked(), 1, "jumps to screen 1");
+        assert!(
+            ws.canvas.selection.get_untracked().contains(&save_id),
+            "selects the matched node"
+        );
+        assert!(!ws.search_visible.get_untracked(), "closes the palette");
+    }
+
+    #[test]
+    fn pick_search_hit_noop_for_stale_screen_index() {
+        let ws = test_workspace();
+        // Hand-build a hit pointing at a screen that doesn't exist —
+        // simulates what would happen if the project changed between
+        // search and pick without the palette being dismissed.
+        let hit = crate::description::SearchHit {
+            screen_idx: 99,
+            screen_name: "Ghost".into(),
+            node_id: "phantom".into(),
+            display_name: "Phantom".into(),
+            type_name: "Label",
+            snippet: None,
+        };
+        let active_before = ws.active_screen.get_untracked();
+        ws.open_search();
+        ws.pick_search_hit(&hit);
+        assert_eq!(ws.active_screen.get_untracked(), active_before);
+        assert!(
+            ws.search_visible.get_untracked(),
+            "stale hits must not close the palette",
+        );
     }
 }

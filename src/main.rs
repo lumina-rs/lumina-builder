@@ -436,6 +436,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 move || canvas.zoom_to_selection()
             },
         )
+        // ── Search ─────────────────────────────────────────────────────
+        .shortcut(
+            Shortcut::new(Modifier::Primary, Key::F),
+            "Search project",
+            {
+                let ws = ws.clone();
+                move || ws.toggle_search()
+            },
+        )
+        // ── Escape (global — fires even when a text input has focus) ──
+        // Priority: search palette > screen rename > tree panel rename.
+        // Each check is gated so Escape is a no-op when nothing dismissable
+        // is open, allowing the key to propagate normally.
+        .global_shortcut(Shortcut::key_only(Key::Escape), "Dismiss", {
+            let ws = ws.clone();
+            move || {
+                if ws.search_visible.get_untracked() {
+                    ws.close_search();
+                } else if ws.screen_rename_target.get_untracked().is_some() {
+                    ws.cancel_screen_rename();
+                } else if ws.tree_panel.rename_target.get_untracked().is_some() {
+                    ws.tree_panel.cancel_rename();
+                }
+            }
+        })
         // ── Tool mode shortcuts ────────────────────────────────────────
         .shortcut(Shortcut::key_only(Key::V), "Selection tool", {
             let tool_mode = ws.canvas.tool_mode.clone();
@@ -445,6 +470,58 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let tool_mode = ws.canvas.tool_mode.clone();
             move || tool_mode.set(canvas::ToolMode::Pan)
         })
+        // ── Alignment shortcuts ────────────────────────────────────────
+        // Cmd+Alt+arrow aligns the selection's flow-container parent along
+        // the corresponding edge; Cmd+Alt+H/V centers. No-ops silently when
+        // the selection's parent isn't a flow container.
+        .shortcut(
+            Shortcut::with_modifiers([Modifier::Primary, Modifier::Alt], Key::Left),
+            "Align left",
+            {
+                let canvas = ws.canvas.clone();
+                move || canvas.align_selected(canvas::AlignAction::Left)
+            },
+        )
+        .shortcut(
+            Shortcut::with_modifiers([Modifier::Primary, Modifier::Alt], Key::Right),
+            "Align right",
+            {
+                let canvas = ws.canvas.clone();
+                move || canvas.align_selected(canvas::AlignAction::Right)
+            },
+        )
+        .shortcut(
+            Shortcut::with_modifiers([Modifier::Primary, Modifier::Alt], Key::Up),
+            "Align top",
+            {
+                let canvas = ws.canvas.clone();
+                move || canvas.align_selected(canvas::AlignAction::Top)
+            },
+        )
+        .shortcut(
+            Shortcut::with_modifiers([Modifier::Primary, Modifier::Alt], Key::Down),
+            "Align bottom",
+            {
+                let canvas = ws.canvas.clone();
+                move || canvas.align_selected(canvas::AlignAction::Bottom)
+            },
+        )
+        .shortcut(
+            Shortcut::with_modifiers([Modifier::Primary, Modifier::Alt], Key::H),
+            "Center horizontally",
+            {
+                let canvas = ws.canvas.clone();
+                move || canvas.align_selected(canvas::AlignAction::CenterH)
+            },
+        )
+        .shortcut(
+            Shortcut::with_modifiers([Modifier::Primary, Modifier::Alt], Key::M),
+            "Center vertically",
+            {
+                let canvas = ws.canvas.clone();
+                move || canvas.align_selected(canvas::AlignAction::CenterV)
+            },
+        )
         // ── Build UI ────────────────────────────────────────────────────
         .build({
             let scheme = scheme.clone();

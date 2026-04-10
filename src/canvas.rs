@@ -879,13 +879,20 @@ impl CanvasState {
             None => return,
         };
 
-        // Find parent and determine its axis.
+        // Find parent and determine its axis. Alignment only makes sense on
+        // flow containers (HStack / VStack); other parents (ZStack, Panel,
+        // etc.) don't have a main axis to align along, so this is a no-op
+        // rather than pushing a misleading undo snapshot.
         let proj = self.project.get_untracked();
         let idx = self.active_screen.get_untracked();
         let Some(screen) = proj.screens.get(idx) else { return };
         let Some((parent, _)) = screen.root.find_parent_of(&first_id) else { return };
 
-        let is_row = matches!(parent.widget, Widget::HStack { .. });
+        let is_row = match parent.widget {
+            Widget::HStack { .. } => true,
+            Widget::VStack { .. } => false,
+            _ => return,
+        };
 
         // Determine which property to set.
         let (property, value) = align.resolve(is_row);
@@ -1050,6 +1057,87 @@ impl CanvasState {
             if let Some(node) = root.find_node_mut(&id) {
                 node.hidden = !node.hidden;
             }
+        });
+    }
+
+    /// Rename a node. Empty or whitespace-only names clear the custom name
+    /// (the node falls back to its widget type name in the layers tree and
+    /// inspector). Trims surrounding whitespace.
+    pub fn rename_node(&self, node_id: &str, new_name: &str) {
+        let trimmed = new_name.trim();
+        let id = node_id.to_string();
+        // Read current name first to skip no-op renames — avoids polluting
+        // undo history with dozens of identical snapshots when the user
+        // opens and cancels an inline rename without typing.
+        let current = {
+            let proj = self.project.get_untracked();
+            let screen_idx = self.active_screen.get_untracked();
+            proj.screens
+                .get(screen_idx)
+                .and_then(|s| s.root.find_node(&id))
+                .and_then(|n| n.name.clone())
+        };
+        let next: Option<String> = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+        if current == next {
+            return;
+        }
+        self.snapshot_for_undo();
+        self.update_active_root(|root| {
+            if let Some(node) = root.find_node_mut(&id) {
+                node.name = next;
+            }
+        });
+    }
+
+    /// Move a node to the end of another screen's root. Undoable. No-op if
+    /// either the target screen doesn't exist or the node can't be found.
+    /// The moved node becomes the new selection and the target screen
+    /// becomes active, mirroring Finder "Move to Folder" behavior.
+    pub fn move_node_to_screen(&self, node_id: &str, target_screen_idx: usize) {
+        let id = node_id.to_string();
+        let source_idx = self.active_screen.get_untracked();
+        if source_idx == target_screen_idx {
+            return;
+        }
+
+        // Pre-flight: both screens exist, and the node is reachable from the
+        // source screen's root. Avoids pushing undo for a no-op.
+        {
+            let proj = self.project.get_untracked();
+            if proj.screens.get(target_screen_idx).is_none() {
+                return;
+            }
+            let Some(source) = proj.screens.get(source_idx) else {
+                return;
+            };
+            if source.root.find_node(&id).is_none() {
+                return;
+            }
+        }
+
+        self.snapshot_for_undo();
+        self.project.update(|proj| {
+            // Remove from source, then push into target. The two indices are
+            // read fresh here so the update closure doesn't capture stale
+            // references.
+            let removed = proj
+                .screens
+                .get_mut(source_idx)
+                .and_then(|s| s.root.remove_node(&id));
+            if let Some(node) = removed
+                && let Some(target) = proj.screens.get_mut(target_screen_idx)
+            {
+                target.root.children.push(node);
+            }
+        });
+        self.active_screen.set(target_screen_idx);
+        self.selection.update(|s| {
+            s.clear();
+            s.insert(id);
         });
     }
 
@@ -2004,7 +2092,7 @@ fn build_selection_handles() -> Vec<View> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::description::{Project, Widget, WidgetNode};
+    use crate::description::{Project, Screen, Widget, WidgetNode};
     use lumina::{AlignItems, JustifyContent};
 
     fn test_canvas() -> CanvasState {
@@ -2541,6 +2629,28 @@ mod tests {
     }
 
     #[test]
+    fn align_selected_noop_on_non_flow_parent() {
+        // A ZStack has no main axis, so align_selected must refuse to touch
+        // the parent — otherwise a keyboard shortcut would silently push an
+        // undo snapshot with an irrelevant style mutation.
+        let canvas = test_canvas();
+        let child = WidgetNode::new(Widget::Label { text: "hi".into() });
+        let child_id = child.id.0.clone();
+        let zstack = WidgetNode::new(Widget::ZStack).with_child(child);
+        let zstack_id = zstack.id.0.clone();
+        canvas.project.update(|p| p.screens[0].root = zstack);
+        canvas.selection.update(|s| { s.insert(child_id); });
+
+        canvas.align_selected(AlignAction::CenterH);
+
+        let proj = canvas.project.get_untracked();
+        let parent = proj.screens[0].root.find_node(&zstack_id);
+        assert_eq!(parent.map(|n| n.style.align_items), Some(None));
+        assert_eq!(parent.map(|n| n.style.justify_content), Some(None));
+        assert!(!canvas.undo.borrow().can_undo(), "no-op must not push undo");
+    }
+
+    #[test]
     fn align_selected_sets_parent_align_items() {
         let canvas = test_canvas();
         let child = WidgetNode::new(Widget::Label { text: "hi".into() });
@@ -2597,5 +2707,121 @@ mod tests {
         assert!(restored.is_some());
         let restored = restored.unwrap();
         assert_eq!(restored.screens[0].root.find_node(&vstack_id).map(|n| n.style.align_items), Some(None));
+    }
+
+    #[test]
+    fn rename_node_sets_name() {
+        let canvas = test_canvas();
+        let child = WidgetNode::new(Widget::Label { text: "hi".into() });
+        let child_id = child.id.0.clone();
+        let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(child);
+        canvas.project.update(|p| p.screens[0].root = root);
+
+        canvas.rename_node(&child_id, "Greeting");
+
+        let proj = canvas.project.get_untracked();
+        let node = proj.screens[0].root.find_node(&child_id);
+        assert_eq!(node.and_then(|n| n.name.as_deref()), Some("Greeting"));
+    }
+
+    #[test]
+    fn rename_node_trims_whitespace() {
+        let canvas = test_canvas();
+        let child = WidgetNode::new(Widget::Label { text: "hi".into() });
+        let child_id = child.id.0.clone();
+        let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(child);
+        canvas.project.update(|p| p.screens[0].root = root);
+
+        canvas.rename_node(&child_id, "  Hero Label  ");
+
+        let proj = canvas.project.get_untracked();
+        let node = proj.screens[0].root.find_node(&child_id);
+        assert_eq!(node.and_then(|n| n.name.as_deref()), Some("Hero Label"));
+    }
+
+    #[test]
+    fn rename_node_empty_clears_custom_name() {
+        let canvas = test_canvas();
+        let mut child = WidgetNode::new(Widget::Label { text: "hi".into() });
+        child.name = Some("Old Name".into());
+        let child_id = child.id.0.clone();
+        let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(child);
+        canvas.project.update(|p| p.screens[0].root = root);
+
+        canvas.rename_node(&child_id, "   ");
+
+        let proj = canvas.project.get_untracked();
+        let node = proj.screens[0].root.find_node(&child_id);
+        assert_eq!(node.and_then(|n| n.name.clone()), None);
+    }
+
+    #[test]
+    fn rename_node_noop_skips_undo() {
+        let canvas = test_canvas();
+        let mut child = WidgetNode::new(Widget::Label { text: "hi".into() });
+        child.name = Some("Hero".into());
+        let child_id = child.id.0.clone();
+        let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(child);
+        canvas.project.update(|p| p.screens[0].root = root);
+
+        canvas.rename_node(&child_id, "Hero");
+
+        assert!(!canvas.undo.borrow().can_undo(), "no-op rename must not push undo");
+    }
+
+    #[test]
+    fn move_node_to_screen_transfers_subtree() {
+        let canvas = test_canvas();
+        // Add a second screen.
+        canvas.project.update(|p| p.screens.push(Screen::new("Two")));
+        let child = WidgetNode::new(Widget::Label { text: "hi".into() });
+        let child_id = child.id.0.clone();
+        let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(child);
+        canvas.project.update(|p| p.screens[0].root = root);
+
+        canvas.move_node_to_screen(&child_id, 1);
+
+        let proj = canvas.project.get_untracked();
+        assert!(proj.screens[0].root.find_node(&child_id).is_none(),
+            "source screen must no longer contain the node");
+        assert!(proj.screens[1].root.find_node(&child_id).is_some(),
+            "target screen must now contain the node");
+        assert_eq!(canvas.active_screen.get_untracked(), 1, "active screen follows the move");
+        assert!(canvas.selection.get_untracked().contains(&child_id),
+            "moved node becomes the new selection");
+    }
+
+    #[test]
+    fn move_node_to_same_screen_is_noop() {
+        let canvas = test_canvas();
+        canvas.project.update(|p| p.screens.push(Screen::new("Two")));
+        let child = WidgetNode::new(Widget::Label { text: "hi".into() });
+        let child_id = child.id.0.clone();
+        let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(child);
+        canvas.project.update(|p| p.screens[0].root = root);
+
+        canvas.move_node_to_screen(&child_id, 0);
+
+        assert!(!canvas.undo.borrow().can_undo(), "same-screen move must not push undo");
+    }
+
+    #[test]
+    fn move_node_to_screen_is_undoable() {
+        let canvas = test_canvas();
+        canvas.project.update(|p| p.screens.push(Screen::new("Two")));
+        let child = WidgetNode::new(Widget::Label { text: "hi".into() });
+        let child_id = child.id.0.clone();
+        let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(child);
+        canvas.project.update(|p| p.screens[0].root = root);
+
+        canvas.move_node_to_screen(&child_id, 1);
+        assert!(canvas.undo.borrow().can_undo());
+
+        let current = canvas.project.get_untracked();
+        let restored = canvas.undo.borrow_mut().undo(current).expect("undo returns state");
+        assert!(restored.screens[0].root.find_node(&child_id).is_some(),
+            "undo puts the node back in screen 0");
+        assert!(restored.screens[1].root.find_node(&child_id).is_none(),
+            "undo removes the node from screen 1");
     }
 }
