@@ -730,22 +730,38 @@ impl StudioTheme {
         let shadow_sm = if no_shadows {
             ShadowPreset::NONE
         } else {
-            ShadowPreset { softness: 6.0, color: Color::linear(0.0, 0.0, 0.0, 0.08 * alpha_scale), offset: [0.0, 2.0] }
+            ShadowPreset {
+                softness: 6.0,
+                color: Color::linear(0.0, 0.0, 0.0, 0.08 * alpha_scale),
+                offset: [0.0, 2.0],
+            }
         };
         let shadow_md = if no_shadows {
             ShadowPreset::NONE
         } else {
-            ShadowPreset { softness: 8.0, color: Color::linear(0.0, 0.0, 0.0, 0.10 * alpha_scale), offset: [0.0, 2.0] }
+            ShadowPreset {
+                softness: 8.0,
+                color: Color::linear(0.0, 0.0, 0.0, 0.10 * alpha_scale),
+                offset: [0.0, 2.0],
+            }
         };
         let shadow_lg = if no_shadows {
             ShadowPreset::NONE
         } else {
-            ShadowPreset { softness: 16.0, color: Color::linear(0.0, 0.0, 0.0, 0.12 * alpha_scale), offset: [0.0, 4.0] }
+            ShadowPreset {
+                softness: 16.0,
+                color: Color::linear(0.0, 0.0, 0.0, 0.12 * alpha_scale),
+                offset: [0.0, 4.0],
+            }
         };
         let shadow_xl = if no_shadows {
             ShadowPreset::NONE
         } else {
-            ShadowPreset { softness: 24.0, color: Color::linear(0.0, 0.0, 0.0, 0.18 * alpha_scale), offset: [0.0, 6.0] }
+            ShadowPreset {
+                softness: 24.0,
+                color: Color::linear(0.0, 0.0, 0.0, 0.18 * alpha_scale),
+                offset: [0.0, 6.0],
+            }
         };
 
         Self {
@@ -920,7 +936,11 @@ impl StudioTheme {
                         border_width: 0.0,
                         border_color: Color::TRANSPARENT,
                         shadow_softness: if no_shadows { 0.0 } else { 4.0 },
-                        shadow_color: if no_shadows { Color::TRANSPARENT } else { pal!(ACCENT).with_alpha(0.3) },
+                        shadow_color: if no_shadows {
+                            Color::TRANSPARENT
+                        } else {
+                            pal!(ACCENT).with_alpha(0.3)
+                        },
                         shadow_offset: [0.0, 1.0],
                         material: ThumbMaterial::Solid,
                     }),
@@ -968,6 +988,7 @@ impl StudioTheme {
                 shadow: shadow_sm.softness,
                 shadow_color: Some(shadow_sm.color),
                 glass_blur: 0.0,
+                material: None,
             },
 
             list: ListTheme {
@@ -1085,6 +1106,8 @@ impl StudioTheme {
                     Scheme::HighContrast => highcontrast::SURFACE_1,
                 }),
                 border_color: Some(pal!(BORDER)),
+                glass_blur: 0.0,
+                material: None,
 
                 item_height: m.item_height,
                 item_padding: m.item_padding,
