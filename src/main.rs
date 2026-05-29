@@ -534,10 +534,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let sp = size_preset.get();
                 set_studio_theme(s, sp, widget_icons.get());
 
-                // Reflect dirty state and current file in the window title.
-                // Reading these signals here also subscribes the build
-                // closure to them, so saving / opening triggers a rebuild
-                // — which is what surfaces the new title to the OS.
+                // Subscribe to file_revision so the title updates on save, open,
+                // new, and dirty-state transitions. Project is read untracked —
+                // per-edit rebuilds are handled by individual panel components.
+                let _ = ws.file_revision.get();
                 cx.window().set_title(&ws.window_title());
 
                 ws.build()

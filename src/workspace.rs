@@ -23,6 +23,7 @@ use lumina_ui::widgets::{
     scroll_view, split_view, status_bar, text_input, toolbar, IconSource, MenuEntry,
     TextFieldState, ToolbarItem,
 };
+use lumina_ui::component;
 use lumina_ui::ScrollState;
 
 use crate::canvas::{AlignAction, CanvasState, ToolMode, apply_zoom_at};
@@ -617,28 +618,46 @@ impl Workspace {
     /// undo history.
     pub fn do_action(&self, f: impl FnOnce(&mut Project)) {
         let current = self.project.get_untracked();
+        let was_clean = !self.file.borrow().is_dirty(&current);
         self.undo.borrow_mut().push(current);
         self.project.update(f);
+        // First edit after save: bump file_revision so the window title
+        // picks up the dirty indicator without a full parent rebuild.
+        if was_clean {
+            self.file_revision.update(|r| *r += 1);
+        }
     }
 
     /// Undoes the last action, restoring the previous project state.
     pub fn undo(&self) {
         let current = self.project.get_untracked();
+        let was_dirty = self.file.borrow().is_dirty(&current);
         // Borrow must be dropped before project.set() triggers a rebuild.
         let restored = self.undo.borrow_mut().undo(current);
         if let Some(restored) = restored {
+            let now_dirty = self.file.borrow().is_dirty(&restored);
             self.project.set(restored);
             self.validate_selection();
+            // Dirty-state changed (e.g. undid back to saved baseline, or
+            // re-dirtied after a save): bump file_revision for the title bar.
+            if was_dirty != now_dirty {
+                self.file_revision.update(|r| *r += 1);
+            }
         }
     }
 
     /// Redoes the last undone action.
     pub fn redo(&self) {
         let current = self.project.get_untracked();
+        let was_dirty = self.file.borrow().is_dirty(&current);
         let restored = self.undo.borrow_mut().redo(current);
         if let Some(restored) = restored {
+            let now_dirty = self.file.borrow().is_dirty(&restored);
             self.project.set(restored);
             self.validate_selection();
+            if was_dirty != now_dirty {
+                self.file_revision.update(|r| *r += 1);
+            }
         }
     }
 
@@ -848,9 +867,12 @@ impl Workspace {
 
     /// Returns the title that should appear in the window title bar:
     /// `"Project Name • Lumina Builder"` (with `•` prefix when dirty).
+    ///
+    /// Uses untracked reads so the caller controls which signals drive
+    /// title refreshes (typically `file_revision` only, not every project edit).
     pub fn window_title(&self) -> String {
-        let dirty = self.is_dirty();
-        let project = self.project.get();
+        let project = self.project.get_untracked();
+        let dirty = self.file.borrow().is_dirty(&project);
         let name = self.file.borrow().display_name(&project);
         if dirty {
             format!("\u{2022} {name} \u{2014} Lumina Builder")
@@ -1190,8 +1212,6 @@ impl Workspace {
 
     /// Builds the full workspace view.
     pub fn build(&self) -> View {
-        let theme = ThemeContext::current_theme();
-
         // ── Menu bar ─────────────────────────────────────────────────────
         #[cfg(feature = "profiler")]
         let menu_start = Instant::now();
@@ -1368,22 +1388,41 @@ impl Workspace {
         lumina_ui::record_build_phase("workspace:menu_bar", menu_start.elapsed());
 
         // ── Toolbar ──────────────────────────────────────────────────────
-        let tb = self.build_toolbar();
+        let tb = component("toolbar", {
+            let ws = self.clone();
+            move || {
+                // Track selection and project so alignment buttons reflect
+                // current state (can_align uses get_untracked internally).
+                let _ = ws.canvas.selection.get();
+                let _ = ws.project.get();
+                ws.build_toolbar()
+            }
+        });
 
         // ── Screen list (above palette) ────────────────────────��────────
-        #[cfg(feature = "profiler")]
-        let screen_list_start = Instant::now();
-
-        let screen_list = self.build_screen_list();
-
-        #[cfg(feature = "profiler")]
-        lumina_ui::record_build_phase("workspace:screen_list", screen_list_start.elapsed());
+        let screen_list = component("screen_list", {
+            let ws = self.clone();
+            move || {
+                #[cfg(feature = "profiler")]
+                let start = Instant::now();
+                let v = ws.build_screen_list();
+                #[cfg(feature = "profiler")]
+                lumina_ui::record_build_phase("workspace:screen_list", start.elapsed());
+                v
+            }
+        });
 
         // ── Layers tree panel ───────────────────────────────────────────
-        let layers_panel = self.tree_panel.build();
+        let layers_panel = component("layers", {
+            let tree_panel = self.tree_panel.clone();
+            move || tree_panel.build()
+        });
 
         // ── Palette (left sidebar) ──────────────────────────────────────
-        let palette_panel = self.palette.build();
+        let palette_panel = component("palette", {
+            let palette = self.palette.clone();
+            move || palette.build()
+        });
 
         // ── Left sidebar: screen list | layers | palette ─────────────────
         let left_sidebar = vstack(vec![
@@ -1397,76 +1436,36 @@ impl Workspace {
         .with_style(|s| s.width_percent(100.0).height_percent(100.0));
 
         // ── Canvas (center) ─────────────────────────────────────────────
-        let canvas_view = self.canvas.build_active();
+        let canvas_view = component("canvas", {
+            let canvas = self.canvas.clone();
+            move || {
+                // Track selection so the canvas rebuilds with updated
+                // highlights when nodes are selected from the tree panel.
+                // render_node reads selection via get_untracked, so without
+                // this explicit read the canvas Effect wouldn't subscribe.
+                let _ = canvas.selection.get();
+                canvas.build_active()
+            }
+        });
 
         // ── Inspector (right sidebar) ───────────────────────────────────
-        let inspector_panel = self.inspector.build();
+        let inspector_panel = component("inspector", {
+            let inspector = self.inspector.clone();
+            move || inspector.build()
+        });
 
         // ── Status bar ──────────────────────────────────────────────────
-        #[cfg(feature = "profiler")]
-        let status_start = Instant::now();
-
-        let zoom_pct = (self.canvas.zoom.get() * 100.0) as u32;
-        let sel_count = self.canvas.selection.get().len();
-        let proj = self.project.get();
-        let screen_name = proj
-            .screens
-            .get(self.active_screen.get())
-            .map(|s| s.name.as_str())
-            .unwrap_or("—");
-        let sel_text = if sel_count > 0 {
-            format!("{sel_count} selected")
-        } else {
-            "No selection".to_string()
-        };
-        // File indicator: leading "• " marks unsaved changes (matches the
-        // standard TextEdit / Xcode / VS Code dirty-document convention).
-        // Reading both signals here (via is_dirty) keeps the status bar in
-        // lockstep with file_revision and project changes.
-        let dirty = self.is_dirty();
-        let file_label = self.file.borrow().display_name(&proj);
-        let file_text = if dirty {
-            format!("\u{2022} {file_label}")
-        } else {
-            file_label
-        };
-        let small = theme.small_size();
-
-        // App theme picker (select in status bar right section).
-        // Signal lives on Workspace so the select's open/closed state survives rebuilds.
-        let theme_names: Vec<&str> = AppTheme::ALL.iter().map(|t| t.name()).collect();
-        let theme_select = widgets::select(&theme_names, &self.app_theme_idx)
-            .open_signal(&self.app_theme_open)
-            .on_change({
-                let project = self.project.clone();
-                let idx_sig = self.app_theme_idx.clone();
-                let undo = self.undo.clone();
-                move |idx: usize, _label: &str| {
-                    idx_sig.set(Some(idx));
-                    undo.borrow_mut().push(project.get_untracked());
-                    project.update(|p| p.app_theme = AppTheme::from_index(idx));
-                }
-            })
-            .build();
-
-        // File label uses primary color when dirty so the bullet glyph reads
-        // as a state indicator, not just punctuation.
-        let tc = theme.colors();
-        let file_color = if dirty { tc.primary } else { tc.text_secondary };
-        let sb = status_bar()
-            .left(vec![
-                label(&file_text).font_size(small).color(file_color).build(),
-                label(&sel_text).font_size(small).build(),
-            ])
-            .center(vec![label(screen_name).font_size(small).build()])
-            .right(vec![
-                theme_select,
-                label(format!("{zoom_pct}%")).font_size(small).build(),
-            ])
-            .build();
-
-        #[cfg(feature = "profiler")]
-        lumina_ui::record_build_phase("workspace:status_bar", status_start.elapsed());
+        let sb = component("status_bar", {
+            let ws = self.clone();
+            move || {
+                #[cfg(feature = "profiler")]
+                let start = Instant::now();
+                let v = ws.build_status_bar();
+                #[cfg(feature = "profiler")]
+                lumina_ui::record_build_phase("workspace:status_bar", start.elapsed());
+                v
+            }
+        });
 
         // ── Layout: [palette | canvas | inspector] | status ─────────���───
         let inner_split = split_view(canvas_view, inspector_panel)
@@ -1487,7 +1486,10 @@ impl Workspace {
         // It lives *inside* main_area so it anchors to the workspace rather
         // than the whole window (the menu bar / toolbar shouldn't intrude
         // under the search card).
-        let search_palette = self.build_search_palette();
+        let search_palette = component("search", {
+            let ws = self.clone();
+            move || ws.build_search_palette()
+        });
 
         // Main area fills all remaining vertical space
         let main_area = View::new()
@@ -1754,6 +1756,71 @@ impl Workspace {
         }
 
         toolbar(items).build()
+    }
+
+    /// Builds the status bar: file state, selection count, screen name,
+    /// zoom level, and the app theme picker.
+    fn build_status_bar(&self) -> View {
+        let theme = ThemeContext::current_theme();
+        let tc = theme.colors();
+        let small = theme.small_size();
+
+        let zoom_pct = (self.canvas.zoom.get() * 100.0) as u32;
+        let sel_count = self.canvas.selection.get().len();
+        let proj = self.project.get();
+        let screen_name = proj
+            .screens
+            .get(self.active_screen.get())
+            .map(|s| s.name.as_str())
+            .unwrap_or("\u{2014}");
+        let sel_text = if sel_count > 0 {
+            format!("{sel_count} selected")
+        } else {
+            "No selection".to_string()
+        };
+        // File indicator: leading "• " marks unsaved changes (matches the
+        // standard TextEdit / Xcode / VS Code dirty-document convention).
+        // Reading both signals here (via is_dirty) keeps the status bar in
+        // lockstep with file_revision and project changes.
+        let dirty = self.is_dirty();
+        let file_label = self.file.borrow().display_name(&proj);
+        let file_text = if dirty {
+            format!("\u{2022} {file_label}")
+        } else {
+            file_label
+        };
+
+        // App theme picker (select in status bar right section).
+        // Signal lives on Workspace so the select's open/closed state survives rebuilds.
+        let theme_names: Vec<&str> = AppTheme::ALL.iter().map(|t| t.name()).collect();
+        let theme_select = widgets::select(&theme_names, &self.app_theme_idx)
+            .open_signal(&self.app_theme_open)
+            .on_change({
+                let project = self.project.clone();
+                let idx_sig = self.app_theme_idx.clone();
+                let undo = self.undo.clone();
+                move |idx: usize, _label: &str| {
+                    idx_sig.set(Some(idx));
+                    undo.borrow_mut().push(project.get_untracked());
+                    project.update(|p| p.app_theme = AppTheme::from_index(idx));
+                }
+            })
+            .build();
+
+        // File label uses primary color when dirty so the bullet glyph reads
+        // as a state indicator, not just punctuation.
+        let file_color = if dirty { tc.primary } else { tc.text_secondary };
+        status_bar()
+            .left(vec![
+                label(&file_text).font_size(small).color(file_color).build(),
+                label(&sel_text).font_size(small).build(),
+            ])
+            .center(vec![label(screen_name).font_size(small).build()])
+            .right(vec![
+                theme_select,
+                label(format!("{zoom_pct}%")).font_size(small).build(),
+            ])
+            .build()
     }
 
     /// Builds the screen list panel — header, draggable rows with inline
