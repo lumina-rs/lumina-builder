@@ -108,6 +108,7 @@ A project contains one or more **screens** — each screen is a named `WidgetNod
 - [x] `Screen` struct: `name: String`, `root: WidgetNode`, `is_start: bool` (which screen shows on app launch)
 - [x] Project holds `Vec<Screen>` instead of a single `root: WidgetNode` (schema version bumped to 2)
 - [x] `EventAction` enum: `Message { name }` | `NavigateTo { screen }` — replaces plain string event values
+- [ ] `NavMode` enum on `NavigateTo`, named by effect on the back history: `Push` (default — adds to history, gains a Back path) | `Replace` (swaps the current page, history depth unchanged) | `Reset` (clears history so this becomes the only screen — tab/section switches). Field added as `NavigateTo { screen, mode: NavMode }` with `#[serde(default)]` so existing v2 projects (which predate the field) deserialize to `Push`. Maps directly onto the lumina-ui `NavPath` operations the exporter emits (`push` / `replace_top` / `set_root` — see §1.5 and `../lumina-ui/docs/NAVIGATION_PLAN.md`). Inspector exposes it as a `select` on `NavigateTo` event bindings. (Note: `Reset` here clears *navigation history* only — distinct from §1.11's preview "Restart / reset", which clears widget runtime state.)
 - [x] `Project::rename_screen()` updates all `NavigateTo` references across the project
 - [x] `Project::broken_nav_refs()` detects references to non-existent screens
 - [x] `Project::start_screen()` / `start_screen_mut()` with fallback to first screen
@@ -192,13 +193,14 @@ Widget catalog sidebar.
 
 Template-based Rust code generation.
 
+> **Navigation and presentation are lumina-ui primitives, not generated code.** The exported app uses `NavigationStack<Screen>` for page history and the `.sheet()/.drawer()/.fullscreen_cover()/.modal()` presentation modifiers for overlays — both defined in lumina-ui (`../lumina-ui/docs/NAVIGATION_PLAN.md`). The builder generates *calls* into these primitives and never synthesizes a stack, backdrop, transition, or dismiss-gesture implementation itself. This is the same rule as everywhere else: a behavior every lumina-ui app needs belongs in the engine, not special-cased in builder output.
+
 - [ ] Generate `ui.rs`:
-  - A `Screen` enum with one variant per screen in the project
-  - A top-level `view(state: &AppState) -> View` that matches `state.screen` and dispatches to per-screen view functions
+  - A `Screen` enum (the route type) with one variant per screen in the project
+  - A top-level `view(state: &AppState) -> View` that returns a `NavigationStack::new(&state.nav).destination(|s| …).build()` — the destination closure matches the route and dispatches to per-screen view functions — with one presentation modifier chained per overlay screen
   - A per-screen `{name}_view(state: &AppState) -> View` function for each screen, constructing its widget tree
-  - A `Message` enum with: one variant per named message event, plus `NavigateTo(Screen)` and `PresentOverlay(Screen)` / `DismissOverlay` for navigation events
-  - Overlay screens export as lumina-ui `Modal`/overlay registrations layered via `ZStack` above the current screen content, with backdrop and dismiss handling
-- [ ] Generate `app.rs` (first export only): scaffold with `AppState` struct (includes `screen: Screen` initialized to the start screen, `overlay_stack: Vec<Screen>` for presented overlays), `update()` function with `NavigateTo` / `PresentOverlay` / `DismissOverlay` arms pre-wired, empty match arms for user messages
+  - A `Message` enum with: one variant per named message event, plus `NavigateTo(Screen)` / `NavigateBack` for page navigation and `PresentOverlay(Screen)` / `DismissOverlay` for overlays
+- [ ] Generate `app.rs` (first export only): scaffold with `AppState` holding `nav: NavPath<Screen>` initialized to the start screen and one `Signal<bool>` visibility cell per overlay-presentable screen (the presentation primitive + overlay z-ordering own stacking — no manual `overlay_stack: Vec<Screen>`). `update()` arms pre-wired: `NavigateTo { screen, mode }` lowers to `state.nav.push(screen)` / `replace_top(screen)` / `set_root(screen)` per the `NavMode` (§1.1); `NavigateBack => { state.nav.pop(); }`; `PresentOverlay(s) => state.<s>_visible.set(true)`; `DismissOverlay => state.<s>_visible.set(false)`. Empty match arms for user messages. Escape/system-back are wired to `NavPath::pop` automatically by `NavigationStack`.
 - [ ] On re-export: regenerate `ui.rs`, detect new/removed message variants and screens, warn user about `app.rs` changes needed
 - [ ] **Custom widget export**: manifested widgets export as builder-pattern calls with configured properties; slots export as `slots::name(state)` calls to a user-owned `slots.rs` (see §1.12)
 - [ ] **Repeater export**: containers with `RepeaterBinding` export as `for` loops over the bound collection. Bound properties resolve to `item.field` expressions. Message events inside repeaters include item-identity payloads (see §1.13)
@@ -697,10 +699,12 @@ Each overlay screen has a `ScreenPresentation` that controls how it appears and 
 
 #### Export (§1.5 integration)
 
-- [ ] **Overlay state in AppState**: exported `AppState` includes `overlay_stack: Vec<Screen>` — overlays push/pop rather than replacing the current screen.
-- [ ] **Overlay rendering**: exported `view()` function renders the current screen, then layers any active overlays via `ZStack` with lumina-ui `Modal`/overlay infrastructure. Backdrop and dismiss handling are generated.
-- [ ] **PresentOverlay / DismissOverlay in update()**: exported `update()` function has pre-wired arms that push to / pop from the overlay stack.
-- [ ] **Presentation-specific export**: Modal exports as a centered `Modal` registration with backdrop. Sheet exports as a bottom-anchored overlay with constrained height. Drawer exports as an edge-anchored panel. Each includes the appropriate dismiss gesture handling.
+Overlays compile down to lumina-ui's presentation primitives (`../lumina-ui/docs/NAVIGATION_PLAN.md`) — the builder's `ScreenPresentation` maps 1:1 onto lumina-ui's `Presentation`. None of the backdrop, transition, stacking, or dismiss-gesture logic is generated; the builder only emits the modifier calls and the visibility state they bind to.
+
+- [ ] **Overlay state in AppState**: each overlay-presentable screen gets a `Signal<bool>` visibility cell in `AppState` (e.g. `settings_sheet_visible: Signal<bool>`). Stacking multiple overlays is handled by the presentation layer's overlay z-ordering, not a generated `Vec<Screen>`.
+- [ ] **Overlay rendering**: exported `view()` chains one presentation modifier onto the `NavigationStack` content per overlay screen — `.modal()` / `.sheet()` / `.drawer(edge)` / `.fullscreen_cover()` selected from the screen's `ScreenPresentation`, bound to that screen's visibility signal and content `{name}_view`.
+- [ ] **PresentOverlay / DismissOverlay in update()**: pre-wired arms set the target screen's visibility signal `true` / `false`. Backdrop-tap and swipe dismiss are handled inside the primitive; codegen wires its `on_dismiss` back to the same signal so all dismiss paths converge.
+- [ ] **Presentation-specific export**: `ScreenPresentation` maps directly to lumina-ui `Presentation` — Modal→`Presentation::Modal { max_width, max_height }`, Sheet→`Presentation::Sheet { detents, .. }`, `Drawer { edge }`→`Presentation::Drawer { edge, size }`, Fullscreen→`Presentation::Fullscreen`. Presentation properties (detents, max size, edge, width) carry straight through as field values.
 
 #### Interactions with Other Sections
 
