@@ -197,7 +197,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         scroll_signal.set_quiet(state);
                         continue;
                     }
-                    state.tick(dt, c, v, 0.05);
+                    state.tick(dt);
                     scroll_signal.set(state);
                 }
 
