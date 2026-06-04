@@ -289,36 +289,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 save_preferences(&scheme, &manual, &size_preset);
             }
         })
-        .shortcut(Shortcut::new(Modifier::Primary, Key::BracketRight), "Increase UI size", {
-            let scheme = scheme.clone();
-            let manual = manual_theme_override.clone();
-            let size_preset = size_preset.clone();
-            let widget_icons = widget_icons.clone();
-            move || {
-                let current = size_preset.get_untracked();
-                let next = current.next();
-                if next != current {
-                    size_preset.set(next);
-                    set_studio_theme(scheme.get_untracked(), next, widget_icons.get());
-                    save_preferences(&scheme, &manual, &size_preset);
+        .shortcut(
+            Shortcut::new(Modifier::Primary, Key::BracketRight),
+            "Increase UI size",
+            {
+                let scheme = scheme.clone();
+                let manual = manual_theme_override.clone();
+                let size_preset = size_preset.clone();
+                let widget_icons = widget_icons.clone();
+                move || {
+                    let current = size_preset.get_untracked();
+                    let next = current.next();
+                    if next != current {
+                        size_preset.set(next);
+                        set_studio_theme(scheme.get_untracked(), next, widget_icons.get());
+                        save_preferences(&scheme, &manual, &size_preset);
+                    }
                 }
-            }
-        })
-        .shortcut(Shortcut::new(Modifier::Primary, Key::BracketLeft), "Decrease UI size", {
-            let scheme = scheme.clone();
-            let manual = manual_theme_override.clone();
-            let size_preset = size_preset.clone();
-            let widget_icons = widget_icons.clone();
-            move || {
-                let current = size_preset.get_untracked();
-                let prev = current.prev();
-                if prev != current {
-                    size_preset.set(prev);
-                    set_studio_theme(scheme.get_untracked(), prev, widget_icons.get());
-                    save_preferences(&scheme, &manual, &size_preset);
+            },
+        )
+        .shortcut(
+            Shortcut::new(Modifier::Primary, Key::BracketLeft),
+            "Decrease UI size",
+            {
+                let scheme = scheme.clone();
+                let manual = manual_theme_override.clone();
+                let size_preset = size_preset.clone();
+                let widget_icons = widget_icons.clone();
+                move || {
+                    let current = size_preset.get_untracked();
+                    let prev = current.prev();
+                    if prev != current {
+                        size_preset.set(prev);
+                        set_studio_theme(scheme.get_untracked(), prev, widget_icons.get());
+                        save_preferences(&scheme, &manual, &size_preset);
+                    }
                 }
-            }
-        })
+            },
+        )
         .shortcut(Shortcut::quit(), "Quit", || {
             #[cfg(not(target_arch = "wasm32"))]
             std::process::exit(0);
@@ -349,22 +357,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
         )
         // ── Preferences shortcut ─────────────────────────────────────
-        .shortcut(Shortcut::new(Modifier::Primary, Key::Comma), "Preferences", {
-            let prefs = prefs_state.clone();
-            move || {
-                let is_open = prefs.visible.get();
-                if is_open {
-                    // Closing via shortcut acts like Cancel — revert to snapshot.
-                    if let Some(snapshot) = prefs.open_snapshot.get() {
-                        prefs.apply_settings(&snapshot);
+        .shortcut(
+            Shortcut::new(Modifier::Primary, Key::Comma),
+            "Preferences",
+            {
+                let prefs = prefs_state.clone();
+                move || {
+                    let is_open = prefs.visible.get();
+                    if is_open {
+                        // Closing via shortcut acts like Cancel — revert to snapshot.
+                        if let Some(snapshot) = prefs.open_snapshot.get() {
+                            prefs.apply_settings(&snapshot);
+                        }
+                        prefs.open_snapshot.set(None);
+                        prefs.visible.set(false);
+                    } else {
+                        prefs.visible.set(true);
                     }
-                    prefs.open_snapshot.set(None);
-                    prefs.visible.set(false);
-                } else {
-                    prefs.visible.set(true);
                 }
-            }
-        })
+            },
+        )
         // ── Undo/Redo shortcuts ──────────────────────────────────────────
         .shortcut(Shortcut::new(Modifier::Primary, Key::Z), "Undo", {
             let ws = ws.clone();

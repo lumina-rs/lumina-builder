@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use lumina::TextureId;
-use lumina_ui::widgets::{EmbeddedIconSet, IconSource, IconSet};
+use lumina_ui::widgets::{EmbeddedIconSet, IconSet, IconSource};
 
 // SVG bytes embedded at compile time — tree panel icons.
 const STACK_V_SVG: &[u8] = include_bytes!("stack_v.svg");
@@ -78,9 +78,23 @@ impl TreeIcons {
 
         // Extract TextureIds from the EmbeddedIconSet into our own map.
         let names = [
-            "stack_v", "stack_h", "stack_z", "container", "text", "input",
-            "button", "toggle", "select", "list", "badge", "progress",
-            "spacer", "divider", "image", "nav", "custom",
+            "stack_v",
+            "stack_h",
+            "stack_z",
+            "container",
+            "text",
+            "input",
+            "button",
+            "toggle",
+            "select",
+            "list",
+            "badge",
+            "progress",
+            "spacer",
+            "divider",
+            "image",
+            "nav",
+            "custom",
         ];
         let mut textures = HashMap::new();
         for name in names {

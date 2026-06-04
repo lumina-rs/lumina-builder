@@ -12,13 +12,13 @@ use std::rc::Rc;
 use web_time::Instant;
 
 use lumina::{Color, EventResult, FontWeight, Role, Signal, View};
+use lumina_ui::ScrollState;
 use lumina_ui::layout::{divider, hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
     self, Hsv, NumberInputState, SelectOption, TextFieldState, panel, scroll_view, select_items,
     select_option, text_input,
 };
-use lumina_ui::ScrollState;
 
 use crate::description::{
     AlignItems, BadgeVariant, ButtonVariant, ColorValue, Dimension, Edges, EventAction,
@@ -66,7 +66,8 @@ impl EditorCache {
     }
 
     fn text_state(&mut self, key: &str, value: &str) -> TextFieldState {
-        let state = self.text
+        let state = self
+            .text
             .entry(key.to_string())
             .or_insert_with(|| TextFieldState::new(value));
         if state.get_untracked() != value {
@@ -76,7 +77,8 @@ impl EditorCache {
     }
 
     fn float_signal(&mut self, key: &str, value: f32) -> Signal<f32> {
-        let sig = self.floats
+        let sig = self
+            .floats
             .entry(key.to_string())
             .or_insert_with(|| Signal::new(value));
         if sig.get_untracked() != value {
@@ -86,7 +88,8 @@ impl EditorCache {
     }
 
     fn number_state(&mut self, key: &str, value: f32) -> NumberInputState {
-        let state = self.numbers
+        let state = self
+            .numbers
             .entry(key.to_string())
             .or_insert_with(|| NumberInputState::new(value));
         if state.get_untracked() != value {
@@ -96,7 +99,8 @@ impl EditorCache {
     }
 
     fn enum_signal(&mut self, key: &str, value: usize) -> Signal<Option<usize>> {
-        let sig = self.enums
+        let sig = self
+            .enums
             .entry(key.to_string())
             .or_insert_with(|| Signal::new(Some(value)));
         if sig.get_untracked() != Some(value) {
@@ -106,7 +110,8 @@ impl EditorCache {
     }
 
     fn bool_signal(&mut self, key: &str, value: bool) -> Signal<bool> {
-        let sig = self.bools
+        let sig = self
+            .bools
             .entry(key.to_string())
             .or_insert_with(|| Signal::new(value));
         if sig.get_untracked() != value {
@@ -116,7 +121,8 @@ impl EditorCache {
     }
 
     fn hsv_signal(&mut self, key: &str, value: Hsv) -> Signal<Hsv> {
-        let sig = self.hsvs
+        let sig = self
+            .hsvs
             .entry(key.to_string())
             .or_insert_with(|| Signal::new(value));
         if sig.get_untracked() != value {
@@ -196,24 +202,30 @@ impl InspectorState {
 
         // No selection
         if sel.is_empty() {
-            return build_panel(vec![
-                header,
-                label("Select a widget to inspect its properties.")
-                    .font_size(small)
-                    .color(tc.text_secondary)
-                    .build(),
-            ], &self.scroll);
+            return build_panel(
+                vec![
+                    header,
+                    label("Select a widget to inspect its properties.")
+                        .font_size(small)
+                        .color(tc.text_secondary)
+                        .build(),
+                ],
+                &self.scroll,
+            );
         }
 
         // Multi-selection
         if sel.len() > 1 {
-            return build_panel(vec![
-                header,
-                label(format!("{} widgets selected", sel.len()))
-                    .font_size(small)
-                    .color(tc.text_secondary)
-                    .build(),
-            ], &self.scroll);
+            return build_panel(
+                vec![
+                    header,
+                    label(format!("{} widgets selected", sel.len()))
+                        .font_size(small)
+                        .color(tc.text_secondary)
+                        .build(),
+                ],
+                &self.scroll,
+            );
         }
 
         // Single selection
@@ -221,13 +233,16 @@ impl InspectorState {
             return build_panel(vec![header], &self.scroll);
         };
         let Some(node) = doc.find_node(id) else {
-            return build_panel(vec![
-                header,
-                label("Widget not found.")
-                    .font_size(small)
-                    .color(tc.text_secondary)
-                    .build(),
-            ], &self.scroll);
+            return build_panel(
+                vec![
+                    header,
+                    label("Widget not found.")
+                        .font_size(small)
+                        .color(tc.text_secondary)
+                        .build(),
+                ],
+                &self.scroll,
+            );
         };
 
         // Ensure cache is for the current node; reset scroll if selection changed
@@ -964,7 +979,11 @@ fn build_property_editors(
         Widget::Table { columns, row_count } => {
             let tc = theme.colors();
             let small = theme.small_size();
-            let headers: String = columns.iter().map(|c| c.header.as_str()).collect::<Vec<_>>().join(", ");
+            let headers: String = columns
+                .iter()
+                .map(|c| c.header.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
             vec![
                 label(format!("Columns: {headers}"))
                     .font_size(small)
@@ -988,36 +1007,44 @@ fn build_property_editors(
         Widget::TreeView { items } => {
             let tc = theme.colors();
             let small = theme.small_size();
-            vec![label(format!("Items: {}", items.len()))
-                .font_size(small)
-                .color(tc.text)
-                .build()]
+            vec![
+                label(format!("Items: {}", items.len()))
+                    .font_size(small)
+                    .color(tc.text)
+                    .build(),
+            ]
         }
         Widget::ListView { items } => {
             let tc = theme.colors();
             let small = theme.small_size();
-            vec![label(format!("Items: {}", items.len()))
-                .font_size(small)
-                .color(tc.text)
-                .build()]
+            vec![
+                label(format!("Items: {}", items.len()))
+                    .font_size(small)
+                    .color(tc.text)
+                    .build(),
+            ]
         }
 
         // ── Navigation ─────────────────────────────────────────────────────
         Widget::Breadcrumb { segments, .. } => {
             let tc = theme.colors();
             let small = theme.small_size();
-            vec![label(format!("Segments: {}", segments.join(" / ")))
-                .font_size(small)
-                .color(tc.text)
-                .build()]
+            vec![
+                label(format!("Segments: {}", segments.join(" / ")))
+                    .font_size(small)
+                    .color(tc.text)
+                    .build(),
+            ]
         }
         Widget::MenuBar { labels } => {
             let tc = theme.colors();
             let small = theme.small_size();
-            vec![label(format!("Menus: {}", labels.join(", ")))
-                .font_size(small)
-                .color(tc.text)
-                .build()]
+            vec![
+                label(format!("Menus: {}", labels.join(", ")))
+                    .font_size(small)
+                    .color(tc.text)
+                    .build(),
+            ]
         }
 
         // ── Feedback ───────────────────────────────────────────────────────
@@ -1062,19 +1089,11 @@ fn build_property_editors(
             ..
         } => {
             vec![
-                text_editor(
-                    &doc,
-                    cache,
-                    node_id,
-                    "Icon",
-                    icon_name,
-                    theme,
-                    |w, val| {
-                        if let Widget::IconButton { icon, .. } = w {
-                            *icon = val;
-                        }
-                    },
-                ),
+                text_editor(&doc, cache, node_id, "Icon", icon_name, theme, |w, val| {
+                    if let Widget::IconButton { icon, .. } = w {
+                        *icon = val;
+                    }
+                }),
                 text_editor(&doc, cache, node_id, "Label", lbl, theme, |w, val| {
                     if let Widget::IconButton { label, .. } = w {
                         *label = val;
@@ -1085,10 +1104,12 @@ fn build_property_editors(
         Widget::Menu { items } => {
             let tc = theme.colors();
             let small = theme.small_size();
-            vec![label(format!("Items: {}", items.join(", ")))
-                .font_size(small)
-                .color(tc.text)
-                .build()]
+            vec![
+                label(format!("Items: {}", items.join(", ")))
+                    .font_size(small)
+                    .color(tc.text)
+                    .build(),
+            ]
         }
 
         // ── No editable properties ──────────────────────────────────────
@@ -1548,14 +1569,26 @@ fn edges_editor(
                     let label_t = label_text.to_string();
                     move |_val: f32| {
                         let c = cache_ref.borrow();
-                        let t = c.numbers.get(&format!("__edges_{label_t}_0__"))
-                            .map(|s| s.get_untracked()).unwrap_or(0.0);
-                        let r = c.numbers.get(&format!("__edges_{label_t}_1__"))
-                            .map(|s| s.get_untracked()).unwrap_or(0.0);
-                        let b = c.numbers.get(&format!("__edges_{label_t}_2__"))
-                            .map(|s| s.get_untracked()).unwrap_or(0.0);
-                        let l = c.numbers.get(&format!("__edges_{label_t}_3__"))
-                            .map(|s| s.get_untracked()).unwrap_or(0.0);
+                        let t = c
+                            .numbers
+                            .get(&format!("__edges_{label_t}_0__"))
+                            .map(|s| s.get_untracked())
+                            .unwrap_or(0.0);
+                        let r = c
+                            .numbers
+                            .get(&format!("__edges_{label_t}_1__"))
+                            .map(|s| s.get_untracked())
+                            .unwrap_or(0.0);
+                        let b = c
+                            .numbers
+                            .get(&format!("__edges_{label_t}_2__"))
+                            .map(|s| s.get_untracked())
+                            .unwrap_or(0.0);
+                        let l = c
+                            .numbers
+                            .get(&format!("__edges_{label_t}_3__"))
+                            .map(|s| s.get_untracked())
+                            .unwrap_or(0.0);
                         drop(c);
                         let all_zero = t.abs() < 0.001
                             && r.abs() < 0.001
@@ -1600,14 +1633,20 @@ fn edges_editor(
                 let cache_ref = cache.clone();
                 let label_t = label_text.to_string();
                 move |_| {
-                    let v = cache_ref.borrow()
-                        .numbers.get(&format!("__edges_{label_t}_0__"))
+                    let v = cache_ref
+                        .borrow()
+                        .numbers
+                        .get(&format!("__edges_{label_t}_0__"))
                         .map(|s| s.get_untracked())
                         .unwrap_or(0.0);
                     doc.update_node(&id, move |node| {
                         updater(
                             &mut node.style,
-                            if v.abs() < 0.001 { None } else { Some(Edges::Uniform(v)) },
+                            if v.abs() < 0.001 {
+                                None
+                            } else {
+                                Some(Edges::Uniform(v))
+                            },
                         );
                     });
                     EventResult::Consume
@@ -1695,10 +1734,7 @@ fn color_editor(
     let body = theme.font_size();
     let tc = theme.colors();
 
-    let color = value
-        .as_ref()
-        .and_then(|c| c.to_color())
-        .unwrap_or(default);
+    let color = value.as_ref().and_then(|c| c.to_color()).unwrap_or(default);
 
     let hsv_sig = cache
         .borrow_mut()
@@ -1842,73 +1878,161 @@ fn build_style_editors(
     // ── Dimensions ──────────────────────────────────────────────────────
     items.push(section_label("Dimensions", theme));
     for (name, value, updater) in [
-        ("Width", &style.width, NodeStyle::set_width as fn(&mut NodeStyle, Option<Dimension>)),
+        (
+            "Width",
+            &style.width,
+            NodeStyle::set_width as fn(&mut NodeStyle, Option<Dimension>),
+        ),
         ("Height", &style.height, NodeStyle::set_height as _),
         ("Min Width", &style.min_width, NodeStyle::set_min_width as _),
-        ("Min Height", &style.min_height, NodeStyle::set_min_height as _),
+        (
+            "Min Height",
+            &style.min_height,
+            NodeStyle::set_min_height as _,
+        ),
         ("Max Width", &style.max_width, NodeStyle::set_max_width as _),
-        ("Max Height", &style.max_height, NodeStyle::set_max_height as _),
+        (
+            "Max Height",
+            &style.max_height,
+            NodeStyle::set_max_height as _,
+        ),
     ] {
-        items.push(dimension_editor(&doc, cache, node_id, name, value, theme, updater));
+        items.push(dimension_editor(
+            &doc, cache, node_id, name, value, theme, updater,
+        ));
     }
 
     // ── Spacing ─────────────────────────────────────────────────────────
     items.push(section_label("Spacing", theme));
     items.push(edges_editor(
-        &doc, cache, node_id, "Padding", &style.padding, theme,
+        &doc,
+        cache,
+        node_id,
+        "Padding",
+        &style.padding,
+        theme,
         |s, v| s.padding = v,
     ));
     items.push(edges_editor(
-        &doc, cache, node_id, "Margin", &style.margin, theme,
+        &doc,
+        cache,
+        node_id,
+        "Margin",
+        &style.margin,
+        theme,
         |s, v| s.margin = v,
     ));
 
     // ── Flex ────────────────────────────────────────────────────────────
     items.push(section_label("Flex", theme));
     items.push(slider_row(
-        &doc, cache, node_id, "Flex Grow",
-        "__style_flex_grow__", "style-flex-grow",
-        style.flex_grow.unwrap_or(0.0), 0.0, 10.0, 1, theme,
+        &doc,
+        cache,
+        node_id,
+        "Flex Grow",
+        "__style_flex_grow__",
+        "style-flex-grow",
+        style.flex_grow.unwrap_or(0.0),
+        0.0,
+        10.0,
+        1,
+        theme,
         |s, v| s.flex_grow = if v.abs() < 0.001 { None } else { Some(v) },
         |v| v.abs() < 0.001,
     ));
     items.push(slider_row(
-        &doc, cache, node_id, "Flex Shrink",
-        "__style_flex_shrink__", "style-flex-shrink",
-        style.flex_shrink.unwrap_or(1.0), 0.0, 10.0, 1, theme,
-        |s, v| s.flex_shrink = if (v - 1.0).abs() < 0.001 { None } else { Some(v) },
+        &doc,
+        cache,
+        node_id,
+        "Flex Shrink",
+        "__style_flex_shrink__",
+        "style-flex-shrink",
+        style.flex_shrink.unwrap_or(1.0),
+        0.0,
+        10.0,
+        1,
+        theme,
+        |s, v| {
+            s.flex_shrink = if (v - 1.0).abs() < 0.001 {
+                None
+            } else {
+                Some(v)
+            }
+        },
         |v| (v - 1.0).abs() < 0.001,
     ));
 
     // ── Visual ──────────────────────────────────────────────────────────
     items.push(section_label("Visual", theme));
     items.push(slider_row(
-        &doc, cache, node_id, "Opacity",
-        "__style_opacity__", "style-opacity",
-        style.opacity.unwrap_or(1.0), 0.0, 1.0, 2, theme,
-        |s, v| s.opacity = if (v - 1.0).abs() < 0.001 { None } else { Some(v) },
+        &doc,
+        cache,
+        node_id,
+        "Opacity",
+        "__style_opacity__",
+        "style-opacity",
+        style.opacity.unwrap_or(1.0),
+        0.0,
+        1.0,
+        2,
+        theme,
+        |s, v| {
+            s.opacity = if (v - 1.0).abs() < 0.001 {
+                None
+            } else {
+                Some(v)
+            }
+        },
         |v| (v - 1.0).abs() < 0.001,
     ));
     items.push(slider_row(
-        &doc, cache, node_id, "Corner Radius",
-        "__style_corner_radius__", "style-corner-radius",
-        style.corner_radius.unwrap_or(0.0), 0.0, 32.0, 1, theme,
+        &doc,
+        cache,
+        node_id,
+        "Corner Radius",
+        "__style_corner_radius__",
+        "style-corner-radius",
+        style.corner_radius.unwrap_or(0.0),
+        0.0,
+        32.0,
+        1,
+        theme,
         |s, v| s.corner_radius = if v.abs() < 0.001 { None } else { Some(v) },
         |v| v.abs() < 0.001,
     ));
     items.push(slider_row(
-        &doc, cache, node_id, "Border Width",
-        "__style_border_width__", "style-border-width",
-        style.border_width.unwrap_or(0.0), 0.0, 10.0, 1, theme,
+        &doc,
+        cache,
+        node_id,
+        "Border Width",
+        "__style_border_width__",
+        "style-border-width",
+        style.border_width.unwrap_or(0.0),
+        0.0,
+        10.0,
+        1,
+        theme,
         |s, v| s.border_width = if v.abs() < 0.001 { None } else { Some(v) },
         |v| v.abs() < 0.001,
     ));
     items.push(color_editor(
-        &doc, cache, node_id, "Background", &style.background, tc.surface, theme,
+        &doc,
+        cache,
+        node_id,
+        "Background",
+        &style.background,
+        tc.surface,
+        theme,
         |s, v| s.background = v,
     ));
     items.push(color_editor(
-        &doc, cache, node_id, "Border Color", &style.border_color, tc.border, theme,
+        &doc,
+        cache,
+        node_id,
+        "Border Color",
+        &style.border_color,
+        tc.border,
+        theme,
         |s, v| s.border_color = v,
     ));
 
@@ -1944,16 +2068,27 @@ fn build_style_editors(
         .build(),
     );
     items.push(color_editor(
-        &doc, cache, node_id, "Text Color", &style.text_color, tc.text, theme,
+        &doc,
+        cache,
+        node_id,
+        "Text Color",
+        &style.text_color,
+        tc.text,
+        theme,
         |s, v| s.text_color = v,
     ));
     items.push(style_select_editor(
         cache,
         "Font Weight",
-        make_enum_options(&doc, node_id, &[
-            ("Normal", DescFontWeight::Normal),
-            ("Bold", DescFontWeight::Bold),
-        ], |s, v| s.font_weight = v),
+        make_enum_options(
+            &doc,
+            node_id,
+            &[
+                ("Normal", DescFontWeight::Normal),
+                ("Bold", DescFontWeight::Bold),
+            ],
+            |s, v| s.font_weight = v,
+        ),
         match &style.font_weight {
             None => 0,
             Some(DescFontWeight::Normal) => 1,
@@ -1967,12 +2102,17 @@ fn build_style_editors(
     items.push(style_select_editor(
         cache,
         "Align Items",
-        make_enum_options(&doc, node_id, &[
-            ("Start", AlignItems::Start),
-            ("Center", AlignItems::Center),
-            ("End", AlignItems::End),
-            ("Stretch", AlignItems::Stretch),
-        ], |s, v| s.align_items = v),
+        make_enum_options(
+            &doc,
+            node_id,
+            &[
+                ("Start", AlignItems::Start),
+                ("Center", AlignItems::Center),
+                ("End", AlignItems::End),
+                ("Stretch", AlignItems::Stretch),
+            ],
+            |s, v| s.align_items = v,
+        ),
         match &style.align_items {
             None => 0,
             Some(AlignItems::Start) => 1,
@@ -1985,14 +2125,19 @@ fn build_style_editors(
     items.push(style_select_editor(
         cache,
         "Justify Content",
-        make_enum_options(&doc, node_id, &[
-            ("Start", JustifyContent::Start),
-            ("Center", JustifyContent::Center),
-            ("End", JustifyContent::End),
-            ("Space Between", JustifyContent::SpaceBetween),
-            ("Space Around", JustifyContent::SpaceAround),
-            ("Space Evenly", JustifyContent::SpaceEvenly),
-        ], |s, v| s.justify_content = v),
+        make_enum_options(
+            &doc,
+            node_id,
+            &[
+                ("Start", JustifyContent::Start),
+                ("Center", JustifyContent::Center),
+                ("End", JustifyContent::End),
+                ("Space Between", JustifyContent::SpaceBetween),
+                ("Space Around", JustifyContent::SpaceAround),
+                ("Space Evenly", JustifyContent::SpaceEvenly),
+            ],
+            |s, v| s.justify_content = v,
+        ),
         match &style.justify_content {
             None => 0,
             Some(JustifyContent::Start) => 1,
@@ -2224,9 +2369,7 @@ fn available_events(widget: &Widget) -> &'static [&'static str] {
         Widget::Tabs { .. } => &["on_change"],
         Widget::Slider { .. } => &["on_change"],
         Widget::Breadcrumb { .. } => &["on_navigate"],
-        Widget::ListView { .. } | Widget::TreeView { .. } | Widget::Table { .. } => {
-            &["on_select"]
-        }
+        Widget::ListView { .. } | Widget::TreeView { .. } | Widget::Table { .. } => &["on_select"],
         Widget::Menu { .. } => &["on_select"],
         _ => &[],
     }

@@ -18,7 +18,7 @@ use std::rc::Rc;
 use lumina::{Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View};
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
-use lumina_ui::widgets::{self, scroll_view, ButtonVariant};
+use lumina_ui::widgets::{self, ButtonVariant, scroll_view};
 use lumina_ui::{Modal, ModalBackdrop, ScrollState};
 
 use crate::preferences::RecentProject;
@@ -102,11 +102,7 @@ pub fn build_welcome(
         .build()
 }
 
-fn build_dialog(
-    state: &WelcomeState,
-    actions: &WelcomeActions,
-    recent: &[RecentProject],
-) -> View {
+fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[RecentProject]) -> View {
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
     let density = theme.density().scale;
@@ -228,11 +224,7 @@ fn build_dialog(
     let recent_column = vstack(vec![recent_heading, recent_body])
         .gap(10.0)
         .build()
-        .with_style(|s| {
-            s.width_percent(100.0)
-                .flex_grow(1.0)
-                .min_height(0.0)
-        });
+        .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0));
 
     // ── Two-column body ─────────────────────────────────────────────────
     let body_row = hstack(vec![quick_column, recent_column])
@@ -425,12 +417,7 @@ fn empty_recent_state(tc: &ThemeColors, small: f32) -> View {
     vstack(vec![icon, text, hint])
         .gap(6.0)
         .build()
-        .with_style(|s| {
-            s.width_percent(100.0)
-                .flex_grow(1.0)
-                .center()
-                .padding(24.0)
-        })
+        .with_style(|s| s.width_percent(100.0).flex_grow(1.0).center().padding(24.0))
 }
 
 /// Formats a Unix timestamp as a coarse "time ago" string. Coarse on
@@ -455,10 +442,18 @@ fn format_relative_time(unix_seconds: u64) -> String {
         "Just now".to_string()
     } else if secs < HOUR {
         let m = secs / MIN;
-        if m == 1 { "1 minute ago".to_string() } else { format!("{m} minutes ago") }
+        if m == 1 {
+            "1 minute ago".to_string()
+        } else {
+            format!("{m} minutes ago")
+        }
     } else if secs < DAY {
         let h = secs / HOUR;
-        if h == 1 { "1 hour ago".to_string() } else { format!("{h} hours ago") }
+        if h == 1 {
+            "1 hour ago".to_string()
+        } else {
+            format!("{h} hours ago")
+        }
     } else if secs < 2 * DAY {
         "Yesterday".to_string()
     } else if secs < WEEK {
@@ -466,7 +461,11 @@ fn format_relative_time(unix_seconds: u64) -> String {
         format!("{d} days ago")
     } else if secs < 4 * WEEK {
         let w = secs / WEEK;
-        if w == 1 { "1 week ago".to_string() } else { format!("{w} weeks ago") }
+        if w == 1 {
+            "1 week ago".to_string()
+        } else {
+            format!("{w} weeks ago")
+        }
     } else {
         // For older entries, fall back to a coarse "N months ago" rather
         // than building a full date formatter — chrono is heavy and the
@@ -478,7 +477,11 @@ fn format_relative_time(unix_seconds: u64) -> String {
             format!("{months} months ago")
         } else {
             let years = months / 12;
-            if years == 1 { "1 year ago".to_string() } else { format!("{years} years ago") }
+            if years == 1 {
+                "1 year ago".to_string()
+            } else {
+                format!("{years} years ago")
+            }
         }
     }
 }
@@ -521,32 +524,62 @@ mod tests {
 
     #[test]
     fn relative_time_minutes() {
-        assert_eq!(format_relative_time(now().saturating_sub(60)), "1 minute ago");
-        assert_eq!(format_relative_time(now().saturating_sub(180)), "3 minutes ago");
+        assert_eq!(
+            format_relative_time(now().saturating_sub(60)),
+            "1 minute ago"
+        );
+        assert_eq!(
+            format_relative_time(now().saturating_sub(180)),
+            "3 minutes ago"
+        );
     }
 
     #[test]
     fn relative_time_hours() {
-        assert_eq!(format_relative_time(now().saturating_sub(3600)), "1 hour ago");
-        assert_eq!(format_relative_time(now().saturating_sub(7200)), "2 hours ago");
+        assert_eq!(
+            format_relative_time(now().saturating_sub(3600)),
+            "1 hour ago"
+        );
+        assert_eq!(
+            format_relative_time(now().saturating_sub(7200)),
+            "2 hours ago"
+        );
     }
 
     #[test]
     fn relative_time_days() {
-        assert_eq!(format_relative_time(now().saturating_sub(86_400)), "Yesterday");
-        assert_eq!(format_relative_time(now().saturating_sub(2 * 86_400)), "2 days ago");
-        assert_eq!(format_relative_time(now().saturating_sub(3 * 86_400)), "3 days ago");
+        assert_eq!(
+            format_relative_time(now().saturating_sub(86_400)),
+            "Yesterday"
+        );
+        assert_eq!(
+            format_relative_time(now().saturating_sub(2 * 86_400)),
+            "2 days ago"
+        );
+        assert_eq!(
+            format_relative_time(now().saturating_sub(3 * 86_400)),
+            "3 days ago"
+        );
     }
 
     #[test]
     fn relative_time_weeks() {
-        assert_eq!(format_relative_time(now().saturating_sub(7 * 86_400)), "1 week ago");
-        assert_eq!(format_relative_time(now().saturating_sub(14 * 86_400)), "2 weeks ago");
+        assert_eq!(
+            format_relative_time(now().saturating_sub(7 * 86_400)),
+            "1 week ago"
+        );
+        assert_eq!(
+            format_relative_time(now().saturating_sub(14 * 86_400)),
+            "2 weeks ago"
+        );
     }
 
     #[test]
     fn relative_time_months() {
-        assert_eq!(format_relative_time(now().saturating_sub(60 * 86_400)), "2 months ago");
+        assert_eq!(
+            format_relative_time(now().saturating_sub(60 * 86_400)),
+            "2 months ago"
+        );
     }
 
     #[test]

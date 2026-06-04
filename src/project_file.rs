@@ -211,7 +211,9 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        p.push(format!("lumina-builder-test-{stem}-{nanos}.{FILE_EXTENSION}"));
+        p.push(format!(
+            "lumina-builder-test-{stem}-{nanos}.{FILE_EXTENSION}"
+        ));
         p
     }
 
@@ -224,10 +226,11 @@ mod tests {
     fn write_then_read_round_trips() {
         let path = temp_path("roundtrip");
         let mut original = Project::new("Roundtrip");
-        original.screens[0].root = WidgetNode::new(Widget::VStack { gap: Some(12.0) })
-            .with_child(WidgetNode::new(Widget::Label {
+        original.screens[0].root = WidgetNode::new(Widget::VStack { gap: Some(12.0) }).with_child(
+            WidgetNode::new(Widget::Label {
                 text: "hello".to_string(),
-            }));
+            }),
+        );
 
         write_project(&path, &original).unwrap();
         let restored = read_project(&path).unwrap();
@@ -278,7 +281,10 @@ mod tests {
         write_project(&path, &project).unwrap();
 
         let tmp = tmp_sibling(&path);
-        assert!(!tmp.exists(), "temp staging file should not survive a successful write");
+        assert!(
+            !tmp.exists(),
+            "temp staging file should not survive a successful write"
+        );
         assert!(path.exists());
 
         cleanup(&path);

@@ -13,7 +13,10 @@ use std::sync::Arc;
 #[cfg(feature = "profiler")]
 use web_time::Instant;
 
-use lumina::{Color, CursorStyle, DragData, EventResult, FontWeight, GesturePhase, Overflow, Signal, StrokePattern, Style, StyleOverride, View};
+use lumina::{
+    Color, CursorStyle, DragData, EventResult, FontWeight, GesturePhase, Overflow, Signal,
+    StrokePattern, Style, StyleOverride, View,
+};
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::Theme;
@@ -414,10 +417,8 @@ impl CanvasState {
         let idx = self.active_screen.get_untracked();
         let zoom = self.zoom.get_untracked();
         if let Some(screen) = proj.screens.get(idx) {
-            self.pan_x
-                .set((viewport_w - screen.width * zoom) / 2.0);
-            self.pan_y
-                .set((viewport_h - screen.height * zoom) / 2.0);
+            self.pan_x.set((viewport_w - screen.width * zoom) / 2.0);
+            self.pan_y.set((viewport_h - screen.height * zoom) / 2.0);
             clamp_pan(
                 &self.pan_x,
                 &self.pan_y,
@@ -566,25 +567,103 @@ impl CanvasState {
                     let nid = nid.clone();
 
                     vec![
-                        menu_item("Cut").shortcut("\u{2318}X").action({ let c = c.clone(); move || c.cut_selected() }).into(),
-                        menu_item("Copy").shortcut("\u{2318}C").action({ let c = c.clone(); move || c.copy_selected() }).into(),
-                        menu_item("Paste").shortcut("\u{2318}V").disabled(!has_clipboard).action({ let c = c.clone(); move || c.paste() }).into(),
-                        menu_item("Duplicate").shortcut("\u{2318}D").action({ let c = c.clone(); move || c.duplicate_selected() }).into(),
-                        menu_item("Delete").shortcut("\u{232B}").action({ let c = c.clone(); move || c.delete_selected() }).into(),
+                        menu_item("Cut")
+                            .shortcut("\u{2318}X")
+                            .action({
+                                let c = c.clone();
+                                move || c.cut_selected()
+                            })
+                            .into(),
+                        menu_item("Copy")
+                            .shortcut("\u{2318}C")
+                            .action({
+                                let c = c.clone();
+                                move || c.copy_selected()
+                            })
+                            .into(),
+                        menu_item("Paste")
+                            .shortcut("\u{2318}V")
+                            .disabled(!has_clipboard)
+                            .action({
+                                let c = c.clone();
+                                move || c.paste()
+                            })
+                            .into(),
+                        menu_item("Duplicate")
+                            .shortcut("\u{2318}D")
+                            .action({
+                                let c = c.clone();
+                                move || c.duplicate_selected()
+                            })
+                            .into(),
+                        menu_item("Delete")
+                            .shortcut("\u{232B}")
+                            .action({
+                                let c = c.clone();
+                                move || c.delete_selected()
+                            })
+                            .into(),
                         menu_separator(),
-                        menu_item("Wrap in VStack").shortcut("\u{2318}G").action({ let c = c.clone(); move || c.wrap_selected_in(Widget::VStack { gap: Some(8.0) }) }).into(),
-                        menu_item("Wrap in HStack").action({ let c = c.clone(); move || c.wrap_selected_in(Widget::HStack { gap: Some(8.0) }) }).into(),
-                        menu_item("Wrap in ZStack").action({ let c = c.clone(); move || c.wrap_selected_in(Widget::ZStack) }).into(),
-                        menu_item("Wrap in Panel").action({ let c = c.clone(); move || c.wrap_selected_in(Widget::Panel { glass: None }) }).into(),
-                        menu_item("Unwrap").shortcut("\u{21E7}\u{2318}G").disabled(!is_container).action({ let c = c.clone(); move || c.unwrap_selected() }).into(),
+                        menu_item("Wrap in VStack")
+                            .shortcut("\u{2318}G")
+                            .action({
+                                let c = c.clone();
+                                move || c.wrap_selected_in(Widget::VStack { gap: Some(8.0) })
+                            })
+                            .into(),
+                        menu_item("Wrap in HStack")
+                            .action({
+                                let c = c.clone();
+                                move || c.wrap_selected_in(Widget::HStack { gap: Some(8.0) })
+                            })
+                            .into(),
+                        menu_item("Wrap in ZStack")
+                            .action({
+                                let c = c.clone();
+                                move || c.wrap_selected_in(Widget::ZStack)
+                            })
+                            .into(),
+                        menu_item("Wrap in Panel")
+                            .action({
+                                let c = c.clone();
+                                move || c.wrap_selected_in(Widget::Panel { glass: None })
+                            })
+                            .into(),
+                        menu_item("Unwrap")
+                            .shortcut("\u{21E7}\u{2318}G")
+                            .disabled(!is_container)
+                            .action({
+                                let c = c.clone();
+                                move || c.unwrap_selected()
+                            })
+                            .into(),
                         menu_separator(),
-                        menu_item(lock_label).action({ let c = c.clone(); let nid = nid.clone(); move || c.toggle_lock(&nid) }).into(),
-                        menu_item(hide_label).action({ let c = c.clone(); let nid = nid.clone(); move || c.toggle_hide(&nid) }).into(),
+                        menu_item(lock_label)
+                            .action({
+                                let c = c.clone();
+                                let nid = nid.clone();
+                                move || c.toggle_lock(&nid)
+                            })
+                            .into(),
+                        menu_item(hide_label)
+                            .action({
+                                let c = c.clone();
+                                let nid = nid.clone();
+                                move || c.toggle_hide(&nid)
+                            })
+                            .into(),
                     ]
                 } else {
                     // Right-clicked on empty canvas — paste only
                     vec![
-                        menu_item("Paste").shortcut("\u{2318}V").disabled(!has_clipboard).action({ let c = c.clone(); move || c.paste() }).into(),
+                        menu_item("Paste")
+                            .shortcut("\u{2318}V")
+                            .disabled(!has_clipboard)
+                            .action({
+                                let c = c.clone();
+                                move || c.paste()
+                            })
+                            .into(),
                     ]
                 };
 
@@ -596,16 +675,15 @@ impl CanvasState {
             })
         };
 
-        let ctx_registration =
-            OverlayRegistration::ContextMenu(ContextMenuRegistration {
-                visible: self.ctx_visible.clone(),
-                position: self.ctx_position.clone(),
-                content: ctx_content,
-                placement: Alignment::BottomStart,
-                offset: 0.0,
-                flip: true,
-                dismiss_on_outside: true,
-            });
+        let ctx_registration = OverlayRegistration::ContextMenu(ContextMenuRegistration {
+            visible: self.ctx_visible.clone(),
+            position: self.ctx_position.clone(),
+            content: ctx_content,
+            placement: Alignment::BottomStart,
+            offset: 0.0,
+            flip: true,
+            dismiss_on_outside: true,
+        });
 
         // Canvas viewport (clips to bounds, handles pan/zoom + marquee events)
         let viewport_cursor = if self.pan_dragging.get() {
@@ -652,7 +730,15 @@ impl CanvasState {
                     }
                     let [vw, vh] = viewport.get_untracked();
                     if vw > 0.0 && vh > 0.0 {
-                        clamp_pan(&pan_x, &pan_y, screen_width, screen_height, zoom_sig.get_untracked(), vw, vh);
+                        clamp_pan(
+                            &pan_x,
+                            &pan_y,
+                            screen_width,
+                            screen_height,
+                            zoom_sig.get_untracked(),
+                            vw,
+                            vh,
+                        );
                     }
                     EventResult::Consume
                 }
@@ -670,7 +756,15 @@ impl CanvasState {
                     apply_zoom_at(&zoom_sig, &pan_x, &pan_y, cx, cy, factor, snap);
                     let [vw, vh] = viewport.get_untracked();
                     if vw > 0.0 && vh > 0.0 {
-                        clamp_pan(&pan_x, &pan_y, screen_width, screen_height, zoom_sig.get_untracked(), vw, vh);
+                        clamp_pan(
+                            &pan_x,
+                            &pan_y,
+                            screen_width,
+                            screen_height,
+                            zoom_sig.get_untracked(),
+                            vw,
+                            vh,
+                        );
                     }
                     EventResult::Consume
                 }
@@ -735,7 +829,15 @@ impl CanvasState {
                         pan_drag_last.set([event.local_x, event.local_y]);
                         let [vw, vh] = viewport_size.get_untracked();
                         if vw > 0.0 && vh > 0.0 {
-                            clamp_pan(&pan_x, &pan_y, screen_width, screen_height, zoom_sig.get_untracked(), vw, vh);
+                            clamp_pan(
+                                &pan_x,
+                                &pan_y,
+                                screen_width,
+                                screen_height,
+                                zoom_sig.get_untracked(),
+                                vw,
+                                vh,
+                            );
                         }
                         return EventResult::Consume;
                     }
@@ -859,9 +961,12 @@ impl CanvasState {
             return false;
         };
         // Check if parent is a flow container (HStack or VStack).
-        screen.root.find_parent_of(&first_id).is_some_and(|(parent, _)| {
-            matches!(parent.widget, Widget::VStack { .. } | Widget::HStack { .. })
-        })
+        screen
+            .root
+            .find_parent_of(&first_id)
+            .is_some_and(|(parent, _)| {
+                matches!(parent.widget, Widget::VStack { .. } | Widget::HStack { .. })
+            })
     }
 
     /// Applies an alignment action to the parent container of the selected nodes.
@@ -885,8 +990,12 @@ impl CanvasState {
         // rather than pushing a misleading undo snapshot.
         let proj = self.project.get_untracked();
         let idx = self.active_screen.get_untracked();
-        let Some(screen) = proj.screens.get(idx) else { return };
-        let Some((parent, _)) = screen.root.find_parent_of(&first_id) else { return };
+        let Some(screen) = proj.screens.get(idx) else {
+            return;
+        };
+        let Some((parent, _)) = screen.root.find_parent_of(&first_id) else {
+            return;
+        };
 
         let is_row = match parent.widget {
             Widget::HStack { .. } => true,
@@ -901,7 +1010,9 @@ impl CanvasState {
         let parent_id = parent.id.0.clone();
         self.snapshot_for_undo();
         self.update_active_root(|root| {
-            let Some(parent_node) = root.find_node_mut(&parent_id) else { return };
+            let Some(parent_node) = root.find_node_mut(&parent_id) else {
+                return;
+            };
             match property {
                 AlignProperty::AlignItems => {
                     parent_node.style.align_items = Some(value.into_align_items());
@@ -1289,18 +1400,23 @@ impl CanvasState {
                 let mut all = child_views;
                 for i in 0..extra {
                     for child in &node.children {
-                        let preview = render_widget(&child.widget, &child.style, {
-                            child
-                                .children
-                                .iter()
-                                .map(|c| self.render_node(c, app_theme))
-                                .collect()
-                        }, app_theme)
-                            .with_style(|s| s.opacity(0.4));
+                        let preview = render_widget(
+                            &child.widget,
+                            &child.style,
+                            {
+                                child
+                                    .children
+                                    .iter()
+                                    .map(|c| self.render_node(c, app_theme))
+                                    .collect()
+                            },
+                            app_theme,
+                        )
+                        .with_style(|s| s.opacity(0.4));
                         all.push(
                             View::new()
                                 .key(format!("rep-{i}-{}", child.id.0))
-                                .child(preview)
+                                .child(preview),
                         );
                     }
                 }
@@ -1334,27 +1450,25 @@ impl CanvasState {
         let is_locked = node.locked;
         let is_selected = self.selection.get_untracked().contains(&id);
 
-        let mut wrapper = View::new()
-            .child(widget_view)
-            .on_pointer_down({
-                let selection = self.selection.clone();
-                let id = id.clone();
-                move |event| {
-                    selection.update(|s| {
-                        if event.modifiers.shift {
-                            if s.contains(&id) {
-                                s.remove(&id);
-                            } else {
-                                s.insert(id.clone());
-                            }
+        let mut wrapper = View::new().child(widget_view).on_pointer_down({
+            let selection = self.selection.clone();
+            let id = id.clone();
+            move |event| {
+                selection.update(|s| {
+                    if event.modifiers.shift {
+                        if s.contains(&id) {
+                            s.remove(&id);
                         } else {
-                            s.clear();
                             s.insert(id.clone());
                         }
-                    });
-                    EventResult::Consume
-                }
-            });
+                    } else {
+                        s.clear();
+                        s.insert(id.clone());
+                    }
+                });
+                EventResult::Consume
+            }
+        });
 
         // Apply selection highlight and resize handles
         if is_selected {
@@ -1757,7 +1871,10 @@ fn render_widget(
             // inert cascades to all descendants.
 
             widgets::table(&col_defs, &rows, move |_row, _col, _selected| {
-                label("\u{2014}").font_size(11.0).color(tc.text_secondary).build()
+                label("\u{2014}")
+                    .font_size(11.0)
+                    .color(tc.text_secondary)
+                    .build()
             })
             .theme(theme)
             .build()
@@ -1787,7 +1904,10 @@ fn render_widget(
                 .map(|(i, item)| widgets::ListItem::new(i as u64, item.clone()))
                 .collect();
             widgets::list_view(&list_items, move |data, _selected| {
-                label(data.as_str()).font_size(body).color(text_color).build()
+                label(data.as_str())
+                    .font_size(body)
+                    .color(text_color)
+                    .build()
             })
             .viewport_height(120.0)
             .theme(theme)
@@ -1830,10 +1950,12 @@ fn render_widget(
             let rt = lumina::RichText::new().text(text);
             widgets::rich_label(rt).theme(theme).build()
         }
-        Widget::IconButton { icon: icon_name, label: lbl, size } => {
-            let source = widgets::IconSource::glyph(
-                icon_name.chars().next().unwrap_or('\u{2022}'),
-            );
+        Widget::IconButton {
+            icon: icon_name,
+            label: lbl,
+            size,
+        } => {
+            let source = widgets::IconSource::glyph(icon_name.chars().next().unwrap_or('\u{2022}'));
             let mut ib = widgets::icon_button(source, lbl).theme(theme);
             if let Some(sz) = size {
                 ib = ib.size(*sz);
@@ -1841,14 +1963,8 @@ fn render_widget(
             ib.build().with_style(|s| s.inert())
         }
         Widget::Menu { items } => {
-            let entries: Vec<MenuEntry> = items
-                .iter()
-                .map(|item| menu_item(item).into())
-                .collect();
-            menu(entries)
-                .theme(theme)
-                .build()
-                .with_style(|s| s.inert())
+            let entries: Vec<MenuEntry> = items.iter().map(|item| menu_item(item).into()).collect();
+            menu(entries).theme(theme).build().with_style(|s| s.inert())
         }
 
         // ── Chrome ──────────────────────────────────────────────────────
@@ -1973,29 +2089,66 @@ fn apply_node_style(view: View, style: &NodeStyle) -> View {
 
     view.with_style(move |mut s| {
         // Dimensions
-        if let Some(w) = width { s.width = w; }
-        if let Some(h) = height { s.height = h; }
-        if let Some(mw) = min_width { s.min_width = mw; }
-        if let Some(mh) = min_height { s.min_height = mh; }
-        if let Some(mw) = max_width { s.max_width = mw; }
-        if let Some(mh) = max_height { s.max_height = mh; }
+        if let Some(w) = width {
+            s.width = w;
+        }
+        if let Some(h) = height {
+            s.height = h;
+        }
+        if let Some(mw) = min_width {
+            s.min_width = mw;
+        }
+        if let Some(mh) = min_height {
+            s.min_height = mh;
+        }
+        if let Some(mw) = max_width {
+            s.max_width = mw;
+        }
+        if let Some(mh) = max_height {
+            s.max_height = mh;
+        }
         // Spacing
-        if let Some(p) = padding { s.padding = p; }
-        if let Some(m) = margin { s.margin = m; }
+        if let Some(p) = padding {
+            s.padding = p;
+        }
+        if let Some(m) = margin {
+            s.margin = m;
+        }
         // Flex
-        if let Some(fg) = flex_grow { s = s.flex_grow(fg); }
-        if let Some(fs) = flex_shrink { s = s.flex_shrink(fs); }
+        if let Some(fg) = flex_grow {
+            s = s.flex_grow(fg);
+        }
+        if let Some(fs) = flex_shrink {
+            s = s.flex_shrink(fs);
+        }
         // Visual
-        if let Some(o) = opacity { s = s.opacity(o); }
-        if let Some(r) = corner_radius { s = s.corner_radius(r); }
-        if let Some(bw) = border_width { s = s.border(bw, border_color); }
-        if let Some(bg) = background { s = s.background(bg); }
-        if let Some(tc) = text_color { s = s.text_color(tc); }
+        if let Some(o) = opacity {
+            s = s.opacity(o);
+        }
+        if let Some(r) = corner_radius {
+            s = s.corner_radius(r);
+        }
+        if let Some(bw) = border_width {
+            s = s.border(bw, border_color);
+        }
+        if let Some(bg) = background {
+            s = s.background(bg);
+        }
+        if let Some(tc) = text_color {
+            s = s.text_color(tc);
+        }
         // Alignment
-        if let Some(ai) = align_items { s = s.align(ai); }
-        if let Some(jc) = justify_content { s = s.justify(jc); }
+        if let Some(ai) = align_items {
+            s = s.align(ai);
+        }
+        if let Some(jc) = justify_content {
+            s = s.justify(jc);
+        }
         // Disabled
-        if disabled { let o = s.opacity; s = s.opacity(o * 0.5); }
+        if disabled {
+            let o = s.opacity;
+            s = s.opacity(o * 0.5);
+        }
         s
     })
 }
@@ -2200,7 +2353,15 @@ mod tests {
     fn apply_zoom_at_center_preserves_pan() {
         let canvas = test_canvas();
         // Zoom at origin with pan at origin — pan should stay at 0
-        apply_zoom_at(&canvas.zoom, &canvas.pan_x, &canvas.pan_y, 0.0, 0.0, 1.5, false);
+        apply_zoom_at(
+            &canvas.zoom,
+            &canvas.pan_x,
+            &canvas.pan_y,
+            0.0,
+            0.0,
+            1.5,
+            false,
+        );
         assert_eq!(canvas.pan_x.get_untracked(), 0.0);
         assert_eq!(canvas.pan_y.get_untracked(), 0.0);
         assert!((canvas.zoom.get_untracked() - 1.5).abs() < 0.001);
@@ -2210,7 +2371,15 @@ mod tests {
     fn apply_zoom_at_cursor_adjusts_pan() {
         let canvas = test_canvas();
         // Zoom 2x at cursor (400, 300) — pan should shift toward cursor
-        apply_zoom_at(&canvas.zoom, &canvas.pan_x, &canvas.pan_y, 400.0, 300.0, 2.0, false);
+        apply_zoom_at(
+            &canvas.zoom,
+            &canvas.pan_x,
+            &canvas.pan_y,
+            400.0,
+            300.0,
+            2.0,
+            false,
+        );
         // new_pan = cursor * (1 - ratio) + 0 * ratio = 400 * (1 - 2) = -400
         assert!((canvas.pan_x.get_untracked() - (-400.0)).abs() < 0.01);
         assert!((canvas.pan_y.get_untracked() - (-300.0)).abs() < 0.01);
@@ -2220,7 +2389,15 @@ mod tests {
     fn apply_zoom_at_clamps_max() {
         let canvas = test_canvas();
         // Try to zoom way beyond max
-        apply_zoom_at(&canvas.zoom, &canvas.pan_x, &canvas.pan_y, 0.0, 0.0, 100.0, false);
+        apply_zoom_at(
+            &canvas.zoom,
+            &canvas.pan_x,
+            &canvas.pan_y,
+            0.0,
+            0.0,
+            100.0,
+            false,
+        );
         assert_eq!(canvas.zoom.get_untracked(), MAX_ZOOM);
     }
 
@@ -2228,7 +2405,15 @@ mod tests {
     fn apply_zoom_at_clamps_min() {
         let canvas = test_canvas();
         // Try to zoom way below min
-        apply_zoom_at(&canvas.zoom, &canvas.pan_x, &canvas.pan_y, 0.0, 0.0, 0.01, false);
+        apply_zoom_at(
+            &canvas.zoom,
+            &canvas.pan_x,
+            &canvas.pan_y,
+            0.0,
+            0.0,
+            0.01,
+            false,
+        );
         assert_eq!(canvas.zoom.get_untracked(), MIN_ZOOM);
     }
 
@@ -2237,7 +2422,15 @@ mod tests {
         let canvas = test_canvas();
         canvas.zoom.set(0.49);
         // Factor that would land at ~0.5 (0.49 * 1.02 ≈ 0.4998)
-        apply_zoom_at(&canvas.zoom, &canvas.pan_x, &canvas.pan_y, 0.0, 0.0, 1.02, true);
+        apply_zoom_at(
+            &canvas.zoom,
+            &canvas.pan_x,
+            &canvas.pan_y,
+            0.0,
+            0.0,
+            1.02,
+            true,
+        );
         assert_eq!(canvas.zoom.get_untracked(), 0.5);
     }
 
@@ -2505,10 +2698,11 @@ mod tests {
         let canvas = test_canvas();
         let theme = test_theme();
         // VStack with a child should render normally (not placeholder)
-        let node = WidgetNode::new(Widget::VStack { gap: Some(8.0) })
-            .with_child(WidgetNode::new(Widget::Label {
+        let node = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(WidgetNode::new(
+            Widget::Label {
                 text: "Hello".to_string(),
-            }));
+            },
+        ));
         assert!(!node.children.is_empty());
         let view = canvas.render_node(&node, &theme);
         let _ = view;
@@ -2523,13 +2717,20 @@ mod tests {
             Widget::HStack { gap: None },
             Widget::ZStack,
             Widget::ScrollView,
-            Widget::SplitView { ratio: 0.5, vertical: false },
+            Widget::SplitView {
+                ratio: 0.5,
+                vertical: false,
+            },
             Widget::Panel { glass: None },
             Widget::Toolbar,
             Widget::StatusBar,
         ];
         for widget in containers {
-            assert!(widget.is_container(), "{} should be a container", widget.type_name());
+            assert!(
+                widget.is_container(),
+                "{} should be a container",
+                widget.type_name()
+            );
             let node = WidgetNode::new(widget);
             // Should render placeholder without panic for all container types
             let view = canvas.render_node(&node, &theme);
@@ -2552,8 +2753,14 @@ mod tests {
 
     #[test]
     fn placeholder_constants_are_reasonable() {
-        assert!(PLACEHOLDER_MIN_SIZE >= 32.0, "placeholder should be at least 32pt");
-        assert!(PLACEHOLDER_MIN_SIZE <= 64.0, "placeholder should not be huge");
+        assert!(
+            PLACEHOLDER_MIN_SIZE >= 32.0,
+            "placeholder should be at least 32pt"
+        );
+        assert!(
+            PLACEHOLDER_MIN_SIZE <= 64.0,
+            "placeholder should not be huge"
+        );
     }
 
     // ── Alignment tests ──────────────────────────────────────────────
@@ -2613,7 +2820,9 @@ mod tests {
         let child_id = child.id.0.clone();
         let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(child);
         canvas.project.update(|p| p.screens[0].root = root);
-        canvas.selection.update(|s| { s.insert(child_id); });
+        canvas.selection.update(|s| {
+            s.insert(child_id);
+        });
         assert!(canvas.can_align());
     }
 
@@ -2624,7 +2833,9 @@ mod tests {
         let child_id = child.id.0.clone();
         let root = WidgetNode::new(Widget::ZStack).with_child(child);
         canvas.project.update(|p| p.screens[0].root = root);
-        canvas.selection.update(|s| { s.insert(child_id); });
+        canvas.selection.update(|s| {
+            s.insert(child_id);
+        });
         assert!(!canvas.can_align());
     }
 
@@ -2639,7 +2850,9 @@ mod tests {
         let zstack = WidgetNode::new(Widget::ZStack).with_child(child);
         let zstack_id = zstack.id.0.clone();
         canvas.project.update(|p| p.screens[0].root = zstack);
-        canvas.selection.update(|s| { s.insert(child_id); });
+        canvas.selection.update(|s| {
+            s.insert(child_id);
+        });
 
         canvas.align_selected(AlignAction::CenterH);
 
@@ -2658,13 +2871,18 @@ mod tests {
         let vstack = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(child);
         let vstack_id = vstack.id.0.clone();
         canvas.project.update(|p| p.screens[0].root = vstack);
-        canvas.selection.update(|s| { s.insert(child_id); });
+        canvas.selection.update(|s| {
+            s.insert(child_id);
+        });
 
         canvas.align_selected(AlignAction::Right);
 
         let proj = canvas.project.get_untracked();
         let parent = proj.screens[0].root.find_node(&vstack_id);
-        assert_eq!(parent.map(|n| n.style.align_items), Some(Some(AlignItems::End)));
+        assert_eq!(
+            parent.map(|n| n.style.align_items),
+            Some(Some(AlignItems::End))
+        );
     }
 
     #[test]
@@ -2675,13 +2893,18 @@ mod tests {
         let hstack = WidgetNode::new(Widget::HStack { gap: Some(8.0) }).with_child(child);
         let hstack_id = hstack.id.0.clone();
         canvas.project.update(|p| p.screens[0].root = hstack);
-        canvas.selection.update(|s| { s.insert(child_id); });
+        canvas.selection.update(|s| {
+            s.insert(child_id);
+        });
 
         canvas.align_selected(AlignAction::Left);
 
         let proj = canvas.project.get_untracked();
         let parent = proj.screens[0].root.find_node(&hstack_id);
-        assert_eq!(parent.map(|n| n.style.justify_content), Some(Some(JustifyContent::Start)));
+        assert_eq!(
+            parent.map(|n| n.style.justify_content),
+            Some(Some(JustifyContent::Start))
+        );
     }
 
     #[test]
@@ -2692,13 +2915,21 @@ mod tests {
         let vstack = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(child);
         let vstack_id = vstack.id.0.clone();
         canvas.project.update(|p| p.screens[0].root = vstack);
-        canvas.selection.update(|s| { s.insert(child_id); });
+        canvas.selection.update(|s| {
+            s.insert(child_id);
+        });
 
         canvas.align_selected(AlignAction::CenterH);
 
         // Parent should now have align_items: Center
         let proj = canvas.project.get_untracked();
-        assert_eq!(proj.screens[0].root.find_node(&vstack_id).map(|n| n.style.align_items), Some(Some(AlignItems::Center)));
+        assert_eq!(
+            proj.screens[0]
+                .root
+                .find_node(&vstack_id)
+                .map(|n| n.style.align_items),
+            Some(Some(AlignItems::Center))
+        );
 
         // Undo should restore to None
         assert!(canvas.undo.borrow().can_undo());
@@ -2706,7 +2937,13 @@ mod tests {
         let restored = canvas.undo.borrow_mut().undo(current);
         assert!(restored.is_some());
         let restored = restored.unwrap();
-        assert_eq!(restored.screens[0].root.find_node(&vstack_id).map(|n| n.style.align_items), Some(None));
+        assert_eq!(
+            restored.screens[0]
+                .root
+                .find_node(&vstack_id)
+                .map(|n| n.style.align_items),
+            Some(None)
+        );
     }
 
     #[test]
@@ -2766,14 +3003,19 @@ mod tests {
 
         canvas.rename_node(&child_id, "Hero");
 
-        assert!(!canvas.undo.borrow().can_undo(), "no-op rename must not push undo");
+        assert!(
+            !canvas.undo.borrow().can_undo(),
+            "no-op rename must not push undo"
+        );
     }
 
     #[test]
     fn move_node_to_screen_transfers_subtree() {
         let canvas = test_canvas();
         // Add a second screen.
-        canvas.project.update(|p| p.screens.push(Screen::new("Two")));
+        canvas
+            .project
+            .update(|p| p.screens.push(Screen::new("Two")));
         let child = WidgetNode::new(Widget::Label { text: "hi".into() });
         let child_id = child.id.0.clone();
         let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(child);
@@ -2782,19 +3024,31 @@ mod tests {
         canvas.move_node_to_screen(&child_id, 1);
 
         let proj = canvas.project.get_untracked();
-        assert!(proj.screens[0].root.find_node(&child_id).is_none(),
-            "source screen must no longer contain the node");
-        assert!(proj.screens[1].root.find_node(&child_id).is_some(),
-            "target screen must now contain the node");
-        assert_eq!(canvas.active_screen.get_untracked(), 1, "active screen follows the move");
-        assert!(canvas.selection.get_untracked().contains(&child_id),
-            "moved node becomes the new selection");
+        assert!(
+            proj.screens[0].root.find_node(&child_id).is_none(),
+            "source screen must no longer contain the node"
+        );
+        assert!(
+            proj.screens[1].root.find_node(&child_id).is_some(),
+            "target screen must now contain the node"
+        );
+        assert_eq!(
+            canvas.active_screen.get_untracked(),
+            1,
+            "active screen follows the move"
+        );
+        assert!(
+            canvas.selection.get_untracked().contains(&child_id),
+            "moved node becomes the new selection"
+        );
     }
 
     #[test]
     fn move_node_to_same_screen_is_noop() {
         let canvas = test_canvas();
-        canvas.project.update(|p| p.screens.push(Screen::new("Two")));
+        canvas
+            .project
+            .update(|p| p.screens.push(Screen::new("Two")));
         let child = WidgetNode::new(Widget::Label { text: "hi".into() });
         let child_id = child.id.0.clone();
         let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(child);
@@ -2802,13 +3056,18 @@ mod tests {
 
         canvas.move_node_to_screen(&child_id, 0);
 
-        assert!(!canvas.undo.borrow().can_undo(), "same-screen move must not push undo");
+        assert!(
+            !canvas.undo.borrow().can_undo(),
+            "same-screen move must not push undo"
+        );
     }
 
     #[test]
     fn move_node_to_screen_is_undoable() {
         let canvas = test_canvas();
-        canvas.project.update(|p| p.screens.push(Screen::new("Two")));
+        canvas
+            .project
+            .update(|p| p.screens.push(Screen::new("Two")));
         let child = WidgetNode::new(Widget::Label { text: "hi".into() });
         let child_id = child.id.0.clone();
         let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(child);
@@ -2818,10 +3077,18 @@ mod tests {
         assert!(canvas.undo.borrow().can_undo());
 
         let current = canvas.project.get_untracked();
-        let restored = canvas.undo.borrow_mut().undo(current).expect("undo returns state");
-        assert!(restored.screens[0].root.find_node(&child_id).is_some(),
-            "undo puts the node back in screen 0");
-        assert!(restored.screens[1].root.find_node(&child_id).is_none(),
-            "undo removes the node from screen 1");
+        let restored = canvas
+            .undo
+            .borrow_mut()
+            .undo(current)
+            .expect("undo returns state");
+        assert!(
+            restored.screens[0].root.find_node(&child_id).is_some(),
+            "undo puts the node back in screen 0"
+        );
+        assert!(
+            restored.screens[1].root.find_node(&child_id).is_none(),
+            "undo removes the node from screen 1"
+        );
     }
 }

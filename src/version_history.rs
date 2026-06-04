@@ -130,7 +130,9 @@ pub fn write_snapshot(
 
     crate::project_file::write_project(&snapshot_path, project)?;
 
-    let size_bytes = std::fs::metadata(&snapshot_path).map(|m| m.len()).unwrap_or(0);
+    let size_bytes = std::fs::metadata(&snapshot_path)
+        .map(|m| m.len())
+        .unwrap_or(0);
     let entry = SnapshotEntry {
         path: snapshot_path,
         timestamp,

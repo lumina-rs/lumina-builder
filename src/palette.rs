@@ -8,13 +8,13 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use lumina::{AlignItems, CursorStyle, DragData, FontWeight, Role, Signal, Style, View};
+use lumina_ui::ScrollState;
 use lumina_ui::layout::{label, vstack};
 use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
     IconSource, TextFieldState, draggable, icon, panel, scroll_view, text_input,
 };
-use lumina_ui::ScrollState;
 
 use crate::canvas::PaletteDragPayload;
 use crate::description::{Project, Widget, WidgetNode};
@@ -187,12 +187,10 @@ const CATEGORIES: &[WidgetCategory] = &[
     },
     WidgetCategory {
         name: "Feedback",
-        widgets: &[
-            WidgetEntry {
-                name: "Spinner",
-                description: "Animated loading indicator with optional label",
-            },
-        ],
+        widgets: &[WidgetEntry {
+            name: "Spinner",
+            description: "Animated loading indicator with optional label",
+        }],
     },
     WidgetCategory {
         name: "Compound",

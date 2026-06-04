@@ -11,7 +11,11 @@ use web_time::Instant;
 
 use std::sync::Arc;
 
-use lumina::{CursorStyle, DragData, EventResult, Key, KeyEvent, Role, Signal, Style, StyleOverride, View};
+use lumina::{
+    CursorStyle, DragData, EventResult, Key, KeyEvent, Role, Signal, Style, StyleOverride, View,
+};
+use lumina_ui::ScrollState;
+use lumina_ui::component;
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::{divider, label, vstack};
 use lumina_ui::overlay::{
@@ -19,12 +23,10 @@ use lumina_ui::overlay::{
 };
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
-    self, drop_zone, icon, menu, menu_bar, menu_bar_item, menu_item, menu_separator, panel,
-    scroll_view, split_view, status_bar, text_input, toolbar, IconSource, MenuEntry,
-    TextFieldState, ToolbarItem,
+    self, IconSource, MenuEntry, TextFieldState, ToolbarItem, drop_zone, icon, menu, menu_bar,
+    menu_bar_item, menu_item, menu_separator, panel, scroll_view, split_view, status_bar,
+    text_input, toolbar,
 };
-use lumina_ui::component;
-use lumina_ui::ScrollState;
 
 use crate::canvas::{AlignAction, CanvasState, ToolMode, apply_zoom_at};
 use crate::description::{
@@ -112,8 +114,13 @@ fn dashboard_screen() -> WidgetNode {
                     ..Default::default()
                 })
                 .with_child(
-                    WidgetNode::new(Widget::Label { text: "Taskflow".into() })
-                        .with_style(NodeStyle { font_size: Some(22.0), ..Default::default() }),
+                    WidgetNode::new(Widget::Label {
+                        text: "Taskflow".into(),
+                    })
+                    .with_style(NodeStyle {
+                        font_size: Some(22.0),
+                        ..Default::default()
+                    }),
                 )
                 .with_child(WidgetNode::new(Widget::Badge {
                     text: "Pro".into(),
@@ -121,8 +128,13 @@ fn dashboard_screen() -> WidgetNode {
                 }))
                 .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
                 .with_child(
-                    WidgetNode::new(Widget::Label { text: "Alex Chen".into() })
-                        .with_style(NodeStyle { font_size: Some(11.0), ..Default::default() }),
+                    WidgetNode::new(Widget::Label {
+                        text: "Alex Chen".into(),
+                    })
+                    .with_style(NodeStyle {
+                        font_size: Some(11.0),
+                        ..Default::default()
+                    }),
                 ),
         )
         // ── Stats row ───────────────────────────────────────────
@@ -137,54 +149,100 @@ fn dashboard_screen() -> WidgetNode {
                 .with_child(
                     WidgetNode::new(Widget::Panel { glass: None })
                         .with_name("Tasks Completed")
-                        .with_style(NodeStyle { flex_grow: Some(1.0), ..Default::default() })
+                        .with_style(NodeStyle {
+                            flex_grow: Some(1.0),
+                            ..Default::default()
+                        })
                         .with_child(
                             WidgetNode::new(Widget::VStack { gap: Some(6.0) })
                                 .with_child(
-                                    WidgetNode::new(Widget::Label { text: "Tasks Completed".into() })
-                                        .with_style(NodeStyle { font_size: Some(11.0), ..Default::default() }),
+                                    WidgetNode::new(Widget::Label {
+                                        text: "Tasks Completed".into(),
+                                    })
+                                    .with_style(NodeStyle {
+                                        font_size: Some(11.0),
+                                        ..Default::default()
+                                    }),
                                 )
                                 .with_child(
-                                    WidgetNode::new(Widget::Label { text: "12 / 18".into() })
-                                        .with_style(NodeStyle { font_size: Some(20.0), ..Default::default() }),
+                                    WidgetNode::new(Widget::Label {
+                                        text: "12 / 18".into(),
+                                    })
+                                    .with_style(NodeStyle {
+                                        font_size: Some(20.0),
+                                        ..Default::default()
+                                    }),
                                 )
-                                .with_child(WidgetNode::new(Widget::ProgressBar { value: 0.67, label: None })),
+                                .with_child(WidgetNode::new(Widget::ProgressBar {
+                                    value: 0.67,
+                                    label: None,
+                                })),
                         ),
                 )
                 // Sprint Progress
                 .with_child(
                     WidgetNode::new(Widget::Panel { glass: None })
                         .with_name("Sprint Progress")
-                        .with_style(NodeStyle { flex_grow: Some(1.0), ..Default::default() })
+                        .with_style(NodeStyle {
+                            flex_grow: Some(1.0),
+                            ..Default::default()
+                        })
                         .with_child(
                             WidgetNode::new(Widget::VStack { gap: Some(6.0) })
                                 .with_child(
-                                    WidgetNode::new(Widget::Label { text: "Sprint Progress".into() })
-                                        .with_style(NodeStyle { font_size: Some(11.0), ..Default::default() }),
+                                    WidgetNode::new(Widget::Label {
+                                        text: "Sprint Progress".into(),
+                                    })
+                                    .with_style(NodeStyle {
+                                        font_size: Some(11.0),
+                                        ..Default::default()
+                                    }),
                                 )
                                 .with_child(
                                     WidgetNode::new(Widget::Label { text: "73%".into() })
-                                        .with_style(NodeStyle { font_size: Some(20.0), ..Default::default() }),
+                                        .with_style(NodeStyle {
+                                            font_size: Some(20.0),
+                                            ..Default::default()
+                                        }),
                                 )
-                                .with_child(WidgetNode::new(Widget::ProgressBar { value: 0.73, label: None })),
+                                .with_child(WidgetNode::new(Widget::ProgressBar {
+                                    value: 0.73,
+                                    label: None,
+                                })),
                         ),
                 )
                 // Storage Used
                 .with_child(
                     WidgetNode::new(Widget::Panel { glass: None })
                         .with_name("Storage Used")
-                        .with_style(NodeStyle { flex_grow: Some(1.0), ..Default::default() })
+                        .with_style(NodeStyle {
+                            flex_grow: Some(1.0),
+                            ..Default::default()
+                        })
                         .with_child(
                             WidgetNode::new(Widget::VStack { gap: Some(6.0) })
                                 .with_child(
-                                    WidgetNode::new(Widget::Label { text: "Storage Used".into() })
-                                        .with_style(NodeStyle { font_size: Some(11.0), ..Default::default() }),
+                                    WidgetNode::new(Widget::Label {
+                                        text: "Storage Used".into(),
+                                    })
+                                    .with_style(NodeStyle {
+                                        font_size: Some(11.0),
+                                        ..Default::default()
+                                    }),
                                 )
                                 .with_child(
-                                    WidgetNode::new(Widget::Label { text: "2.4 GB".into() })
-                                        .with_style(NodeStyle { font_size: Some(20.0), ..Default::default() }),
+                                    WidgetNode::new(Widget::Label {
+                                        text: "2.4 GB".into(),
+                                    })
+                                    .with_style(NodeStyle {
+                                        font_size: Some(20.0),
+                                        ..Default::default()
+                                    }),
                                 )
-                                .with_child(WidgetNode::new(Widget::ProgressBar { value: 0.48, label: None })),
+                                .with_child(WidgetNode::new(Widget::ProgressBar {
+                                    value: 0.48,
+                                    label: None,
+                                })),
                         ),
                 ),
         )
@@ -203,8 +261,13 @@ fn dashboard_screen() -> WidgetNode {
                     ..Default::default()
                 })
                 .with_child(
-                    WidgetNode::new(Widget::Label { text: "Recent Tasks".into() })
-                        .with_style(NodeStyle { font_size: Some(15.0), ..Default::default() }),
+                    WidgetNode::new(Widget::Label {
+                        text: "Recent Tasks".into(),
+                    })
+                    .with_style(NodeStyle {
+                        font_size: Some(15.0),
+                        ..Default::default()
+                    }),
                 )
                 // Task 1
                 .with_child(
@@ -215,10 +278,19 @@ fn dashboard_screen() -> WidgetNode {
                             align_items: Some(AlignItems::Center),
                             ..Default::default()
                         })
-                        .with_child(WidgetNode::new(Widget::Checkbox { label: "Design system tokens".into(), checked: false }))
+                        .with_child(WidgetNode::new(Widget::Checkbox {
+                            label: "Design system tokens".into(),
+                            checked: false,
+                        }))
                         .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
-                        .with_child(WidgetNode::new(Widget::Badge { text: "In Progress".into(), variant: BadgeVariant::Warning }))
-                        .with_child(WidgetNode::new(Widget::Chip { text: "Design".into(), selected: false })),
+                        .with_child(WidgetNode::new(Widget::Badge {
+                            text: "In Progress".into(),
+                            variant: BadgeVariant::Warning,
+                        }))
+                        .with_child(WidgetNode::new(Widget::Chip {
+                            text: "Design".into(),
+                            selected: false,
+                        })),
                 )
                 // Task 2
                 .with_child(
@@ -229,10 +301,19 @@ fn dashboard_screen() -> WidgetNode {
                             align_items: Some(AlignItems::Center),
                             ..Default::default()
                         })
-                        .with_child(WidgetNode::new(Widget::Checkbox { label: "API authentication flow".into(), checked: true }))
+                        .with_child(WidgetNode::new(Widget::Checkbox {
+                            label: "API authentication flow".into(),
+                            checked: true,
+                        }))
                         .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
-                        .with_child(WidgetNode::new(Widget::Badge { text: "Done".into(), variant: BadgeVariant::Success }))
-                        .with_child(WidgetNode::new(Widget::Chip { text: "Backend".into(), selected: false })),
+                        .with_child(WidgetNode::new(Widget::Badge {
+                            text: "Done".into(),
+                            variant: BadgeVariant::Success,
+                        }))
+                        .with_child(WidgetNode::new(Widget::Chip {
+                            text: "Backend".into(),
+                            selected: false,
+                        })),
                 )
                 // Task 3
                 .with_child(
@@ -243,10 +324,19 @@ fn dashboard_screen() -> WidgetNode {
                             align_items: Some(AlignItems::Center),
                             ..Default::default()
                         })
-                        .with_child(WidgetNode::new(Widget::Checkbox { label: "Dashboard analytics".into(), checked: false }))
+                        .with_child(WidgetNode::new(Widget::Checkbox {
+                            label: "Dashboard analytics".into(),
+                            checked: false,
+                        }))
                         .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
-                        .with_child(WidgetNode::new(Widget::Badge { text: "Review".into(), variant: BadgeVariant::Default }))
-                        .with_child(WidgetNode::new(Widget::Chip { text: "Frontend".into(), selected: false })),
+                        .with_child(WidgetNode::new(Widget::Badge {
+                            text: "Review".into(),
+                            variant: BadgeVariant::Default,
+                        }))
+                        .with_child(WidgetNode::new(Widget::Chip {
+                            text: "Frontend".into(),
+                            selected: false,
+                        })),
                 )
                 // Task 4
                 .with_child(
@@ -257,10 +347,19 @@ fn dashboard_screen() -> WidgetNode {
                             align_items: Some(AlignItems::Center),
                             ..Default::default()
                         })
-                        .with_child(WidgetNode::new(Widget::Checkbox { label: "Database migration".into(), checked: false }))
+                        .with_child(WidgetNode::new(Widget::Checkbox {
+                            label: "Database migration".into(),
+                            checked: false,
+                        }))
                         .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
-                        .with_child(WidgetNode::new(Widget::Badge { text: "Blocked".into(), variant: BadgeVariant::Error }))
-                        .with_child(WidgetNode::new(Widget::Chip { text: "Infra".into(), selected: false })),
+                        .with_child(WidgetNode::new(Widget::Badge {
+                            text: "Blocked".into(),
+                            variant: BadgeVariant::Error,
+                        }))
+                        .with_child(WidgetNode::new(Widget::Chip {
+                            text: "Infra".into(),
+                            selected: false,
+                        })),
                 )
                 // Task 5
                 .with_child(
@@ -271,10 +370,19 @@ fn dashboard_screen() -> WidgetNode {
                             align_items: Some(AlignItems::Center),
                             ..Default::default()
                         })
-                        .with_child(WidgetNode::new(Widget::Checkbox { label: "User onboarding".into(), checked: false }))
+                        .with_child(WidgetNode::new(Widget::Checkbox {
+                            label: "User onboarding".into(),
+                            checked: false,
+                        }))
                         .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
-                        .with_child(WidgetNode::new(Widget::Badge { text: "In Progress".into(), variant: BadgeVariant::Warning }))
-                        .with_child(WidgetNode::new(Widget::Chip { text: "Product".into(), selected: false })),
+                        .with_child(WidgetNode::new(Widget::Badge {
+                            text: "In Progress".into(),
+                            variant: BadgeVariant::Warning,
+                        }))
+                        .with_child(WidgetNode::new(Widget::Chip {
+                            text: "Product".into(),
+                            selected: false,
+                        })),
                 ),
         )
         // ── Action bar ──────────────────────────────────────────
@@ -285,9 +393,15 @@ fn dashboard_screen() -> WidgetNode {
                     align_items: Some(AlignItems::Center),
                     ..Default::default()
                 })
-                .with_child(WidgetNode::new(Widget::Button { text: "+ New Task".into(), variant: ButtonVariant::Primary }))
+                .with_child(WidgetNode::new(Widget::Button {
+                    text: "+ New Task".into(),
+                    variant: ButtonVariant::Primary,
+                }))
                 .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
-                .with_child(WidgetNode::new(Widget::Button { text: "View All".into(), variant: ButtonVariant::Ghost })),
+                .with_child(WidgetNode::new(Widget::Button {
+                    text: "View All".into(),
+                    variant: ButtonVariant::Ghost,
+                })),
         )
 }
 
@@ -309,8 +423,13 @@ fn settings_screen() -> WidgetNode {
                     ..Default::default()
                 })
                 .with_child(
-                    WidgetNode::new(Widget::Label { text: "Settings".into() })
-                        .with_style(NodeStyle { font_size: Some(22.0), ..Default::default() }),
+                    WidgetNode::new(Widget::Label {
+                        text: "Settings".into(),
+                    })
+                    .with_style(NodeStyle {
+                        font_size: Some(22.0),
+                        ..Default::default()
+                    }),
                 )
                 .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
                 .with_child(WidgetNode::new(Widget::Badge {
@@ -320,7 +439,11 @@ fn settings_screen() -> WidgetNode {
         )
         // ── Section tabs (Profile is active) ────────────────────
         .with_child(WidgetNode::new(Widget::Tabs {
-            labels: vec!["Profile".into(), "Preferences".into(), "Notifications".into()],
+            labels: vec![
+                "Profile".into(),
+                "Preferences".into(),
+                "Notifications".into(),
+            ],
             active: 0,
         }))
         // ── Profile panel (the active tab's content) ────────────
@@ -340,53 +463,113 @@ fn settings_screen() -> WidgetNode {
                         // Display Name
                         .with_child(
                             WidgetNode::new(Widget::VStack { gap: Some(4.0) })
-                                .with_style(NodeStyle { width: Some(Dimension::Percent(100.0)), ..Default::default() })
+                                .with_style(NodeStyle {
+                                    width: Some(Dimension::Percent(100.0)),
+                                    ..Default::default()
+                                })
                                 .with_child(
-                                    WidgetNode::new(Widget::Label { text: "Display Name".into() })
-                                        .with_style(NodeStyle { font_size: Some(12.0), ..Default::default() }),
+                                    WidgetNode::new(Widget::Label {
+                                        text: "Display Name".into(),
+                                    })
+                                    .with_style(NodeStyle {
+                                        font_size: Some(12.0),
+                                        ..Default::default()
+                                    }),
                                 )
                                 .with_child(
-                                    WidgetNode::new(Widget::TextInput { placeholder: String::new(), value: "Alex Chen".into() })
-                                        .with_style(NodeStyle { width: Some(Dimension::Percent(100.0)), ..Default::default() }),
+                                    WidgetNode::new(Widget::TextInput {
+                                        placeholder: String::new(),
+                                        value: "Alex Chen".into(),
+                                    })
+                                    .with_style(NodeStyle {
+                                        width: Some(Dimension::Percent(100.0)),
+                                        ..Default::default()
+                                    }),
                                 ),
                         )
                         // Email
                         .with_child(
                             WidgetNode::new(Widget::VStack { gap: Some(4.0) })
-                                .with_style(NodeStyle { width: Some(Dimension::Percent(100.0)), ..Default::default() })
+                                .with_style(NodeStyle {
+                                    width: Some(Dimension::Percent(100.0)),
+                                    ..Default::default()
+                                })
                                 .with_child(
-                                    WidgetNode::new(Widget::Label { text: "Email".into() })
-                                        .with_style(NodeStyle { font_size: Some(12.0), ..Default::default() }),
+                                    WidgetNode::new(Widget::Label {
+                                        text: "Email".into(),
+                                    })
+                                    .with_style(NodeStyle {
+                                        font_size: Some(12.0),
+                                        ..Default::default()
+                                    }),
                                 )
                                 .with_child(
-                                    WidgetNode::new(Widget::TextInput { placeholder: String::new(), value: "alex@taskflow.io".into() })
-                                        .with_style(NodeStyle { width: Some(Dimension::Percent(100.0)), ..Default::default() }),
+                                    WidgetNode::new(Widget::TextInput {
+                                        placeholder: String::new(),
+                                        value: "alex@taskflow.io".into(),
+                                    })
+                                    .with_style(NodeStyle {
+                                        width: Some(Dimension::Percent(100.0)),
+                                        ..Default::default()
+                                    }),
                                 ),
                         )
                         // Bio
                         .with_child(
                             WidgetNode::new(Widget::VStack { gap: Some(4.0) })
-                                .with_style(NodeStyle { width: Some(Dimension::Percent(100.0)), ..Default::default() })
+                                .with_style(NodeStyle {
+                                    width: Some(Dimension::Percent(100.0)),
+                                    ..Default::default()
+                                })
                                 .with_child(
                                     WidgetNode::new(Widget::Label { text: "Bio".into() })
-                                        .with_style(NodeStyle { font_size: Some(12.0), ..Default::default() }),
+                                        .with_style(NodeStyle {
+                                            font_size: Some(12.0),
+                                            ..Default::default()
+                                        }),
                                 )
                                 .with_child(
-                                    WidgetNode::new(Widget::TextArea { placeholder: "Tell us about yourself\u{2026}".into(), value: String::new(), rows: Some(3) })
-                                        .with_style(NodeStyle { width: Some(Dimension::Percent(100.0)), ..Default::default() }),
+                                    WidgetNode::new(Widget::TextArea {
+                                        placeholder: "Tell us about yourself\u{2026}".into(),
+                                        value: String::new(),
+                                        rows: Some(3),
+                                    })
+                                    .with_style(NodeStyle {
+                                        width: Some(Dimension::Percent(100.0)),
+                                        ..Default::default()
+                                    }),
                                 ),
                         )
                         // Role
                         .with_child(
                             WidgetNode::new(Widget::VStack { gap: Some(4.0) })
-                                .with_style(NodeStyle { width: Some(Dimension::Percent(100.0)), ..Default::default() })
+                                .with_style(NodeStyle {
+                                    width: Some(Dimension::Percent(100.0)),
+                                    ..Default::default()
+                                })
                                 .with_child(
-                                    WidgetNode::new(Widget::Label { text: "Role".into() })
-                                        .with_style(NodeStyle { font_size: Some(12.0), ..Default::default() }),
+                                    WidgetNode::new(Widget::Label {
+                                        text: "Role".into(),
+                                    })
+                                    .with_style(NodeStyle {
+                                        font_size: Some(12.0),
+                                        ..Default::default()
+                                    }),
                                 )
                                 .with_child(
-                                    WidgetNode::new(Widget::Select { options: vec!["Admin".into(), "Editor".into(), "Viewer".into()], selected: Some(0), placeholder: String::new() })
-                                        .with_style(NodeStyle { width: Some(Dimension::Percent(100.0)), ..Default::default() }),
+                                    WidgetNode::new(Widget::Select {
+                                        options: vec![
+                                            "Admin".into(),
+                                            "Editor".into(),
+                                            "Viewer".into(),
+                                        ],
+                                        selected: Some(0),
+                                        placeholder: String::new(),
+                                    })
+                                    .with_style(NodeStyle {
+                                        width: Some(Dimension::Percent(100.0)),
+                                        ..Default::default()
+                                    }),
                                 ),
                         ),
                 ),
@@ -402,8 +585,14 @@ fn settings_screen() -> WidgetNode {
                     ..Default::default()
                 })
                 .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
-                .with_child(WidgetNode::new(Widget::Button { text: "Cancel".into(), variant: ButtonVariant::Ghost }))
-                .with_child(WidgetNode::new(Widget::Button { text: "Save".into(), variant: ButtonVariant::Primary })),
+                .with_child(WidgetNode::new(Widget::Button {
+                    text: "Cancel".into(),
+                    variant: ButtonVariant::Ghost,
+                }))
+                .with_child(WidgetNode::new(Widget::Button {
+                    text: "Save".into(),
+                    variant: ButtonVariant::Primary,
+                })),
         )
 }
 
@@ -997,7 +1186,10 @@ impl Workspace {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn save_as(&self) -> bool {
         let project = self.project.get_untracked();
-        let default_name = format!("{}.{FILE_EXTENSION}", sanitize_filename(&project.metadata.name));
+        let default_name = format!(
+            "{}.{FILE_EXTENSION}",
+            sanitize_filename(&project.metadata.name)
+        );
 
         let mut config = FileDialogConfig::new()
             .title("Save Lumina Project")
@@ -1163,9 +1355,7 @@ impl Workspace {
     /// been saved, the modal still builds but shows an empty state.
     #[cfg(not(target_arch = "wasm32"))]
     fn build_version_history_modal(&self) -> View {
-        use crate::version_history_dialog::{
-            build_version_history, VersionHistoryActions,
-        };
+        use crate::version_history_dialog::{VersionHistoryActions, build_version_history};
 
         let snapshots = match self.file.borrow().path.as_ref() {
             Some(p) => crate::version_history::list_snapshots(p),
@@ -1299,73 +1489,66 @@ impl Workspace {
                         .into(),
                 ]
             }),
-            menu_bar_item(
-                "Edit",
-                {
-                    let can_undo = self.undo.borrow().can_undo();
-                    let can_redo = self.undo.borrow().can_redo();
-                    vec![
-                        menu_item("Undo")
-                            .shortcut("\u{2318}Z")
-                            .disabled(!can_undo)
-                            .action({
-                                let undo = self.undo.clone();
-                                let project = self.project.clone();
-                                let selection = self.canvas.selection.clone();
-                                let active_screen = self.active_screen.clone();
-                                move || {
-                                    let current = project.get_untracked();
-                                    let restored = undo.borrow_mut().undo(current);
-                                    if let Some(restored) = restored {
-                                        project.set(restored.clone());
-                                        let idx = active_screen.get_untracked();
-                                        if let Some(screen) = restored.screens.get(idx) {
-                                            selection.update(|sel| {
-                                                sel.retain(|id| {
-                                                    screen.root.find_node(id).is_some()
-                                                });
-                                            });
-                                        }
+            menu_bar_item("Edit", {
+                let can_undo = self.undo.borrow().can_undo();
+                let can_redo = self.undo.borrow().can_redo();
+                vec![
+                    menu_item("Undo")
+                        .shortcut("\u{2318}Z")
+                        .disabled(!can_undo)
+                        .action({
+                            let undo = self.undo.clone();
+                            let project = self.project.clone();
+                            let selection = self.canvas.selection.clone();
+                            let active_screen = self.active_screen.clone();
+                            move || {
+                                let current = project.get_untracked();
+                                let restored = undo.borrow_mut().undo(current);
+                                if let Some(restored) = restored {
+                                    project.set(restored.clone());
+                                    let idx = active_screen.get_untracked();
+                                    if let Some(screen) = restored.screens.get(idx) {
+                                        selection.update(|sel| {
+                                            sel.retain(|id| screen.root.find_node(id).is_some());
+                                        });
                                     }
                                 }
-                            })
-                            .into(),
-                        menu_item("Redo")
-                            .shortcut("\u{21E7}\u{2318}Z")
-                            .disabled(!can_redo)
-                            .action({
-                                let undo = self.undo.clone();
-                                let project = self.project.clone();
-                                let selection = self.canvas.selection.clone();
-                                let active_screen = self.active_screen.clone();
-                                move || {
-                                    let current = project.get_untracked();
-                                    let restored = undo.borrow_mut().redo(current);
-                                    if let Some(restored) = restored {
-                                        project.set(restored.clone());
-                                        let idx = active_screen.get_untracked();
-                                        if let Some(screen) = restored.screens.get(idx) {
-                                            selection.update(|sel| {
-                                                sel.retain(|id| {
-                                                    screen.root.find_node(id).is_some()
-                                                });
-                                            });
-                                        }
+                            }
+                        })
+                        .into(),
+                    menu_item("Redo")
+                        .shortcut("\u{21E7}\u{2318}Z")
+                        .disabled(!can_redo)
+                        .action({
+                            let undo = self.undo.clone();
+                            let project = self.project.clone();
+                            let selection = self.canvas.selection.clone();
+                            let active_screen = self.active_screen.clone();
+                            move || {
+                                let current = project.get_untracked();
+                                let restored = undo.borrow_mut().redo(current);
+                                if let Some(restored) = restored {
+                                    project.set(restored.clone());
+                                    let idx = active_screen.get_untracked();
+                                    if let Some(screen) = restored.screens.get(idx) {
+                                        selection.update(|sel| {
+                                            sel.retain(|id| screen.root.find_node(id).is_some());
+                                        });
                                     }
                                 }
-                            })
-                            .into(),
-                        menu_separator(),
-                        menu_item("Preferences\u{2026}")
-                            .shortcut("\u{2318},")
-                            .action({
-                                let visible = self.prefs.visible.clone();
-                                move || visible.set(true)
-                            })
-                            .into(),
-                    ]
-                },
-            ),
+                            }
+                        })
+                        .into(),
+                    menu_separator(),
+                    menu_item("Preferences\u{2026}")
+                        .shortcut("\u{2318},")
+                        .action({
+                            let visible = self.prefs.visible.clone();
+                            move || visible.set(true)
+                        })
+                        .into(),
+                ]
+            }),
             menu_bar_item(
                 "View",
                 vec![
@@ -1626,10 +1809,8 @@ impl Workspace {
         let mut items = vec![select_btn, pan_btn, ToolbarItem::Separator];
 
         if let Some(wi) = widget_icons {
-            items.push(ToolbarItem::icon(
-                IconSource::Texture(wi.zoom_in),
-                "Zoom in",
-                {
+            items.push(
+                ToolbarItem::icon(IconSource::Texture(wi.zoom_in), "Zoom in", {
                     let zoom = self.canvas.zoom.clone();
                     let pan_x = self.canvas.pan_x.clone();
                     let pan_y = self.canvas.pan_y.clone();
@@ -1640,12 +1821,11 @@ impl Workspace {
                         let cy = vh / 2.0;
                         apply_zoom_at(&zoom, &pan_x, &pan_y, cx, cy, 1.15, true);
                     }
-                },
-            ).with_tooltip("Zoom in"));
-            items.push(ToolbarItem::icon(
-                IconSource::Texture(wi.zoom_out),
-                "Zoom out",
-                {
+                })
+                .with_tooltip("Zoom in"),
+            );
+            items.push(
+                ToolbarItem::icon(IconSource::Texture(wi.zoom_out), "Zoom out", {
                     let zoom = self.canvas.zoom.clone();
                     let pan_x = self.canvas.pan_x.clone();
                     let pan_y = self.canvas.pan_y.clone();
@@ -1656,24 +1836,27 @@ impl Workspace {
                         let cy = vh / 2.0;
                         apply_zoom_at(&zoom, &pan_x, &pan_y, cx, cy, 1.0 / 1.15, true);
                     }
-                },
-            ).with_tooltip("Zoom out"));
-            items.push(ToolbarItem::icon(
-                IconSource::Texture(wi.fullscreen),
-                "Zoom to fit",
-                {
+                })
+                .with_tooltip("Zoom out"),
+            );
+            items.push(
+                ToolbarItem::icon(IconSource::Texture(wi.fullscreen), "Zoom to fit", {
                     let canvas = self.canvas.clone();
                     move || canvas.zoom_to_fit()
-                },
-            ).with_tooltip("Zoom to fit (\u{2318}0)"));
-            items.push(ToolbarItem::icon(
-                IconSource::Texture(wi.fullscreen_exit),
-                "Zoom to selection",
-                {
-                    let canvas = self.canvas.clone();
-                    move || canvas.zoom_to_selection()
-                },
-            ).with_tooltip("Zoom to selection (\u{2318}1)"));
+                })
+                .with_tooltip("Zoom to fit (\u{2318}0)"),
+            );
+            items.push(
+                ToolbarItem::icon(
+                    IconSource::Texture(wi.fullscreen_exit),
+                    "Zoom to selection",
+                    {
+                        let canvas = self.canvas.clone();
+                        move || canvas.zoom_to_selection()
+                    },
+                )
+                .with_tooltip("Zoom to selection (\u{2318}1)"),
+            );
         }
 
         // ── Alignment & distribution ─────────────────────────────────────
@@ -1683,11 +1866,7 @@ impl Workspace {
             items.push(ToolbarItem::Separator);
 
             let align_btn =
-                |source: IconSource,
-                 lbl: &str,
-                 tip: &str,
-                 action: AlignAction|
-                 -> ToolbarItem {
+                |source: IconSource, lbl: &str, tip: &str, action: AlignAction| -> ToolbarItem {
                     if can_align {
                         ToolbarItem::icon(source, lbl, {
                             let canvas = self.canvas.clone();
@@ -1850,12 +2029,7 @@ impl Workspace {
         ];
 
         for (i, screen) in proj.screens.iter().enumerate() {
-            items.push(self.build_screen_row(
-                i,
-                screen,
-                active_idx == i,
-                rename_target == Some(i),
-            ));
+            items.push(self.build_screen_row(i, screen, active_idx == i, rename_target == Some(i)));
         }
 
         // Add screen button
@@ -2155,9 +2329,11 @@ impl Workspace {
             // Nothing targeted — fall back to a single Add Screen item so
             // the empty-space right-click still does something useful.
             let add_ws = self.clone();
-            vec![menu_item("Add Screen")
-                .action(move || add_ws.add_screen())
-                .into()]
+            vec![
+                menu_item("Add Screen")
+                    .action(move || add_ws.add_screen())
+                    .into(),
+            ]
         };
 
         menu(items).close_signal(&close_signal).build()
@@ -2369,14 +2545,14 @@ impl Workspace {
     ) -> View {
         let display = hit.display_name.clone();
         let subtitle = match &hit.snippet {
-            Some(snippet) => format!("{} \u{2022} {} \u{2022} {}", hit.type_name, hit.screen_name, snippet),
+            Some(snippet) => format!(
+                "{} \u{2022} {} \u{2022} {}",
+                hit.type_name, hit.screen_name, snippet
+            ),
             None => format!("{} \u{2022} {}", hit.type_name, hit.screen_name),
         };
 
-        let main_line = label(&display)
-            .font_size(body)
-            .color(tc.text)
-            .build();
+        let main_line = label(&display).font_size(body).color(tc.text).build();
         let sub_line = label(&subtitle)
             .font_size(small)
             .color(tc.text_secondary)
@@ -2503,7 +2679,8 @@ mod tests {
     #[test]
     fn duplicate_screen_inserts_after_with_copy_suffix() {
         let ws = test_workspace();
-        ws.project.update(|p| p.screens[0].name = "Dashboard".into());
+        ws.project
+            .update(|p| p.screens[0].name = "Dashboard".into());
         ws.duplicate_screen(0);
         let n = names(&ws);
         assert_eq!(n, vec!["Dashboard", "Dashboard Copy"]);
@@ -2527,7 +2704,11 @@ mod tests {
         let ws = test_workspace();
         assert_eq!(ws.project.get_untracked().screens.len(), 1);
         ws.delete_screen(0);
-        assert_eq!(ws.project.get_untracked().screens.len(), 1, "last screen must survive");
+        assert_eq!(
+            ws.project.get_untracked().screens.len(),
+            1,
+            "last screen must survive"
+        );
     }
 
     #[test]
@@ -2639,8 +2820,7 @@ mod tests {
         });
         let save_id = save_node.id.0.clone();
         ws.project.update(|p| {
-            p.screens[1].root = WidgetNode::new(Widget::VStack { gap: None })
-                .with_child(save_node);
+            p.screens[1].root = WidgetNode::new(Widget::VStack { gap: None }).with_child(save_node);
         });
 
         // Search for "Save" and pick the first hit.

@@ -11,7 +11,7 @@ use lumina::{EventResult, FontWeight, Key, KeyEvent, Overflow, Role, Signal, Sty
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{self, NumberInputState, TextFieldState};
-use lumina_ui::{scroll_view, Modal, ScrollState};
+use lumina_ui::{Modal, ScrollState, scroll_view};
 
 use crate::preferences::{CanvasBackground, Settings};
 use crate::theme::SizePreset;
@@ -414,10 +414,7 @@ impl PreferencesState {
         ));
 
         // Accent Color
-        items.push(
-            widgets::toggle(&self.accent_enabled, "Custom accent color")
-                .build(),
-        );
+        items.push(widgets::toggle(&self.accent_enabled, "Custom accent color").build());
         if self.accent_enabled.get() {
             items.push(pref_row(
                 "Accent Hex",
@@ -578,12 +575,7 @@ fn section_heading(text: &str, color: lumina::Color, font_size: f32) -> View {
         .with_style(|s| s.padding_top(4.0))
 }
 
-fn pref_row(
-    lbl: &str,
-    control: View,
-    label_color: lumina::Color,
-    label_size: f32,
-) -> View {
+fn pref_row(lbl: &str, control: View, label_color: lumina::Color, label_size: f32) -> View {
     hstack(vec![
         label(lbl)
             .font_size(label_size)

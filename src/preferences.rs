@@ -362,7 +362,10 @@ mod tests {
         assert!(matches!(s.appearance.scheme, SchemePreference::System));
         assert_eq!(s.appearance.size_preset, SizePreset::Compact);
         assert!(s.appearance.accent_color.is_none());
-        assert_eq!(s.appearance.canvas_background, CanvasBackground::ThemeDefault);
+        assert_eq!(
+            s.appearance.canvas_background,
+            CanvasBackground::ThemeDefault
+        );
         assert!(s.editor.grid_visible);
         assert!((s.editor.grid_spacing - 8.0).abs() < f32::EPSILON);
         assert!(s.editor.snap_to_grid);
@@ -524,7 +527,10 @@ mod tests {
         };
         let json = serde_json::to_string(&original).unwrap();
         let restored: Settings = serde_json::from_str(&json).unwrap();
-        assert_eq!(restored.appearance.accent_color, Some("#FF5500".to_string()));
+        assert_eq!(
+            restored.appearance.accent_color,
+            Some("#FF5500".to_string())
+        );
     }
 
     // ── Recent Projects ────────────────────────────────────────────────
@@ -563,7 +569,10 @@ mod tests {
             format!("/p{}.lumina", MAX_RECENT_PROJECTS + 4)
         );
         // The oldest survivor is the (MAX+5 - MAX = 5)th from the start.
-        assert_eq!(p.recent_projects[MAX_RECENT_PROJECTS - 1].path, "/p5.lumina");
+        assert_eq!(
+            p.recent_projects[MAX_RECENT_PROJECTS - 1].path,
+            "/p5.lumina"
+        );
     }
 
     #[test]

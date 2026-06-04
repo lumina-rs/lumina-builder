@@ -16,7 +16,7 @@ use lumina::{
 };
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
-use lumina_ui::widgets::{self, scroll_view, ButtonVariant};
+use lumina_ui::widgets::{self, ButtonVariant, scroll_view};
 use lumina_ui::{Modal, ModalBackdrop, ScrollState};
 
 use crate::description::Project;
@@ -120,9 +120,11 @@ fn build_dialog(
     let subtitle_text = if snapshots.is_empty() {
         "No snapshots yet. Save the project to start a history.".to_string()
     } else {
-        format!("{} snapshot{} stored alongside this project.",
+        format!(
+            "{} snapshot{} stored alongside this project.",
             snapshots.len(),
-            if snapshots.len() == 1 { "" } else { "s" })
+            if snapshots.len() == 1 { "" } else { "s" }
+        )
     };
     let subtitle = label(&subtitle_text)
         .font_size(small)
@@ -197,10 +199,8 @@ fn build_dialog(
             move || visible.set(false)
         });
 
-    let restore_enabled = selected_idx.is_some()
-        && selected_idx
-            .and_then(|i| snapshots.get(i))
-            .is_some();
+    let restore_enabled =
+        selected_idx.is_some() && selected_idx.and_then(|i| snapshots.get(i)).is_some();
 
     // Disabled state must be set on the builder before .build(); the
     // returned View has no disabled toggle. Build the button via two
@@ -229,10 +229,7 @@ fn build_dialog(
                             visible.set(false);
                         }
                         Err(e) => {
-                            lumina::FileDialog::error(
-                                "Failed to Restore Snapshot",
-                                &e.to_string(),
-                            );
+                            lumina::FileDialog::error("Failed to Restore Snapshot", &e.to_string());
                         }
                     }
                 }
@@ -363,14 +360,12 @@ fn build_details(
     let entry = match selected.and_then(|i| snapshots.get(i)) {
         Some(e) => e,
         None => {
-            return View::new()
-                .style(panel_style(Style::new().column()))
-                .child(
-                    label("Select a snapshot to see details.")
-                        .font_size(small)
-                        .color(tc.text_tertiary)
-                        .build(),
-                );
+            return View::new().style(panel_style(Style::new().column())).child(
+                label("Select a snapshot to see details.")
+                    .font_size(small)
+                    .color(tc.text_tertiary)
+                    .build(),
+            );
         }
     };
 
@@ -392,9 +387,18 @@ fn build_details(
                 tc,
                 small,
             ));
-            let widget_count = project.screens.iter().map(|s| count_widgets(&s.root)).sum::<usize>();
+            let widget_count = project
+                .screens
+                .iter()
+                .map(|s| count_widgets(&s.root))
+                .sum::<usize>();
             items.push(detail_row("Widgets", &widget_count.to_string(), tc, small));
-            items.push(detail_row("Size", &format_bytes(entry.size_bytes), tc, small));
+            items.push(detail_row(
+                "Size",
+                &format_bytes(entry.size_bytes),
+                tc,
+                small,
+            ));
         }
         Err(e) => {
             items.push(
@@ -427,10 +431,7 @@ fn detail_row(label_text: &str, value: &str, tc: &ThemeColors, small: f32) -> Vi
         .font_size(small)
         .color(tc.text_tertiary)
         .build();
-    let val = label(value)
-        .font_size(small)
-        .color(tc.text)
-        .build();
+    let val = label(value).font_size(small).color(tc.text).build();
     vstack(vec![lbl, val])
         .gap(2.0)
         .build()
@@ -454,12 +455,7 @@ fn empty_state(tc: &ThemeColors, small: f32) -> View {
     vstack(vec![icon, text, hint])
         .gap(6.0)
         .build()
-        .with_style(|s| {
-            s.width_percent(100.0)
-                .flex_grow(1.0)
-                .center()
-                .padding(24.0)
-        })
+        .with_style(|s| s.width_percent(100.0).flex_grow(1.0).center().padding(24.0))
 }
 
 /// Recursively counts every widget node in a tree.

@@ -13,15 +13,15 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use lumina::{Color, CursorStyle, EventResult, Role, Signal, TextureId, View};
+use lumina_ui::ScrollState;
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::label;
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
-    MenuEntry, TextFieldState, menu, menu_item, menu_separator, panel, scroll_view, text_input,
-    tree_view, TreeNode,
+    MenuEntry, TextFieldState, TreeNode, menu, menu_item, menu_separator, panel, scroll_view,
+    text_input, tree_view,
 };
-use lumina_ui::ScrollState;
 
 use crate::canvas::CanvasState;
 use crate::description::{Widget, WidgetNode};
@@ -147,10 +147,12 @@ impl TreePanelState {
         let Some(screen) = proj.screens.get(idx) else {
             return panel()
                 .corner_radius(0.0)
-                .build(vec![label("No screen")
-                    .font_size(small)
-                    .color(tc.text_secondary)
-                    .build()])
+                .build(vec![
+                    label("No screen")
+                        .font_size(small)
+                        .color(tc.text_secondary)
+                        .build(),
+                ])
                 .with_style(|s| s.width_percent(100.0));
         };
 
@@ -168,10 +170,7 @@ impl TreePanelState {
 
         // Map canvas string selection → tree_view u64 selection.
         let canvas_sel = self.canvas.selection.get();
-        let selected_hash = canvas_sel
-            .iter()
-            .next()
-            .map(|s| hash_id(s));
+        let selected_hash = canvas_sel.iter().next().map(|s| hash_id(s));
 
         // Resolve icon sets from ambient state.
         let widget_icons = WidgetIcons::current();
@@ -263,13 +262,29 @@ impl TreePanelState {
             move |data: &NodeData, _depth, _is_selected| {
                 let eye_icon = build_action_icon(
                     widget_icons.as_ref(),
-                    if data.hidden { ActionIcon::EyeOff } else { ActionIcon::Eye },
-                    if data.hidden { tc.text_secondary.with_alpha(0.35) } else { tc.text_secondary },
+                    if data.hidden {
+                        ActionIcon::EyeOff
+                    } else {
+                        ActionIcon::Eye
+                    },
+                    if data.hidden {
+                        tc.text_secondary.with_alpha(0.35)
+                    } else {
+                        tc.text_secondary
+                    },
                 );
                 let lock_icon = build_action_icon(
                     widget_icons.as_ref(),
-                    if data.locked { ActionIcon::Lock } else { ActionIcon::Unlock },
-                    if data.locked { tc.text_secondary } else { tc.text_secondary.with_alpha(0.35) },
+                    if data.locked {
+                        ActionIcon::Lock
+                    } else {
+                        ActionIcon::Unlock
+                    },
+                    if data.locked {
+                        tc.text_secondary
+                    } else {
+                        tc.text_secondary.with_alpha(0.35)
+                    },
                 );
 
                 let node_id = data.node_id.clone();
@@ -410,11 +425,42 @@ impl TreePanelState {
             let nid_owned = nid.clone();
 
             let mut entries: Vec<MenuEntry> = vec![
-                menu_item("Cut").shortcut("\u{2318}X").action({ let c = canvas.clone(); move || c.cut_selected() }).into(),
-                menu_item("Copy").shortcut("\u{2318}C").action({ let c = canvas.clone(); move || c.copy_selected() }).into(),
-                menu_item("Paste").shortcut("\u{2318}V").disabled(!has_clipboard).action({ let c = canvas.clone(); move || c.paste() }).into(),
-                menu_item("Duplicate").shortcut("\u{2318}D").action({ let c = canvas.clone(); move || c.duplicate_selected() }).into(),
-                menu_item("Delete").shortcut("\u{232B}").action({ let c = canvas.clone(); move || c.delete_selected() }).into(),
+                menu_item("Cut")
+                    .shortcut("\u{2318}X")
+                    .action({
+                        let c = canvas.clone();
+                        move || c.cut_selected()
+                    })
+                    .into(),
+                menu_item("Copy")
+                    .shortcut("\u{2318}C")
+                    .action({
+                        let c = canvas.clone();
+                        move || c.copy_selected()
+                    })
+                    .into(),
+                menu_item("Paste")
+                    .shortcut("\u{2318}V")
+                    .disabled(!has_clipboard)
+                    .action({
+                        let c = canvas.clone();
+                        move || c.paste()
+                    })
+                    .into(),
+                menu_item("Duplicate")
+                    .shortcut("\u{2318}D")
+                    .action({
+                        let c = canvas.clone();
+                        move || c.duplicate_selected()
+                    })
+                    .into(),
+                menu_item("Delete")
+                    .shortcut("\u{232B}")
+                    .action({
+                        let c = canvas.clone();
+                        move || c.delete_selected()
+                    })
+                    .into(),
                 menu_separator(),
                 menu_item("Rename\u{2026}")
                     .disabled(is_root)
@@ -429,32 +475,73 @@ impl TreePanelState {
             // Move to Screen submenu — only shown when there's somewhere to
             // move to and the target isn't the screen root.
             if has_other_screens && !is_root {
-                entries.push(
-                    menu_item("Move to Screen")
-                        .submenu(screen_entries)
-                        .into(),
-                );
+                entries.push(menu_item("Move to Screen").submenu(screen_entries).into());
             }
 
             entries.push(menu_separator());
             entries.extend([
-                menu_item("Wrap in VStack").shortcut("\u{2318}G").action({ let c = canvas.clone(); move || c.wrap_selected_in(Widget::VStack { gap: Some(8.0) }) }).into(),
-                menu_item("Wrap in HStack").action({ let c = canvas.clone(); move || c.wrap_selected_in(Widget::HStack { gap: Some(8.0) }) }).into(),
-                menu_item("Wrap in ZStack").action({ let c = canvas.clone(); move || c.wrap_selected_in(Widget::ZStack) }).into(),
-                menu_item("Wrap in Panel").action({ let c = canvas.clone(); move || c.wrap_selected_in(Widget::Panel { glass: None }) }).into(),
-                menu_item("Unwrap").shortcut("\u{21E7}\u{2318}G").disabled(!is_container).action({ let c = canvas.clone(); move || c.unwrap_selected() }).into(),
+                menu_item("Wrap in VStack")
+                    .shortcut("\u{2318}G")
+                    .action({
+                        let c = canvas.clone();
+                        move || c.wrap_selected_in(Widget::VStack { gap: Some(8.0) })
+                    })
+                    .into(),
+                menu_item("Wrap in HStack")
+                    .action({
+                        let c = canvas.clone();
+                        move || c.wrap_selected_in(Widget::HStack { gap: Some(8.0) })
+                    })
+                    .into(),
+                menu_item("Wrap in ZStack")
+                    .action({
+                        let c = canvas.clone();
+                        move || c.wrap_selected_in(Widget::ZStack)
+                    })
+                    .into(),
+                menu_item("Wrap in Panel")
+                    .action({
+                        let c = canvas.clone();
+                        move || c.wrap_selected_in(Widget::Panel { glass: None })
+                    })
+                    .into(),
+                menu_item("Unwrap")
+                    .shortcut("\u{21E7}\u{2318}G")
+                    .disabled(!is_container)
+                    .action({
+                        let c = canvas.clone();
+                        move || c.unwrap_selected()
+                    })
+                    .into(),
                 menu_separator(),
-                menu_item(lock_label).action({ let c = canvas.clone(); let id = nid_owned.clone(); move || c.toggle_lock(&id) }).into(),
-                menu_item(hide_label).action({ let c = canvas.clone(); let id = nid_owned; move || c.toggle_hide(&id) }).into(),
+                menu_item(lock_label)
+                    .action({
+                        let c = canvas.clone();
+                        let id = nid_owned.clone();
+                        move || c.toggle_lock(&id)
+                    })
+                    .into(),
+                menu_item(hide_label)
+                    .action({
+                        let c = canvas.clone();
+                        let id = nid_owned;
+                        move || c.toggle_hide(&id)
+                    })
+                    .into(),
             ]);
             entries
         } else {
             // Nothing targeted — just paste (mirrors the canvas fallback).
-            vec![menu_item("Paste")
-                .shortcut("\u{2318}V")
-                .disabled(!has_clipboard)
-                .action({ let c = canvas.clone(); move || c.paste() })
-                .into()]
+            vec![
+                menu_item("Paste")
+                    .shortcut("\u{2318}V")
+                    .disabled(!has_clipboard)
+                    .action({
+                        let c = canvas.clone();
+                        move || c.paste()
+                    })
+                    .into(),
+            ]
         };
 
         menu(items).close_signal(&close_signal).build()
@@ -507,11 +594,7 @@ enum ActionIcon {
 }
 
 /// Builds an action icon view from WidgetIcons texture or a minimal fallback.
-fn build_action_icon(
-    widget_icons: Option<&WidgetIcons>,
-    which: ActionIcon,
-    color: Color,
-) -> View {
+fn build_action_icon(widget_icons: Option<&WidgetIcons>, which: ActionIcon, color: Color) -> View {
     let texture: Option<TextureId> = widget_icons.map(|icons| match which {
         ActionIcon::Eye => icons.eye,
         ActionIcon::EyeOff => icons.eye_off,
@@ -520,13 +603,11 @@ fn build_action_icon(
     });
 
     if let Some(tex) = texture {
-        View::new()
-            .image_template(tex)
-            .with_style(move |s| {
-                s.background(color)
-                    .width(ACTION_ICON_SIZE)
-                    .height(ACTION_ICON_SIZE)
-            })
+        View::new().image_template(tex).with_style(move |s| {
+            s.background(color)
+                .width(ACTION_ICON_SIZE)
+                .height(ACTION_ICON_SIZE)
+        })
     } else {
         // Minimal fallback dot.
         View::new().with_style(move |s| {

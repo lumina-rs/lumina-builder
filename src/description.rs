@@ -359,12 +359,24 @@ impl NodeStyle {
     }
 
     // Dimension setters — used by the inspector's dimension editor loop.
-    pub fn set_width(&mut self, v: Option<Dimension>) { self.width = v; }
-    pub fn set_height(&mut self, v: Option<Dimension>) { self.height = v; }
-    pub fn set_min_width(&mut self, v: Option<Dimension>) { self.min_width = v; }
-    pub fn set_min_height(&mut self, v: Option<Dimension>) { self.min_height = v; }
-    pub fn set_max_width(&mut self, v: Option<Dimension>) { self.max_width = v; }
-    pub fn set_max_height(&mut self, v: Option<Dimension>) { self.max_height = v; }
+    pub fn set_width(&mut self, v: Option<Dimension>) {
+        self.width = v;
+    }
+    pub fn set_height(&mut self, v: Option<Dimension>) {
+        self.height = v;
+    }
+    pub fn set_min_width(&mut self, v: Option<Dimension>) {
+        self.min_width = v;
+    }
+    pub fn set_min_height(&mut self, v: Option<Dimension>) {
+        self.min_height = v;
+    }
+    pub fn set_max_width(&mut self, v: Option<Dimension>) {
+        self.max_width = v;
+    }
+    pub fn set_max_height(&mut self, v: Option<Dimension>) {
+        self.max_height = v;
+    }
 }
 
 // =============================================================================
@@ -873,42 +885,64 @@ impl Widget {
             Widget::Checkbox { label, .. } => parts.push(label),
             Widget::Toggle { label, .. } => parts.push(label),
             Widget::RadioGroup { options, .. } => {
-                for o in options { parts.push(o); }
+                for o in options {
+                    parts.push(o);
+                }
             }
             Widget::TextInput { placeholder, value } => {
                 parts.push(placeholder);
                 parts.push(value);
             }
-            Widget::TextArea { placeholder, value, .. } => {
+            Widget::TextArea {
+                placeholder, value, ..
+            } => {
                 parts.push(placeholder);
                 parts.push(value);
             }
-            Widget::Select { options, placeholder, .. } => {
+            Widget::Select {
+                options,
+                placeholder,
+                ..
+            } => {
                 parts.push(placeholder);
-                for o in options { parts.push(o); }
+                for o in options {
+                    parts.push(o);
+                }
             }
             Widget::Label { text } => parts.push(text),
             Widget::Image { alt, .. } => parts.push(alt),
             Widget::Icon { name, .. } => parts.push(name),
             Widget::Tabs { labels, .. } => {
-                for l in labels { parts.push(l); }
+                for l in labels {
+                    parts.push(l);
+                }
             }
             Widget::ProgressBar { label, .. } => {
-                if let Some(l) = label { parts.push(l); }
+                if let Some(l) = label {
+                    parts.push(l);
+                }
             }
             Widget::Badge { text, .. } => parts.push(text),
             Widget::Chip { text, .. } => parts.push(text),
             Widget::TreeView { items } | Widget::ListView { items } => {
-                for i in items { parts.push(i); }
+                for i in items {
+                    parts.push(i);
+                }
             }
             Widget::Breadcrumb { segments, .. } => {
-                for s in segments { parts.push(s); }
+                for s in segments {
+                    parts.push(s);
+                }
             }
             Widget::MenuBar { labels } => {
-                for l in labels { parts.push(l); }
+                for l in labels {
+                    parts.push(l);
+                }
             }
             Widget::Spinner { label, .. } => {
-                if let Some(l) = label { parts.push(l); }
+                if let Some(l) = label {
+                    parts.push(l);
+                }
             }
             Widget::RichLabel { text } => parts.push(text),
             Widget::IconButton { icon, label, .. } => {
@@ -916,7 +950,9 @@ impl Widget {
                 parts.push(label);
             }
             Widget::Menu { items } => {
-                for i in items { parts.push(i); }
+                for i in items {
+                    parts.push(i);
+                }
             }
             Widget::Custom { type_name, .. } => parts.push(type_name),
             // Structural widgets with no user-facing text.
@@ -2121,13 +2157,19 @@ mod tests {
 
     #[test]
     fn searchable_text_includes_button_label() {
-        let w = Widget::Button { text: "Save Changes".into(), variant: ButtonVariant::Primary };
+        let w = Widget::Button {
+            text: "Save Changes".into(),
+            variant: ButtonVariant::Primary,
+        };
         assert_eq!(w.searchable_text(), "Save Changes");
     }
 
     #[test]
     fn searchable_text_joins_radio_options() {
-        let w = Widget::RadioGroup { options: vec!["Yes".into(), "No".into()], selected: 0 };
+        let w = Widget::RadioGroup {
+            options: vec!["Yes".into(), "No".into()],
+            selected: 0,
+        };
         assert_eq!(w.searchable_text(), "Yes No");
     }
 
@@ -2155,17 +2197,21 @@ mod tests {
         let hits = project.search("hero");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].display_name, "Hero Title");
-        assert!(hits[0].snippet.is_none(), "display-name match has no snippet");
+        assert!(
+            hits[0].snippet.is_none(),
+            "display-name match has no snippet"
+        );
     }
 
     #[test]
     fn project_search_matches_widget_type() {
         let mut project = Project::new("App");
-        project.screens[0].root = WidgetNode::new(Widget::VStack { gap: None })
-            .with_child(WidgetNode::new(Widget::Button {
+        project.screens[0].root = WidgetNode::new(Widget::VStack { gap: None }).with_child(
+            WidgetNode::new(Widget::Button {
                 text: "Click".into(),
                 variant: ButtonVariant::Primary,
-            }));
+            }),
+        );
         let hits = project.search("button");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].type_name, "Button");
@@ -2174,11 +2220,12 @@ mod tests {
     #[test]
     fn project_search_matches_button_text_with_snippet() {
         let mut project = Project::new("App");
-        project.screens[0].root = WidgetNode::new(Widget::VStack { gap: None })
-            .with_child(WidgetNode::new(Widget::Button {
+        project.screens[0].root = WidgetNode::new(Widget::VStack { gap: None }).with_child(
+            WidgetNode::new(Widget::Button {
                 text: "Save Changes".into(),
                 variant: ButtonVariant::Primary,
-            }));
+            }),
+        );
         let hits = project.search("save");
         assert_eq!(hits.len(), 1);
         assert!(hits[0].snippet.as_ref().is_some_and(|s| s.contains("Save")));
@@ -2188,7 +2235,9 @@ mod tests {
     fn project_search_spans_multiple_screens() {
         let mut project = Project::new("App");
         let mut screen2 = Screen::new("Settings");
-        screen2.root = WidgetNode::new(Widget::Label { text: "Settings".into() });
+        screen2.root = WidgetNode::new(Widget::Label {
+            text: "Settings".into(),
+        });
         project.screens.push(screen2);
 
         let hits = project.search("settings");
@@ -2200,7 +2249,9 @@ mod tests {
     #[test]
     fn project_search_is_case_insensitive() {
         let mut project = Project::new("App");
-        project.screens[0].root = WidgetNode::new(Widget::Label { text: "HELLO".into() });
+        project.screens[0].root = WidgetNode::new(Widget::Label {
+            text: "HELLO".into(),
+        });
         assert_eq!(project.search("hello").len(), 1);
         assert_eq!(project.search("HELLO").len(), 1);
         assert_eq!(project.search("Hello").len(), 1);
