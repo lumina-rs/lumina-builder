@@ -154,6 +154,42 @@ pub use lumina::{AlignItems, JustifyContent};
 // Event Actions
 // =============================================================================
 
+/// How a [`NavigateTo`](EventAction::NavigateTo) action affects the navigation
+/// back history, named by its effect on the stack rather than the mechanism.
+///
+/// Each mode lowers directly to one `lumina_ui::NavPath` operation in the
+/// exported app (see `docs/IMPLEMENTATION_PLAN.md` §1.5):
+///
+/// | Mode | Back-history effect | Exported `NavPath` call |
+/// |------|---------------------|-------------------------|
+/// | [`Push`](NavMode::Push) | Adds an entry; the target gains a Back path | `push` |
+/// | [`Replace`](NavMode::Replace) | Swaps the current page; depth unchanged | `replace_top` |
+/// | [`Reset`](NavMode::Reset) | Clears history; the target becomes the only screen | `set_root` |
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NavMode {
+    /// Adds the target to the back history (default). The target gains a Back
+    /// path and the source stays reachable by going back.
+    #[default]
+    Push,
+    /// Swaps the current page in place. History depth is unchanged, so the
+    /// replaced page is *not* reachable by going back.
+    Replace,
+    /// Clears the back history so the target becomes the only screen — used for
+    /// tab/section switches and post-logout resets.
+    Reset,
+}
+
+impl NavMode {
+    /// Whether this is the default [`Push`](NavMode::Push) mode.
+    ///
+    /// Drives `skip_serializing_if` on the [`NavigateTo`](EventAction::NavigateTo)
+    /// `mode` field so v2 project files stay byte-stable across this addition.
+    pub fn is_push(&self) -> bool {
+        matches!(self, NavMode::Push)
+    }
+}
+
 /// What happens when a widget event fires.
 ///
 /// Each widget can bind events (e.g., `on_click`) to either a message
@@ -170,8 +206,14 @@ pub enum EventAction {
     /// Navigates to another screen in the project.
     ///
     /// `screen` is the target screen's name. Validated against the
-    /// project's screen list — broken references are flagged.
-    NavigateTo { screen: String },
+    /// project's screen list — broken references are flagged. `mode` controls
+    /// the effect on the back history (see [`NavMode`]); it defaults to
+    /// [`Push`](NavMode::Push) and is omitted from JSON in that common case.
+    NavigateTo {
+        screen: String,
+        #[serde(default, skip_serializing_if = "NavMode::is_push")]
+        mode: NavMode,
+    },
 }
 
 impl EventAction {
@@ -182,10 +224,21 @@ impl EventAction {
         }
     }
 
-    /// Convenience constructor for a navigation event.
+    /// Convenience constructor for a navigation event using the default
+    /// [`Push`](NavMode::Push) mode.
     pub fn navigate_to(screen: &str) -> Self {
         Self::NavigateTo {
             screen: screen.to_string(),
+            mode: NavMode::Push,
+        }
+    }
+
+    /// Convenience constructor for a navigation event with an explicit
+    /// [`NavMode`].
+    pub fn navigate_to_with_mode(screen: &str, mode: NavMode) -> Self {
+        Self::NavigateTo {
+            screen: screen.to_string(),
+            mode,
         }
     }
 }
@@ -194,7 +247,11 @@ impl std::fmt::Display for EventAction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             EventAction::Message { name } => write!(f, "{name}"),
-            EventAction::NavigateTo { screen } => write!(f, "\u{2192} {screen}"),
+            EventAction::NavigateTo { screen, mode } => match mode {
+                NavMode::Push => write!(f, "\u{2192} {screen}"),
+                NavMode::Replace => write!(f, "\u{2192} {screen} (replace)"),
+                NavMode::Reset => write!(f, "\u{2192} {screen} (reset)"),
+            },
         }
     }
 }
@@ -1571,7 +1628,7 @@ pub struct BrokenNavRef {
 /// Recursively updates `NavigateTo` references in a widget tree.
 fn update_nav_refs(node: &mut WidgetNode, old_name: &str, new_name: &str) {
     for action in node.events.values_mut() {
-        if let EventAction::NavigateTo { screen } = action {
+        if let EventAction::NavigateTo { screen, .. } = action {
             if screen == old_name {
                 *screen = new_name.to_string();
             }
@@ -1590,7 +1647,7 @@ fn collect_broken_refs(
     broken: &mut Vec<BrokenNavRef>,
 ) {
     for (event_name, action) in &node.events {
-        if let EventAction::NavigateTo { screen } = action {
+        if let EventAction::NavigateTo { screen, .. } = action {
             if !valid_screens.contains(screen.as_str()) {
                 broken.push(BrokenNavRef {
                     source_screen: source_screen.to_string(),
@@ -2268,6 +2325,47 @@ mod tests {
         let json = serde_json::to_string(&nav).unwrap();
         let restored: EventAction = serde_json::from_str(&json).unwrap();
         assert_eq!(nav, restored);
+
+        // Non-default nav modes round-trip.
+        for mode in [NavMode::Replace, NavMode::Reset] {
+            let nav = EventAction::navigate_to_with_mode("Settings", mode);
+            let json = serde_json::to_string(&nav).unwrap();
+            let restored: EventAction = serde_json::from_str(&json).unwrap();
+            assert_eq!(nav, restored);
+        }
+    }
+
+    #[test]
+    fn nav_mode_defaults_to_push_when_absent() {
+        // v2 projects predate `mode`; a NavigateTo without it must read as Push.
+        let json = r#"{"type":"navigate_to","screen":"Dashboard"}"#;
+        let action: EventAction = serde_json::from_str(json).unwrap();
+        assert_eq!(action, EventAction::navigate_to("Dashboard"));
+        assert_eq!(
+            action,
+            EventAction::navigate_to_with_mode("Dashboard", NavMode::Push)
+        );
+    }
+
+    #[test]
+    fn nav_mode_push_is_skipped_but_others_serialize() {
+        // The default mode is omitted so v2 files stay byte-stable…
+        let json = serde_json::to_string(&EventAction::navigate_to("Dashboard")).unwrap();
+        assert!(
+            !json.contains("mode"),
+            "default mode should be skipped: {json}"
+        );
+
+        // …while an explicit non-default mode is written out.
+        let json = serde_json::to_string(&EventAction::navigate_to_with_mode(
+            "Dashboard",
+            NavMode::Replace,
+        ))
+        .unwrap();
+        assert!(
+            json.contains("replace"),
+            "non-default mode must serialize: {json}"
+        );
     }
 
     #[test]
@@ -2276,6 +2374,15 @@ mod tests {
         assert_eq!(
             EventAction::navigate_to("Dashboard").to_string(),
             "\u{2192} Dashboard"
+        );
+        // Non-default modes are annotated so the inspector/tree read truthfully.
+        assert_eq!(
+            EventAction::navigate_to_with_mode("Home", NavMode::Replace).to_string(),
+            "\u{2192} Home (replace)"
+        );
+        assert_eq!(
+            EventAction::navigate_to_with_mode("Home", NavMode::Reset).to_string(),
+            "\u{2192} Home (reset)"
         );
     }
 

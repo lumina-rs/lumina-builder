@@ -2,7 +2,7 @@
 
 This document lays out the full roadmap for Lumina Builder, from foundational infrastructure through the long-term vision. Phases are roughly sequential but overlap where dependencies allow.
 
-**Last updated:** 2026-03-26
+**Last updated:** 2026-06-04
 
 ---
 
@@ -108,7 +108,7 @@ A project contains one or more **screens** — each screen is a named `WidgetNod
 - [x] `Screen` struct: `name: String`, `root: WidgetNode`, `is_start: bool` (which screen shows on app launch)
 - [x] Project holds `Vec<Screen>` instead of a single `root: WidgetNode` (schema version bumped to 2)
 - [x] `EventAction` enum: `Message { name }` | `NavigateTo { screen }` — replaces plain string event values
-- [ ] `NavMode` enum on `NavigateTo`, named by effect on the back history: `Push` (default — adds to history, gains a Back path) | `Replace` (swaps the current page, history depth unchanged) | `Reset` (clears history so this becomes the only screen — tab/section switches). Field added as `NavigateTo { screen, mode: NavMode }` with `#[serde(default)]` so existing v2 projects (which predate the field) deserialize to `Push`. Maps directly onto the lumina-ui `NavPath` operations the exporter emits (`push` / `replace_top` / `set_root` — see §1.5 and `../lumina-ui/docs/NAVIGATION_PLAN.md`). Inspector exposes it as a `select` on `NavigateTo` event bindings. (Note: `Reset` here clears *navigation history* only — distinct from §1.11's preview "Restart / reset", which clears widget runtime state.)
+- [x] `NavMode` enum on `NavigateTo`, named by effect on the back history: `Push` (default — adds to history, gains a Back path) | `Replace` (swaps the current page, history depth unchanged) | `Reset` (clears history so this becomes the only screen — tab/section switches). Field added as `NavigateTo { screen, mode: NavMode }` with `#[serde(default, skip_serializing_if = "NavMode::is_push")]` so existing v2 projects (which predate the field) both deserialize to `Push` *and* re-serialize byte-stable. Maps directly onto the lumina-ui `NavPath` operations the exporter emits (`push` / `replace_top` / `set_root` — see §1.5 and `../lumina-ui/docs/NAVIGATION_PLAN.md`). **Inspector `select` on `NavigateTo` bindings: pending** (deferred with the rest of the event-wiring inspector work). (Note: `Reset` here clears *navigation history* only — distinct from §1.11's preview "Restart / reset", which clears widget runtime state.)
 - [x] `Project::rename_screen()` updates all `NavigateTo` references across the project
 - [x] `Project::broken_nav_refs()` detects references to non-existent screens
 - [x] `Project::start_screen()` / `start_screen_mut()` with fallback to first screen
@@ -118,7 +118,7 @@ A project contains one or more **screens** — each screen is a named `WidgetNod
 
 Screens can be **presented as overlays** — layered on top of the current screen rather than replacing it. This covers modals with custom content, bottom sheets, drawers, and full-screen overlays with translucent backdrops. See §1.14 for the full design.
 
-- [ ] `ScreenPresentation` enum on `Screen`: `Replace` (default — full page navigation), `Modal` (centered overlay with backdrop), `Sheet` (bottom sheet sliding up), `Drawer { edge: Edge }` (side panel sliding in), `Fullscreen` (full-screen overlay with translucent backdrop)
+- [ ] `ScreenPresentation` enum on `Screen`: `Replace` (default — full page navigation), `Modal` (centered overlay with backdrop), `Sheet` (bottom sheet sliding up), `Drawer { edge: DrawerEdge }` (side panel sliding in — `DrawerEdge` is lumina-ui's *logical* `Leading`/`Trailing`/`Top`/`Bottom`, resolved LTR to a physical `Edge`, not a physical `Edge` directly), `Fullscreen` (full-screen overlay with translucent backdrop)
 - [ ] `EventAction::PresentOverlay { screen, presentation }` — presents the target screen as an overlay. If the screen has a `ScreenPresentation` set, that's used as default; the action can override it.
 - [ ] `EventAction::DismissOverlay` — dismisses the topmost overlay, returning to the underlying screen
 - [ ] `Screen::dismiss_on_backdrop: bool` (default true for Modal/Sheet) — whether tapping the backdrop auto-dismisses
@@ -197,7 +197,7 @@ Template-based Rust code generation.
 
 - [ ] Generate `ui.rs`:
   - A `Screen` enum (the route type) with one variant per screen in the project
-  - A top-level `view(state: &AppState) -> View` that returns a `NavigationStack::new(&state.nav).destination(|s| …).build()` — the destination closure matches the route and dispatches to per-screen view functions — with one presentation modifier chained per overlay screen
+  - A top-level `view(state: &AppState) -> View` that returns a `NavigationStack::new(&state.nav).destination(|route, _scope| …).build()` — the destination closure is `Fn(&Screen, &EntryScope) -> View` (the builder's screens are stateless, so the `EntryScope` is ignored, hence `_scope`); it matches the route and dispatches to per-screen view functions — with one presentation modifier chained per overlay screen
   - A per-screen `{name}_view(state: &AppState) -> View` function for each screen, constructing its widget tree
   - A `Message` enum with: one variant per named message event, plus `NavigateTo(Screen)` / `NavigateBack` for page navigation and `PresentOverlay(Screen)` / `DismissOverlay` for overlays
 - [ ] Generate `app.rs` (first export only): scaffold with `AppState` holding `nav: NavPath<Screen>` initialized to the start screen and one `Signal<bool>` visibility cell per overlay-presentable screen (the presentation primitive + overlay z-ordering own stacking — no manual `overlay_stack: Vec<Screen>`). `update()` arms pre-wired: `NavigateTo { screen, mode }` lowers to `state.nav.push(screen)` / `replace_top(screen)` / `set_root(screen)` per the `NavMode` (§1.1); `NavigateBack => { state.nav.pop(); }`; `PresentOverlay(s) => state.<s>_visible.set(true)`; `DismissOverlay => state.<s>_visible.set(false)`. Empty match arms for user messages. Escape/system-back are wired to `NavPath::pop` automatically by `NavigationStack`.
@@ -702,9 +702,9 @@ Each overlay screen has a `ScreenPresentation` that controls how it appears and 
 Overlays compile down to lumina-ui's presentation primitives (`../lumina-ui/docs/NAVIGATION_PLAN.md`) — the builder's `ScreenPresentation` maps 1:1 onto lumina-ui's `Presentation`. None of the backdrop, transition, stacking, or dismiss-gesture logic is generated; the builder only emits the modifier calls and the visibility state they bind to.
 
 - [ ] **Overlay state in AppState**: each overlay-presentable screen gets a `Signal<bool>` visibility cell in `AppState` (e.g. `settings_sheet_visible: Signal<bool>`). Stacking multiple overlays is handled by the presentation layer's overlay z-ordering, not a generated `Vec<Screen>`.
-- [ ] **Overlay rendering**: exported `view()` chains one presentation modifier onto the `NavigationStack` content per overlay screen — `.modal()` / `.sheet()` / `.drawer(edge)` / `.fullscreen_cover()` selected from the screen's `ScreenPresentation`, bound to that screen's visibility signal and content `{name}_view`.
+- [ ] **Overlay rendering**: exported `view()` chains one presentation modifier onto the `NavigationStack` content per overlay screen, bound to that screen's visibility signal and content `{name}_view`. The sugar modifiers — `.modal(&vis, ..)` / `.sheet(&vis, ..)` / `.fullscreen_cover(&vis, ..)` / `.drawer(edge, &vis, ..)` — take **no** `Presentation` argument; they use lumina-ui's per-style defaults (and `.drawer`'s logical `DrawerEdge` comes *before* the signal). When the screen's `ScreenPresentation` carries non-default properties (modal max width/height, sheet detents, drawer size), codegen instead emits the general form `.present(&vis, Presentation::… { … }, || {name}_view(state))`, which is the only entry point that accepts a configured `Presentation`.
 - [ ] **PresentOverlay / DismissOverlay in update()**: pre-wired arms set the target screen's visibility signal `true` / `false`. Backdrop-tap and swipe dismiss are handled inside the primitive; codegen wires its `on_dismiss` back to the same signal so all dismiss paths converge.
-- [ ] **Presentation-specific export**: `ScreenPresentation` maps directly to lumina-ui `Presentation` — Modal→`Presentation::Modal { max_width, max_height }`, Sheet→`Presentation::Sheet { detents, .. }`, `Drawer { edge }`→`Presentation::Drawer { edge, size }`, Fullscreen→`Presentation::Fullscreen`. Presentation properties (detents, max size, edge, width) carry straight through as field values.
+- [ ] **Presentation-specific export**: `ScreenPresentation` maps directly to lumina-ui `Presentation` — Modal→`Presentation::Modal { max_width, max_height }`, Sheet→`Presentation::Sheet { detents, initial, grabber }`, `Drawer { edge }`→`Presentation::Drawer { edge: DrawerEdge, size }`, Fullscreen→`Presentation::Fullscreen`. Presentation properties (detents, max size, edge, width) carry straight through as field values.
 
 #### Interactions with Other Sections
 

@@ -2400,7 +2400,7 @@ fn build_event_editors(
     for (event_name, action) in events {
         let action_text = match action {
             EventAction::Message { name } => format!("Message: {name}"),
-            EventAction::NavigateTo { screen } => format!("Navigate: {screen}"),
+            EventAction::NavigateTo { screen, .. } => format!("Navigate: {screen}"),
         };
 
         let row = lumina_ui::layout::hstack(vec![
