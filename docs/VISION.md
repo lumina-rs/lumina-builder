@@ -12,7 +12,7 @@ Context-aware code generation for callbacks, leveraging the builder's complete k
 
 - Select a widget and describe intent in natural language: "submit the form"
 - The AI has full context: every widget, every signal, every named field, all type information
-- Generates a complete `update()` match arm — not speculative AI, but constrained code generation with full type information
+- Generates a complete event-handler body — not speculative AI, but constrained code generation with full type information
 - Diff preview before accepting: see exactly what will be inserted into `app.rs`
 
 ### Design-from-Description
@@ -25,7 +25,7 @@ Context-aware code generation for callbacks, leveraging the builder's complete k
 
 - Local-first: runs against a local model or API with the project context
 - No data leaves the machine unless the user explicitly opts into a cloud model
-- Context window contains: description format JSON, message enum, existing `app.rs` logic, theme token definitions
+- Context window contains: description format JSON, the `AppState` and handler signatures, existing `app.rs` logic, theme token definitions
 - Model-agnostic: works with any LLM that supports structured output (tool use / function calling)
 
 ---
@@ -38,7 +38,7 @@ Complex interactions as drawable state machines. Basic screen-to-screen navigati
 
 - Node-and-edge editor: states are nodes, transitions are directed edges
 - Each state maps to a visual configuration (which widgets are visible, what values they display, which theme variant)
-- Each transition maps to a message variant (the trigger) and a callback (the logic)
+- Each transition maps to an event (the trigger) and a handler (the logic)
 - Supports guards: conditional transitions based on app state
 
 ### Multi-Step Flow Design
@@ -59,7 +59,7 @@ Complex interactions as drawable state machines. Basic screen-to-screen navigati
 
 - State machine exports as an `enum State` + transition function
 - Each state variant stores its associated data
-- Integrates with the message enum: transitions are triggered by messages
+- Integrates with the event handlers: a handler advances the state (e.g. `state.flow.set(State::Next)`) and the view reacts
 - Generated code is readable and editable — not a black box runtime
 
 ---

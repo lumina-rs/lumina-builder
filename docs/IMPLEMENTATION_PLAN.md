@@ -78,7 +78,7 @@ The serializable UI tree that is the source of truth for every design.
 - [x] Tree structure: nodes have ordered children, layout containers (row, column, stack, spacer) are node types
 - [x] Serde JSON round-trip: `WidgetNode` <-> JSON <-> live `View` tree
 - [x] Schema versioning from day one (version field in project files, migration path for format changes)
-- [x] Named event bindings stored per-node (widget + event name -> message variant name)
+- [x] Named event bindings stored per-node (widget + event name -> action: a named event that maps to a handler, or a navigation)
 - [x] Tree traversal: `find_node` / `find_node_mut` by ID, `Widget::is_container`, `Widget::default_for_type`
 - [x] `PartialEq` on `Widget` / `WidgetNode` for signal change detection
 - [x] **Widget naming**: optional `name: Option<String>` on `WidgetNode` — user-facing label for the tree panel, generated code identifiers, and accessibility. `display_name()` returns name if set, otherwise type name. Builder methods: `with_name()`, `with_locked()`, `with_hidden()`.
@@ -93,8 +93,8 @@ The serializable UI tree that is the source of truth for every design.
   - [x] `TreeView` — hierarchical collapsible tree with disclosure arrows. File browsers, nested settings, org charts.
   - [x] `ListView` — scrollable list with selection state, item click handling, and optional virtualization. Chat messages, search results, notification feeds.
   - [x] `Breadcrumb` — navigation path with clickable segments and separator. File paths, wizard steps, hierarchical navigation.
-  - [ ] ~~`Toast`~~ — **removed from Widget enum**. Toasts are ephemeral, message-driven notifications — not canvas widgets. They are configured as message reactions at the project level (see §1.17 Toast Reactions).
-  - [ ] ~~`Dialog`~~ — **removed from Widget enum**. Standard confirm/alert dialogs are ephemeral, message-driven UI — not canvas widgets. Confirm dialogs are configured as confirmation guards on messages; alerts as acknowledgment reactions (see §1.18 Confirmation Guards). Custom-content modals use overlay screens (§1.14).
+  - [ ] ~~`Toast`~~ — **removed from Widget enum**. Toasts are ephemeral, event-driven notifications — not canvas widgets. They are configured as reactions to named events at the project level (see §1.17 Toast Reactions).
+  - [ ] ~~`Dialog`~~ — **removed from Widget enum**. Standard confirm/alert dialogs are ephemeral, event-driven UI — not canvas widgets. Confirm dialogs are configured as confirmation guards on named events; alerts as acknowledgment reactions (see §1.18 Confirmation Guards). Custom-content modals use overlay screens (§1.14).
   - [x] `Menu` — popup menu with items, sections, separators, keyboard shortcuts. Context menus, action menus on buttons.
   - [x] `MenuBar` — horizontal menu bar with dropdown menus. App-level navigation for desktop UIs.
 - [ ] **Node states**: `states: BTreeMap<String, WidgetNode>` on `WidgetNode` — named visual variants that replace the node's subtree at runtime based on application state. The node itself is the default state; named states are complete alternate subtrees (e.g., "loading", "error", "empty"). Empty by default, `serde(skip_serializing_if = "BTreeMap::is_empty")`. See §1.16 for the full design.
@@ -107,7 +107,7 @@ A project contains one or more **screens** — each screen is a named `WidgetNod
 
 - [x] `Screen` struct: `name: String`, `root: WidgetNode`, `is_start: bool` (which screen shows on app launch)
 - [x] Project holds `Vec<Screen>` instead of a single `root: WidgetNode` (schema version bumped to 2)
-- [x] `EventAction` enum: `Message { name }` | `NavigateTo { screen }` — replaces plain string event values
+- [x] `EventAction` enum: `Handler { name }` | `NavigateTo { screen }` — replaces plain string event values
 - [x] `NavMode` enum on `NavigateTo`, named by effect on the back history: `Push` (default — adds to history, gains a Back path) | `Replace` (swaps the current page, history depth unchanged) | `Reset` (clears history so this becomes the only screen — tab/section switches). Field added as `NavigateTo { screen, mode: NavMode }` with `#[serde(default, skip_serializing_if = "NavMode::is_push")]` so existing v2 projects (which predate the field) both deserialize to `Push` *and* re-serialize byte-stable. Maps directly onto the lumina-ui `NavPath` operations the exporter emits (`push` / `replace_top` / `set_root` — see §1.5 and `../lumina-ui/docs/NAVIGATION_PLAN.md`). **Inspector `select` on `NavigateTo` bindings: pending** (deferred with the rest of the event-wiring inspector work). (Note: `Reset` here clears *navigation history* only — distinct from §1.11's preview "Restart / reset", which clears widget runtime state.)
 - [ ] `EventAction::NavigateBack` — pops the navigation stack (lowers to `state.nav.back()`, guard-aware, not raw `pop()`). Lets a widget event wire a Back action, not just app-drawn chrome. One variant + an inspector entry; lands with the event-wiring inspector work. (Decided in `docs/export-navigation-codegen.md`.)
 - [x] `Project::rename_screen()` updates all `NavigateTo` references across the project
@@ -200,15 +200,15 @@ Template-based Rust code generation.
   - A `Screen` enum (the route type) with one variant per screen in the project
   - A top-level `view(state: &AppState) -> View` that returns a `NavigationStack::new(&state.nav).destination(|route, _scope| …).build()` — the destination closure is `Fn(&Screen, &EntryScope) -> View` (the builder's screens are stateless, so the `EntryScope` is ignored, hence `_scope`); it matches the route and dispatches to per-screen view functions — with one presentation modifier chained per overlay screen
   - A per-screen `{name}_view(state: &AppState) -> View` function for each screen, constructing its widget tree
-  - A `Message` enum with one variant per named message event — **user logic only**. Page navigation and overlay present/dismiss are *not* messages: they lower to direct `state.nav.*()` / `state.<screen>_visible.set(..)` calls in the generated event closures (idiomatic lumina-ui — see `docs/export-navigation-codegen.md` and `../lumina-ui/examples/navigation_demo.rs`).
-- [ ] Generate `app.rs` (first export only): scaffold with `AppState` holding `nav: NavPath<Screen>` initialized to the start screen and one `Signal<bool>` visibility cell per overlay-presentable screen (the presentation primitive + overlay z-ordering own stacking — no manual `overlay_stack: Vec<Screen>`). `update()` carries **empty match arms for user messages only** — navigation and overlay present/dismiss are wired directly at the widget closures (`nav.push`/`replace_top`/`set_root` per `NavMode`; `nav.back()`; `state.<s>_visible.set(true/false)`), not as `update()` arms — though `update()` can still call `state.nav.*()` for logic-driven navigation. The generated `main.rs` wires Escape→`nav.system_back()` **explicitly** (it is *not* automatic: `NavigationStack` owns the back gesture/animation, the app owns the key binding).
-- [ ] On re-export: regenerate `ui.rs`, detect new/removed message variants and screens, warn user about `app.rs` changes needed
+  - Event lowering inside each `{name}_view`: every wired event lowers in place — navigation to a direct `state.nav.push`/`replace_top`/`set_root` call (per `NavMode`) or `nav.back()`; a named event to a call to its user-owned handler `crate::app::{handler}(&state)`; overlay present/dismiss to a direct `state.<screen>_visible.set(..)`. There is **no `Message` enum and no `update()` reducer** — the generated code is signal-native, like every lumina-ui app (handlers mutate signals; the view rebuilds reactively). See `docs/export-navigation-codegen.md` and `../lumina-ui/examples/navigation_demo.rs`.
+- [ ] Generate `app.rs` (first export only): scaffold with `AppState` holding `nav: NavPath<Screen>` initialized to the start screen and one `Signal<bool>` visibility cell per overlay-presentable screen (the presentation primitive + overlay z-ordering own stacking — no manual `overlay_stack: Vec<Screen>`), plus a stub `pub fn {handler}(state: &AppState)` per named event for the user to fill in (mutating signals). **No `update()` and no dispatch** — navigation and overlay present/dismiss are wired directly at the widget closures (`nav.push`/`replace_top`/`set_root` per `NavMode`; `nav.back()`; `state.<s>_visible.set(true/false)`); a handler can also call `state.nav.*()` for logic-driven navigation. The generated `main.rs` wires Escape→`nav.system_back()` **explicitly** (it is *not* automatic: `NavigationStack` owns the back gesture/animation, the app owns the key binding).
+- [ ] On re-export: regenerate `ui.rs` and `main.rs`, detect new/removed named events and screens, and **report** the `app.rs` changes needed (add/remove handler fns, stale start-screen seed) — never edit user code
 - [ ] **Custom widget export**: manifested widgets export as builder-pattern calls with configured properties; slots export as `slots::name(state)` calls to a user-owned `slots.rs` (see §1.12)
-- [ ] **Repeater export**: containers with `RepeaterBinding` export as `for` loops over the bound collection. Bound properties resolve to `item.field` expressions. Message events inside repeaters include item-identity payloads (see §1.13)
-- [ ] **Node state export**: nodes with states export as `match` expressions on a generated state enum. Each state variant renders the alternate subtree designed for that state. The state enum and an initial value are scaffolded in `app.rs`; the user transitions between states in `update()` (see §1.16)
-- [ ] **Toast reaction export**: generate a `toast_for_message()` function that maps message variants to configured toasts. Scaffold a `ToastManager` in `AppState` and wire it into the update loop (see §1.17)
-- [ ] **Confirmation guard export**: generate dialog presentation + message branching for guarded messages. Scaffold a `DialogManager` in `AppState` (see §1.18)
-- [ ] **Keyboard shortcut export**: generate shortcut registrations mapping key combos to messages via lumina's shortcut system (see §1.19)
+- [ ] **Repeater export**: containers with `RepeaterBinding` export as `for` loops over the bound collection. Bound properties resolve to `item.field` expressions. Named events inside repeaters pass the item identity to their handler (see §1.13)
+- [ ] **Node state export**: nodes with states export as `match` expressions on a generated state enum. Each state variant renders the alternate subtree designed for that state. The state enum and an initial value are scaffolded in `app.rs`; the user transitions between states in their event handlers (see §1.16)
+- [ ] **Toast reaction export**: a toast configured for a named event is shown by codegen at that event's handler-call site, so it fires everywhere the event is wired. Scaffold a `ToastManager` signal in `AppState` (see §1.17)
+- [ ] **Confirmation guard export**: a guarded event's handler call is wrapped so codegen presents the confirm dialog and only invokes the handler on confirm. Scaffold a `DialogManager` in `AppState` (see §1.18)
+- [ ] **Keyboard shortcut export**: generate shortcut registrations mapping key combos to named events — pressing the combo runs the same handler a widget wired to that event would (see §1.19)
 - [ ] **Tooltip export**: widgets with tooltips export with `.tooltip("text")` builder calls (see §1.20)
 - [ ] **Validation export**: input widgets with validation rules export with `.validation(rules)` and error display. Scaffold validation state in `AppState` (see §1.21)
 - [ ] Generated code must be idiomatic, readable, and `cargo fmt`-clean
@@ -525,8 +525,8 @@ Interactive prototype mode — press Play and use the design as if it were the r
 - [ ] **Preview mode toggle**: toolbar button or keyboard shortcut (Cmd+P) switches the canvas from design mode to preview mode. Design chrome (selection handles, palette, inspector) hides; the artboard fills the center pane.
 - [ ] **Full widget interactivity**: scroll views scroll, buttons are clickable, toggles toggle, text inputs accept text, select dropdowns open. All widgets render with real lumina-ui behavior, not the pointer-events-disabled design-mode rendering.
 - [ ] **Navigation works**: clicking a widget with a `NavigateTo` event switches to the target screen with an optional transition animation. A floating "back" button or Escape returns to the previous screen. Current screen name shown in a minimal HUD.
-- [ ] **Message events fire visually**: clicking a widget with a `Message` event shows a notification with the message variant name (e.g., "LoginSubmitted fired") — the user sees that wiring is connected without needing real app logic. If the message has a toast reaction (§1.17), preview shows the actual configured toast. If the message has a confirmation guard (§1.18), preview shows the actual dialog.
-- [ ] **Keyboard shortcuts active**: project-level keyboard shortcuts (§1.19) fire their bound messages in preview mode, so the user can verify shortcut wiring.
+- [ ] **Named events fire visually**: clicking a widget with a named event shows a notification with the event name (e.g., "LoginSubmitted fired") — the user sees that wiring is connected without needing real handler logic. If the event has a toast reaction (§1.17), preview shows the actual configured toast. If it has a confirmation guard (§1.18), preview shows the actual dialog.
+- [ ] **Keyboard shortcuts active**: project-level keyboard shortcuts (§1.19) fire their bound events in preview mode, so the user can verify shortcut wiring.
 - [ ] **Tooltips visible on hover**: widgets with tooltips (§1.20) show them on hover in preview mode.
 - [ ] **Validation feedback**: input widgets with validation rules (§1.21) show real-time error states in preview — type invalid input and see the error message appear.
 - [ ] **Device frame**: preview renders inside the active artboard dimensions (if set) with optional device bezel chrome, so the user sees exactly what the app looks like at the target size.
@@ -608,7 +608,7 @@ vstack(
             label(&param.name).build(),
             slider(&param.value)
                 .range(param.min, param.max)
-                .on_change(|v| Message::ParameterChanged(param.id, v))
+                .on_change(move |v| crate::app::parameter_changed(&state, param.id, v))
                 .build(),
         ]).gap(8.0).build()
     }).collect()
@@ -632,18 +632,18 @@ vstack(
 - [ ] **Repeater toggle**: when a container is selected, a "Repeats over collection" toggle appears. Enabling it reveals: `text_input` for collection path, `text_input` for item variable name, `number_input` for preview count.
 - [ ] **Sample data editor**: collapsible JSON editor for providing realistic preview data. Optional — placeholder data is generated if empty.
 - [ ] **Bound property mode**: inside a repeater template, each property editor gains a bind toggle (chain-link icon). When bound, the field switches from a value editor to a path editor (e.g., type `item.name` instead of `"Volume"`). Bound fields show a distinct visual treatment in the inspector.
-- [ ] **Item-identity events**: when wiring events inside a repeater template, the event editor shows an "Include from item" option — the user picks which item fields to include as message payload (e.g., `ParameterChanged(item.id, value)`). This extends `EventAction::Message` with optional payload bindings.
+- [ ] **Item-identity events**: when wiring events inside a repeater template, the event editor shows an "Include from item" option — the user picks which item fields to pass to the event's handler as arguments (e.g., the handler is called `parameter_changed(state, item.id, value)`). This extends `EventAction::Handler` with optional payload bindings.
 
 #### Export
 
 - [ ] Repeater containers export as `.iter().map(|var| { ... }).collect()` wrapped in the container's layout builder
 - [ ] Bound properties resolve to `var.field` expressions in the generated code
-- [ ] Message variants inside repeaters gain payload parameters from the item-identity bindings
+- [ ] Named events inside repeaters pass the item-identity bindings to their handler as arguments
 - [ ] Static children outside the repeater template export normally (no loop)
 
 #### Interactions with Other Sections
 
-- **§1.11 Live Preview**: repeaters in preview mode iterate over sample data with full interactivity — scroll through 10 items, click individual ones, fire per-item messages
+- **§1.11 Live Preview**: repeaters in preview mode iterate over sample data with full interactivity — scroll through 10 items, click individual ones, fire per-item events
 - **§1.12 Custom Widgets**: a custom widget inside a repeater can have bound properties like any built-in widget — the manifest's typed properties support `Bound` values
 - **§1.8 Design Linting**: lint checks run once against the template, not per-instance — but contrast checks use sample data values since bound text may differ per item
 
@@ -657,7 +657,7 @@ vstack(
 
 Real apps layer UI on top of other UI — confirmation dialogs, settings sheets, navigation drawers, onboarding overlays. The builder's screen model (§1.1) handles page-to-page navigation, but has no way to express "present this screen on top of the current one." Overlay screens fill that gap: design the overlay content as a full screen, configure its presentation style, and see it composited over the underlying screen on the canvas.
 
-This is distinct from standard confirm/alert dialogs (§1.18 — message reactions, not canvas widgets) or toast notifications (§1.17 — also message reactions). An overlay screen is a **full custom screen** (its own widget tree, its own layout) that happens to be presented modally rather than as a page replacement. Think: a settings sheet with a complex form, a media viewer overlay, a multi-step wizard modal, a slide-in filter drawer.
+This is distinct from standard confirm/alert dialogs (§1.18 — event reactions, not canvas widgets) or toast notifications (§1.17 — also event reactions). An overlay screen is a **full custom screen** (its own widget tree, its own layout) that happens to be presented modally rather than as a page replacement. Think: a settings sheet with a complex form, a media viewer overlay, a multi-step wizard modal, a slide-in filter drawer.
 
 #### Presentation Styles
 
@@ -688,7 +688,7 @@ Each overlay screen has a `ScreenPresentation` that controls how it appears and 
 
 #### Event Wiring
 
-- [ ] **PresentOverlay action**: in the event wiring inspector, when an event is bound, the user can choose `PresentOverlay` as the action type (alongside `Message` and `NavigateTo`). Shows a `select` listing all overlay-presentable screens. The presentation style comes from the target screen's `ScreenPresentation` but can be overridden per-action.
+- [ ] **PresentOverlay action**: in the event wiring inspector, when an event is bound, the user can choose `PresentOverlay` as the action type (alongside `Handler` and `NavigateTo`). Shows a `select` listing all overlay-presentable screens. The presentation style comes from the target screen's `ScreenPresentation` but can be overridden per-action.
 - [ ] **DismissOverlay action**: a separate action type that pops the topmost overlay. Typically wired to a close button or cancel action inside the overlay screen.
 - [ ] **Dismiss-on-backdrop**: overlay screens with `dismiss_on_backdrop: true` auto-dismiss when the backdrop is tapped — no explicit event wiring needed.
 
@@ -832,7 +832,7 @@ Real UIs have runtime states — a card that shows a skeleton while data loads, 
 
 #### Core Concept
 
-Any `WidgetNode` can have **named states** — alternate visual subtrees that replace the node's default rendering at runtime. The node itself is the default state. Named states (e.g., "loading", "error", "empty") are complete `WidgetNode` subtrees designed independently. At export time, the node generates a `match` expression on a state enum; at runtime, the user's `update()` logic transitions between states.
+Any `WidgetNode` can have **named states** — alternate visual subtrees that replace the node's default rendering at runtime. The node itself is the default state. Named states (e.g., "loading", "error", "empty") are complete `WidgetNode` subtrees designed independently. At export time, the node generates a `match` expression on a state signal; at runtime, the user's event handlers transition between states (e.g. `state.task_list_state.set(TaskListState::Loaded)`), and the view rebuilds reactively.
 
 This is deliberately general. Loading/loaded/error is the motivating case, but the same mechanism handles:
 - **Empty states**: a list with no items shows a placeholder illustration
@@ -880,20 +880,20 @@ This is deliberately general. Loading/loaded/error is the motivating case, but t
       TaskListState::Empty => { /* empty subtree */ },
   }
   ```
-- [ ] **AppState scaffolding**: `app.rs` scaffold includes a field per stateful node (e.g., `task_list_state: TaskListState`) initialized to `Default`. The user transitions states in `update()` match arms.
-- [ ] **Re-export**: adding or removing states updates the enum and match arms in `ui.rs`. New state fields are added to `AppState` with a comment. Existing user logic in `update()` is never touched.
+- [ ] **AppState scaffolding**: `app.rs` scaffold includes a `Signal` field per stateful node (e.g., `task_list_state: Signal<TaskListState>`) initialized to `Default`. The user transitions states in their handlers (`state.task_list_state.set(..)`); the view rebuilds reactively.
+- [ ] **Re-export**: adding or removing states updates the enum and match arms in `ui.rs`. New state fields are reported for `AppState` with a comment. Existing user logic in `app.rs` is never touched.
 
 #### Live Preview (§1.11 integration)
 
-- [ ] **State cycling**: in preview mode, stateful nodes show a floating control (or respond to a keyboard shortcut) that cycles through states. This lets the designer verify all visual variants without writing `update()` logic.
-- [ ] **Message-driven transitions**: if the designer has wired events that match state transition patterns (e.g., a "Retry" button in the error state that fires `RetryLoadTasks`), preview mode shows a toast naming the message — the same as non-stateful message events.
+- [ ] **State cycling**: in preview mode, stateful nodes show a floating control (or respond to a keyboard shortcut) that cycles through states. This lets the designer verify all visual variants without writing handler logic.
+- [ ] **Event-driven transitions**: if the designer has wired events that match state transition patterns (e.g., a "Retry" button in the error state that fires `RetryLoadTasks`), preview mode shows a toast naming the event — the same as non-stateful named events.
 
 #### Interactions with Other Sections
 
 - **§1.1 Description Format**: node states extend `WidgetNode` with the `states` field. Tree traversal, serialization, and deep clone all account for state subtrees.
 - **§1.2 Canvas**: the state switcher is canvas chrome, similar to the selection handles. State isolation reuses the existing selection/edit boundary logic.
 - **§1.3 Inspector**: the states section follows the same collapsible pattern as events and style overrides.
-- **§1.5 Export**: state enums and match expressions are new generated code structures, alongside the existing Screen enum and Message enum.
+- **§1.5 Export**: state enums and match expressions are new generated code structures, alongside the existing Screen enum.
 - **§1.8 Design Linting**: lint rules apply independently to each state subtree — a contrast violation in the error state is flagged even if the default state passes. Lint panel shows which state the issue is in.
 - **§1.13 Repeaters**: a repeater container can have states (e.g., "loading" shows skeleton rows, "loaded" shows the repeater template, "empty" shows a placeholder). States and repeaters compose naturally — the state match wraps the repeater loop in the generated code.
 - **§1.14 Overlay Screens**: overlay screen content can contain stateful nodes — e.g., a settings sheet with a "saving" state that shows a spinner.
@@ -907,15 +907,17 @@ This is deliberately general. Loading/loaded/error is the motivating case, but t
 
 ### 1.17 Toast Reactions
 
-Toasts are ephemeral, fire-and-forget notifications — "Document saved", "Connection lost", "Item deleted (Undo)". They float above all content, auto-dismiss, and have no spatial relationship to the widget tree. A toast is not a widget you place on a canvas; it's a **side effect of a message firing**.
+Toasts are ephemeral, fire-and-forget notifications — "Document saved", "Connection lost", "Item deleted (Undo)". They float above all content, auto-dismiss, and have no spatial relationship to the widget tree. A toast is not a widget you place on a canvas; it's a **reaction to a named event firing**.
+
+> **Signal-native re-derivation needed.** This subsystem was originally designed on the message/`update()` bus, which §1.5 replaced with direct handler calls (`docs/export-navigation-codegen.md`). The concept below is reframed onto **named events** — the build-time seam — but the exact codegen mechanics (where the toast-show is composed: a generated wrapper around the event's handler call, vs. the handler invoking a `ToastManager` API) are an open design question to settle when this phase is built, since there is no runtime message bus to hook. The `Message`-enum code samples in this section predate the signal-native decision and illustrate intent only.
 
 #### Core Concept
 
-Toast reactions are configured at the **project level**, keyed to message names. When a message fires — whether from a widget event or from user code in `update()` — the runtime checks for a matching toast reaction and shows it. This is the same conceptual layer as `NavigateTo`: something that happens in response to an event, not something that occupies layout space.
+Toast reactions are configured at the **project level**, keyed to **named events**. When a named event fires, the generated code shows any toast configured for it (composed at the event's handler-call site). This is the same conceptual layer as `NavigateTo`: a reaction to an event, not something that occupies layout space.
 
-**Why project-level, not per-widget?** Messages are the seam between visual design and user logic. Multiple widgets across multiple screens can fire the same message. The toast is a property of "SaveCompleted happened", not of "this particular button was clicked." Configure once, works everywhere.
+**Why project-level, not per-widget?** Named events are the seam between visual design and user logic. Multiple widgets across multiple screens can wire the same named event. The toast is a property of "the `SaveCompleted` event fired", not of "this particular button was clicked." Configure once, works everywhere.
 
-**Why not a new `EventAction` variant?** A toast often pairs with a `Message` action — the button fires `SaveClicked`, user code runs, then fires `SaveCompleted` which triggers the toast. The toast reacts to the *outcome*, not the *intent*. Keeping toast reactions on messages (not widget events) means they compose naturally with user logic, and `EventAction` stays unchanged (no schema migration).
+**Why not a new `EventAction` variant?** A toast pairs with a named event: a "Save" button's `Saved` event runs its handler, which may fire a follow-on `SaveCompleted` event whose toast then shows. The toast reacts to the *outcome*, not the *intent*. Keeping reactions keyed to named events (not new widget-event variants) means they compose with handler logic, and `EventAction` stays unchanged (no schema migration).
 
 #### Description Format
 
@@ -939,7 +941,7 @@ Toast reactions are configured at the **project level**, keyed to message names.
 
 #### Inspector
 
-- [ ] **Toast section on messages**: when a widget event is bound to a `Message` action, the inspector shows a "Toast" section below the message name field. Toggle: "Show toast when this message fires."
+- [ ] **Toast section on messages**: when a widget event is bound to a `Handler` action, the inspector shows a "Toast" section below the message name field. Toggle: "Show toast when this message fires."
 - [ ] **Toast configuration**: when enabled, the section expands to show:
   - Text field for the toast message
   - Variant picker (segmented control: Info / Success / Warning / Error)
@@ -992,7 +994,7 @@ Toast reactions are configured at the **project level**, keyed to message names.
 
 - **§1.1 Description Format**: toast reactions extend `Project` with the `toast_reactions` field. `ToastVariant` is reused; `Widget::Toast` is removed.
 - **§1.3 Inspector**: the toast section follows the same collapsible pattern as events and style overrides.
-- **§1.5 Export**: `toast_for_message()` is a new generated code structure alongside the Screen enum and Message enum.
+- **§1.5 Export**: `toast_for_message()` is a new generated code structure alongside the Screen enum.
 - **§1.11 Live Preview**: preview mode uses configured toast reactions for visual feedback, falling back to debug notifications for unconfigured messages.
 - **§1.13 Repeaters**: message events inside repeaters include item-identity payloads — toast reactions on those messages can use the same text regardless of which item triggered them (the toast is about the action, not the item).
 - **§1.16 Node States**: state transitions in preview mode can trigger toast reactions if the transition is message-driven.
@@ -1006,16 +1008,18 @@ Toast reactions are configured at the **project level**, keyed to message names.
 
 ### 1.18 Confirmation Guards
 
-Standard confirm/alert dialogs have the same problem as toasts (§1.17): they're ephemeral, message-driven UI that doesn't belong on a canvas. A "Delete this item?" confirmation appears in response to an action and either proceeds or cancels — it has no persistent layout position. `Widget::Dialog` is removed from the Widget enum; standard dialogs become **message reactions**.
+Standard confirm/alert dialogs have the same problem as toasts (§1.17): they're ephemeral, event-driven UI that doesn't belong on a canvas. A "Delete this item?" confirmation appears in response to an action and either proceeds or cancels — it has no persistent layout position. `Widget::Dialog` is removed from the Widget enum; standard dialogs become **reactions to named events**.
+
+> **Signal-native re-derivation needed.** Like §1.17, this was designed on the message/`update()` bus that §1.5 replaced. The concept below is reframed onto named events (the guard wraps the event's handler call), but the exact codegen — the generated wrapper that defers the handler until confirm — is settled when this phase is built. The `Message`-enum code samples in this section predate the signal-native decision and illustrate intent only.
 
 #### Core Concept
 
-A confirmation guard **intercepts a message before it reaches `update()`**. When the guarded message fires, the runtime shows a confirm dialog. If the user confirms, the message proceeds. If they cancel, it's swallowed. This is transparent to the user's `update()` code — by the time `DeleteItem` arrives, it's already been confirmed.
+A confirmation guard **wraps a guarded event's handler call**. When the guarded event fires, the generated code shows a confirm dialog first; on confirm it invokes the handler, on cancel it does nothing. This is transparent to the handler — by the time `delete_item` runs, the user has already confirmed.
 
 This covers two patterns:
 
-- **Confirm guard**: "Are you sure you want to delete?" — Confirm proceeds, Cancel swallows. The user's `update()` only sees confirmed messages.
-- **Alert reaction**: "Error: could not save" — Acknowledge-only dialog (OK button), no branching. The message has already been handled; the dialog is informational. Like a blocking toast.
+- **Confirm guard**: "Are you sure you want to delete?" — Confirm proceeds, Cancel swallows. The handler only runs for confirmed events.
+- **Alert reaction**: "Error: could not save" — Acknowledge-only dialog (OK button), no branching. The handler has already run; the dialog is informational. Like a blocking toast.
 
 Custom-content modals (a settings form, a multi-step wizard, a media viewer) are **overlay screens** (§1.14) — they have their own widget tree and are designed visually. Confirmation guards handle the standard chrome case that doesn't warrant designing a full screen.
 
@@ -1043,7 +1047,7 @@ Custom-content modals (a settings form, a multi-step wizard, a media viewer) are
 
 #### Inspector
 
-- [ ] **Guard section on messages**: when a widget event is bound to a `Message` action, the inspector shows a "Confirmation" section below the toast section (§1.17). Toggle: "Require confirmation before this message fires."
+- [ ] **Guard section on messages**: when a widget event is bound to a `Handler` action, the inspector shows a "Confirmation" section below the toast section (§1.17). Toggle: "Require confirmation before this message fires."
 - [ ] **Guard configuration**: when enabled, the section expands to show:
   - Variant picker (Confirm / Alert)
   - Title text field
@@ -1100,16 +1104,18 @@ Custom-content modals (a settings form, a multi-step wizard, a media viewer) are
 
 - §1.1 Description Format core must be complete (guards extend Project)
 - §1.3 Inspector event wiring must be functional (guard section builds on the message binding UI)
-- §1.5 Export must handle messages before adding guard generation
-- §1.17 Toast Reactions should be designed first (guards build on the same message-reaction pattern)
+- §1.5 Export must handle named events before adding guard generation
+- §1.17 Toast Reactions should be designed first (guards build on the same event-reaction pattern)
 
 ### 1.19 Keyboard Shortcuts (User's App)
 
-The builder has its own keybindings (§1.7), but there's no way for users to configure keyboard shortcuts in their exported app. Real desktop applications have extensive shortcut systems — Cmd+S to save, Cmd+Z to undo, Escape to cancel, arrow keys to navigate. These are **app-level key bindings that fire messages**, not widget events. Like toast reactions and confirmation guards, they're project-level metadata on the message system.
+The builder has its own keybindings (§1.7), but there's no way for users to configure keyboard shortcuts in their exported app. Real desktop applications have extensive shortcut systems — Cmd+S to save, Cmd+Z to undo, Escape to cancel, arrow keys to navigate. These are **app-level key bindings that fire named events**, not widget events. Like toast reactions and confirmation guards, they're project-level metadata keyed to named events.
+
+> **Signal-native re-derivation needed.** Like §1.17/§1.18, this was designed on the message/dispatch bus that §1.5 replaced. The concept below is reframed onto named events (a shortcut fires a named event → runs its handler), but the registration mechanics below — which produce `Message` values — predate this and illustrate intent only.
 
 #### Core Concept
 
-A keyboard shortcut maps a key combination to a message name. When the user presses Cmd+S in the running app, it fires `SaveDocument` — the same message a "Save" button's `on_click` might fire. Shortcuts and widget events are equivalent message sources. This means shortcuts automatically get any toast reactions, confirmation guards, or other message-level behavior configured in the builder.
+A keyboard shortcut maps a key combination to a named event. When the user presses Cmd+S in the running app, it fires `SaveDocument` — the same event a "Save" button's `on_click` might fire, running the same handler. Shortcuts and widget events are equivalent event sources. This means shortcuts automatically get any toast reactions, confirmation guards, or other event-level behavior configured in the builder.
 
 #### Description Format
 
@@ -1133,7 +1139,7 @@ A keyboard shortcut maps a key combination to a message name. When the user pres
 
 #### Inspector
 
-- [ ] **Shortcut field on messages**: when a widget event is bound to a `Message` action, the inspector shows an optional "Keyboard Shortcut" field below the message name. Click to record a key combo (press the keys, the field captures them). Shows the formatted shortcut (e.g., "⌘S", "⇧⌘Z").
+- [ ] **Shortcut field on messages**: when a widget event is bound to a `Handler` action, the inspector shows an optional "Keyboard Shortcut" field below the message name. Click to record a key combo (press the keys, the field captures them). Shows the formatted shortcut (e.g., "⌘S", "⇧⌘Z").
 - [ ] **Shortcut conflict detection**: if the recorded combo conflicts with an existing shortcut in the project, show an inline warning naming the conflict.
 - [ ] **Project-level shortcut list**: a "Keyboard Shortcuts" section in project settings shows all configured shortcuts in a table — key combo, message name, which widget(s) also fire that message. Sortable, searchable, editable.
 
@@ -1203,7 +1209,7 @@ Any widget can have a tooltip. The user configures it in the inspector: text, op
       Right,
   }
   ```
-- [ ] **Auto-shortcut hint**: if the widget's message also has a keyboard shortcut (§1.19), the tooltip's `shortcut` field auto-populates with the formatted key combo. The user can override or clear it.
+- [ ] **Auto-shortcut hint**: if the widget's event also has a keyboard shortcut (§1.19), the tooltip's `shortcut` field auto-populates with the formatted key combo. The user can override or clear it.
 
 #### Inspector
 
@@ -1220,7 +1226,7 @@ Any widget can have a tooltip. The user configures it in the inspector: text, op
 - [ ] **Tooltip builder calls**: widgets with tooltips export with `.tooltip("text")` or `.tooltip_with_shortcut("text", "⌘S")` in their builder chain:
   ```rust
   button("Save")
-      .on_click(|| Message::SaveDocument)
+      .on_click(move || crate::app::save_document(&state))
       .tooltip_with_shortcut("Save document", "⌘S")
       .build()
   ```
@@ -1297,7 +1303,7 @@ Input widgets (TextInput, TextArea, NumberInput, Select) can have **validation r
 - [ ] **Validation rules on widgets**: input widgets with validation export with `.validation(rules)` in their builder chain:
   ```rust
   text_input(&state.email)
-      .on_change(|v| Message::EmailChanged(v))
+      .on_change(move |v| crate::app::email_changed(&state, v))
       .validation(vec![
           ValidationRule::required("Email is required"),
           ValidationRule::email("Please enter a valid email"),
@@ -1311,7 +1317,7 @@ Input widgets (TextInput, TextArea, NumberInput, Select) can have **validation r
 #### Live Preview (§1.11 integration)
 
 - [ ] **Live validation**: in preview mode, input widgets validate in real time according to their trigger setting. Type an invalid email and see the error message appear. Clear the required field and see the "required" error. The designer verifies the validation UX without exporting.
-- [ ] **Submit validation**: if a button's message has form-level validation, clicking it in preview runs all validations and shows errors on failing fields.
+- [ ] **Submit validation**: if a button's event has form-level validation, clicking it in preview runs all validations and shows errors on failing fields.
 
 #### Design Linting (§1.8 integration)
 
@@ -1476,7 +1482,7 @@ Rapid iteration on behavior without full recompilation.
 
 ### 6.2 Hot Reload Pipeline
 
-- Watch `app.rs` for changes, recompile incrementally, hot-swap the `update()` function
+- Watch `app.rs` for changes, recompile incrementally, hot-swap the changed event handlers
 - Visual diff: highlight which widgets' behavior changed after a reload
 - Error overlay: compilation errors shown inline on the canvas near the affected widget
 - Fallback: if hot reload fails, graceful restart with state preservation
