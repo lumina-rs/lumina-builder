@@ -1,0 +1,32 @@
+//! Application state and event handlers - scaffolded once, yours to edit.
+//!
+//! Lumina Builder generates this file on the first export and never
+//! overwrites it. Add fields to `AppState`, seed them in `AppState::new`,
+//! and fill in the event handlers below. On re-export the builder only
+//! reports changes here (new or removed events, a moved start screen); it
+//! never edits your code.
+
+use lumina_ui::NavPath;
+
+use crate::ui::Screen;
+
+/// The application state. Every field is a cheap, cloneable handle (a
+/// `Signal`, `NavPath`, or `Rc`-backed type), so `AppState` is `Clone` and
+/// the build closure holds a clone that observes the same reactive cells.
+/// Handlers mutate these handles and the view rebuilds reactively.
+#[derive(Clone)]
+pub struct AppState {
+    /// The navigation history. The visible screen is its top entry.
+    pub nav: NavPath<Screen>,
+    // Your fields go below (use `Signal<T>` for reactive state); re-export
+    // never touches them.
+}
+
+impl AppState {
+    /// Creates the initial state, seeded to the start screen.
+    pub fn new() -> Self {
+        Self {
+            nav: NavPath::new(Screen::Main),
+        }
+    }
+}

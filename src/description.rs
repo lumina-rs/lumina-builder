@@ -192,16 +192,16 @@ impl NavMode {
 
 /// What happens when a widget event fires.
 ///
-/// Each widget can bind events (e.g., `on_click`) to either a message
-/// (dispatched to the app's `update()` function) or a navigation action
+/// Each widget can bind events (e.g., `on_click`) to either a **named handler**
+/// (a function the user fills in, in the exported `app.rs`) or a **navigation**
 /// (switches to another screen).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EventAction {
-    /// Fires a message variant in the app's `update()` function.
-    ///
-    /// `name` becomes a variant in the generated `Message` enum.
-    Message { name: String },
+    /// Invokes a user-defined handler. `name` becomes a handler function
+    /// `crate::app::{name}` (snake-cased) in the exported app, whose body the
+    /// user writes — typically mutating a `Signal` on `AppState`.
+    Handler { name: String },
 
     /// Navigates to another screen in the project.
     ///
@@ -217,9 +217,9 @@ pub enum EventAction {
 }
 
 impl EventAction {
-    /// Convenience constructor for a message event.
-    pub fn message(name: &str) -> Self {
-        Self::Message {
+    /// Convenience constructor for a named-handler event.
+    pub fn handler(name: &str) -> Self {
+        Self::Handler {
             name: name.to_string(),
         }
     }
@@ -246,7 +246,7 @@ impl EventAction {
 impl std::fmt::Display for EventAction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            EventAction::Message { name } => write!(f, "{name}"),
+            EventAction::Handler { name } => write!(f, "{name}"),
             EventAction::NavigateTo { screen, mode } => match mode {
                 NavMode::Push => write!(f, "\u{2192} {screen}"),
                 NavMode::Replace => write!(f, "\u{2192} {screen} (replace)"),
@@ -1076,11 +1076,11 @@ pub struct WidgetNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeater: Option<RepeaterBinding>,
 
-    /// Named event bindings: event name -> action (message or navigation).
+    /// Named event bindings: event name -> action (a named handler or navigation).
     ///
-    /// For example: `{ "on_click": { "type": "message", "name": "SaveClicked" } }`
-    /// maps this widget's click event to `Message::SaveClicked` in generated code.
-    /// Or: `{ "on_click": { "type": "navigate_to", "screen": "Dashboard" } }`
+    /// For example: `{ "on_click": { "type": "handler", "name": "SaveClicked" } }`
+    /// maps this widget's click event to the `crate::app::save_clicked` handler in
+    /// generated code. Or: `{ "on_click": { "type": "navigate_to", "screen": "Dashboard" } }`
     /// navigates to the Dashboard screen.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub events: BTreeMap<String, EventAction>,
@@ -1237,10 +1237,10 @@ impl WidgetNode {
         self
     }
 
-    /// Adds a message event binding.
-    pub fn with_event(mut self, event: &str, message: &str) -> Self {
+    /// Adds a named-handler event binding.
+    pub fn with_event(mut self, event: &str, handler: &str) -> Self {
         self.events
-            .insert(event.to_string(), EventAction::message(message));
+            .insert(event.to_string(), EventAction::handler(handler));
         self
     }
 
@@ -2012,7 +2012,7 @@ mod tests {
         assert_eq!(node.id, restored.id);
         assert_eq!(
             restored.events.get("on_click"),
-            Some(&EventAction::message("ButtonClicked"))
+            Some(&EventAction::handler("ButtonClicked"))
         );
         assert_eq!(
             restored.events.get("on_submit"),
@@ -2316,7 +2316,7 @@ mod tests {
 
     #[test]
     fn event_action_roundtrips() {
-        let msg = EventAction::message("Save");
+        let msg = EventAction::handler("Save");
         let json = serde_json::to_string(&msg).unwrap();
         let restored: EventAction = serde_json::from_str(&json).unwrap();
         assert_eq!(msg, restored);
@@ -2370,7 +2370,7 @@ mod tests {
 
     #[test]
     fn event_action_display() {
-        assert_eq!(EventAction::message("Save").to_string(), "Save");
+        assert_eq!(EventAction::handler("Save").to_string(), "Save");
         assert_eq!(
             EventAction::navigate_to("Dashboard").to_string(),
             "\u{2192} Dashboard"

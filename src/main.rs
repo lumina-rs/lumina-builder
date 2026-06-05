@@ -7,6 +7,7 @@
 
 mod canvas;
 mod description;
+mod export;
 mod icons;
 mod inspector;
 mod palette;

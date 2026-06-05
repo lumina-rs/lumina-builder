@@ -2399,7 +2399,7 @@ fn build_event_editors(
     // Show existing event bindings
     for (event_name, action) in events {
         let action_text = match action {
-            EventAction::Message { name } => format!("Message: {name}"),
+            EventAction::Handler { name } => format!("Handler: {name}"),
             EventAction::NavigateTo { screen, .. } => format!("Navigate: {screen}"),
         };
 
@@ -2450,7 +2450,7 @@ fn build_event_editors(
                         let ev = ev.clone();
                         doc.update_node(&id, move |node| {
                             node.events
-                                .insert(ev.clone(), EventAction::message("Action"));
+                                .insert(ev.clone(), EventAction::handler("Action"));
                         });
                         EventResult::Consume
                     }

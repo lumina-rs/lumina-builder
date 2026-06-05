@@ -1,0 +1,459 @@
+//! Identifier generation — turning user-facing screen and event names into
+//! valid, unique, keyword-safe Rust identifiers.
+//!
+//! A project yields two identifier namespaces:
+//!
+//! - **route idents** — the PascalCase `Screen` enum variants, each paired with
+//!   a `{snake}_view` function name, keyed by screen name;
+//! - **handler idents** — the snake_case handler function names (one per named
+//!   event), keyed by the user's event name.
+//!
+//! Both are deterministic functions of project order, so a given project always
+//! exports byte-identical code (golden-testable) and the name → ident map stays
+//! consistent across the `view` / `screen_label` / `{name}_view` emitters that
+//! all reference it (design §9).
+//!
+//! Screen names are the project's de-facto stable identity today: navigation
+//! references target screens by name, [`Project::rename_screen`] rewrites those
+//! references, and [`Project::broken_nav_refs`] validates them. The map is
+//! therefore keyed on the name; if screens gain a separate stable id later, only
+//! the key changes.
+//!
+//! [`Project::rename_screen`]: crate::description::Project::rename_screen
+//! [`Project::broken_nav_refs`]: crate::description::Project::broken_nav_refs
+
+use std::collections::{HashMap, HashSet};
+
+use crate::description::{EventAction, Project, WidgetNode};
+
+/// Rust keywords (2024 edition): strict, reserved, and the reserved-for-future
+/// set worth guarding against. A generated identifier equal to any of these is
+/// suffixed with `_` to keep it usable (e.g. `Self` → `Self_`, `match` →
+/// `match_`).
+const KEYWORDS: &[&str] = &[
+    // strict
+    "as", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "false", "fn",
+    "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref",
+    "return", "self", "Self", "static", "struct", "super", "trait", "true", "type", "unsafe",
+    "use", "where", "while", "async", "await", // reserved for future use
+    "abstract", "become", "box", "do", "final", "gen", "macro", "override", "priv", "try",
+    "typeof", "unsized", "virtual", "yield",
+];
+
+/// One screen's resolved identifiers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenIdent {
+    /// The screen's display name — the map key and the source of truth.
+    pub name: String,
+    /// The PascalCase `Screen` enum variant.
+    pub variant: String,
+    /// The `{snake}_view` function name.
+    pub view_fn: String,
+    /// Whether this is the start screen.
+    pub is_start: bool,
+}
+
+/// One named event's resolved identifiers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandlerIdent {
+    /// The user's event name — the map key and what the diff reports.
+    pub name: String,
+    /// The snake_case handler function (`crate::app::{fn_name}`) the generated
+    /// view calls and the user owns in `app.rs`.
+    pub fn_name: String,
+}
+
+/// The resolved identifier maps for a whole project: screens (route + view fn)
+/// and event handlers, plus name → ident lookups used during event lowering.
+#[derive(Debug, Clone)]
+pub struct IdentMap {
+    screens: Vec<ScreenIdent>,
+    route_by_name: HashMap<String, usize>,
+    handlers: Vec<HandlerIdent>,
+    handler_by_name: HashMap<String, usize>,
+}
+
+impl IdentMap {
+    /// Builds the identifier maps from a project.
+    ///
+    /// Screens are processed in project order; handlers are collected in
+    /// first-use order across a pre-order walk of every screen's widget tree (so
+    /// the generated handler stubs read in the order events were wired). Caller
+    /// is responsible for rejecting duplicate screen names before this runs (see
+    /// [`generate`](crate::export::generate)); on a duplicate the later screen's
+    /// name silently shadows the earlier in the lookup map.
+    pub fn build(project: &Project) -> Self {
+        let mut variant_dedup = Deduper::new();
+        let mut view_fn_dedup = Deduper::new();
+        let mut screens = Vec::with_capacity(project.screens.len());
+        let mut route_by_name = HashMap::new();
+
+        for screen in &project.screens {
+            let variant = variant_dedup.unique(&sanitize_variant(&screen.name, "Screen"));
+            let view_fn = view_fn_dedup.unique(&format!("{}_view", to_snake(&variant)));
+            route_by_name.insert(screen.name.clone(), screens.len());
+            screens.push(ScreenIdent {
+                name: screen.name.clone(),
+                variant,
+                view_fn,
+                is_start: screen.is_start,
+            });
+        }
+
+        // Collect distinct event names in first-use order.
+        let mut ordered_names: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        for screen in &project.screens {
+            collect_event_names(&screen.root, &mut ordered_names, &mut seen);
+        }
+
+        let mut handler_dedup = Deduper::new();
+        let mut handlers = Vec::with_capacity(ordered_names.len());
+        let mut handler_by_name = HashMap::new();
+        for name in ordered_names {
+            let fn_name = handler_dedup.unique(&sanitize_handler(&name));
+            handler_by_name.insert(name.clone(), handlers.len());
+            handlers.push(HandlerIdent { name, fn_name });
+        }
+
+        Self {
+            screens,
+            route_by_name,
+            handlers,
+            handler_by_name,
+        }
+    }
+
+    /// The resolved screens, in project order.
+    pub fn screens(&self) -> &[ScreenIdent] {
+        &self.screens
+    }
+
+    /// The resolved event handlers, in first-use order.
+    pub fn handlers(&self) -> &[HandlerIdent] {
+        &self.handlers
+    }
+
+    /// The `Screen` variant for a screen name, or `None` if no such screen
+    /// exists (a broken navigation reference).
+    pub fn route_variant(&self, screen_name: &str) -> Option<&str> {
+        self.route_by_name
+            .get(screen_name)
+            .map(|&i| self.screens[i].variant.as_str())
+    }
+
+    /// The handler function name for an event name. Present for every named
+    /// event reachable from a screen tree (they were all collected in
+    /// [`build`](Self::build)).
+    pub fn handler_fn(&self, event_name: &str) -> Option<&str> {
+        self.handler_by_name
+            .get(event_name)
+            .map(|&i| self.handlers[i].fn_name.as_str())
+    }
+
+    /// The start screen — the first `is_start` screen, else the first screen,
+    /// mirroring [`Project::start_screen`](crate::description::Project::start_screen).
+    pub fn start(&self) -> Option<&ScreenIdent> {
+        self.screens
+            .iter()
+            .find(|s| s.is_start)
+            .or_else(|| self.screens.first())
+    }
+}
+
+/// Walks a widget subtree pre-order, appending each distinct named-event name in
+/// first-use order. Event order within a node follows the `BTreeMap`'s sorted
+/// keys, keeping the result deterministic. Navigation events carry no name and
+/// are skipped.
+fn collect_event_names(node: &WidgetNode, ordered: &mut Vec<String>, seen: &mut HashSet<String>) {
+    for action in node.events.values() {
+        if let EventAction::Handler { name } = action
+            && seen.insert(name.clone())
+        {
+            ordered.push(name.clone());
+        }
+    }
+    for child in &node.children {
+        collect_event_names(child, ordered, seen);
+    }
+}
+
+/// Converts a display name to a PascalCase identifier, prefixing `fallback` if
+/// the result is empty or starts with a digit, and suffixing `_` if it collides
+/// with a Rust keyword.
+fn sanitize_variant(name: &str, fallback: &str) -> String {
+    let mut ident = to_pascal(name);
+    if ident.is_empty() {
+        ident = fallback.to_string();
+    }
+    if ident.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        ident = format!("{fallback}{ident}");
+    }
+    if KEYWORDS.contains(&ident.as_str()) {
+        ident.push('_');
+    }
+    ident
+}
+
+/// Converts an event name to a snake_case handler function identifier, prefixing
+/// `handler_` if it is empty or starts with a digit, and suffixing `_` if it
+/// collides with a Rust keyword (`match` → `match_`).
+fn sanitize_handler(name: &str) -> String {
+    let mut ident = to_snake(&to_pascal(name));
+    if ident.is_empty() {
+        ident = "handler".to_string();
+    } else if ident.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        ident = format!("handler_{ident}");
+    }
+    if KEYWORDS.contains(&ident.as_str()) {
+        ident.push('_');
+    }
+    ident
+}
+
+/// Converts an arbitrary string to a PascalCase root.
+///
+/// Word boundaries are runs of ASCII alphanumerics; a lower/digit → upper
+/// transition inside a run also splits (`orderHistory` → `Order`, `History`).
+/// Each word is capitalized with the remainder lower-cased (`HOME` → `Home`).
+/// Characters that are not ASCII alphanumerics are separators and are dropped;
+/// an input with none yields an empty string for the caller to substitute.
+fn to_pascal(name: &str) -> String {
+    let mut words: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut prev_was_lower_or_digit = false;
+
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if prev_was_lower_or_digit && ch.is_ascii_uppercase() && !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+            current.push(ch);
+            prev_was_lower_or_digit = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+        } else {
+            if !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+            prev_was_lower_or_digit = false;
+        }
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+
+    let mut out = String::new();
+    for word in words {
+        let mut chars = word.chars();
+        if let Some(first) = chars.next() {
+            out.extend(first.to_uppercase());
+            for c in chars {
+                out.extend(c.to_lowercase());
+            }
+        }
+    }
+    out
+}
+
+/// Converts a PascalCase identifier to snake_case by inserting `_` before each
+/// non-initial uppercase letter and lower-casing. Because [`to_pascal`] only
+/// capitalizes word starts, this round-trips word boundaries cleanly
+/// (`OrderHistory` → `order_history`).
+fn to_snake(pascal: &str) -> String {
+    let mut out = String::with_capacity(pascal.len());
+    for (i, ch) in pascal.chars().enumerate() {
+        if ch.is_ascii_uppercase() {
+            if i != 0 {
+                out.push('_');
+            }
+            out.extend(ch.to_lowercase());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Hands out unique identifiers: returns the requested base if free, otherwise
+/// appends the smallest numeric suffix that is (`base2`, `base3`, …, design §9).
+struct Deduper {
+    used: HashSet<String>,
+}
+
+impl Deduper {
+    fn new() -> Self {
+        Self {
+            used: HashSet::new(),
+        }
+    }
+
+    fn unique(&mut self, base: &str) -> String {
+        if self.used.insert(base.to_string()) {
+            return base.to_string();
+        }
+        let mut n = 2u32;
+        loop {
+            let candidate = format!("{base}{n}");
+            if self.used.insert(candidate.clone()) {
+                return candidate;
+            }
+            n += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crate::description::{Screen, Widget, WidgetNode};
+
+    #[test]
+    fn pascal_handles_separators_and_case() {
+        assert_eq!(to_pascal("home"), "Home");
+        assert_eq!(to_pascal("Order History"), "OrderHistory");
+        assert_eq!(to_pascal("order-history"), "OrderHistory");
+        assert_eq!(to_pascal("order_history"), "OrderHistory");
+        assert_eq!(to_pascal("orderHistory"), "OrderHistory");
+        assert_eq!(to_pascal("HOME"), "Home");
+        assert_eq!(to_pascal("OrderHistory"), "OrderHistory", "idempotent");
+    }
+
+    #[test]
+    fn pascal_empty_for_no_usable_chars() {
+        assert_eq!(to_pascal(""), "");
+        assert_eq!(to_pascal("   "), "");
+        assert_eq!(to_pascal("日本"), "", "non-ascii dropped");
+    }
+
+    #[test]
+    fn snake_round_trips_word_boundaries() {
+        assert_eq!(to_snake("Home"), "home");
+        assert_eq!(to_snake("OrderHistory"), "order_history");
+        assert_eq!(to_snake("Home2"), "home2");
+    }
+
+    #[test]
+    fn sanitize_variant_prefixes_leading_digit() {
+        assert_eq!(sanitize_variant("2nd Screen", "Screen"), "Screen2ndScreen");
+        assert_eq!(sanitize_variant("3", "Msg"), "Msg3");
+    }
+
+    #[test]
+    fn sanitize_variant_falls_back_when_empty() {
+        assert_eq!(sanitize_variant("", "Screen"), "Screen");
+        assert_eq!(sanitize_variant("---", "Msg"), "Msg");
+    }
+
+    #[test]
+    fn sanitize_variant_guards_keywords() {
+        // PascalCase("self") == "Self", which is itself the keyword → suffixed.
+        assert_eq!(sanitize_variant("self", "Screen"), "Self_");
+        assert_eq!(sanitize_variant("Self", "Screen"), "Self_");
+        assert_eq!(
+            sanitize_variant("match", "Screen"),
+            "Match",
+            "not a keyword"
+        );
+    }
+
+    #[test]
+    fn sanitize_handler_produces_snake_idents() {
+        assert_eq!(sanitize_handler("Saved"), "saved");
+        assert_eq!(sanitize_handler("Logged Out"), "logged_out");
+        assert_eq!(sanitize_handler("save-now"), "save_now");
+        // snake_case "match" *is* a keyword (unlike PascalCase "Match").
+        assert_eq!(sanitize_handler("match"), "match_");
+        assert_eq!(sanitize_handler("2nd alarm"), "handler_2nd_alarm");
+        assert_eq!(sanitize_handler("---"), "handler");
+    }
+
+    #[test]
+    fn deduper_appends_numeric_suffixes() {
+        let mut d = Deduper::new();
+        assert_eq!(d.unique("Home"), "Home");
+        assert_eq!(d.unique("Home"), "Home2");
+        assert_eq!(d.unique("Home"), "Home3");
+        assert_eq!(d.unique("Settings"), "Settings");
+    }
+
+    fn screen_with_event(name: &str, event: &str, action: EventAction) -> Screen {
+        let mut root = WidgetNode::new(Widget::VStack { gap: Some(8.0) });
+        let mut child = WidgetNode::new(Widget::Button {
+            text: "x".to_string(),
+            variant: Default::default(),
+        });
+        child.events.insert(event.to_string(), action);
+        root.children.push(child);
+        let mut s = Screen::new(name);
+        s.root = root;
+        s
+    }
+
+    #[test]
+    fn build_maps_screens_and_handlers() {
+        let mut project = Project::new("Test");
+        project.screens = vec![
+            {
+                let mut s = screen_with_event("Home", "on_click", EventAction::handler("Saved"));
+                s.is_start = true;
+                s
+            },
+            screen_with_event(
+                "Order History",
+                "on_click",
+                EventAction::handler("Refreshed"),
+            ),
+        ];
+
+        let map = IdentMap::build(&project);
+
+        assert_eq!(map.screens()[0].variant, "Home");
+        assert_eq!(map.screens()[0].view_fn, "home_view");
+        assert!(map.screens()[0].is_start);
+        assert_eq!(map.screens()[1].variant, "OrderHistory");
+        assert_eq!(map.screens()[1].view_fn, "order_history_view");
+
+        assert_eq!(map.route_variant("Home"), Some("Home"));
+        assert_eq!(map.route_variant("Order History"), Some("OrderHistory"));
+        assert_eq!(map.route_variant("Ghost"), None);
+
+        assert_eq!(map.handler_fn("Saved"), Some("saved"));
+        assert_eq!(map.handler_fn("Refreshed"), Some("refreshed"));
+        assert_eq!(map.start().unwrap().variant, "Home");
+    }
+
+    #[test]
+    fn duplicate_screen_names_dedupe_variants() {
+        let mut project = Project::new("Test");
+        project.screens = vec![Screen::new("Home"), Screen::new("Home")];
+        let map = IdentMap::build(&project);
+        assert_eq!(map.screens()[0].variant, "Home");
+        assert_eq!(map.screens()[1].variant, "Home2");
+        assert_eq!(map.screens()[1].view_fn, "home2_view");
+    }
+
+    #[test]
+    fn handler_fns_dedupe_on_collision() {
+        // Two distinct names that sanitize to the same handler fn.
+        let mut project = Project::new("Test");
+        project.screens = vec![{
+            let mut root = WidgetNode::new(Widget::VStack { gap: Some(8.0) });
+            for (i, name) in ["Save Now", "save-now"].iter().enumerate() {
+                let mut child = WidgetNode::new(Widget::Button {
+                    text: i.to_string(),
+                    variant: Default::default(),
+                });
+                child
+                    .events
+                    .insert("on_click".to_string(), EventAction::handler(name));
+                root.children.push(child);
+            }
+            let mut s = Screen::new("Main");
+            s.root = root;
+            s
+        }];
+        let map = IdentMap::build(&project);
+        assert_eq!(map.handler_fn("Save Now"), Some("save_now"));
+        assert_eq!(map.handler_fn("save-now"), Some("save_now2"));
+    }
+}

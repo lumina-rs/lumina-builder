@@ -1,0 +1,31 @@
+//! Generated entry point - do not edit.
+//!
+//! Regenerated on every export. The window title and size come from the
+//! project; Escape is wired to navigation back.
+
+mod app;
+mod ui;
+
+use lumina_ui::prelude::*;
+
+use crate::app::AppState;
+use crate::ui::view;
+
+fn main() {
+    let state = AppState::new();
+    lumina_ui::app("Minimal")
+        .size(480, 720)
+        .global_shortcut(Shortcut::key_only(Key::Escape), "Back", {
+            let nav = state.nav.clone();
+            move || {
+                if nav.can_pop() {
+                    nav.system_back();
+                }
+            }
+        })
+        .build({
+            let state = state.clone();
+            move |_cx| view(&state)
+        })
+        .run();
+}
