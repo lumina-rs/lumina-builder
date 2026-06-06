@@ -76,6 +76,12 @@ pub struct TreePanelState {
     /// Scroll state for the tree content.
     pub scroll: Signal<ScrollState>,
 
+    /// The single-node selection most recently revealed in the tree. Reveal
+    /// (auto-expand ancestors + scroll into view) is gated on this changing,
+    /// so it fires once when the canvas selection moves to a new node — never
+    /// on unrelated rebuilds (hide/lock toggles, renames, hovers).
+    last_revealed: Signal<Option<String>>,
+
     // ── Context menu state ──────────────────────────────────────────────
     /// Whether the context menu overlay is visible.
     ctx_visible: Signal<bool>,
@@ -98,6 +104,7 @@ impl TreePanelState {
             canvas,
             expanded: Signal::new(HashSet::new()),
             scroll: Signal::new(ScrollState::new()),
+            last_revealed: Signal::new(None),
             ctx_visible: Signal::new(false),
             ctx_position: Signal::new((0.0, 0.0)),
             ctx_target: Signal::new(None),
@@ -133,6 +140,60 @@ impl TreePanelState {
     /// Cancels any pending inline rename without committing.
     pub fn cancel_rename(&self) {
         self.rename_target.set(None);
+    }
+
+    /// Brings the canvas selection into view in the layers tree.
+    ///
+    /// When exactly one node is selected and the selection changed since the
+    /// last reveal, this expands any collapsed ancestors (so the row is
+    /// actually rendered) and scrolls the row into view. It is gated on the
+    /// selection *identity* so it fires once per selection change rather than
+    /// on every rebuild — toggling a node's visibility or renaming a sibling
+    /// must not yank the tree back to the selection.
+    ///
+    /// Multi-selection has no single focus, so it only resets the reveal latch.
+    /// The scroll is a no-op when the row is already visible, which also means
+    /// selecting *via* the tree never scrolls the panel out from under the
+    /// click — no need to track where the selection originated.
+    ///
+    /// `item_height` is the tree's per-row height (`theme.list().item_height`),
+    /// passed in so the row→offset math stays consistent with the renderer and
+    /// the helper is testable without a theme context. The viewport height is
+    /// read from the scroll state, which `main.rs`'s `after_layout` pass keeps
+    /// current; reveal scrolls only once a real viewport has been measured.
+    fn reveal_selection(&self, root: &WidgetNode, selection: &HashSet<String>, item_height: f32) {
+        let single = if selection.len() == 1 {
+            selection.iter().next().cloned()
+        } else {
+            None
+        };
+
+        // Fire once per selection change, not on every rebuild.
+        if single == self.last_revealed.get_untracked() {
+            return;
+        }
+        self.last_revealed.set_quiet(single.clone());
+
+        let Some(id) = single else { return };
+
+        // Expand collapsed ancestors so the target row exists in the flattened
+        // tree. Skipped when the node is already visible (no ancestors to open).
+        let ancestors = ancestor_hashes(root, &id);
+        if !ancestors.is_empty() {
+            self.expanded.update(|set| set.extend(ancestors));
+        }
+
+        // Scroll the row into view. Needs a measured viewport; until layout has
+        // run once it is zero, so skip rather than scroll against a null window.
+        let viewport_height = self.scroll.get_untracked().viewport_height();
+        if viewport_height <= 0.0 {
+            return;
+        }
+        if let Some(index) = visible_row_index(root, &self.expanded.get_untracked(), &id) {
+            let mut scroll = self.scroll.get_untracked();
+            scroll.scroll_to_item_ex(index, item_height, viewport_height, true);
+            self.scroll.set_quiet(scroll);
+        }
     }
 
     /// Builds the tree panel view.
@@ -171,6 +232,11 @@ impl TreePanelState {
         // Map canvas string selection → tree_view u64 selection.
         let canvas_sel = self.canvas.selection.get();
         let selected_hash = canvas_sel.iter().next().map(|s| hash_id(s));
+
+        // Keep the tree in sync with the canvas: reveal a freshly selected node
+        // (expand its ancestors + scroll it into view). Runs before the tree is
+        // assembled below so any ancestor expansion is reflected this build.
+        self.reveal_selection(&screen.root, &canvas_sel, theme.list().item_height);
 
         // Resolve icon sets from ambient state.
         let widget_icons = WidgetIcons::current();
@@ -585,6 +651,64 @@ fn convert_node(node: &WidgetNode, id_map: &mut HashMap<u64, String>) -> TreeNod
     }
 }
 
+/// Collects the hashed IDs of every ancestor of `target` (excluding the target
+/// itself), walking from the node up to the root. Returns an empty vec when the
+/// target is the root or isn't present. Used to expand collapsed branches so a
+/// canvas-selected node's row is rendered.
+fn ancestor_hashes(root: &WidgetNode, target: &str) -> Vec<u64> {
+    let mut acc = Vec::new();
+    collect_ancestors(root, target, &mut acc);
+    acc
+}
+
+/// Pushes `node`'s hash onto `acc` when `node` is an ancestor of `target`.
+/// Returns whether `target` lies within `node`'s subtree. Ancestors accumulate
+/// nearest-first; order is irrelevant since the caller unions them into a set.
+fn collect_ancestors(node: &WidgetNode, target: &str, acc: &mut Vec<u64>) -> bool {
+    if node.id.0 == target {
+        return true;
+    }
+    for child in &node.children {
+        if collect_ancestors(child, target, acc) {
+            acc.push(hash_id(&node.id.0));
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns the visible row index of `target`, honoring the `expanded` set, or
+/// `None` if it sits under a collapsed ancestor (callers expand first). The
+/// pre-order walk mirrors how `tree_view` flattens rows, so the index lines up
+/// with the rendered row positions that drive `scroll_to_item`.
+fn visible_row_index(root: &WidgetNode, expanded: &HashSet<u64>, target: &str) -> Option<usize> {
+    let mut row = 0usize;
+    find_visible_row(root, expanded, target, &mut row)
+}
+
+/// Pre-order walk where each node occupies one row and a node's children are
+/// only visited when it is expanded. `row` carries the running row count;
+/// returns the target's row index once reached.
+fn find_visible_row(
+    node: &WidgetNode,
+    expanded: &HashSet<u64>,
+    target: &str,
+    row: &mut usize,
+) -> Option<usize> {
+    if node.id.0 == target {
+        return Some(*row);
+    }
+    *row += 1;
+    if expanded.contains(&hash_id(&node.id.0)) {
+        for child in &node.children {
+            if let Some(found) = find_visible_row(child, expanded, target, row) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
 /// Which action icon to render.
 enum ActionIcon {
     Eye,
@@ -728,5 +852,179 @@ mod tests {
         let node = proj.screens[0].root.find_node(&child_id);
         // Node should not have been renamed since we cancelled.
         assert_eq!(node.and_then(|n| n.name.clone()), None);
+    }
+
+    // ── Reveal: ancestor expansion + visible-row indexing ────────────────
+
+    /// Builds a known tree and returns it with the ids
+    /// `[root, a, a1, a2, b]`:
+    ///
+    /// ```text
+    /// root (VStack)
+    /// ├─ a (HStack)
+    /// │  ├─ a1 (Label)
+    /// │  └─ a2 (Label)
+    /// └─ b (Label)
+    /// ```
+    fn sample_tree() -> (WidgetNode, [String; 5]) {
+        let a1 = WidgetNode::new(Widget::Label { text: "a1".into() });
+        let a1_id = a1.id.0.clone();
+        let a2 = WidgetNode::new(Widget::Label { text: "a2".into() });
+        let a2_id = a2.id.0.clone();
+        let a = WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+            .with_child(a1)
+            .with_child(a2);
+        let a_id = a.id.0.clone();
+        let b = WidgetNode::new(Widget::Label { text: "b".into() });
+        let b_id = b.id.0.clone();
+        let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) })
+            .with_child(a)
+            .with_child(b);
+        let root_id = root.id.0.clone();
+        (root, [root_id, a_id, a1_id, a2_id, b_id])
+    }
+
+    #[test]
+    fn ancestor_hashes_root_has_none() {
+        let (root, [root_id, ..]) = sample_tree();
+        assert!(ancestor_hashes(&root, &root_id).is_empty());
+    }
+
+    #[test]
+    fn ancestor_hashes_direct_child_is_root() {
+        let (root, [root_id, a_id, ..]) = sample_tree();
+        assert_eq!(ancestor_hashes(&root, &a_id), vec![hash_id(&root_id)]);
+    }
+
+    #[test]
+    fn ancestor_hashes_nested_collects_full_path() {
+        let (root, [root_id, a_id, a1_id, ..]) = sample_tree();
+        let got: HashSet<u64> = ancestor_hashes(&root, &a1_id).into_iter().collect();
+        let want: HashSet<u64> = [hash_id(&a_id), hash_id(&root_id)].into_iter().collect();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn ancestor_hashes_missing_node_is_empty() {
+        let (root, _) = sample_tree();
+        assert!(ancestor_hashes(&root, "does-not-exist").is_empty());
+    }
+
+    #[test]
+    fn visible_row_index_all_expanded_is_preorder() {
+        let (root, [root_id, a_id, a1_id, a2_id, b_id]) = sample_tree();
+        let expanded: HashSet<u64> = [hash_id(&root_id), hash_id(&a_id)].into_iter().collect();
+        assert_eq!(visible_row_index(&root, &expanded, &root_id), Some(0));
+        assert_eq!(visible_row_index(&root, &expanded, &a_id), Some(1));
+        assert_eq!(visible_row_index(&root, &expanded, &a1_id), Some(2));
+        assert_eq!(visible_row_index(&root, &expanded, &a2_id), Some(3));
+        assert_eq!(visible_row_index(&root, &expanded, &b_id), Some(4));
+    }
+
+    #[test]
+    fn visible_row_index_skips_collapsed_subtree() {
+        // root expanded, `a` collapsed → rows: root(0), a(1), b(2); a's
+        // children are not rendered and have no index.
+        let (root, [root_id, a_id, a1_id, _a2_id, b_id]) = sample_tree();
+        let expanded: HashSet<u64> = [hash_id(&root_id)].into_iter().collect();
+        assert_eq!(visible_row_index(&root, &expanded, &a_id), Some(1));
+        assert_eq!(visible_row_index(&root, &expanded, &b_id), Some(2));
+        assert_eq!(visible_row_index(&root, &expanded, &a1_id), None);
+    }
+
+    #[test]
+    fn visible_row_index_collapsed_root_hides_descendants() {
+        let (root, [root_id, a_id, ..]) = sample_tree();
+        let expanded: HashSet<u64> = HashSet::new();
+        assert_eq!(visible_row_index(&root, &expanded, &root_id), Some(0));
+        assert_eq!(visible_row_index(&root, &expanded, &a_id), None);
+    }
+
+    #[test]
+    fn reveal_selection_expands_ancestors() {
+        let panel = test_panel();
+        let (root, [root_id, a_id, a1_id, ..]) = sample_tree();
+        assert!(panel.expanded.get_untracked().is_empty());
+
+        let sel: HashSet<String> = [a1_id.clone()].into_iter().collect();
+        panel.reveal_selection(&root, &sel, 28.0);
+
+        let expanded = panel.expanded.get_untracked();
+        assert!(
+            expanded.contains(&hash_id(&a_id)),
+            "parent must be expanded"
+        );
+        assert!(
+            expanded.contains(&hash_id(&root_id)),
+            "root must be expanded"
+        );
+        // The selected node itself isn't force-expanded — only its ancestors.
+        assert!(!expanded.contains(&hash_id(&a1_id)));
+    }
+
+    #[test]
+    fn reveal_selection_latches_per_selection() {
+        let panel = test_panel();
+        let (root, [_root_id, a_id, ..]) = sample_tree();
+        let sel: HashSet<String> = [a_id.clone()].into_iter().collect();
+
+        panel.reveal_selection(&root, &sel, 28.0);
+        assert_eq!(panel.last_revealed.get_untracked(), Some(a_id));
+
+        // Re-revealing the same selection must be a no-op: collapse everything,
+        // reveal again, and confirm nothing re-expands.
+        panel.expanded.update(|s| s.clear());
+        panel.reveal_selection(&root, &sel, 28.0);
+        assert!(
+            panel.expanded.get_untracked().is_empty(),
+            "an unchanged selection must not re-trigger reveal"
+        );
+    }
+
+    #[test]
+    fn reveal_selection_ignores_multiselect() {
+        let panel = test_panel();
+        let (root, [_root_id, a_id, _a1, _a2, b_id]) = sample_tree();
+        let sel: HashSet<String> = [a_id, b_id].into_iter().collect();
+
+        panel.reveal_selection(&root, &sel, 28.0);
+
+        assert!(
+            panel.expanded.get_untracked().is_empty(),
+            "multi-selection has no single focus to reveal"
+        );
+        assert_eq!(panel.last_revealed.get_untracked(), None);
+    }
+
+    #[test]
+    fn reveal_selection_scrolls_offscreen_row_into_view() {
+        let panel = test_panel();
+        let (root, [_root_id, _a_id, _a1_id, _a2_id, b_id]) = sample_tree();
+
+        // A one-row viewport over five rows of content, so the bottom row starts
+        // off-screen. A manual clock makes the reveal's animated scroll advance
+        // deterministically. `b` is a direct child of root, so revealing it
+        // expands only root and lands `b` at visible row 2 (root=0, collapsed
+        // `a`=1, b=2) — comfortably below the viewport.
+        let mut scroll = ScrollState::new().with_manual_clock();
+        scroll.set_vertical_bounds(5.0 * 28.0, 28.0);
+        panel.scroll.set(scroll);
+
+        let sel: HashSet<String> = [b_id].into_iter().collect();
+        panel.reveal_selection(&root, &sel, 28.0);
+
+        // Advance the scroll physics; the offset must move down from 0 to bring
+        // the off-screen row into view. (Guards the scroll wiring itself, which
+        // the viewport-less helper tests above can't exercise.)
+        let mut scroll = panel.scroll.get_untracked();
+        for _ in 0..60 {
+            scroll.advance_time(0.05);
+            scroll.tick(0.05);
+        }
+        assert!(
+            scroll.offset() > 0.0,
+            "revealing an off-screen row must scroll it into view, got offset {}",
+            scroll.offset()
+        );
     }
 }
