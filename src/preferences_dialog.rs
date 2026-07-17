@@ -3,7 +3,8 @@
 //! A two-column dialog with category sidebar (Appearance, Projects, Editor)
 //! and per-category property panels. Opened via Cmd+, or Edit > Preferences.
 //!
-//! Save model: changes are applied to signals immediately (live preview).
+//! Save model: changes are applied to signals immediately (live preview) —
+//! appearance changes restyle the running UI via [`LiveAppearance`].
 //! "Save" persists to disk and closes. "Cancel" reverts all signals to
 //! the snapshot taken when the dialog was opened.
 
@@ -13,7 +14,7 @@ use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{self, NumberInputState, TextFieldState};
 use lumina_ui::{Modal, ScrollState, scroll_view};
 
-use crate::preferences::{CanvasBackground, Settings};
+use crate::preferences::{CanvasBackground, LiveAppearance, SchemePreference, Settings};
 use crate::theme::SizePreset;
 
 // =============================================================================
@@ -56,11 +57,15 @@ pub struct PreferencesState {
 
     /// Snapshot of settings when the dialog was last opened, for cancel/revert.
     pub open_snapshot: Signal<Option<Settings>>,
+
+    /// Live appearance signals — written on every appearance edit so the
+    /// theme applies immediately, and on cancel/reset so it reverts.
+    live: LiveAppearance,
 }
 
 impl PreferencesState {
     /// Create preferences state from the current settings on disk.
-    pub fn new(settings: &Settings) -> Self {
+    pub fn new(settings: &Settings, live: LiveAppearance) -> Self {
         Self {
             visible: Signal::new(false),
             category: Signal::new(0),
@@ -87,6 +92,7 @@ impl PreferencesState {
             pan_inertia: Signal::new(settings.editor.pan_inertia),
             scroll: Signal::new(ScrollState::new()),
             open_snapshot: Signal::new(None),
+            live,
         }
     }
 
@@ -154,8 +160,12 @@ impl PreferencesState {
         Modal::new(&self.visible)
             .key("preferences-modal")
             .content(move || {
-                // Snapshot on first build after becoming visible.
+                // On first build after becoming visible: re-seed the editing
+                // buffer from disk (theme shortcuts persist changes while the
+                // dialog is closed, so it may be stale), then snapshot for
+                // cancel/revert.
                 if state.open_snapshot.get().is_none() {
+                    state.apply_settings(&Settings::load());
                     state.snapshot();
                 }
                 state.build_dialog()
@@ -397,6 +407,10 @@ impl PreferencesState {
             "Color Scheme",
             widgets::select(&scheme_labels, &self.scheme_idx)
                 .open_signal(&self.scheme_open)
+                .on_change({
+                    let live = self.live.clone();
+                    move |idx, _| live.set_scheme(&SchemePreference::from_index(idx))
+                })
                 .build(),
             tc.text_secondary,
             small,
@@ -408,6 +422,10 @@ impl PreferencesState {
             "UI Size",
             widgets::select(&size_labels, &self.size_idx)
                 .open_signal(&self.size_open)
+                .on_change({
+                    let live = self.live.clone();
+                    move |idx, _| live.set_size(SizePreset::from_index(idx))
+                })
                 .build(),
             tc.text_secondary,
             small,
@@ -527,10 +545,14 @@ impl PreferencesState {
             .with_style(|s| s.width_percent(100.0))
     }
 
-    /// Apply a `Settings` snapshot back to all signals (used by Reset All and Cancel).
+    /// Apply a `Settings` snapshot back to all signals (used by Reset All,
+    /// Cancel, and open-time re-seeding). Also live-applies the appearance so
+    /// the visible theme matches the snapshot.
     pub fn apply_settings(&self, s: &Settings) {
         self.scheme_idx.set(Some(s.appearance.scheme.to_index()));
         self.size_idx.set(Some(s.appearance.size_preset.to_index()));
+        self.live.set_scheme(&s.appearance.scheme);
+        self.live.set_size(s.appearance.size_preset);
 
         self.canvas_bg_idx
             .set(Some(s.appearance.canvas_background.index()));

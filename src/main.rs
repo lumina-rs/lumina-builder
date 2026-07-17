@@ -27,11 +27,11 @@ mod workspace;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use lumina::{ColorScheme, Key, Modifier, Shortcut, Signal};
+use lumina::{Key, Modifier, Shortcut};
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::theme::ThemeContext;
 
-use crate::preferences::{SchemePreference, Settings};
+use crate::preferences::{LiveAppearance, Settings};
 use crate::preferences_dialog::PreferencesState;
 use crate::theme::{Scheme, SizePreset, StudioTheme};
 use crate::workspace::Workspace;
@@ -48,19 +48,11 @@ fn set_studio_theme(scheme: Scheme, size: SizePreset, icons: Option<WidgetIcons>
     ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));
 }
 
-fn save_preferences(
-    scheme: &Signal<Scheme>,
-    manual: &Signal<bool>,
-    size_preset: &Signal<SizePreset>,
-) {
+fn save_preferences(appearance: &LiveAppearance) {
     // Load existing settings so we don't clobber project/editor prefs.
     let mut settings = Settings::load();
-    settings.appearance.scheme = if manual.get_untracked() {
-        SchemePreference::Fixed(scheme.get_untracked())
-    } else {
-        SchemePreference::System
-    };
-    settings.appearance.size_preset = size_preset.get_untracked();
+    settings.appearance.scheme = appearance.to_preference();
+    settings.appearance.size_preset = appearance.size_preset.get_untracked();
     if let Err(e) = settings.save() {
         eprintln!("Failed to save preferences: {e}");
     }
@@ -72,28 +64,15 @@ fn save_preferences(
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let settings = Settings::load();
-    let system_dark = ColorScheme::detect().is_dark();
-
-    let (initial_scheme, manual_override) = match settings.appearance.scheme {
-        SchemePreference::System => {
-            let s = if system_dark {
-                Scheme::Dark
-            } else {
-                Scheme::Light
-            };
-            (s, false)
-        }
-        SchemePreference::Fixed(s) => (s, true),
-    };
 
     // ── State signals ───────────────────────────────────────────────────
-    let scheme = Signal::new(initial_scheme);
-    let manual_theme_override = Signal::new(manual_override);
-    let size_preset = Signal::new(settings.appearance.size_preset);
+    let appearance = LiveAppearance::from_settings(&settings);
+    let scheme = appearance.scheme.clone();
+    let size_preset = appearance.size_preset.clone();
     let widget_icons: Rc<Cell<Option<WidgetIcons>>> = Rc::new(Cell::new(None));
 
     // ── Preferences ────────────────────────────────────────────────────
-    let prefs_state = PreferencesState::new(&settings);
+    let prefs_state = PreferencesState::new(&settings, appearance.clone());
 
     // ── Workspace ───────────────────────────────────────────────────────
     // Start with a blank Untitled project — the welcome screen offers
@@ -275,36 +254,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         // ── Theme shortcuts ────────────────────────────────────────────
         .shortcut(Shortcut::new(Modifier::Shift, Key::D), "Cycle theme", {
-            let scheme = scheme.clone();
-            let manual = manual_theme_override.clone();
-            let size_preset = size_preset.clone();
+            let appearance = appearance.clone();
             let widget_icons = widget_icons.clone();
             move || {
-                scheme.update(|s| *s = s.next());
-                manual.set(true);
+                appearance.scheme.update(|s| *s = s.next());
+                appearance.manual_override.set(true);
                 set_studio_theme(
-                    scheme.get_untracked(),
-                    size_preset.get_untracked(),
+                    appearance.scheme.get_untracked(),
+                    appearance.size_preset.get_untracked(),
                     widget_icons.get(),
                 );
-                save_preferences(&scheme, &manual, &size_preset);
+                save_preferences(&appearance);
             }
         })
         .shortcut(
             Shortcut::new(Modifier::Primary, Key::BracketRight),
             "Increase UI size",
             {
-                let scheme = scheme.clone();
-                let manual = manual_theme_override.clone();
-                let size_preset = size_preset.clone();
+                let appearance = appearance.clone();
                 let widget_icons = widget_icons.clone();
                 move || {
-                    let current = size_preset.get_untracked();
+                    let current = appearance.size_preset.get_untracked();
                     let next = current.next();
                     if next != current {
-                        size_preset.set(next);
-                        set_studio_theme(scheme.get_untracked(), next, widget_icons.get());
-                        save_preferences(&scheme, &manual, &size_preset);
+                        appearance.size_preset.set(next);
+                        set_studio_theme(
+                            appearance.scheme.get_untracked(),
+                            next,
+                            widget_icons.get(),
+                        );
+                        save_preferences(&appearance);
                     }
                 }
             },
@@ -313,17 +292,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Shortcut::new(Modifier::Primary, Key::BracketLeft),
             "Decrease UI size",
             {
-                let scheme = scheme.clone();
-                let manual = manual_theme_override.clone();
-                let size_preset = size_preset.clone();
+                let appearance = appearance.clone();
                 let widget_icons = widget_icons.clone();
                 move || {
-                    let current = size_preset.get_untracked();
+                    let current = appearance.size_preset.get_untracked();
                     let prev = current.prev();
                     if prev != current {
-                        size_preset.set(prev);
-                        set_studio_theme(scheme.get_untracked(), prev, widget_icons.get());
-                        save_preferences(&scheme, &manual, &size_preset);
+                        appearance.size_preset.set(prev);
+                        set_studio_theme(
+                            appearance.scheme.get_untracked(),
+                            prev,
+                            widget_icons.get(),
+                        );
+                        save_preferences(&appearance);
                     }
                 }
             },

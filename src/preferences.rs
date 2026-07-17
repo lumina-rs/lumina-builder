@@ -7,6 +7,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
+use lumina::{ColorScheme, Signal};
 use serde::{Deserialize, Serialize};
 
 use crate::theme::{Scheme, SizePreset};
@@ -105,6 +106,78 @@ impl SchemePreference {
             3 => Self::Fixed(Scheme::TrueBlack),
             4 => Self::Fixed(Scheme::HighContrast),
             _ => Self::System,
+        }
+    }
+
+    /// Resolve to a concrete scheme plus whether it's a manual override
+    /// (`false` means the scheme follows the OS light/dark setting).
+    pub fn resolve(&self, system_dark: bool) -> (Scheme, bool) {
+        match self {
+            Self::System => {
+                let s = if system_dark {
+                    Scheme::Dark
+                } else {
+                    Scheme::Light
+                };
+                (s, false)
+            }
+            Self::Fixed(s) => (*s, true),
+        }
+    }
+}
+
+// =============================================================================
+// Live Appearance
+// =============================================================================
+
+/// Live appearance state — the signals the currently applied studio theme is
+/// built from.
+///
+/// The app shell reads these reactively in its build closure, so writing to
+/// them restyles the running UI immediately. [`AppearanceSettings`] is the
+/// persisted counterpart: theme shortcuts and the preferences dialog write
+/// here first, then save to disk.
+#[derive(Clone)]
+pub struct LiveAppearance {
+    /// The color scheme currently applied.
+    pub scheme: Signal<Scheme>,
+    /// Whether the scheme is a manual choice (`true`) or follows the OS.
+    pub manual_override: Signal<bool>,
+    /// The size preset currently applied.
+    pub size_preset: Signal<SizePreset>,
+}
+
+impl LiveAppearance {
+    /// Initialize from persisted settings, consulting the OS for `System`.
+    pub fn from_settings(settings: &Settings) -> Self {
+        let system_dark = ColorScheme::detect().is_dark();
+        let (scheme, manual) = settings.appearance.scheme.resolve(system_dark);
+        Self {
+            scheme: Signal::new(scheme),
+            manual_override: Signal::new(manual),
+            size_preset: Signal::new(settings.appearance.size_preset),
+        }
+    }
+
+    /// Apply a scheme preference, resolving `System` against the OS setting.
+    pub fn set_scheme(&self, pref: &SchemePreference) {
+        let system_dark = ColorScheme::detect().is_dark();
+        let (scheme, manual) = pref.resolve(system_dark);
+        self.manual_override.set(manual);
+        self.scheme.set(scheme);
+    }
+
+    /// Apply a size preset.
+    pub fn set_size(&self, preset: SizePreset) {
+        self.size_preset.set(preset);
+    }
+
+    /// The scheme preference this live state represents, for persisting.
+    pub fn to_preference(&self) -> SchemePreference {
+        if self.manual_override.get_untracked() {
+            SchemePreference::Fixed(self.scheme.get_untracked())
+        } else {
+            SchemePreference::System
         }
     }
 }
@@ -380,6 +453,68 @@ mod tests {
             SchemePreference::default(),
             SchemePreference::System
         ));
+    }
+
+    #[test]
+    fn resolve_system_follows_os() {
+        assert_eq!(
+            SchemePreference::System.resolve(true),
+            (Scheme::Dark, false)
+        );
+        assert_eq!(
+            SchemePreference::System.resolve(false),
+            (Scheme::Light, false)
+        );
+    }
+
+    #[test]
+    fn resolve_fixed_is_manual() {
+        for scheme in [
+            Scheme::Light,
+            Scheme::Dark,
+            Scheme::TrueBlack,
+            Scheme::HighContrast,
+        ] {
+            assert_eq!(
+                SchemePreference::Fixed(scheme).resolve(true),
+                (scheme, true)
+            );
+            assert_eq!(
+                SchemePreference::Fixed(scheme).resolve(false),
+                (scheme, true)
+            );
+        }
+    }
+
+    #[test]
+    fn live_appearance_to_preference() {
+        let live = LiveAppearance {
+            scheme: Signal::new(Scheme::TrueBlack),
+            manual_override: Signal::new(true),
+            size_preset: Signal::new(SizePreset::Default),
+        };
+        assert_eq!(
+            live.to_preference(),
+            SchemePreference::Fixed(Scheme::TrueBlack)
+        );
+
+        live.manual_override.set(false);
+        assert_eq!(live.to_preference(), SchemePreference::System);
+    }
+
+    #[test]
+    fn live_appearance_set_scheme_fixed() {
+        let live = LiveAppearance {
+            scheme: Signal::new(Scheme::Light),
+            manual_override: Signal::new(false),
+            size_preset: Signal::new(SizePreset::Compact),
+        };
+        live.set_scheme(&SchemePreference::Fixed(Scheme::HighContrast));
+        assert_eq!(live.scheme.get_untracked(), Scheme::HighContrast);
+        assert!(live.manual_override.get_untracked());
+
+        live.set_size(SizePreset::Large);
+        assert_eq!(live.size_preset.get_untracked(), SizePreset::Large);
     }
 
     #[test]

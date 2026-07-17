@@ -2597,13 +2597,13 @@ struct ScreenDragPayload {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::preferences::Settings;
+    use crate::preferences::{LiveAppearance, Settings};
     use crate::preferences_dialog::PreferencesState;
 
     fn test_workspace() -> Workspace {
         let project = Project::new("Test");
         let settings = Settings::default();
-        let prefs = PreferencesState::new(&settings);
+        let prefs = PreferencesState::new(&settings, LiveAppearance::from_settings(&settings));
         Workspace::new(project, prefs, settings)
     }
 
