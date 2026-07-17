@@ -206,9 +206,10 @@ Template-based Rust code generation.
 - [ ] **Custom widget export**: manifested widgets export as builder-pattern calls with configured properties; slots export as `slots::name(state)` calls to a user-owned `slots.rs` (see §1.12)
 - [ ] **Repeater export**: containers with `RepeaterBinding` export as `for` loops over the bound collection. Bound properties resolve to `item.field` expressions. Named events inside repeaters pass the item identity to their handler (see §1.13)
 - [ ] **Node state export**: nodes with states export as `match` expressions on a generated state enum. Each state variant renders the alternate subtree designed for that state. The state enum and an initial value are scaffolded in `app.rs`; the user transitions between states in their event handlers (see §1.16)
-- [ ] **Toast reaction export**: a toast configured for a named event is shown by codegen at that event's handler-call site, so it fires everywhere the event is wired. Scaffold a `ToastManager` signal in `AppState` (see §1.17)
-- [ ] **Confirmation guard export**: a guarded event's handler call is wrapped so codegen presents the confirm dialog and only invokes the handler on confirm. Scaffold a `DialogManager` in `AppState` (see §1.18)
-- [ ] **Keyboard shortcut export**: generate shortcut registrations mapping key combos to named events — pressing the combo runs the same handler a widget wired to that event would (see §1.19)
+- [ ] **Reaction export (toasts, guards, shortcuts)**: a named event with a reaction lowers to a generated per-event wrapper `fire_<event>` that composes the reaction around the handler call, so it fires everywhere the event is wired. Reaction state (guard visibility signals, the toast host) lives in a **generated** `UiState` embedded in `AppState` as `state.ui` — *not* a `ToastManager`/`DialogManager` in user-owned `app.rs`. See §1.17/§1.18/§1.19 and `docs/export-reactions-codegen.md`.
+  - Toast: the wrapper calls `state.ui.toasts.show(..)` after the handler — **blocked on a `ToastHost` lumina-ui primitive** (not yet built)
+  - Confirmation guard: the wrapper opens a declarative `.modal(&state.ui.<event>_guard, || confirm_dialog(..))`; confirm runs the handler, cancel does nothing (presentation is declarative — no interceptor)
+  - Keyboard shortcut: each combo lowers to one `.shortcut(..)` call in `main.rs` routing through `fire_<event>`, so it inherits the event's guard/toast for free
 - [ ] **Tooltip export**: widgets with tooltips export with `.tooltip("text")` builder calls (see §1.20)
 - [ ] **Validation export**: input widgets with validation rules export with `.validation(rules)` and error display. Scaffold validation state in `AppState` (see §1.21)
 - [ ] Generated code must be idiomatic, readable, and `cargo fmt`-clean
@@ -909,7 +910,7 @@ This is deliberately general. Loading/loaded/error is the motivating case, but t
 
 Toasts are ephemeral, fire-and-forget notifications — "Document saved", "Connection lost", "Item deleted (Undo)". They float above all content, auto-dismiss, and have no spatial relationship to the widget tree. A toast is not a widget you place on a canvas; it's a **reaction to a named event firing**.
 
-> **Signal-native re-derivation needed.** This subsystem was originally designed on the message/`update()` bus, which §1.5 replaced with direct handler calls (`docs/export-navigation-codegen.md`). The concept below is reframed onto **named events** — the build-time seam — but the exact codegen mechanics (where the toast-show is composed: a generated wrapper around the event's handler call, vs. the handler invoking a `ToastManager` API) are an open design question to settle when this phase is built, since there is no runtime message bus to hook. The `Message`-enum code samples in this section predate the signal-native decision and illustrate intent only.
+> **Signal-native re-derivation — resolved.** This subsystem was originally designed on the message/`update()` bus, which §1.5 replaced with direct handler calls. The codegen mechanism is now settled in [`docs/export-reactions-codegen.md`](export-reactions-codegen.md): toast reactions, confirmation guards (§1.18), and keyboard shortcuts (§1.19) share **one model** — a configured reaction composes into a generated per-event wrapper `fire_<event>` (the "generated wrapper" fork, chosen over "handler-invokes-API"), keyed to the **named event**, the build-time seam. The `toast_for_message(&Message)` / `ToastManager`-checked-after-`update()` mechanics below are **superseded** (the Export subsection is rewritten accordingly); the inspector, linting, and preview intent is unchanged. **The toast slice is blocked on a `ToastHost` lumina-ui primitive** (that doc §11) — guards and shortcuts are not.
 
 #### Core Concept
 
@@ -933,11 +934,12 @@ Toast reactions are configured at the **project level**, keyed to **named events
 
   pub struct ToastActionConfig {
       pub label: String,                        // "Undo", "Retry", "View"
-      pub message: String,                      // Message to fire when tapped
+      pub event: String,                        // Named event to fire when tapped
   }
   ```
-- [ ] `ToastVariant` already exists in the description format (reused from the former `Widget::Toast`, which is removed).
-- [ ] **Remove `Widget::Toast` from the Widget enum.** A toast is not a canvas widget. The lumina-ui `toast()` function is what gets called in generated code; the builder never needs to place one in a layout tree.
+  (Canonical, signal-native field shapes — including the `message` → `event` rename — are in [`export-reactions-codegen.md`](export-reactions-codegen.md) §6.)
+- [ ] `ToastVariant` already exists in the description format and is reused as-is.
+- [ ] **`Widget::Toast` is already absent** from the Widget enum (it was never added), so nothing needs removing — a toast is not a canvas widget. The lumina-ui `toast()` function (wrapped by the `ToastHost` primitive) is what generated code calls; the builder never places one in a layout tree.
 
 #### Inspector
 
@@ -950,34 +952,13 @@ Toast reactions are configured at the **project level**, keyed to **named events
 - [ ] **Inline toast preview**: the inspector renders a live preview of the configured toast below the configuration fields, using the actual lumina-ui `toast()` widget with the app theme. The user sees exactly what it will look like without it appearing on the canvas.
 - [ ] **Project-level toast list**: a "Toast Reactions" section in a project settings panel (or similar) shows all configured toast reactions across the project — useful for auditing which messages have toasts, editing them in one place, and catching orphaned reactions (message name no longer used by any widget).
 
-#### Export
+#### Export (signal-native — see [`export-reactions-codegen.md`](export-reactions-codegen.md))
 
-- [ ] **Toast handler function**: `ui.rs` exports a `toast_for_message()` function mapping message variants to toast configurations:
-  ```rust
-  pub fn toast_for_message(message: &Message) -> Option<ToastConfig> {
-      match message {
-          Message::SaveCompleted => Some(ToastConfig {
-              text: "Document saved".into(),
-              variant: ToastVariant::Success,
-              duration_secs: 3.0,
-              action: None,
-          }),
-          Message::ItemDeleted => Some(ToastConfig {
-              text: "Item deleted".into(),
-              variant: ToastVariant::Info,
-              duration_secs: 5.0,
-              action: Some(ToastActionConfig {
-                  label: "Undo".into(),
-                  message: "UndoDelete".into(),
-              }),
-          }),
-          _ => None,
-      }
-  }
-  ```
-- [ ] **AppState scaffolding**: `app.rs` scaffold includes a `ToastManager` (a signal holding `Vec<ActiveToast>` with auto-dismiss timers) in `AppState`. The update loop checks `toast_for_message()` after every `update()` call and enqueues matching toasts.
-- [ ] **Toast rendering**: the generated app renders active toasts in a floating overlay layer (absolute-positioned `VStack` at the top or bottom of the root `ZStack`), using lumina-ui's `toast()` widget. Toasts stack, animate in/out, and auto-dismiss.
-- [ ] **Code-driven toasts**: the `ToastManager` API is available to user code in `update()` for cases where toast logic depends on runtime conditions (e.g., show error toast only if the save failed). Builder-configured reactions handle the common case; the user code API handles everything else.
+- [ ] **No `toast_for_message(&Message)`** — there is no message enum to match on. A toast composes into the named event's generated wrapper `fire_<event>` in `ui.rs`: after the handler runs (or in a guard's `on_confirm`), the wrapper calls `state.ui.toasts.show(toast("…").variant(…).build(), Duration::from_secs_f32(…))`. See that doc §4.4/§4.6.
+- [ ] **No `ToastManager` in user-owned `app.rs`.** The toast host lives in a **generated** `UiState` struct (in `ui.rs`) embedded in `AppState` as `state.ui` (doc §4.2); the seam is introduced lazily and reported once on re-export (§4.3, §8). The user's `app.rs` handler bodies stay clean.
+- [ ] **Toast rendering is a lumina-ui primitive, not generated layout.** `view()` attaches one `.toasts(&state.ui.toasts)` site; the host owns stacking, the corner overlay layer, animation, and per-toast auto-dismiss timers. **This `ToastHost` primitive does not exist yet** and is named as a required downstream addition (doc §11) — the builder must not hand-roll a `Vec<ActiveToast>` + timer runtime in generated code.
+- [ ] **Toast action button** firing a follow-on event lowers like any trigger: `.on_action(move || fire_<event>(&state))`, or `crate::app::<handler>(&state)` if that event has no reactions. The follow-on becomes a named event needing a scaffolded handler (doc §7).
+- [ ] **Code-driven toasts** (runtime-conditional, e.g. only on save failure) are user-handler code calling the same `state.ui.toasts.show(..)` API; builder-configured reactions handle the unconditional common case.
 
 #### Live Preview (§1.11 integration)
 
@@ -992,9 +973,9 @@ Toast reactions are configured at the **project level**, keyed to **named events
 
 #### Interactions with Other Sections
 
-- **§1.1 Description Format**: toast reactions extend `Project` with the `toast_reactions` field. `ToastVariant` is reused; `Widget::Toast` is removed.
+- **§1.1 Description Format**: toast reactions extend `Project` with the `toast_reactions` field. `ToastVariant` is reused; `Widget::Toast` was never present (nothing to remove).
 - **§1.3 Inspector**: the toast section follows the same collapsible pattern as events and style overrides.
-- **§1.5 Export**: `toast_for_message()` is a new generated code structure alongside the Screen enum.
+- **§1.5 Export**: a toast lowers into the event's generated `fire_<event>` wrapper (no `toast_for_message`); the toast host lives in the generated `UiState` (`state.ui.toasts`). Blocked on a `ToastHost` primitive — `export-reactions-codegen.md` §11.
 - **§1.11 Live Preview**: preview mode uses configured toast reactions for visual feedback, falling back to debug notifications for unconfigured messages.
 - **§1.13 Repeaters**: message events inside repeaters include item-identity payloads — toast reactions on those messages can use the same text regardless of which item triggered them (the toast is about the action, not the item).
 - **§1.16 Node States**: state transitions in preview mode can trigger toast reactions if the transition is message-driven.
@@ -1010,7 +991,7 @@ Toast reactions are configured at the **project level**, keyed to **named events
 
 Standard confirm/alert dialogs have the same problem as toasts (§1.17): they're ephemeral, event-driven UI that doesn't belong on a canvas. A "Delete this item?" confirmation appears in response to an action and either proceeds or cancels — it has no persistent layout position. `Widget::Dialog` is removed from the Widget enum; standard dialogs become **reactions to named events**.
 
-> **Signal-native re-derivation needed.** Like §1.17, this was designed on the message/`update()` bus that §1.5 replaced. The concept below is reframed onto named events (the guard wraps the event's handler call), but the exact codegen — the generated wrapper that defers the handler until confirm — is settled when this phase is built. The `Message`-enum code samples in this section predate the signal-native decision and illustrate intent only.
+> **Signal-native re-derivation — resolved.** Like §1.17, this was designed on the message/`update()` bus that §1.5 replaced. The mechanism is settled in [`docs/export-reactions-codegen.md`](export-reactions-codegen.md): a guard composes into the named event's generated wrapper `fire_<event>`, which presents a `confirm_dialog`/`alert_dialog` **declaratively** via `.modal(&state.ui.<event>_guard, …)` (the as-built lumina-ui overlay model — `navigation_demo.rs` already hand-writes exactly this guard). On confirm the dialog runs `crate::app::<handler>` (and any toast-after); on cancel it does nothing. The `guard_for_message(&Message)` / `DialogManager`-intercepts-messages mechanics below are **superseded** (Export subsection rewritten); inspector/linting/preview intent is unchanged. **Guards need no new primitive and are independent of §1.14** (doc §12).
 
 #### Core Concept
 
@@ -1035,15 +1016,16 @@ Custom-content modals (a settings form, a multi-step wizard, a media viewer) are
       pub confirm_label: Option<String>,        // Default: "OK" / "Confirm"
       pub cancel_label: Option<String>,         // Default: "Cancel" (Confirm only)
       pub destructive: bool,                    // Style confirm button as destructive (red)
-      pub cancel_message: Option<String>,       // Optional: message to fire on cancel
+      pub cancel_event: Option<String>,         // Optional: named event to fire on cancel
   }
 
   pub enum GuardVariant {
-      Confirm,    // Confirm / Cancel — message proceeds only on confirm
-      Alert,      // OK only — message already handled, dialog is informational
+      Confirm,    // Confirm / Cancel — handler proceeds only on confirm
+      Alert,      // OK only — handler already ran, dialog is informational
   }
   ```
-- [ ] **Remove `Widget::Dialog` from the Widget enum.** `DialogVariant` type is replaced by `GuardVariant`. The lumina-ui `dialog()` function is what gets called in generated code.
+  (Canonical signal-native shapes — including `cancel_message` → `cancel_event` — are in [`export-reactions-codegen.md`](export-reactions-codegen.md) §6.)
+- [ ] **`Widget::Dialog` is already absent** from the Widget enum (never added), so nothing needs removing; `GuardVariant` is net-new. Generated code calls lumina-ui's `confirm_dialog()`/`alert_dialog()` (both exist today).
 
 #### Inspector
 
@@ -1059,27 +1041,13 @@ Custom-content modals (a settings form, a multi-step wizard, a media viewer) are
 - [ ] **Inline dialog preview**: the inspector renders a miniature preview of the configured dialog below the configuration fields, using the actual lumina-ui `dialog()` widget with the app theme.
 - [ ] **Project-level guard list**: a "Confirmation Guards" section in the project settings panel shows all configured guards — useful for auditing which messages are guarded and editing them in one place.
 
-#### Export
+#### Export (signal-native — see [`export-reactions-codegen.md`](export-reactions-codegen.md))
 
-- [ ] **Guard handler function**: `ui.rs` exports a `guard_for_message()` function mapping message variants to guard configurations:
-  ```rust
-  pub fn guard_for_message(message: &Message) -> Option<ConfirmationGuard> {
-      match message {
-          Message::DeleteItem => Some(ConfirmationGuard {
-              title: "Delete Item".into(),
-              message: "This cannot be undone.".into(),
-              variant: GuardVariant::Confirm,
-              destructive: true,
-              cancel_message: None,
-              ..Default::default()
-          }),
-          _ => None,
-      }
-  }
-  ```
-- [ ] **DialogManager in AppState**: `app.rs` scaffold includes a `DialogManager` that intercepts guarded messages, presents the dialog, and either forwards the message to `update()` on confirm or swallows it (or fires `cancel_message`) on cancel.
-- [ ] **Dialog rendering**: the generated app renders active dialogs using lumina-ui's `dialog()` widget in a modal overlay layer, above toasts.
-- [ ] **Guard + toast ordering**: if a message has both a guard and a toast reaction, the guard fires first. The toast only shows after the message is confirmed and processed.
+- [ ] **No `guard_for_message(&Message)`** — no message enum to match. A guarded event's wrapper `fire_<event>` simply opens the dialog: `state.ui.<event>_guard.set(true)`. The dialog itself is attached **declaratively** in `view()`: `.modal(&state.ui.<event>_guard, || confirm_dialog(title, body).danger(destructive).on_confirm(run handler + toast, then close).on_cancel(close).build())`. Doc §4.5.
+- [ ] **No `DialogManager` interceptor.** Presentation is declarative (lumina-ui has no imperative present/intercept API); the guard's `Signal<bool>` visibility cell lives in the generated `UiState` (`state.ui.<event>_guard`, doc §4.2), not in user-owned `app.rs`. Confirm runs `crate::app::<handler>`; cancel does nothing (or fires `cancel_event`). Backdrop-tap and Escape auto-close (silent cancel).
+- [ ] **`Confirm` gates, `Alert` informs.** `Confirm` defers the handler into `on_confirm` (cancel ⇒ handler never runs). `Alert` runs the handler first, then shows an acknowledge-only `alert_dialog` (doc §4.4).
+- [ ] **Dialog rendering** uses lumina-ui's existing `confirm_dialog()`/`alert_dialog()` + `.modal(&vis, …)` overlay modifier — **no new primitive, no dependence on §1.14** (doc §12). `navigation_demo.rs` already demonstrates the full pattern.
+- [ ] **Guard + toast ordering**: if an event has both, the guard fires first; the toast shows inside `on_confirm`, after the handler runs (preserved from the original intent).
 
 #### Live Preview (§1.11 integration)
 
@@ -1093,9 +1061,9 @@ Custom-content modals (a settings form, a multi-step wizard, a media viewer) are
 
 #### Interactions with Other Sections
 
-- **§1.1 Description Format**: confirmation guards extend `Project` with the `confirmation_guards` field. `Widget::Dialog` is removed.
+- **§1.1 Description Format**: confirmation guards extend `Project` with the `confirmation_guards` field. `Widget::Dialog` was never present (nothing to remove); `GuardVariant` is net-new.
 - **§1.3 Inspector**: the guard section follows the same collapsible pattern as toast reactions.
-- **§1.5 Export**: `guard_for_message()` and `DialogManager` are new generated code structures.
+- **§1.5 Export**: a guard lowers into the event's generated `fire_<event>` wrapper, presenting a declarative `.modal` dialog (no `guard_for_message`, no `DialogManager`); visibility lives in the generated `UiState`. `export-reactions-codegen.md` §4.5.
 - **§1.11 Live Preview**: preview mode shows actual configured dialogs for guarded messages.
 - **§1.14 Overlay Screens**: overlay screens are for custom-content modals; confirmation guards are for standard chrome confirm/alert dialogs.
 - **§1.17 Toast Reactions**: a message can have both a guard and a toast. The guard fires first; the toast shows after confirmation.
@@ -1111,7 +1079,7 @@ Custom-content modals (a settings form, a multi-step wizard, a media viewer) are
 
 The builder has its own keybindings (§1.7), but there's no way for users to configure keyboard shortcuts in their exported app. Real desktop applications have extensive shortcut systems — Cmd+S to save, Cmd+Z to undo, Escape to cancel, arrow keys to navigate. These are **app-level key bindings that fire named events**, not widget events. Like toast reactions and confirmation guards, they're project-level metadata keyed to named events.
 
-> **Signal-native re-derivation needed.** Like §1.17/§1.18, this was designed on the message/dispatch bus that §1.5 replaced. The concept below is reframed onto named events (a shortcut fires a named event → runs its handler), but the registration mechanics below — which produce `Message` values — predate this and illustrate intent only.
+> **Signal-native re-derivation — resolved.** Like §1.17/§1.18, this was designed on the message/dispatch bus that §1.5 replaced. The mechanism is settled in [`docs/export-reactions-codegen.md`](export-reactions-codegen.md): each shortcut lowers to one `.shortcut(Shortcut::…, "…", move || fire_<event>(&state))` call in the generated `main.rs` (or `crate::app::<handler>` if the event has no reactions), so a shortcut **inherits the event's guard and toast automatically** — Cmd+Delete opens the same dialog the button does. The `app.shortcut(.., || Message::…)` registration mechanics below are **superseded** (Export subsection rewritten); inspector/linting/preview intent is unchanged. **Shortcuts need no new primitive** (lumina's `Shortcut`/`Key`/`Modifier` + `AppBuilder::shortcut` all exist).
 
 #### Core Concept
 
@@ -1123,19 +1091,20 @@ A keyboard shortcut maps a key combination to a named event. When the user press
 - [ ] `KeyboardShortcut` struct:
   ```rust
   pub struct KeyboardShortcut {
-      pub key: String,              // "s", "z", "Delete", "Escape", "ArrowUp", etc.
-      pub modifiers: Vec<Modifier>, // Platform-aware modifier keys
-      pub message: String,          // Message to fire
+      pub key: String,                      // "s", "z", "Delete", "Escape", "ArrowUp", etc.
+      pub modifiers: Vec<ShortcutModifier>, // Platform-aware modifier keys
+      pub event: String,                    // Named event to fire
   }
 
-  pub enum Modifier {
+  pub enum ShortcutModifier {
       Cmd,    // Cmd on macOS, Ctrl on Windows/Linux (platform-mapped)
       Shift,
       Alt,    // Option on macOS
       Ctrl,   // Always Ctrl, even on macOS (rare, for terminal-style bindings)
   }
   ```
-- [ ] `Modifier::Cmd` is platform-mapped: exports as `Cmd` on macOS and `Ctrl` on Windows/Linux. This matches user expectations — "Cmd+S" means "the primary modifier + S" regardless of platform.
+  (Canonical signal-native shapes — including `message` → `event` and the `ShortcutModifier` name — are in [`export-reactions-codegen.md`](export-reactions-codegen.md) §6.)
+- [ ] `ShortcutModifier` is a small serializable description type mapped to lumina's `Modifier` at codegen: `Cmd → Modifier::Primary` (platform-mapped — Cmd on macOS, Ctrl elsewhere, matching "Cmd+S" = "the primary modifier + S"), `Ctrl → Modifier::Ctrl`, `Shift → Shift`, `Alt → Alt`. The format does not depend on lumina's `Modifier` being serializable (mirrors how `NavMode` maps to `NavPath` calls).
 
 #### Inspector
 
@@ -1143,18 +1112,18 @@ A keyboard shortcut maps a key combination to a named event. When the user press
 - [ ] **Shortcut conflict detection**: if the recorded combo conflicts with an existing shortcut in the project, show an inline warning naming the conflict.
 - [ ] **Project-level shortcut list**: a "Keyboard Shortcuts" section in project settings shows all configured shortcuts in a table — key combo, message name, which widget(s) also fire that message. Sortable, searchable, editable.
 
-#### Export
+#### Export (signal-native — see [`export-reactions-codegen.md`](export-reactions-codegen.md))
 
-- [ ] **Shortcut registration**: `ui.rs` exports shortcut registrations using lumina's keyboard shortcut system:
+- [ ] **No `Message`-producing registration.** Each `KeyboardShortcut` lowers to one `.shortcut(..)` call in the generated `main.rs` glue (after the existing Escape→back `global_shortcut`, before `.build`), routing through the same trigger path as widgets:
   ```rust
-  pub fn register_shortcuts(app: &mut App) {
-      app.shortcut(Cmd + Key::S, || Message::SaveDocument);
-      app.shortcut(Cmd + Shift + Key::Z, || Message::Redo);
-      app.shortcut(Key::Escape, || Message::Cancel);
-      app.shortcut(Key::Delete, || Message::DeleteSelected);
-  }
+  .shortcut(Shortcut::new(Modifier::Primary, Key::S), "Save Document", {
+      let state = state.clone();
+      move || fire_save_document(&state)   // ← reacting event ⇒ wrapper; else crate::app::<handler>
+  })
   ```
-- [ ] **Shortcut labels in UI**: widgets whose messages also have keyboard shortcuts can optionally display the shortcut via lumina-ui's `shortcut_label()`. Export generates this automatically for menu items and buttons that share a message with a shortcut.
+  Construction: no modifiers → `Shortcut::key_only(Key::X)`; one → `Shortcut::new(Modifier::_, Key::X)`; many → `Shortcut::with_modifiers([..], Key::X)`. The `key: String` maps to a `Key::` variant via a known table (unknown key ⇒ `ExportError`). Default `.shortcut` (text-input-aware); `.global_shortcut` opt-in is a later refinement. Doc §4.7.
+- [ ] **Shortcuts inherit reactions for free** — because they call `fire_<event>`, a shortcut on a guarded/toasted event gets the same dialog/toast a widget firing that event would (doc §4.8).
+- [ ] **Shortcut labels in UI**: widgets whose events also have keyboard shortcuts can optionally display the shortcut hint (lumina's `Shortcut::display()` is platform-aware). Export can generate this for menu items/buttons sharing an event with a shortcut — a later refinement once per-widget codegen lands.
 
 #### Live Preview (§1.11 integration)
 
