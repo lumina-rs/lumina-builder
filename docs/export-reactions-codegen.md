@@ -1,6 +1,6 @@
 # Export Codegen — Cross-Cutting Reactions (§1.17 / §1.18 / §1.19)
 
-**Status:** design (awaiting approval). Scope: one coherent **reaction model**
+**Status:** approved (not yet implemented). Scope: one coherent **reaction model**
 spanning **Toast Reactions (§1.17)**, **Confirmation Guards (§1.18)**, and
 **Keyboard Shortcuts (§1.19)** — three features that attach behavior to a *named
 event* regardless of which widget (or shortcut) fired it. This extends the
