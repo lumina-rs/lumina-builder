@@ -853,6 +853,9 @@ impl StudioTheme {
                 disabled_text: Some(pal!(DISABLED_TEXT)),
                 font_size: m.body,
                 gradient_strength: 0.0,
+                primary_surface: None,
+                secondary_surface: None,
+                danger_surface: None,
             },
 
             text_input: TextInputTheme {
@@ -1105,6 +1108,7 @@ impl StudioTheme {
                     Scheme::TrueBlack => trueblack::SURFACE_1,
                     Scheme::HighContrast => highcontrast::SURFACE_1,
                 }),
+                background_gradient: None,
                 border_color: Some(pal!(BORDER)),
                 glass_blur: 0.0,
                 material: None,
