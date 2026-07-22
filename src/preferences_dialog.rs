@@ -477,16 +477,14 @@ impl PreferencesState {
         let tc = theme.colors();
         let body = theme.font_size();
 
-        let mut items = Vec::new();
-
-        items.push(section_heading("Default Save Directory", tc.text, body));
-        items.push(
+        let items = vec![
+            section_heading("Default Save Directory", tc.text, body),
             widgets::text_input(&self.save_dir)
                 .key("prefs-save-dir")
                 .placeholder("Documents/Lumina Projects")
                 .build()
                 .with_style(|s| s.width_percent(100.0)),
-        );
+        ];
 
         vstack(items)
             .gap(8.0)
@@ -499,11 +497,11 @@ impl PreferencesState {
         let body = theme.font_size();
         let small = theme.small_size();
 
-        let mut items = Vec::new();
-
         // Grid
-        items.push(section_heading("Grid", tc.text, body));
-        items.push(widgets::toggle(&self.grid_visible, "Show grid").build());
+        let mut items = vec![
+            section_heading("Grid", tc.text, body),
+            widgets::toggle(&self.grid_visible, "Show grid").build(),
+        ];
         items.push(pref_row(
             "Spacing (px)",
             widgets::number_input(&self.grid_spacing)

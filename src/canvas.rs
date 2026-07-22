@@ -8,7 +8,6 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::sync::Arc;
 
 #[cfg(feature = "profiler")]
 use web_time::Instant;
@@ -541,13 +540,12 @@ impl CanvasState {
         let stable_menu_id = format!("canvas-ctx-menu-{}", self.ctx_visible.get_untracked() as u8);
         let stable_highlighted: Signal<Option<usize>> = Signal::new(None);
 
-        #[allow(clippy::arc_with_non_send_sync)]
-        let ctx_content: Arc<dyn Fn() -> View> = {
+        let ctx_content: Rc<dyn Fn() -> View> = {
             let canvas = self.clone();
             let close_signal = self.ctx_visible.clone();
             let stable_id = stable_menu_id;
             let stable_hl = stable_highlighted;
-            Arc::new(move || {
+            Rc::new(move || {
                 let target = canvas.ctx_target.get_untracked();
                 let has_clipboard = !canvas.clipboard.get_untracked().nodes.is_empty();
                 let c = canvas.clone();
@@ -1111,13 +1109,12 @@ impl CanvasState {
         self.update_active_root(|root| {
             let cloned: Vec<WidgetNode> = cb.nodes.iter().map(|n| n.deep_clone()).collect();
             // Try to paste into selected container
-            if let Some(ref tid) = target_id {
-                if let Some(node) = root.find_node_mut(tid) {
-                    if node.widget.is_container() {
-                        node.children.extend(cloned);
-                        return;
-                    }
-                }
+            if let Some(ref tid) = target_id
+                && let Some(node) = root.find_node_mut(tid)
+                && node.widget.is_container()
+            {
+                node.children.extend(cloned);
+                return;
             }
             // Fallback: paste into root
             root.children.extend(cloned);
@@ -2752,6 +2749,9 @@ mod tests {
     }
 
     #[test]
+    // Deliberate compile-time-constant guard: trips if the placeholder size
+    // constant is ever edited outside the sane range.
+    #[allow(clippy::assertions_on_constants)]
     fn placeholder_constants_are_reasonable() {
         assert!(
             PLACEHOLDER_MIN_SIZE >= 32.0,

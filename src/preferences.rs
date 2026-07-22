@@ -195,21 +195,6 @@ pub enum CanvasBackground {
 }
 
 impl CanvasBackground {
-    /// All named variants for display in the preferences UI.
-    pub const NAMED: &'static [(&'static str, Self)] = &[
-        ("Theme Default", Self::ThemeDefault),
-        ("System Window", Self::SystemWindow),
-    ];
-
-    /// Human-readable label.
-    pub fn label(&self) -> &str {
-        match self {
-            Self::ThemeDefault => "Theme Default",
-            Self::SystemWindow => "System Window",
-            Self::Custom(_) => "Custom",
-        }
-    }
-
     /// Index for a select widget (0 = ThemeDefault, 1 = SystemWindow, 2 = Custom).
     pub fn index(&self) -> usize {
         match self {
@@ -294,7 +279,7 @@ fn default_save_dir() -> String {
             .or_else(dirs::home_dir)
             .unwrap_or_else(|| PathBuf::from("."));
         path.push("Lumina Projects");
-        return path.to_string_lossy().into_owned();
+        path.to_string_lossy().into_owned()
     }
     #[cfg(target_arch = "wasm32")]
     {

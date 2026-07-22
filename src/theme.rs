@@ -297,6 +297,7 @@ impl Scheme {
     }
 
     /// Human-readable name for display.
+    #[cfg(test)]
     pub fn name(self) -> &'static str {
         match self {
             Self::Light => "Studio Light",
@@ -343,6 +344,7 @@ pub enum SizePreset {
 
 impl SizePreset {
     /// Human-readable name for display.
+    #[cfg(test)]
     pub fn name(&self) -> &'static str {
         match self {
             Self::Compact => "Compact",
