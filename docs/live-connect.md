@@ -27,7 +27,7 @@ Lumina Builder can act as a **runtime inspector** for any running Lumina applica
 
 ### Connecting
 
-1. Run your Lumina app with devtools enabled: `cargo run --features dev-tools`
+1. Run your Lumina app with devtools enabled: `cargo run --features devtools`
 2. Open Lumina Builder
 3. Click **Connect** and enter the app's address (defaults to `localhost:9229`)
 4. The builder's tree view switches to show the live app's widget tree
