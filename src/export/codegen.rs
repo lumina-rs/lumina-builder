@@ -416,7 +416,8 @@ fn main_rs(project: &Project) -> String {
     out.push_str("            let state = state.clone();\n");
     out.push_str("            move |_cx| view(&state)\n");
     out.push_str("        })\n");
-    out.push_str("        .run();\n");
+    out.push_str("        .run()\n");
+    out.push_str("        .expect(\"failed to run app\");\n");
     out.push_str("}\n");
 
     out

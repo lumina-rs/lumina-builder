@@ -27,5 +27,6 @@ fn main() {
             let state = state.clone();
             move |_cx| view(&state)
         })
-        .run();
+        .run()
+        .expect("failed to run app");
 }
