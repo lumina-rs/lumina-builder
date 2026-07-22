@@ -16,8 +16,8 @@ use lumina_ui::ScrollState;
 use lumina_ui::layout::{divider, hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
-    self, Hsv, NumberInputState, SelectOption, TextFieldState, panel, scroll_view, select_items,
-    select_option, text_input,
+    self, ColorSwatchState, NumberInputState, SelectOption, TextFieldState, panel, scroll_view,
+    select_items, select_option, text_input,
 };
 
 use crate::description::{
@@ -47,8 +47,9 @@ struct EditorCache {
     enums: HashMap<String, Signal<Option<usize>>>,
     /// Cached open/close signals for select dropdowns keyed by property name.
     bools: HashMap<String, Signal<bool>>,
-    /// Cached HSV signals for color pickers keyed by property name.
-    hsvs: HashMap<String, Signal<Hsv>>,
+    /// Cached color-swatch states (popover open flag + picker HSV) keyed by
+    /// property name. Persisted so the picker's hue survives rebuilds.
+    swatches: HashMap<String, ColorSwatchState>,
 }
 
 impl EditorCache {
@@ -61,7 +62,7 @@ impl EditorCache {
             self.numbers.clear();
             self.enums.clear();
             self.bools.clear();
-            self.hsvs.clear();
+            self.swatches.clear();
         }
     }
 
@@ -120,15 +121,21 @@ impl EditorCache {
         sig.clone()
     }
 
-    fn hsv_signal(&mut self, key: &str, value: Hsv) -> Signal<Hsv> {
-        let sig = self
-            .hsvs
+    /// Returns the persistent swatch state for a color property, reseeding it
+    /// only on a genuine external change (undo, a different value written
+    /// elsewhere). The guard compares in the stored hex domain: while the user
+    /// drags, the doc color round-trips to the same hex the swatch already
+    /// shows, so we skip the reseed — `ColorSwatchState::seed` would otherwise
+    /// snap the hue to zero as the drag passes through gray.
+    fn swatch_state(&mut self, key: &str, color: Color) -> ColorSwatchState {
+        let state = self
+            .swatches
             .entry(key.to_string())
-            .or_insert_with(|| Signal::new(value));
-        if sig.get_untracked() != value {
-            sig.set(value);
+            .or_insert_with(|| ColorSwatchState::new(color));
+        if ColorValue::from_color(state.color()) != ColorValue::from_color(color) {
+            state.seed(color);
         }
-        sig.clone()
+        state.clone()
     }
 }
 
@@ -1736,18 +1743,17 @@ fn color_editor(
 
     let color = value.as_ref().and_then(|c| c.to_color()).unwrap_or(default);
 
-    let hsv_sig = cache
-        .borrow_mut()
-        .hsv_signal(&format!("__style_{label_text}__"), Hsv::from_color(color));
+    let key = format!("__style_{label_text}__");
+    let swatch_state = cache.borrow_mut().swatch_state(&key, color);
 
     let lbl = label(label_text)
         .font_size(body)
         .color(tc.text_secondary)
         .build();
 
-    let picker = widgets::color_picker(color)
-        .swatch_size(24.0)
-        .signal(hsv_sig)
+    let picker = widgets::color_swatch(&swatch_state)
+        .label(label_text)
+        .key(key)
         .on_change({
             let doc = doc.clone();
             let id = node_id.to_string();
@@ -1758,7 +1764,6 @@ fn color_editor(
                 });
             }
         })
-        .theme(theme)
         .build();
 
     let clear = widgets::button("Clear")
