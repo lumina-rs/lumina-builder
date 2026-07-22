@@ -9,8 +9,6 @@ use std::rc::Rc;
 #[cfg(feature = "profiler")]
 use web_time::Instant;
 
-use std::sync::Arc;
-
 use lumina::{
     CursorStyle, DragData, EventResult, Key, KeyEvent, Role, Signal, Style, StyleOverride, View,
 };
@@ -2263,10 +2261,9 @@ impl Workspace {
     /// Builds the ContextMenuRegistration for the screen list — shared
     /// across all rows so there's only one overlay to position and dismiss.
     fn build_screen_context_menu_registration(&self) -> OverlayRegistration {
-        #[allow(clippy::arc_with_non_send_sync)]
-        let content: Arc<dyn Fn() -> View> = {
+        let content: Rc<dyn Fn() -> View> = {
             let ws = self.clone();
-            Arc::new(move || ws.build_screen_context_menu_content())
+            Rc::new(move || ws.build_screen_context_menu_content())
         };
         OverlayRegistration::ContextMenu(ContextMenuRegistration {
             visible: self.screen_ctx_visible.clone(),

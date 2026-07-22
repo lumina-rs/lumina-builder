@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::Arc;
+use std::rc::Rc;
 
 use lumina::{Color, CursorStyle, EventResult, Role, Signal, TextureId, View};
 use lumina_ui::ScrollState;
@@ -428,10 +428,9 @@ impl TreePanelState {
     /// closure rebuilds the menu each time it opens so labels stay in sync
     /// with the current node state (lock/hide) and available screens.
     fn build_context_menu_registration(&self) -> OverlayRegistration {
-        #[allow(clippy::arc_with_non_send_sync)]
-        let content: Arc<dyn Fn() -> View> = {
+        let content: Rc<dyn Fn() -> View> = {
             let panel = self.clone();
-            Arc::new(move || panel.build_context_menu_content())
+            Rc::new(move || panel.build_context_menu_content())
         };
 
         OverlayRegistration::ContextMenu(ContextMenuRegistration {
@@ -785,7 +784,6 @@ mod tests {
 
     fn test_panel() -> TreePanelState {
         use std::cell::RefCell;
-        use std::rc::Rc;
         let project = Signal::new(Project::new("Test"));
         let active_screen = Signal::new(0);
         let undo = Rc::new(RefCell::new(crate::undo::UndoStack::new()));

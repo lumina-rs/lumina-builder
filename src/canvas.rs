@@ -8,7 +8,6 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::sync::Arc;
 
 #[cfg(feature = "profiler")]
 use web_time::Instant;
@@ -541,13 +540,12 @@ impl CanvasState {
         let stable_menu_id = format!("canvas-ctx-menu-{}", self.ctx_visible.get_untracked() as u8);
         let stable_highlighted: Signal<Option<usize>> = Signal::new(None);
 
-        #[allow(clippy::arc_with_non_send_sync)]
-        let ctx_content: Arc<dyn Fn() -> View> = {
+        let ctx_content: Rc<dyn Fn() -> View> = {
             let canvas = self.clone();
             let close_signal = self.ctx_visible.clone();
             let stable_id = stable_menu_id;
             let stable_hl = stable_highlighted;
-            Arc::new(move || {
+            Rc::new(move || {
                 let target = canvas.ctx_target.get_untracked();
                 let has_clipboard = !canvas.clipboard.get_untracked().nodes.is_empty();
                 let c = canvas.clone();
