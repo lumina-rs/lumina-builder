@@ -39,8 +39,6 @@ struct EditorCache {
     node_id: Option<String>,
     /// Cached TextFieldStates keyed by property name.
     text: HashMap<String, TextFieldState>,
-    /// Cached f32 signals keyed by property name.
-    floats: HashMap<String, Signal<f32>>,
     /// Cached NumberInputState keyed by property name.
     numbers: HashMap<String, NumberInputState>,
     /// Cached enum selection signals keyed by property name.
@@ -58,7 +56,6 @@ impl EditorCache {
         if self.node_id.as_deref() != Some(node_id) {
             self.node_id = Some(node_id.to_string());
             self.text.clear();
-            self.floats.clear();
             self.numbers.clear();
             self.enums.clear();
             self.bools.clear();
@@ -75,17 +72,6 @@ impl EditorCache {
             state.set(value);
         }
         state.clone()
-    }
-
-    fn float_signal(&mut self, key: &str, value: f32) -> Signal<f32> {
-        let sig = self
-            .floats
-            .entry(key.to_string())
-            .or_insert_with(|| Signal::new(value));
-        if sig.get_untracked() != value {
-            sig.set(value);
-        }
-        sig.clone()
     }
 
     fn number_state(&mut self, key: &str, value: f32) -> NumberInputState {
@@ -172,16 +158,6 @@ impl InspectorState {
             cache: Rc::new(RefCell::new(EditorCache::default())),
             scroll: Signal::new(ScrollState::new()),
         }
-    }
-
-    /// Helper to update the active screen's root in the project.
-    fn update_active_root(&self, f: impl FnOnce(&mut WidgetNode)) {
-        let idx = self.active_screen.get_untracked();
-        self.project.update(move |proj| {
-            if let Some(screen) = proj.screens.get_mut(idx) {
-                f(&mut screen.root);
-            }
-        });
     }
 
     /// Builds the inspector panel view.
@@ -1146,10 +1122,10 @@ impl DocRef {
         let id = id.to_string();
         self.undo.borrow_mut().push(self.project.get_untracked());
         self.project.update(move |proj| {
-            if let Some(screen) = proj.screens.get_mut(idx) {
-                if let Some(node) = screen.root.find_node_mut(&id) {
-                    f(node);
-                }
+            if let Some(screen) = proj.screens.get_mut(idx)
+                && let Some(node) = screen.root.find_node_mut(&id)
+            {
+                f(node);
             }
         });
     }
@@ -1227,6 +1203,9 @@ fn number_editor(
 }
 
 /// Enum property editor — uses cached Signal for select dropdown state.
+// Internal property-editor builder: each argument is a distinct piece of
+// row configuration; bundling them would only move the list into a struct.
+#[allow(clippy::too_many_arguments)]
 fn enum_editor(
     doc: &DocRef,
     cache: &Rc<RefCell<EditorCache>>,
@@ -1329,10 +1308,10 @@ fn name_editor(
                 let id = id.clone();
                 undo.borrow_mut().push(project.get_untracked());
                 project.update(move |proj| {
-                    if let Some(screen) = proj.screens.get_mut(idx) {
-                        if let Some(node) = screen.root.find_node_mut(&id) {
-                            node.name = name;
-                        }
+                    if let Some(screen) = proj.screens.get_mut(idx)
+                        && let Some(node) = screen.root.find_node_mut(&id)
+                    {
+                        node.name = name;
                     }
                 });
             }
@@ -1351,6 +1330,9 @@ fn name_editor(
 /// Shows label, then a horizontal row of slider + compact number input.
 /// Both the slider and input are bound to the same signal and write back
 /// to the description via `updater`.
+// Internal property-editor builder: each argument is a distinct piece of
+// row configuration; bundling them would only move the list into a struct.
+#[allow(clippy::too_many_arguments)]
 fn slider_row(
     doc: &DocRef,
     cache: &Rc<RefCell<EditorCache>>,
@@ -1364,7 +1346,6 @@ fn slider_row(
     precision: usize,
     theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut NodeStyle, f32),
-    is_default: fn(f32) -> bool,
 ) -> View {
     let body = theme.font_size();
     let tc = theme.colors();
@@ -1384,11 +1365,7 @@ fn slider_row(
             let id = node_id.to_string();
             move |val: f32| {
                 doc.update_node(&id, move |node| {
-                    if is_default(val) {
-                        updater(&mut node.style, val);
-                    } else {
-                        updater(&mut node.style, val);
-                    }
+                    updater(&mut node.style, val);
                 });
             }
         })
@@ -1728,6 +1705,9 @@ fn edges_editor(
 }
 
 /// Color editor — color picker swatch + Clear button.
+// Internal property-editor builder: each argument is a distinct piece of
+// row configuration; bundling them would only move the list into a struct.
+#[allow(clippy::too_many_arguments)]
 fn color_editor(
     doc: &DocRef,
     cache: &Rc<RefCell<EditorCache>>,
@@ -1943,7 +1923,6 @@ fn build_style_editors(
         1,
         theme,
         |s, v| s.flex_grow = if v.abs() < 0.001 { None } else { Some(v) },
-        |v| v.abs() < 0.001,
     ));
     items.push(slider_row(
         &doc,
@@ -1964,7 +1943,6 @@ fn build_style_editors(
                 Some(v)
             }
         },
-        |v| (v - 1.0).abs() < 0.001,
     ));
 
     // ── Visual ──────────────────────────────────────────────────────────
@@ -1988,7 +1966,6 @@ fn build_style_editors(
                 Some(v)
             }
         },
-        |v| (v - 1.0).abs() < 0.001,
     ));
     items.push(slider_row(
         &doc,
@@ -2003,7 +1980,6 @@ fn build_style_editors(
         1,
         theme,
         |s, v| s.corner_radius = if v.abs() < 0.001 { None } else { Some(v) },
-        |v| v.abs() < 0.001,
     ));
     items.push(slider_row(
         &doc,
@@ -2018,7 +1994,6 @@ fn build_style_editors(
         1,
         theme,
         |s, v| s.border_width = if v.abs() < 0.001 { None } else { Some(v) },
-        |v| v.abs() < 0.001,
     ));
     items.push(color_editor(
         &doc,
@@ -2380,6 +2355,9 @@ fn available_events(widget: &Widget) -> &'static [&'static str] {
     }
 }
 
+// Internal event-editor builder: each argument is a distinct piece of
+// per-widget context; bundling them would only move the list into a struct.
+#[allow(clippy::too_many_arguments)]
 fn build_event_editors(
     project: &Signal<Project>,
     active_screen: &Signal<usize>,
@@ -2444,7 +2422,7 @@ fn build_event_editors(
         }
         // Add button for unbound event
         items.push(
-            widgets::button(&format!("+ {ev_name}"))
+            widgets::button(format!("+ {ev_name}"))
                 .variant(widgets::ButtonVariant::Ghost)
                 .build()
                 .on_click_event({

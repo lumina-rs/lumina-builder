@@ -1109,13 +1109,12 @@ impl CanvasState {
         self.update_active_root(|root| {
             let cloned: Vec<WidgetNode> = cb.nodes.iter().map(|n| n.deep_clone()).collect();
             // Try to paste into selected container
-            if let Some(ref tid) = target_id {
-                if let Some(node) = root.find_node_mut(tid) {
-                    if node.widget.is_container() {
-                        node.children.extend(cloned);
-                        return;
-                    }
-                }
+            if let Some(ref tid) = target_id
+                && let Some(node) = root.find_node_mut(tid)
+                && node.widget.is_container()
+            {
+                node.children.extend(cloned);
+                return;
             }
             // Fallback: paste into root
             root.children.extend(cloned);
@@ -2750,6 +2749,9 @@ mod tests {
     }
 
     #[test]
+    // Deliberate compile-time-constant guard: trips if the placeholder size
+    // constant is ever edited outside the sane range.
+    #[allow(clippy::assertions_on_constants)]
     fn placeholder_constants_are_reasonable() {
         assert!(
             PLACEHOLDER_MIN_SIZE >= 32.0,

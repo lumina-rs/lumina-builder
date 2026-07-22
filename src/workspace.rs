@@ -1142,10 +1142,10 @@ impl Workspace {
             Err(e) => {
                 // If the file is missing on disk, drop it from the recent
                 // list so the welcome screen self-heals on the next open.
-                if let project_file::ProjectFileError::Io(io) = &e {
-                    if io.kind() == std::io::ErrorKind::NotFound {
-                        self.forget_recent(path);
-                    }
+                if let project_file::ProjectFileError::Io(io) = &e
+                    && io.kind() == std::io::ErrorKind::NotFound
+                {
+                    self.forget_recent(path);
                 }
                 FileDialog::error("Failed to Open Project", &e.to_string());
             }
@@ -1227,10 +1227,10 @@ impl Workspace {
                 // If this is a "Save As" to a new path, copy the existing
                 // history directory along so the timeline survives the move.
                 let prev_path = self.file.borrow().path.clone();
-                if let Some(prev) = prev_path.as_ref() {
-                    if prev != path {
-                        let _ = crate::version_history::copy_history_dir(prev, path);
-                    }
+                if let Some(prev) = prev_path.as_ref()
+                    && prev != path
+                {
+                    let _ = crate::version_history::copy_history_dir(prev, path);
                 }
 
                 let mut file = self.file.borrow_mut();

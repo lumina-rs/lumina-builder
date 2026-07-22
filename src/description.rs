@@ -1334,19 +1334,15 @@ impl Screen {
 /// button or an Obsidian button, not a Studio button.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum AppTheme {
     /// Frosted — light mode with glassmorphism effects.
+    #[default]
     Frosted,
     /// Obsidian — dark mode with vibrancy and depth.
     Obsidian,
     /// High Contrast — WCAG AAA compliant.
     HighContrast,
-}
-
-impl Default for AppTheme {
-    fn default() -> Self {
-        Self::Frosted
-    }
 }
 
 impl AppTheme {
@@ -1628,10 +1624,10 @@ pub struct BrokenNavRef {
 /// Recursively updates `NavigateTo` references in a widget tree.
 fn update_nav_refs(node: &mut WidgetNode, old_name: &str, new_name: &str) {
     for action in node.events.values_mut() {
-        if let EventAction::NavigateTo { screen, .. } = action {
-            if screen == old_name {
-                *screen = new_name.to_string();
-            }
+        if let EventAction::NavigateTo { screen, .. } = action
+            && screen == old_name
+        {
+            *screen = new_name.to_string();
         }
     }
     for child in &mut node.children {
@@ -1647,15 +1643,15 @@ fn collect_broken_refs(
     broken: &mut Vec<BrokenNavRef>,
 ) {
     for (event_name, action) in &node.events {
-        if let EventAction::NavigateTo { screen, .. } = action {
-            if !valid_screens.contains(screen.as_str()) {
-                broken.push(BrokenNavRef {
-                    source_screen: source_screen.to_string(),
-                    node_id: node.id.0.clone(),
-                    event_name: event_name.clone(),
-                    target_screen: screen.clone(),
-                });
-            }
+        if let EventAction::NavigateTo { screen, .. } = action
+            && !valid_screens.contains(screen.as_str())
+        {
+            broken.push(BrokenNavRef {
+                source_screen: source_screen.to_string(),
+                node_id: node.id.0.clone(),
+                event_name: event_name.clone(),
+                target_screen: screen.clone(),
+            });
         }
     }
     for child in &node.children {
@@ -2419,10 +2415,10 @@ mod tests {
         let inner_id = inner.id.0.clone();
         let mut tree = WidgetNode::new(Widget::VStack { gap: None }).with_child(inner);
 
-        if let Some(node) = tree.find_node_mut(&inner_id) {
-            if let Widget::Label { text } = &mut node.widget {
-                *text = "After".to_string();
-            }
+        if let Some(node) = tree.find_node_mut(&inner_id)
+            && let Widget::Label { text } = &mut node.widget
+        {
+            *text = "After".to_string();
         }
 
         let found = tree.find_node(&inner_id).unwrap();

@@ -40,6 +40,7 @@ impl UndoStack {
     }
 
     /// Creates a new empty undo stack with a custom depth limit.
+    #[cfg(test)]
     pub fn with_max_depth(max_depth: usize) -> Self {
         Self {
             past: Vec::new(),
@@ -101,11 +102,13 @@ impl UndoStack {
     }
 
     /// Returns the number of undo levels available.
+    #[cfg(test)]
     pub fn undo_depth(&self) -> usize {
         self.past.len()
     }
 
     /// Returns the number of redo levels available.
+    #[cfg(test)]
     pub fn redo_depth(&self) -> usize {
         self.future.len()
     }
