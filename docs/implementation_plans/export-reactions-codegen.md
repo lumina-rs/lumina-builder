@@ -4,7 +4,7 @@
 spanning **Toast Reactions (§1.17)**, **Confirmation Guards (§1.18)**, and
 **Keyboard Shortcuts (§1.19)** — three features that attach behavior to a *named
 event* regardless of which widget (or shortcut) fired it. This extends the
-signal-native export established in [`export-navigation-codegen.md`](export-navigation-codegen.md)
+signal-native export established in [`export-navigation-codegen.md`](../completed/export-navigation-codegen.md)
 (commits `2b68ee6`, `d457670`).
 
 This design is grounded on the *as-built* lumina-ui runtime: the overlay

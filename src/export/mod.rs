@@ -16,7 +16,7 @@
 //! / `replace_top` / `set_root` call (per [`NavMode`](crate::description::NavMode));
 //! a named event lowers to a call to a user-owned handler in `app.rs`. There is
 //! no message enum or dispatch loop — handlers mutate signals, the way every
-//! lumina-ui app does. The full design is in `docs/export-navigation-codegen.md`.
+//! lumina-ui app does. The full design is in `docs/completed/export-navigation-codegen.md`.
 //!
 //! This is the *navigation core*. Per-widget layout codegen (screen bodies are
 //! placeholders today), overlay presentation, and asset embedding are separate,

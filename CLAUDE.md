@@ -81,11 +81,11 @@ The builder integrates [cargo-ship](../cargo-ship) (`cargo_ship` crate) as a lib
 
 cargo-ship is framework-agnostic (works for any Rust binary), but the builder constructs a `ShipConfig` programmatically from its own project state (app name, icon, version, target platforms) so the user never writes a `Ship.toml` by hand. Progress is reported via `ShipPipeline::on_progress` to drive the builder's progress UI.
 
-See `docs/IMPLEMENTATION_PLAN.md` Phase 1.9 for the full design.
+See `docs/implementation_plans/IMPLEMENTATION_PLAN.md` Phase 1.9 for the full design.
 
 ### Design-to-code workflow
 
-The builder separates visual design from behavioral logic. Users design visually, name events on widgets (building an Elm-style `Message` enum), then export. Export produces `ui.rs` (generated, always safe to overwrite) and `app.rs` (user-owned, scaffolded once). User logic lives in `update()` match arms on the message enum. See `docs/workflow.md` for full details.
+The builder separates visual design from behavioral logic. Users design visually, name events on widgets, then export. Export produces `ui.rs` (generated, always safe to overwrite) and `app.rs` (user-owned, scaffolded once). The generated code is signal-native — handlers mutate `Signal`s on `AppState` and the view rebuilds reactively; there is no `Message` enum and no `update()` reducer. See `docs/reference/workflow.md` for full details.
 
 ### Planned modules (not yet implemented)
 
@@ -99,7 +99,7 @@ The builder separates visual design from behavioral logic. Users design visually
 
 ## UX Patterns
 
-**Before building any user-facing feature, read `../lumina-ui/docs/UX_PATTERNS.md`.** It covers interaction models (event handling, save semantics, keyboard navigation), widget selection, accessibility requirements, and structural conventions. Every rule exists because the wrong choice was made at least once.
+**Before building any user-facing feature, read `../lumina-ui/docs/reference/UX_PATTERNS.md`.** It covers interaction models (event handling, save semantics, keyboard navigation), widget selection, accessibility requirements, and structural conventions. Every rule exists because the wrong choice was made at least once.
 
 Key points that are easy to get wrong:
 - Use `on_click` for buttons and tabs, never `on_pointer_down` (breaks press-drag-cancel and keyboard activation).
@@ -108,7 +108,7 @@ Key points that are easy to get wrong:
 - Don't render non-functional UI (placeholder search bars, "coming soon" controls). Keep TODOs in code comments.
 - All custom interactive views need `role()` and `label()` for accessibility.
 
-Visual design rules remain in `docs/DESIGN_SYSTEM.md`.
+Visual design rules remain in `docs/reference/DESIGN_SYSTEM.md`.
 
 ## Code Standards
 

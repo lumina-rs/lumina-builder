@@ -2,7 +2,7 @@
 
 **Date:** 2026-03-16
 **Scope:** Panic discipline, unsafe code, supply chain, resource safety.
-**Modeled after:** `lumina/docs/SECURITY_AUDIT.md`.
+**Modeled after:** `lumina/docs/analyses/SECURITY_AUDIT.md`.
 
 ---
 

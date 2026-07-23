@@ -158,7 +158,7 @@ pub use lumina::{AlignItems, JustifyContent};
 /// back history, named by its effect on the stack rather than the mechanism.
 ///
 /// Each mode lowers directly to one `lumina_ui::NavPath` operation in the
-/// exported app (see `docs/IMPLEMENTATION_PLAN.md` §1.5):
+/// exported app (see `docs/implementation_plans/IMPLEMENTATION_PLAN.md` §1.5):
 ///
 /// | Mode | Back-history effect | Exported `NavPath` call |
 /// |------|---------------------|-------------------------|

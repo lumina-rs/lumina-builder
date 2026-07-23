@@ -8,7 +8,7 @@ them run. **Out of scope here** (tracked separately): overlay presentation
 placeholders today), and asset embedding.
 
 This design is grounded on the *as-built* lumina-ui runtime
-(`../lumina-ui/docs/NAVIGATION_PLAN.md`, `src/nav/`, `src/overlay/`) and on the
+(`../lumina-ui/docs/completed/NAVIGATION_PLAN.md`, `src/nav/`, `src/overlay/`) and on the
 canonical end-to-end usage in `../lumina-ui/examples/navigation_demo.rs`, which
 is the reference we generate *toward*.
 

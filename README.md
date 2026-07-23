@@ -46,7 +46,7 @@ Lumina Builder separates **visual design** from **behavioral logic**:
 4. **Implement** — write handler logic as match arms on the message enum
 5. **Iterate** — modify the design, re-export; your logic is never touched
 
-See [docs/workflow.md](docs/workflow.md) for the full workflow documentation.
+See [docs/reference/workflow.md](docs/reference/workflow.md) for the full workflow documentation.
 
 ## Architecture
 
@@ -77,11 +77,11 @@ The builder is a **consumer** of lumina-ui, not part of it. General-purpose widg
 
 The builder has its own visual identity called **Studio** — warm stone neutrals with an amber accent that echoes the "Lumina" name (light). Studio is independently designed for light and dark modes, not a vendor imitation, and optimized for the density and long-session comfort a design tool demands.
 
-See [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) for the full design system specification.
+See [docs/reference/DESIGN_SYSTEM.md](docs/reference/DESIGN_SYSTEM.md) for the full design system specification.
 
 ## Status
 
-Early development. See [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) for the full roadmap.
+Early development. See [docs/implementation_plans/IMPLEMENTATION_PLAN.md](docs/implementation_plans/IMPLEMENTATION_PLAN.md) for the full roadmap.
 
 Core widget prerequisites in lumina-ui are in progress:
 
