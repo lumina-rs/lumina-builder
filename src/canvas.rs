@@ -1746,9 +1746,10 @@ fn render_widget(
             selected,
             placeholder: _,
         } => {
-            let sig = Signal::new(*selected);
             let option_refs: Vec<&str> = options.iter().map(|s| s.as_str()).collect();
-            widgets::select(&option_refs, &sig).theme(theme).build()
+            widgets::select_static(&option_refs, *selected)
+                .theme(theme)
+                .build()
         }
 
         // ── Display ─────────────────────────────────────────────────────

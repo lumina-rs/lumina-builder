@@ -1227,8 +1227,7 @@ fn enum_editor(
         .font_size(body)
         .color(tc.text_secondary)
         .build();
-    let sel = widgets::select(options, &sig)
-        .bind_open(&open)
+    let sel = widgets::select(options, &sig, &open)
         .on_change({
             let doc = doc.clone();
             let id = node_id.to_string();
@@ -1477,8 +1476,7 @@ fn dimension_editor(
         make_option("%", |v| Some(Dimension::Percent(v))),
     ];
 
-    let mode_select = select_items(&options, &mode_sig)
-        .bind_open(&open_sig)
+    let mode_select = select_items(&options, &mode_sig, &open_sig)
         .theme(theme)
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
@@ -1790,8 +1788,7 @@ fn style_select_editor(
         .color(tc.text_secondary)
         .build();
 
-    let sel = select_items(&options, &sig)
-        .bind_open(&open)
+    let sel = select_items(&options, &sig, &open)
         .theme(theme)
         .build()
         .with_style(|s| s.width_percent(100.0));

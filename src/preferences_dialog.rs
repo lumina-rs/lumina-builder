@@ -405,8 +405,7 @@ impl PreferencesState {
         let scheme_labels = ["System", "Light", "Dark", "True Black", "High Contrast"];
         items.push(pref_row(
             "Color Scheme",
-            widgets::select(&scheme_labels, &self.scheme_idx)
-                .bind_open(&self.scheme_open)
+            widgets::select(&scheme_labels, &self.scheme_idx, &self.scheme_open)
                 .on_change({
                     let live = self.live.clone();
                     move |idx, _| live.set_scheme(&SchemePreference::from_index(idx))
@@ -420,8 +419,7 @@ impl PreferencesState {
         let size_labels = ["Compact", "Default", "Large", "Extra Large"];
         items.push(pref_row(
             "UI Size",
-            widgets::select(&size_labels, &self.size_idx)
-                .bind_open(&self.size_open)
+            widgets::select(&size_labels, &self.size_idx, &self.size_open)
                 .on_change({
                     let live = self.live.clone();
                     move |idx, _| live.set_size(SizePreset::from_index(idx))
@@ -449,9 +447,7 @@ impl PreferencesState {
         let bg_labels = ["Theme Default", "System Window", "Custom"];
         items.push(pref_row(
             "Canvas Background",
-            widgets::select(&bg_labels, &self.canvas_bg_idx)
-                .bind_open(&self.canvas_bg_open)
-                .build(),
+            widgets::select(&bg_labels, &self.canvas_bg_idx, &self.canvas_bg_open).build(),
             tc.text_secondary,
             small,
         ));

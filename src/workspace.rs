@@ -1958,8 +1958,7 @@ impl Workspace {
         // App theme picker (select in status bar right section).
         // Signal lives on Workspace so the select's open/closed state survives rebuilds.
         let theme_names: Vec<&str> = AppTheme::ALL.iter().map(|t| t.name()).collect();
-        let theme_select = widgets::select(&theme_names, &self.app_theme_idx)
-            .bind_open(&self.app_theme_open)
+        let theme_select = widgets::select(&theme_names, &self.app_theme_idx, &self.app_theme_open)
             .on_change({
                 let project = self.project.clone();
                 let idx_sig = self.app_theme_idx.clone();
