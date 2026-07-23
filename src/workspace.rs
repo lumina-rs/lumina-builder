@@ -1959,7 +1959,7 @@ impl Workspace {
         // Signal lives on Workspace so the select's open/closed state survives rebuilds.
         let theme_names: Vec<&str> = AppTheme::ALL.iter().map(|t| t.name()).collect();
         let theme_select = widgets::select(&theme_names, &self.app_theme_idx)
-            .open_signal(&self.app_theme_open)
+            .bind_open(&self.app_theme_open)
             .on_change({
                 let project = self.project.clone();
                 let idx_sig = self.app_theme_idx.clone();

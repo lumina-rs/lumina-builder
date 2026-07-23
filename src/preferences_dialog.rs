@@ -406,7 +406,7 @@ impl PreferencesState {
         items.push(pref_row(
             "Color Scheme",
             widgets::select(&scheme_labels, &self.scheme_idx)
-                .open_signal(&self.scheme_open)
+                .bind_open(&self.scheme_open)
                 .on_change({
                     let live = self.live.clone();
                     move |idx, _| live.set_scheme(&SchemePreference::from_index(idx))
@@ -421,7 +421,7 @@ impl PreferencesState {
         items.push(pref_row(
             "UI Size",
             widgets::select(&size_labels, &self.size_idx)
-                .open_signal(&self.size_open)
+                .bind_open(&self.size_open)
                 .on_change({
                     let live = self.live.clone();
                     move |idx, _| live.set_size(SizePreset::from_index(idx))
@@ -450,7 +450,7 @@ impl PreferencesState {
         items.push(pref_row(
             "Canvas Background",
             widgets::select(&bg_labels, &self.canvas_bg_idx)
-                .open_signal(&self.canvas_bg_open)
+                .bind_open(&self.canvas_bg_open)
                 .build(),
             tc.text_secondary,
             small,
