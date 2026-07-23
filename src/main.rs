@@ -104,19 +104,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let widget_icons = widget_icons.clone();
             let canvas = ws.canvas.clone();
             move |cx| {
-                let icons = WidgetIcons::load(cx.renderer, 16);
+                let icons = WidgetIcons::current();
                 widget_icons.set(icons);
                 set_studio_theme(scheme.get_untracked(), size_preset.get_untracked(), icons);
-
-                // Load tree panel icons (widget type indicators).
-                if let Some(tree_icons) = crate::icons::TreeIcons::load(cx.renderer) {
-                    crate::icons::TreeIcons::set_current(tree_icons);
-                }
-
-                // Load toolbar icons (cursor, hand).
-                if let Some(toolbar_icons) = crate::icons::ToolbarIcons::load(cx.renderer) {
-                    crate::icons::ToolbarIcons::set_current(toolbar_icons);
-                }
 
                 // Center the artboard in the estimated canvas viewport area.
                 // The canvas occupies the center of a split layout:

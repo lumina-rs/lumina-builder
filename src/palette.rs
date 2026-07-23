@@ -300,8 +300,8 @@ impl PaletteState {
             // Category header (clickable to toggle)
             let cat_name = category.name;
             let chevron_source = match (is_expanded, theme.widget_icons()) {
-                (true, Some(icons)) => IconSource::Texture(icons.disclosure_down),
-                (false, Some(icons)) => IconSource::Texture(icons.disclosure_right),
+                (true, Some(icons)) => icons.disclosure_down,
+                (false, Some(icons)) => icons.disclosure_right,
                 (true, None) => IconSource::glyph('\u{25BE}'),
                 (false, None) => IconSource::glyph('\u{25B8}'),
             };

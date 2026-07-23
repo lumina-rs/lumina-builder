@@ -12,14 +12,14 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use lumina::{Color, CursorStyle, EventResult, Role, Signal, TextureId, View};
+use lumina::{Color, CursorStyle, EventResult, Role, Signal, View};
 use lumina_ui::ScrollState;
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::label;
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
-    MenuEntry, TextFieldState, TreeNode, menu, menu_item, menu_separator, panel, scroll_view,
+    MenuEntry, TextFieldState, TreeNode, icon, menu, menu_item, menu_separator, panel, scroll_view,
     text_input, tree_view,
 };
 
@@ -240,7 +240,6 @@ impl TreePanelState {
 
         // Resolve icon sets from ambient state.
         let widget_icons = WidgetIcons::current();
-        let tree_icons = TreeIcons::current();
 
         // Header
         let header = label("Layers")
@@ -386,12 +385,9 @@ impl TreePanelState {
         .a11y_label(|data: &NodeData| data.display_name.clone());
 
         // Wire type icons via node_icon callback.
-        if let Some(ref ti) = tree_icons {
-            let ti = ti.clone();
-            tv = tv.node_icon(move |data: &NodeData, _has_children| {
-                ti.for_widget_type(data.type_name)
-            });
-        }
+        tv = tv.node_icon(move |data: &NodeData, _has_children| {
+            TreeIcons.for_widget_type(data.type_name)
+        });
 
         // Wire selection highlight.
         if let Some(sel) = selected_hash {
@@ -716,21 +712,17 @@ enum ActionIcon {
     Unlock,
 }
 
-/// Builds an action icon view from WidgetIcons texture or a minimal fallback.
+/// Builds an action icon view from a WidgetIcons source or a minimal fallback.
 fn build_action_icon(widget_icons: Option<&WidgetIcons>, which: ActionIcon, color: Color) -> View {
-    let texture: Option<TextureId> = widget_icons.map(|icons| match which {
+    let source = widget_icons.map(|icons| match which {
         ActionIcon::Eye => icons.eye,
         ActionIcon::EyeOff => icons.eye_off,
         ActionIcon::Lock => icons.lock,
         ActionIcon::Unlock => icons.unlock,
     });
 
-    if let Some(tex) = texture {
-        View::new().image_template(tex).with_style(move |s| {
-            s.background(color)
-                .width(ACTION_ICON_SIZE)
-                .height(ACTION_ICON_SIZE)
-        })
+    if let Some(source) = source {
+        icon(source).size(ACTION_ICON_SIZE).color(color).build()
     } else {
         // Minimal fallback dot.
         View::new().with_style(move |s| {

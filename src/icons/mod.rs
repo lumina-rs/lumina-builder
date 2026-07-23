@@ -1,14 +1,10 @@
-//! Tree panel icons — SVG icons for widget type indicators.
+//! Builder chrome icons — SVG sources for the tree panel and toolbar.
 //!
-//! Loaded during app startup via the renderer, stored as TextureIds.
+//! Each icon rasterizes at the size it is laid out at via the engine's
+//! resolve pass, so there is no loading step and no renderer access.
 //! Uses the same Lucide-style stroke aesthetic as lumina-ui's WidgetIcons.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
-
-use lumina::TextureId;
-use lumina_ui::widgets::{EmbeddedIconSet, IconSet, IconSource};
+use lumina_ui::widgets::IconSource;
 
 // SVG bytes embedded at compile time — tree panel icons.
 const STACK_V_SVG: &[u8] = include_bytes!("stack_v.svg");
@@ -41,110 +37,48 @@ const ALIGN_BOTTOM_SVG: &[u8] = include_bytes!("align_bottom.svg");
 const DISTRIBUTE_H_SVG: &[u8] = include_bytes!("distribute_h.svg");
 const DISTRIBUTE_V_SVG: &[u8] = include_bytes!("distribute_v.svg");
 
-/// Loaded tree panel icons, mapping category names to texture IDs.
-#[derive(Clone)]
-pub struct TreeIcons {
-    textures: Rc<HashMap<&'static str, TextureId>>,
-}
+/// Widget-type icons for the tree panel.
+#[derive(Clone, Copy)]
+pub struct TreeIcons;
 
 impl TreeIcons {
-    /// Registers, rasterizes, and returns the tree icon set.
-    ///
-    /// Call during `on_setup` when the renderer is available.
-    pub fn load(renderer: &mut lumina::Renderer) -> Option<Self> {
-        let mut set = EmbeddedIconSet::new(16);
-        set.register("stack_v", STACK_V_SVG)
-            .register("stack_h", STACK_H_SVG)
-            .register("stack_z", STACK_Z_SVG)
-            .register("container", CONTAINER_SVG)
-            .register("text", TEXT_SVG)
-            .register("input", INPUT_SVG)
-            .register("button", BUTTON_SVG)
-            .register("toggle", TOGGLE_SVG)
-            .register("select", SELECT_SVG)
-            .register("list", LIST_SVG)
-            .register("badge", BADGE_SVG)
-            .register("progress", PROGRESS_SVG)
-            .register("spacer", SPACER_SVG)
-            .register("divider", DIVIDER_SVG)
-            .register("image", IMAGE_SVG)
-            .register("nav", NAV_SVG)
-            .register("custom", CUSTOM_SVG);
-
-        let loaded = set.load(renderer);
-        if loaded == 0 {
-            return None;
-        }
-
-        // Extract TextureIds from the EmbeddedIconSet into our own map.
-        let names = [
-            "stack_v",
-            "stack_h",
-            "stack_z",
-            "container",
-            "text",
-            "input",
-            "button",
-            "toggle",
-            "select",
-            "list",
-            "badge",
-            "progress",
-            "spacer",
-            "divider",
-            "image",
-            "nav",
-            "custom",
-        ];
-        let mut textures = HashMap::new();
-        for name in names {
-            if let Some(IconSource::Texture(id)) = set.get(name) {
-                textures.insert(name, id);
-            }
-        }
-
-        Some(Self {
-            textures: Rc::new(textures),
-        })
-    }
-
     /// Returns the icon source for a widget type name.
-    pub fn for_widget_type(&self, type_name: &str) -> Option<IconSource> {
-        let key = match type_name {
-            "VStack" => "stack_v",
-            "HStack" => "stack_h",
-            "ZStack" => "stack_z",
+    pub fn for_widget_type(self, type_name: &str) -> Option<IconSource> {
+        let svg: &'static [u8] = match type_name {
+            "VStack" => STACK_V_SVG,
+            "HStack" => STACK_H_SVG,
+            "ZStack" => STACK_Z_SVG,
 
-            "Panel" | "ScrollView" | "SplitView" => "container",
+            "Panel" | "ScrollView" | "SplitView" => CONTAINER_SVG,
 
-            "Spacer" => "spacer",
-            "Divider" => "divider",
+            "Spacer" => SPACER_SVG,
+            "Divider" => DIVIDER_SVG,
 
-            "Label" | "RichLabel" => "text",
+            "Label" | "RichLabel" => TEXT_SVG,
 
-            "TextInput" | "TextArea" | "NumberInput" | "ColorPicker" => "input",
+            "TextInput" | "TextArea" | "NumberInput" | "ColorPicker" => INPUT_SVG,
 
-            "Button" | "IconButton" => "button",
+            "Button" | "IconButton" => BUTTON_SVG,
 
-            "Checkbox" | "Toggle" | "RadioGroup" | "Slider" => "toggle",
+            "Checkbox" | "Toggle" | "RadioGroup" | "Slider" => TOGGLE_SVG,
 
-            "Select" | "Tabs" | "Breadcrumb" => "select",
+            "Select" | "Tabs" | "Breadcrumb" => SELECT_SVG,
 
-            "Table" | "TreeView" | "ListView" => "list",
+            "Table" | "TreeView" | "ListView" => LIST_SVG,
 
-            "Badge" | "Chip" | "Spinner" => "badge",
+            "Badge" | "Chip" | "Spinner" => BADGE_SVG,
 
-            "ProgressBar" => "progress",
+            "ProgressBar" => PROGRESS_SVG,
 
-            "Image" | "Icon" => "image",
+            "Image" | "Icon" => IMAGE_SVG,
 
-            "Menu" | "MenuBar" | "Toolbar" | "StatusBar" => "nav",
+            "Menu" | "MenuBar" | "Toolbar" | "StatusBar" => NAV_SVG,
 
-            "Custom" => "custom",
+            "Custom" => CUSTOM_SVG,
 
-            _ => "container",
+            _ => CONTAINER_SVG,
         };
-        self.textures.get(key).copied().map(IconSource::Texture)
+        Some(IconSource::Svg(svg))
     }
 }
 
@@ -152,92 +86,35 @@ impl TreeIcons {
 // Toolbar Icons
 // =============================================================================
 
-/// Loaded toolbar icons for tool-mode and alignment buttons.
+/// Toolbar icons for tool-mode and alignment buttons.
 #[derive(Clone, Copy)]
 pub struct ToolbarIcons {
-    pub cursor: TextureId,
-    pub hand: TextureId,
-    pub align_left: TextureId,
-    pub align_center_h: TextureId,
-    pub align_right: TextureId,
-    pub align_top: TextureId,
-    pub align_center_v: TextureId,
-    pub align_bottom: TextureId,
-    pub distribute_h: TextureId,
-    pub distribute_v: TextureId,
+    pub cursor: IconSource,
+    pub hand: IconSource,
+    pub align_left: IconSource,
+    pub align_center_h: IconSource,
+    pub align_right: IconSource,
+    pub align_top: IconSource,
+    pub align_center_v: IconSource,
+    pub align_bottom: IconSource,
+    pub distribute_h: IconSource,
+    pub distribute_v: IconSource,
 }
 
 impl ToolbarIcons {
-    /// Registers, rasterizes, and returns the toolbar icon set.
-    pub fn load(renderer: &mut lumina::Renderer) -> Option<Self> {
-        let mut set = EmbeddedIconSet::new(16);
-        set.register("cursor", CURSOR_SVG)
-            .register("hand", HAND_SVG)
-            .register("align_left", ALIGN_LEFT_SVG)
-            .register("align_center_h", ALIGN_CENTER_H_SVG)
-            .register("align_right", ALIGN_RIGHT_SVG)
-            .register("align_top", ALIGN_TOP_SVG)
-            .register("align_center_v", ALIGN_CENTER_V_SVG)
-            .register("align_bottom", ALIGN_BOTTOM_SVG)
-            .register("distribute_h", DISTRIBUTE_H_SVG)
-            .register("distribute_v", DISTRIBUTE_V_SVG);
-
-        let loaded = set.load(renderer);
-        if loaded == 0 {
-            return None;
+    /// The built-in toolbar icon set.
+    pub const fn builtin() -> Self {
+        Self {
+            cursor: IconSource::Svg(CURSOR_SVG),
+            hand: IconSource::Svg(HAND_SVG),
+            align_left: IconSource::Svg(ALIGN_LEFT_SVG),
+            align_center_h: IconSource::Svg(ALIGN_CENTER_H_SVG),
+            align_right: IconSource::Svg(ALIGN_RIGHT_SVG),
+            align_top: IconSource::Svg(ALIGN_TOP_SVG),
+            align_center_v: IconSource::Svg(ALIGN_CENTER_V_SVG),
+            align_bottom: IconSource::Svg(ALIGN_BOTTOM_SVG),
+            distribute_h: IconSource::Svg(DISTRIBUTE_H_SVG),
+            distribute_v: IconSource::Svg(DISTRIBUTE_V_SVG),
         }
-
-        let tex = |name: &str| -> Option<TextureId> {
-            match set.get(name) {
-                Some(IconSource::Texture(id)) => Some(id),
-                _ => None,
-            }
-        };
-
-        Some(Self {
-            cursor: tex("cursor")?,
-            hand: tex("hand")?,
-            align_left: tex("align_left")?,
-            align_center_h: tex("align_center_h")?,
-            align_right: tex("align_right")?,
-            align_top: tex("align_top")?,
-            align_center_v: tex("align_center_v")?,
-            align_bottom: tex("align_bottom")?,
-            distribute_h: tex("distribute_h")?,
-            distribute_v: tex("distribute_v")?,
-        })
-    }
-}
-
-// =============================================================================
-// Thread-local ambient state
-// =============================================================================
-
-thread_local! {
-    static CURRENT: RefCell<Option<TreeIcons>> = const { RefCell::new(None) };
-    static CURRENT_TOOLBAR: std::cell::Cell<Option<ToolbarIcons>> = const { std::cell::Cell::new(None) };
-}
-
-impl TreeIcons {
-    /// Sets the current tree icons (call once after loading).
-    pub fn set_current(icons: TreeIcons) {
-        CURRENT.with(|c| *c.borrow_mut() = Some(icons));
-    }
-
-    /// Returns the current tree icons, if loaded.
-    pub fn current() -> Option<TreeIcons> {
-        CURRENT.with(|c| c.borrow().clone())
-    }
-}
-
-impl ToolbarIcons {
-    /// Sets the current toolbar icons (call once after loading).
-    pub fn set_current(icons: ToolbarIcons) {
-        CURRENT_TOOLBAR.with(|c| c.set(Some(icons)));
-    }
-
-    /// Returns the current toolbar icons, if loaded.
-    pub fn current() -> Option<ToolbarIcons> {
-        CURRENT_TOOLBAR.with(|c| c.get())
     }
 }
