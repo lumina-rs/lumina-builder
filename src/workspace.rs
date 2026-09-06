@@ -33,6 +33,7 @@ use crate::description::{
 };
 use crate::icons::ToolbarIcons;
 use crate::inspector::InspectorState;
+use crate::keyboard_directory::KeyboardDirectoryState;
 use crate::palette::PaletteState;
 use crate::preferences_dialog::PreferencesState;
 use crate::project_file::ProjectFile;
@@ -661,6 +662,9 @@ pub struct Workspace {
     /// Preferences dialog state.
     pub prefs: PreferencesState,
 
+    /// Keyboard shortcut directory modal state.
+    pub keyboard_directory: KeyboardDirectoryState,
+
     /// Undo/redo history stack (not reactive — internal bookkeeping).
     pub undo: Rc<RefCell<UndoStack>>,
 
@@ -734,6 +738,7 @@ impl Workspace {
     pub fn new(
         project: Project,
         prefs: PreferencesState,
+        keyboard_directory: KeyboardDirectoryState,
         settings: crate::preferences::Settings,
     ) -> Self {
         let file = Rc::new(RefCell::new(ProjectFile::untitled(&project)));
@@ -769,6 +774,7 @@ impl Workspace {
             app_theme_idx,
             app_theme_open: Signal::new(false),
             prefs,
+            keyboard_directory,
             undo,
             file,
             file_revision: Signal::new(0),
@@ -1398,6 +1404,11 @@ impl Workspace {
         welcome::build_welcome(&self.welcome, &actions, &recent)
     }
 
+    /// Builds the keyboard shortcut directory modal.
+    fn build_keyboard_directory_modal(&self) -> View {
+        crate::keyboard_directory::build_keyboard_directory(&self.keyboard_directory)
+    }
+
     /// Builds the full workspace view.
     pub fn build(&self) -> View {
         // ── Menu bar ─────────────────────────────────────────────────────
@@ -1562,6 +1573,15 @@ impl Workspace {
                     menu_item("Zoom to Selection").shortcut("\u{2318}1").into(),
                 ],
             ),
+            menu_bar_item("Help", {
+                let kbd_visible = self.keyboard_directory.visible.clone();
+                vec![
+                    menu_item("Keyboard Shortcuts\u{2026}")
+                        .shortcut("\u{2318}/")
+                        .action(move || kbd_visible.set(true))
+                        .into(),
+                ]
+            }),
         ])
         .build();
 
@@ -1694,6 +1714,9 @@ impl Workspace {
         #[cfg(target_arch = "wasm32")]
         let history_modal = View::new();
 
+        // Keyboard shortcut directory modal
+        let kbd_modal = self.build_keyboard_directory_modal();
+
         // Root container fills the entire window
         View::new()
             .style(
@@ -1711,6 +1734,7 @@ impl Workspace {
                 prefs_modal,
                 welcome_modal,
                 history_modal,
+                kbd_modal,
             ])
     }
 
@@ -2581,6 +2605,7 @@ struct ScreenDragPayload {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keyboard_directory::KeyboardDirectoryState;
     use crate::preferences::{LiveAppearance, Settings};
     use crate::preferences_dialog::PreferencesState;
 
@@ -2588,7 +2613,8 @@ mod tests {
         let project = Project::new("Test");
         let settings = Settings::default();
         let prefs = PreferencesState::new(&settings, LiveAppearance::from_settings(&settings));
-        Workspace::new(project, prefs, settings)
+        let kbd = KeyboardDirectoryState::new();
+        Workspace::new(project, prefs, kbd, settings)
     }
 
     fn names(ws: &Workspace) -> Vec<String> {

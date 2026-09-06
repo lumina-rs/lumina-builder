@@ -10,6 +10,7 @@ mod description;
 mod export;
 mod icons;
 mod inspector;
+mod keyboard_directory;
 mod palette;
 mod preferences;
 mod preferences_dialog;
@@ -31,6 +32,7 @@ use lumina::{Key, Modifier, Shortcut};
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::theme::ThemeContext;
 
+use crate::keyboard_directory::KeyboardDirectoryState;
 use crate::preferences::{LiveAppearance, Settings};
 use crate::preferences_dialog::PreferencesState;
 use crate::theme::{Scheme, SizePreset, StudioTheme};
@@ -74,11 +76,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ── Preferences ────────────────────────────────────────────────────
     let prefs_state = PreferencesState::new(&settings, appearance.clone());
 
+    // ── Keyboard directory ─────────────────────────────────────────────
+    let kbd_state = KeyboardDirectoryState::new();
+
     // ── Workspace ───────────────────────────────────────────────────────
     // Start with a blank Untitled project — the welcome screen offers
     // "Try the Sample" as an explicit action for users who want the demo.
     let initial_project = description::Project::new("Untitled");
-    let ws = Workspace::new(initial_project, prefs_state.clone(), settings);
+    let ws = Workspace::new(
+        initial_project,
+        prefs_state.clone(),
+        kbd_state.clone(),
+        settings,
+    );
 
     // ── App ─────────────────────────────────────────────────────────────
     lumina_ui::app("Lumina Builder")
@@ -504,6 +514,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             {
                 let canvas = ws.canvas.clone();
                 move || canvas.align_selected(canvas::AlignAction::CenterV)
+            },
+        )
+        // ── Keyboard shortcut directory ─────────────────────────────────
+        .shortcut(
+            Shortcut::new(Modifier::Primary, Key::Slash),
+            "Keyboard shortcuts",
+            {
+                let kbd = kbd_state.clone();
+                move || {
+                    let is_open = kbd.visible.get();
+                    if is_open {
+                        kbd.visible.set(false);
+                    } else {
+                        kbd.open();
+                    }
+                }
             },
         )
         // ── Build UI ────────────────────────────────────────────────────
