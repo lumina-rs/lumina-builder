@@ -10,8 +10,8 @@
 
 use lumina::{EventResult, FontWeight, Key, KeyEvent, Overflow, Role, Signal, Style, View};
 use lumina_ui::layout::{hstack, label, vstack};
-use lumina_ui::theme::TextTier;
 use lumina_ui::theme::ThemeContext;
+use lumina_ui::theme::{StyledText, TextStyle, TextTier};
 use lumina_ui::widgets::{self, NumberInputState, TextFieldState};
 use lumina_ui::{Modal, ScrollState, scroll_view};
 
@@ -179,7 +179,7 @@ impl PreferencesState {
         let tc = theme.colors();
         let density = theme.density().scale;
 
-        let body = theme.text_style(TextTier::Body).size;
+        let body = theme.text_style(TextTier::Body);
 
         // ── Category sidebar ────────────────────────────────────────────
         let categories = ["Appearance", "Projects", "Editor"];
@@ -196,7 +196,7 @@ impl PreferencesState {
                     lumina::Color::TRANSPARENT
                 };
                 label(*name)
-                    .font_size(body)
+                    .typography(body)
                     .color(text_color)
                     .build()
                     .with_style(move |s| {
@@ -296,9 +296,8 @@ impl PreferencesState {
 
         // ── Title + buttons ─────────────────────────────────────────────
         let title = label("Preferences")
-            .font_size(body + 4.0)
+            .typography(theme.text_style(TextTier::Subtitle))
             .color(tc.text)
-            .weight(FontWeight::SemiBold)
             .build();
 
         let cancel_btn = widgets::button("Cancel")
@@ -398,7 +397,7 @@ impl PreferencesState {
 
     fn build_appearance(&self, theme: &dyn lumina_ui::theme::Theme) -> View {
         let tc = theme.colors();
-        let small = theme.text_style(TextTier::Caption).size;
+        let small = theme.text_style(TextTier::Caption);
 
         let mut items = Vec::new();
 
@@ -472,7 +471,7 @@ impl PreferencesState {
 
     fn build_projects(&self, theme: &dyn lumina_ui::theme::Theme) -> View {
         let tc = theme.colors();
-        let body = theme.text_style(TextTier::Body).size;
+        let body = theme.text_style(TextTier::Body);
 
         let items = vec![
             section_heading("Default Save Directory", tc.text, body),
@@ -491,8 +490,8 @@ impl PreferencesState {
 
     fn build_editor(&self, theme: &dyn lumina_ui::theme::Theme) -> View {
         let tc = theme.colors();
-        let body = theme.text_style(TextTier::Body).size;
-        let small = theme.text_style(TextTier::Caption).size;
+        let body = theme.text_style(TextTier::Body);
+        let small = theme.text_style(TextTier::Caption);
 
         // Grid
         let mut items = vec![
@@ -583,19 +582,19 @@ impl PreferencesState {
 // Helpers
 // =============================================================================
 
-fn section_heading(text: &str, color: lumina::Color, font_size: f32) -> View {
+fn section_heading(text: &str, color: lumina::Color, style: TextStyle) -> View {
     label(text)
-        .font_size(font_size)
+        .typography(style)
         .color(color)
         .weight(FontWeight::Bold)
         .build()
         .with_style(|s| s.padding_top(4.0))
 }
 
-fn pref_row(lbl: &str, control: View, label_color: lumina::Color, label_size: f32) -> View {
+fn pref_row(lbl: &str, control: View, label_color: lumina::Color, label_style: TextStyle) -> View {
     hstack(vec![
         label(lbl)
-            .font_size(label_size)
+            .typography(label_style)
             .color(label_color)
             .build()
             .with_style(|s| s.min_width(120.0).flex_shrink(0.0)),

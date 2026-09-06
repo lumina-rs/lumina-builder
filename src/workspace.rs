@@ -19,8 +19,8 @@ use lumina_ui::layout::{divider, label, vstack};
 use lumina_ui::overlay::{
     Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration, Tooltip,
 };
-use lumina_ui::theme::TextTier;
 use lumina_ui::theme::ThemeContext;
+use lumina_ui::theme::{StyledText, TextStyle, TextTier};
 use lumina_ui::widgets::{
     self, IconSource, MenuEntry, TextFieldState, ToolbarItem, drop_zone, icon, menu, menu_bar,
     menu_bar_item, menu_item, menu_separator, panel, scroll_view, split_view, status_bar,
@@ -1953,7 +1953,7 @@ impl Workspace {
     fn build_status_bar(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let small = theme.text_style(TextTier::Caption).size;
+        let small = theme.text_style(TextTier::Caption);
 
         let zoom_pct = (self.canvas.zoom.get() * 100.0) as u32;
         let sel_count = self.canvas.selection.get().len();
@@ -2001,13 +2001,16 @@ impl Workspace {
         let file_color = if dirty { tc.primary } else { tc.text_secondary };
         status_bar()
             .left(vec![
-                label(&file_text).font_size(small).color(file_color).build(),
-                label(&sel_text).font_size(small).build(),
+                label(&file_text)
+                    .typography(small)
+                    .color(file_color)
+                    .build(),
+                label(&sel_text).typography(small).build(),
             ])
-            .center(vec![label(screen_name).font_size(small).build()])
+            .center(vec![label(screen_name).typography(small).build()])
             .right(vec![
                 theme_select,
-                label(format!("{zoom_pct}%")).font_size(small).build(),
+                label(format!("{zoom_pct}%")).typography(small).build(),
             ])
             .build()
     }
@@ -2024,7 +2027,7 @@ impl Workspace {
     fn build_screen_list(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let body = theme.text_style(TextTier::Body).size;
+        let body = theme.text_style(TextTier::Body);
         let proj = self.project.get();
         let active_idx = self.active_screen.get();
         let screen_count = proj.screens.len();
@@ -2032,7 +2035,7 @@ impl Workspace {
 
         let mut items: Vec<View> = vec![
             label("Screens")
-                .font_size(body)
+                .typography(body)
                 .color(tc.text)
                 .build()
                 .role(Role::Heading { level: 2 }),
@@ -2118,8 +2121,8 @@ impl Workspace {
     ) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors().clone();
-        let body = theme.text_style(TextTier::Body).size;
-        let small = theme.text_style(TextTier::Caption).size;
+        let body = theme.text_style(TextTier::Body);
+        let small = theme.text_style(TextTier::Caption);
         let text_color = if is_active { tc.primary } else { tc.text };
         let bg = if is_active {
             tc.primary.with_alpha(0.1)
@@ -2157,14 +2160,14 @@ impl Workspace {
                     .background(tc.primary),
             );
             let lbl = label(&screen.name)
-                .font_size(body)
+                .typography(body)
                 .color(text_color)
                 .build();
             // Narrow accessibility hint appended to the name so assistive
             // technology conveys the indicator's meaning without leaning
             // on the visual dot.
             let hint = label("start")
-                .font_size(small)
+                .typography(small)
                 .color(tc.text_secondary)
                 .build();
             View::new()
@@ -2178,7 +2181,7 @@ impl Workspace {
                 .children(vec![dot, lbl, hint])
         } else {
             label(&screen.name)
-                .font_size(body)
+                .typography(body)
                 .color(text_color)
                 .build()
                 .with_style(|s| s.flex_grow(1.0))
@@ -2429,8 +2432,8 @@ impl Workspace {
 
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let body = theme.text_style(TextTier::Body).size;
-        let small = theme.text_style(TextTier::Caption).size;
+        let body = theme.text_style(TextTier::Body);
+        let small = theme.text_style(TextTier::Caption);
 
         // Query input — autofocuses on open so the user can start typing
         // immediately. Pressing Enter picks the first hit; Escape closes.
@@ -2472,13 +2475,13 @@ impl Workspace {
         let results_view: View = if query.trim().is_empty() {
             // Idle state: tell the user what they can search for.
             label("Start typing to search widgets across all screens.")
-                .font_size(small)
+                .typography(small)
                 .color(tc.text_secondary)
                 .build()
                 .with_style(|s| s.padding(12.0))
         } else if hits.is_empty() {
             label("No widgets match your search.")
-                .font_size(small)
+                .typography(small)
                 .color(tc.text_secondary)
                 .build()
                 .with_style(|s| s.padding(12.0))
@@ -2493,7 +2496,7 @@ impl Workspace {
                         "\u{2026} and {} more (refine your search)",
                         result_count - MAX_VISIBLE_RESULTS
                     ))
-                    .font_size(small)
+                    .typography(small)
                     .color(tc.text_secondary)
                     .build()
                     .with_style(|s| s.padding(8.0)),
@@ -2549,8 +2552,8 @@ impl Workspace {
         &self,
         hit: &crate::description::SearchHit,
         tc: &lumina_ui::theme::ThemeColors,
-        body: f32,
-        small: f32,
+        body: TextStyle,
+        small: TextStyle,
     ) -> View {
         let display = hit.display_name.clone();
         let subtitle = match &hit.snippet {
@@ -2561,9 +2564,9 @@ impl Workspace {
             None => format!("{} \u{2022} {}", hit.type_name, hit.screen_name),
         };
 
-        let main_line = label(&display).font_size(body).color(tc.text).build();
+        let main_line = label(&display).typography(body).color(tc.text).build();
         let sub_line = label(&subtitle)
-            .font_size(small)
+            .typography(small)
             .color(tc.text_secondary)
             .build();
 

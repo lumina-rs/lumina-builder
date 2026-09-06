@@ -11,8 +11,8 @@ use lumina::{AlignItems, CursorStyle, DragData, FontWeight, Role, Signal, Style,
 use lumina_ui::ScrollState;
 use lumina_ui::layout::{label, vstack};
 use lumina_ui::overlay::Tooltip;
-use lumina_ui::theme::TextTier;
 use lumina_ui::theme::ThemeContext;
+use lumina_ui::theme::{StyledText, TextStyle, TextTier};
 use lumina_ui::widgets::{
     IconSource, TextFieldState, draggable, icon, panel, scroll_view, text_input,
 };
@@ -266,11 +266,11 @@ impl PaletteState {
     pub fn build(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let body = theme.text_style(TextTier::Body).size;
-        let small = theme.text_style(TextTier::Caption).size;
+        let body = theme.text_style(TextTier::Body);
+        let small = theme.text_style(TextTier::Caption);
 
         let header = label("Palette")
-            .font_size(body)
+            .typography(body)
             .color(tc.text)
             .build()
             .role(Role::Heading { level: 2 });
@@ -307,11 +307,11 @@ impl PaletteState {
                 (false, None) => IconSource::glyph('\u{25B8}'),
             };
             let chevron_view = icon(chevron_source)
-                .size(small)
+                .size(small.size)
                 .color(tc.text_secondary)
                 .build();
             let cat_label = label(cat_name)
-                .font_size(small)
+                .typography(small)
                 .color(tc.text_secondary)
                 .weight(FontWeight::Medium)
                 .build();
@@ -368,7 +368,7 @@ impl PaletteState {
     fn build_widget_item(
         &self,
         entry: &WidgetEntry,
-        font_size: f32,
+        style: TextStyle,
         text_color: lumina::Color,
     ) -> View {
         let widget_name = entry.name;
@@ -383,7 +383,7 @@ impl PaletteState {
         // Tooltip anchors on the text itself so the arrow points at the label,
         // not the full-width padded row.
         let text_label = label(widget_name)
-            .font_size(font_size)
+            .typography(style)
             .color(text_color)
             .build();
         let with_tooltip = Tooltip::new(description)

@@ -15,7 +15,7 @@ use lumina::{
     AlignItems, Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View,
 };
 use lumina_ui::layout::{hstack, label, vstack};
-use lumina_ui::theme::TextTier;
+use lumina_ui::theme::{StyledText, TextStyle, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, ButtonVariant, scroll_view};
 use lumina_ui::{Modal, ModalBackdrop, ScrollState};
@@ -108,14 +108,13 @@ fn build_dialog(
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
     let density = theme.density().scale;
-    let body = theme.text_style(TextTier::Body).size;
-    let small = theme.text_style(TextTier::Caption).size;
+    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
 
     // ── Header ──────────────────────────────────────────────────────────
     let title = label("Version History")
-        .font_size(body + 4.0)
+        .typography(theme.text_style(TextTier::Subtitle))
         .color(tc.text)
-        .weight(FontWeight::SemiBold)
         .build();
 
     let subtitle_text = if snapshots.is_empty() {
@@ -128,7 +127,7 @@ fn build_dialog(
         )
     };
     let subtitle = label(&subtitle_text)
-        .font_size(small)
+        .typography(small)
         .color(tc.text_secondary)
         .build();
 
@@ -145,7 +144,7 @@ fn build_dialog(
     let selected_idx = state.selected.get();
 
     let body_view: View = if snapshots.is_empty() {
-        empty_state(tc, small)
+        empty_state(tc, &*theme)
     } else {
         let rows: Vec<View> = snapshots
             .iter()
@@ -296,20 +295,20 @@ fn snapshot_row(
     is_selected: bool,
     selected_signal: Signal<Option<usize>>,
     tc: &ThemeColors,
-    body: f32,
-    small: f32,
+    body: TextStyle,
+    small: TextStyle,
 ) -> View {
     let label_text = version_history::format_timestamp_label(&snap.timestamp);
     let size_text = format_bytes(snap.size_bytes);
 
     let title_view = label(&label_text)
-        .font_size(body)
+        .typography(body)
         .color(tc.text)
         .weight(FontWeight::SemiBold)
         .build();
 
     let size_view = label(&size_text)
-        .font_size(small)
+        .typography(small)
         .color(tc.text_tertiary)
         .build();
 
@@ -347,8 +346,8 @@ fn build_details(
     snapshots: &[SnapshotEntry],
     selected: Option<usize>,
     tc: &ThemeColors,
-    body: f32,
-    small: f32,
+    body: TextStyle,
+    small: TextStyle,
 ) -> View {
     let panel_style = |s: Style| {
         s.width(220.0)
@@ -363,7 +362,7 @@ fn build_details(
         None => {
             return View::new().style(panel_style(Style::new().column())).child(
                 label("Select a snapshot to see details.")
-                    .font_size(small)
+                    .typography(small)
                     .color(tc.text_tertiary)
                     .build(),
             );
@@ -372,7 +371,7 @@ fn build_details(
 
     // Try to load it for the metadata; if it fails, show a graceful fallback.
     let header = label(version_history::format_timestamp_label(&entry.timestamp))
-        .font_size(body)
+        .typography(body)
         .color(tc.text)
         .weight(FontWeight::SemiBold)
         .build();
@@ -404,13 +403,13 @@ fn build_details(
         Err(e) => {
             items.push(
                 label("Couldn't read this snapshot")
-                    .font_size(small)
+                    .typography(small)
                     .color(tc.error)
                     .build(),
             );
             items.push(
                 label(e.to_string())
-                    .font_size(small)
+                    .typography(small)
                     .color(tc.text_tertiary)
                     .build(),
             );
@@ -427,30 +426,31 @@ fn build_details(
         ])
 }
 
-fn detail_row(label_text: &str, value: &str, tc: &ThemeColors, small: f32) -> View {
+fn detail_row(label_text: &str, value: &str, tc: &ThemeColors, small: TextStyle) -> View {
     let lbl = label(label_text)
-        .font_size(small)
+        .typography(small)
         .color(tc.text_tertiary)
         .build();
-    let val = label(value).font_size(small).color(tc.text).build();
+    let val = label(value).typography(small).color(tc.text).build();
     vstack(vec![lbl, val])
         .gap(2.0)
         .build()
         .with_style(|s| s.width_percent(100.0))
 }
 
-fn empty_state(tc: &ThemeColors, small: f32) -> View {
+fn empty_state(tc: &ThemeColors, theme: &dyn lumina_ui::theme::Theme) -> View {
+    let small = theme.text_style(TextTier::Caption);
     let icon = label("\u{2014}")
-        .font_size(small + 6.0)
+        .typography(theme.text_style(TextTier::Subtitle))
         .color(tc.text_tertiary)
         .build();
     let text = label("No snapshots yet")
-        .font_size(small + 1.0)
+        .typography(theme.text_style(TextTier::Callout))
         .color(tc.text_secondary)
         .weight(FontWeight::SemiBold)
         .build();
     let hint = label("Save the project to start a history.")
-        .font_size(small)
+        .typography(small)
         .color(tc.text_tertiary)
         .build();
     vstack(vec![icon, text, hint])

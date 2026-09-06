@@ -17,8 +17,8 @@ use lumina_ui::ScrollState;
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::label;
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
-use lumina_ui::theme::TextTier;
 use lumina_ui::theme::ThemeContext;
+use lumina_ui::theme::{StyledText, TextTier};
 use lumina_ui::widgets::{
     MenuEntry, TextFieldState, TreeNode, icon, menu, menu_item, menu_separator, panel, scroll_view,
     text_input, tree_view,
@@ -201,8 +201,8 @@ impl TreePanelState {
     pub fn build(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors().clone();
-        let body = theme.text_style(TextTier::Body).size;
-        let small = theme.text_style(TextTier::Caption).size;
+        let body = theme.text_style(TextTier::Body);
+        let small = theme.text_style(TextTier::Caption);
 
         let proj = self.canvas.project.get();
         let idx = self.canvas.active_screen.get();
@@ -211,7 +211,7 @@ impl TreePanelState {
                 .corner_radius(0.0)
                 .build(vec![
                     label("No screen")
-                        .font_size(small)
+                        .typography(small)
                         .color(tc.text_secondary)
                         .build(),
                 ])
@@ -244,7 +244,7 @@ impl TreePanelState {
 
         // Header
         let header = label("Layers")
-            .font_size(body)
+            .typography(body)
             .color(tc.text)
             .build()
             .role(Role::Heading { level: 2 });
@@ -284,7 +284,7 @@ impl TreePanelState {
                 tc.text
             };
             label(&data.display_name)
-                .font_size(small)
+                .typography(small)
                 .color(color)
                 .build()
         })

@@ -7,7 +7,7 @@
 
 use lumina::{AlignItems, FontWeight, Overflow, Role, Signal, Style, View};
 use lumina_ui::layout::{hstack, label, vstack};
-use lumina_ui::theme::TextTier;
+use lumina_ui::theme::{StyledText, TextStyle, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, ButtonVariant};
 use lumina_ui::{Modal, ModalBackdrop};
@@ -250,9 +250,13 @@ pub fn build_keyboard_directory(state: &KeyboardDirectoryState) -> View {
 /// Estimates the pixel height of one column of categories, given the
 /// current theme's font sizes. Used to size the dialog so everything
 /// is visible without scrolling.
-fn estimate_column_height(categories: &[ShortcutCategory], body: f32, small: f32) -> f32 {
-    let heading_h = body + 4.0; // heading text + padding_bottom
-    let row_h = small + 8.0; // description text + vertical padding
+fn estimate_column_height(
+    categories: &[ShortcutCategory],
+    body: TextStyle,
+    small: TextStyle,
+) -> f32 {
+    let heading_h = body.line_height + 4.0; // heading text + padding_bottom
+    let row_h = small.line_height + 8.0; // description text + vertical padding
     let row_gap = 2.0;
     let cat_gap = 20.0;
 
@@ -276,18 +280,18 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
     let density = theme.density().scale;
-    let body = theme.text_style(TextTier::Body).size;
-    let small = theme.text_style(TextTier::Caption).size;
+    let title_style = theme.text_style(TextTier::Subtitle);
+    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
 
     // ── Header ──────────────────────────────────────────────────────────
     let title = label("Keyboard Shortcuts")
-        .font_size(body + 4.0)
+        .typography(title_style)
         .color(tc.text)
-        .weight(FontWeight::SemiBold)
         .build();
 
     let subtitle = label("All available shortcuts in Lumina Builder")
-        .font_size(small)
+        .typography(small)
         .color(tc.text_secondary)
         .build();
 
@@ -340,7 +344,7 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
     let right_h = estimate_column_height(right_cats, body, small);
     let content_h = left_h.max(right_h);
 
-    let header_h = 20.0 + (body + 4.0) + 2.0 + small + 20.0;
+    let header_h = 20.0 + title_style.line_height + 2.0 + small.line_height + 20.0;
     let footer_h = 16.0 + 32.0 + 16.0; // padding + button + padding
     let chrome_h = header_h + footer_h + 2.0 + 24.0; // separators + body padding
     let dialog_h = ((content_h + chrome_h) * density).round();
@@ -367,7 +371,12 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
 // Helpers
 // =============================================================================
 
-fn build_column(categories: &[ShortcutCategory], tc: &ThemeColors, body: f32, small: f32) -> View {
+fn build_column(
+    categories: &[ShortcutCategory],
+    tc: &ThemeColors,
+    body: TextStyle,
+    small: TextStyle,
+) -> View {
     let sections: Vec<View> = categories
         .iter()
         .map(|cat| build_category(cat, tc, body, small))
@@ -388,9 +397,14 @@ fn separator(tc: &ThemeColors) -> View {
     )
 }
 
-fn build_category(category: &ShortcutCategory, tc: &ThemeColors, body: f32, small: f32) -> View {
+fn build_category(
+    category: &ShortcutCategory,
+    tc: &ThemeColors,
+    body: TextStyle,
+    small: TextStyle,
+) -> View {
     let heading = label(category.name)
-        .font_size(body)
+        .typography(body)
         .color(tc.text)
         .weight(FontWeight::SemiBold)
         .build()
@@ -408,15 +422,15 @@ fn build_category(category: &ShortcutCategory, tc: &ThemeColors, body: f32, smal
         .with_style(|s| s.width_percent(100.0))
 }
 
-fn shortcut_row(entry: &ShortcutEntry, tc: &ThemeColors, small: f32) -> View {
+fn shortcut_row(entry: &ShortcutEntry, tc: &ThemeColors, small: TextStyle) -> View {
     let description = label(entry.description)
-        .font_size(small)
+        .typography(small)
         .color(tc.text_secondary)
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
     let key_label = label(entry.keys)
-        .font_size(small)
+        .typography(small)
         .color(tc.text)
         .weight(FontWeight::Medium)
         .build()
@@ -490,9 +504,11 @@ mod tests {
     #[test]
     fn dialog_height_fits_all_content() {
         // Verify the estimate produces a reasonable height for current data.
-        // Using typical font sizes (body=13, small=11).
-        let body = 13.0;
-        let small = 11.0;
+        // Using the neutral ramp's body and caption tiers.
+        let scale = lumina_ui::theme::TypeScale::default();
+        let density = lumina_ui::theme::Density::default();
+        let body = scale.resolve(TextTier::Body, &density);
+        let small = scale.resolve(TextTier::Caption, &density);
         let mid = SHORTCUT_CATEGORIES.len().div_ceil(2);
         let left_h = estimate_column_height(&SHORTCUT_CATEGORIES[..mid], body, small);
         let right_h = estimate_column_height(&SHORTCUT_CATEGORIES[mid..], body, small);

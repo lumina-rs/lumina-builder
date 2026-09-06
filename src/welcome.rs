@@ -17,7 +17,7 @@ use std::rc::Rc;
 
 use lumina::{Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View};
 use lumina_ui::layout::{hstack, label, vstack};
-use lumina_ui::theme::TextTier;
+use lumina_ui::theme::{StyledText, TextStyle, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, ButtonVariant, scroll_view};
 use lumina_ui::{Modal, ModalBackdrop, ScrollState};
@@ -107,18 +107,18 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
     let density = theme.density().scale;
-    let body = theme.text_style(TextTier::Body).size;
-    let small = theme.text_style(TextTier::Caption).size;
+    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
 
     // ── Header ──────────────────────────────────────────────────────────
     let title = label("Lumina Builder")
-        .font_size(body + 12.0)
+        .typography(theme.text_style(TextTier::Display))
         .color(tc.text)
         .weight(FontWeight::Bold)
         .build();
 
     let tagline = label("Design Lumina UIs visually. Export to idiomatic Rust.")
-        .font_size(small + 1.0)
+        .typography(theme.text_style(TextTier::Callout))
         .color(tc.text_secondary)
         .build();
 
@@ -196,7 +196,7 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
     let recent_heading = section_label("Recent", tc.text_secondary, small);
 
     let recent_body: View = if recent.is_empty() {
-        empty_recent_state(tc, small)
+        empty_recent_state(tc, body, small)
     } else {
         let rows: Vec<View> = recent
             .iter()
@@ -291,18 +291,18 @@ fn spacer(height: f32) -> View {
     View::new().style(Style::new().height(height).width_percent(100.0))
 }
 
-fn section_label(text: &str, color: Color, font_size: f32) -> View {
+fn section_label(text: &str, color: Color, style: TextStyle) -> View {
     label(text)
-        .font_size(font_size)
+        .typography(style)
         .color(color)
         .weight(FontWeight::SemiBold)
         .build()
         .with_style(|s| s.padding_bottom(4.0))
 }
 
-fn subtitle_label(text: &str, tc: &ThemeColors, small: f32) -> View {
+fn subtitle_label(text: &str, tc: &ThemeColors, small: TextStyle) -> View {
     label(text)
-        .font_size(small)
+        .typography(small)
         .color(tc.text_tertiary)
         .build()
         .with_style(|s| s.padding_left(2.0))
@@ -314,8 +314,8 @@ fn recent_row(
     actions: WelcomeActions,
     visible: Signal<bool>,
     tc: &ThemeColors,
-    body: f32,
-    small: f32,
+    body: TextStyle,
+    small: TextStyle,
 ) -> View {
     let path = PathBuf::from(&entry.path);
     let name = path
@@ -333,7 +333,7 @@ fn recent_row(
 
     let title_color = if exists { tc.text } else { tc.text_secondary };
     let title_view = label(&name)
-        .font_size(body)
+        .typography(body)
         .color(title_color)
         .weight(FontWeight::SemiBold)
         .build();
@@ -344,12 +344,12 @@ fn recent_row(
         format!("Missing  \u{00B7}  {parent}")
     };
     let path_view = label(&path_text)
-        .font_size(small)
+        .typography(small)
         .color(tc.text_tertiary)
         .build();
 
     let time_view = label(&relative)
-        .font_size(small)
+        .typography(small)
         .color(tc.text_tertiary)
         .build();
 
@@ -402,17 +402,17 @@ fn recent_row(
     View::new()
 }
 
-fn empty_recent_state(tc: &ThemeColors, small: f32) -> View {
+fn empty_recent_state(tc: &ThemeColors, body: TextStyle, small: TextStyle) -> View {
     let icon = label("\u{2014}")
-        .font_size(small + 2.0)
+        .typography(body)
         .color(tc.text_tertiary)
         .build();
     let text = label("No recent projects")
-        .font_size(small)
+        .typography(small)
         .color(tc.text_tertiary)
         .build();
     let hint = label("New projects you save will appear here.")
-        .font_size(small)
+        .typography(small)
         .color(tc.text_tertiary)
         .build();
     vstack(vec![icon, text, hint])
