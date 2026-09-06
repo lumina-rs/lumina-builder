@@ -878,6 +878,7 @@ impl StudioTheme {
                 font_size: m.body,
                 line_height_multiplier: None,
                 stepper_width: 32.0,
+                field_gloss: None,
             },
 
             checkbox: CheckboxTheme {
@@ -890,6 +891,8 @@ impl StudioTheme {
                 checked_background: Some(pal!(ACCENT)),
                 check_color: Some(pal!(ACCENT_TEXT)),
                 hover_background: Some(pal!(HOVER_OVERLAY)),
+                unchecked_gloss: None,
+                checked_gloss: None,
                 font_size: m.body,
             },
 
@@ -1005,6 +1008,7 @@ impl StudioTheme {
                 hover_background: Some(pal!(SURFACE_3)),
                 selected_background: Some(pal!(ACCENT_SUBTLE)),
                 selected_text: Some(pal!(TEXT_PRIMARY)),
+                selected_gloss: None,
                 striped: false,
                 stripe_color: None,
             },
@@ -1040,6 +1044,9 @@ impl StudioTheme {
                 } else {
                     Color::hex(0x000000).with_alpha(0.35)
                 }),
+                track_gloss: None,
+                thumb_gloss: None,
+                thumb_hover_gloss: None,
                 auto_hide: true,
                 fade_duration: 0.12,
             },
@@ -1060,6 +1067,8 @@ impl StudioTheme {
                 border_bottom: Some((1.0, pal!(BORDER))),
                 border_left: None,
                 indicator_radius: 1.0,
+                active_gloss: None,
+                tab_corner_radii: [0.0; 4],
                 font_size: m.body,
             },
 
