@@ -19,7 +19,7 @@ use lumina::{
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::Theme;
-use lumina_ui::theme::{StyledText, TextTier};
+use lumina_ui::theme::{StyledText, TextStyle, TextTier};
 use lumina_ui::widgets::{
     self, ButtonVariant as UiButtonVariant, MenuEntry, NumberInputState, TextFieldState, drop_zone,
     menu, menu_item, menu_separator,
@@ -1657,7 +1657,9 @@ fn render_widget(
                 ButtonVariant::Danger => UiButtonVariant::Danger,
             };
             let mut b = widgets::button(text).variant(ui_variant).theme(theme);
-            if let Some(size) = style.font_size {
+            if let Some(ts) = resolved_text(style, theme) {
+                b = b.font_size(ts.size).font_weight(ts.weight);
+            } else if let Some(size) = style.font_size {
                 b = b.font_size(size);
             }
             if let Some(DescFontWeight::Bold) = style.font_weight {
@@ -1756,7 +1758,9 @@ fn render_widget(
         // ── Display ─────────────────────────────────────────────────────
         Widget::Label { text } => {
             let mut l = label(text);
-            if let Some(size) = style.font_size {
+            if let Some(ts) = resolved_text(style, theme) {
+                l = l.typography(ts);
+            } else if let Some(size) = style.font_size {
                 l = l.font_size(size);
             }
             if let Some(DescFontWeight::Bold) = style.font_weight {
@@ -1835,7 +1839,9 @@ fn render_widget(
                 BadgeVariant::Error => widgets::BadgeVariant::Error,
             };
             let mut b = widgets::badge(text).variant(ui_variant).theme(theme);
-            if let Some(size) = style.font_size {
+            if let Some(ts) = resolved_text(style, theme) {
+                b = b.font_size(ts.size).font_weight(ts.weight);
+            } else if let Some(size) = style.font_size {
                 b = b.font_size(size);
             }
             if let Some(DescFontWeight::Bold) = style.font_weight {
@@ -1845,7 +1851,9 @@ fn render_widget(
         }
         Widget::Chip { text, selected } => {
             let mut c = widgets::chip(text).selected(*selected).theme(theme);
-            if let Some(size) = style.font_size {
+            if let Some(ts) = resolved_text(style, theme) {
+                c = c.font_size(ts.size).font_weight(ts.weight);
+            } else if let Some(size) = style.font_size {
                 c = c.font_size(size);
             }
             if let Some(DescFontWeight::Bold) = style.font_weight {
@@ -2018,6 +2026,15 @@ const PLACEHOLDER_BORDER_COLOR: Color = Color::hex(0x888888);
 /// Renders as a dashed-border box with the container type label centered inside.
 /// This is purely a design-time affordance — it doesn't exist in the description
 /// format and won't appear in exported code.
+/// The node's text style when it names a ramp tier: the tier resolved
+/// through the designed app's theme, rescaled to an explicit `font_size` if
+/// one is set so the override keeps the tier's leading ratio.
+fn resolved_text(style: &NodeStyle, theme: &dyn Theme) -> Option<TextStyle> {
+    let tier = style.text_tier?;
+    let ts = theme.text_style(tier.into());
+    Some(style.font_size.map_or(ts, |size| ts.with_size(size)))
+}
+
 fn build_empty_container_placeholder(type_name: &str, theme: &dyn Theme) -> View {
     let text_color = theme.colors().text_secondary;
 
@@ -2508,6 +2525,27 @@ mod tests {
             &theme,
         );
         let _ = view;
+    }
+
+    #[test]
+    fn resolved_text_follows_the_tier_and_rescales_for_an_override() {
+        use crate::description::TextTier as DescTextTier;
+        let theme = test_theme();
+        let title = theme.text_style(TextTier::Title);
+
+        let mut style = NodeStyle::default();
+        assert!(resolved_text(&style, &theme).is_none());
+
+        style.text_tier = Some(DescTextTier::Title);
+        let ts = resolved_text(&style, &theme).expect("tier resolves");
+        assert_eq!(ts.size, title.size);
+        assert_eq!(ts.weight, title.weight);
+        assert_eq!(ts.line_height, title.line_height);
+
+        style.font_size = Some(40.0);
+        let ts = resolved_text(&style, &theme).expect("override resolves");
+        assert_eq!(ts.size, 40.0);
+        assert!((ts.line_height / ts.size - title.line_height / title.size).abs() < 1e-4);
     }
 
     #[test]

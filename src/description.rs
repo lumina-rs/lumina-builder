@@ -146,6 +146,72 @@ pub enum FontWeight {
     Bold,
 }
 
+/// A role in the app theme's type ramp; the text takes that tier's size,
+/// weight, leading, and tracking. Mirrors `lumina_ui::theme::TextTier` so
+/// a design file names the role rather than a size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TextTier {
+    Display,
+    Title,
+    Subtitle,
+    Heading,
+    Subheading,
+    Body,
+    Control,
+    Callout,
+    Caption,
+    Footnote,
+}
+
+impl TextTier {
+    /// Every tier, largest first — the order the inspector lists them.
+    pub const ALL: &'static [TextTier] = &[
+        TextTier::Display,
+        TextTier::Title,
+        TextTier::Subtitle,
+        TextTier::Heading,
+        TextTier::Subheading,
+        TextTier::Body,
+        TextTier::Control,
+        TextTier::Callout,
+        TextTier::Caption,
+        TextTier::Footnote,
+    ];
+
+    /// The tier's display name.
+    pub fn label(self) -> &'static str {
+        match self {
+            TextTier::Display => "Display",
+            TextTier::Title => "Title",
+            TextTier::Subtitle => "Subtitle",
+            TextTier::Heading => "Heading",
+            TextTier::Subheading => "Subheading",
+            TextTier::Body => "Body",
+            TextTier::Control => "Control",
+            TextTier::Callout => "Callout",
+            TextTier::Caption => "Caption",
+            TextTier::Footnote => "Footnote",
+        }
+    }
+}
+
+impl From<TextTier> for lumina_ui::theme::TextTier {
+    fn from(tier: TextTier) -> Self {
+        match tier {
+            TextTier::Display => Self::Display,
+            TextTier::Title => Self::Title,
+            TextTier::Subtitle => Self::Subtitle,
+            TextTier::Heading => Self::Heading,
+            TextTier::Subheading => Self::Subheading,
+            TextTier::Body => Self::Body,
+            TextTier::Control => Self::Control,
+            TextTier::Callout => Self::Callout,
+            TextTier::Caption => Self::Caption,
+            TextTier::Footnote => Self::Footnote,
+        }
+    }
+}
+
 // AlignItems and JustifyContent are re-exported from lumina (with serde
 // derives behind the "serde" feature gate).
 pub use lumina::{AlignItems, JustifyContent};
@@ -391,6 +457,10 @@ pub struct NodeStyle {
     pub opacity: Option<f32>,
 
     // ── Text ────────────────────────────────────────────────────────────
+    /// Ramp tier the text is set in. `font_size` overrides the tier's size
+    /// and keeps its leading ratio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_tier: Option<TextTier>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_size: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2520,11 +2590,13 @@ mod tests {
             }),
             background: Some(ColorValue::hex("#336699")),
             corner_radius: Some(8.0),
+            text_tier: Some(TextTier::Callout),
             font_size: Some(14.0),
             disabled: Some(true),
             ..Default::default()
         };
         let json = serde_json::to_string(&style).unwrap();
+        assert!(json.contains("\"text_tier\":\"Callout\""));
         let restored: NodeStyle = serde_json::from_str(&json).unwrap();
         assert_eq!(style, restored);
     }

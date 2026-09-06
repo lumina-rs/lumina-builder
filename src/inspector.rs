@@ -23,8 +23,8 @@ use lumina_ui::widgets::{
 
 use crate::description::{
     AlignItems, BadgeVariant, ButtonVariant, ColorValue, Dimension, Edges, EventAction,
-    FontWeight as DescFontWeight, JustifyContent, NodeStyle, Project, RepeaterBinding, Widget,
-    WidgetNode,
+    FontWeight as DescFontWeight, JustifyContent, NodeStyle, Project, RepeaterBinding,
+    TextTier as DescTextTier, Widget, WidgetNode,
 };
 use crate::undo::UndoStack;
 
@@ -2016,7 +2016,24 @@ fn build_style_editors(
 
     // ── Text ────────────────────────────────────────────────────────────
     items.push(section_label("Text", theme));
-    let fs_val = style.font_size.unwrap_or(14.0);
+    let tier_variants: Vec<(&str, DescTextTier)> =
+        DescTextTier::ALL.iter().map(|&t| (t.label(), t)).collect();
+    items.push(style_select_editor(
+        cache,
+        "Text Tier",
+        make_enum_options(&doc, node_id, &tier_variants, |s, v| s.text_tier = v),
+        style
+            .text_tier
+            .and_then(|t| DescTextTier::ALL.iter().position(|&c| c == t))
+            .map_or(0, |i| i + 1),
+        theme,
+    ));
+    // The size field shows the tier's size and clears back to it, so the
+    // override only survives while it differs from the ramp.
+    let tier_size = style
+        .text_tier
+        .map_or(14.0, |t| theme.text_style(t.into()).size);
+    let fs_val = style.font_size.unwrap_or(tier_size);
     let fs_num = cache
         .borrow_mut()
         .number_state("__style_font_size__", fs_val);
@@ -2032,7 +2049,7 @@ fn build_style_editors(
                     let id = node_id.to_string();
                     move |val: f32| {
                         doc.update_node(&id, move |node| {
-                            node.style.font_size = if (val - 14.0).abs() < 0.001 {
+                            node.style.font_size = if (val - tier_size).abs() < 0.001 {
                                 None
                             } else {
                                 Some(val)
