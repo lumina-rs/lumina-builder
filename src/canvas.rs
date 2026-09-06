@@ -18,6 +18,7 @@ use lumina::{
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
+use lumina_ui::theme::TextTier;
 use lumina_ui::theme::Theme;
 use lumina_ui::widgets::{
     self, ButtonVariant as UiButtonVariant, MenuEntry, NumberInputState, TextFieldState, drop_zone,
@@ -1885,7 +1886,7 @@ fn render_widget(
                 .map(|(i, item)| widgets::TreeNode::leaf(i as u64, item.clone()))
                 .collect();
             let tc = theme.colors();
-            let body = theme.font_size();
+            let body = theme.text_style(TextTier::Body).size;
             widgets::tree_view(&nodes, move |data, _depth, _selected| {
                 label(data.as_str()).font_size(body).color(tc.text).build()
             })
@@ -1895,7 +1896,7 @@ fn render_widget(
         }
         Widget::ListView { items } => {
             let text_color = theme.colors().text;
-            let body = theme.font_size();
+            let body = theme.text_style(TextTier::Body).size;
             let list_items: Vec<widgets::ListItem<String>> = items
                 .iter()
                 .enumerate()

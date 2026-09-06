@@ -11,6 +11,7 @@ use lumina::{AlignItems, CursorStyle, DragData, FontWeight, Role, Signal, Style,
 use lumina_ui::ScrollState;
 use lumina_ui::layout::{label, vstack};
 use lumina_ui::overlay::Tooltip;
+use lumina_ui::theme::TextTier;
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
     IconSource, TextFieldState, draggable, icon, panel, scroll_view, text_input,
@@ -265,8 +266,8 @@ impl PaletteState {
     pub fn build(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let body = theme.font_size();
-        let small = theme.small_size();
+        let body = theme.text_style(TextTier::Body).size;
+        let small = theme.text_style(TextTier::Caption).size;
 
         let header = label("Palette")
             .font_size(body)

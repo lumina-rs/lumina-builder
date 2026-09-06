@@ -14,6 +14,7 @@ use web_time::Instant;
 use lumina::{Color, EventResult, FontWeight, Role, Signal, View};
 use lumina_ui::ScrollState;
 use lumina_ui::layout::{divider, hstack, label, vstack};
+use lumina_ui::theme::TextTier;
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
     self, ColorSwatchState, NumberInputState, SelectOption, TextFieldState, panel, scroll_view,
@@ -167,8 +168,8 @@ impl InspectorState {
 
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let body = theme.font_size();
-        let small = theme.small_size();
+        let body = theme.text_style(TextTier::Body).size;
+        let small = theme.text_style(TextTier::Caption).size;
 
         let header = label("Inspector")
             .font_size(body)
@@ -576,7 +577,7 @@ fn build_property_editors(
         Widget::RadioGroup { options, selected } => {
             let items_text = options.join(", ");
             let tc = theme.colors();
-            let small = theme.small_size();
+            let small = theme.text_style(TextTier::Caption).size;
             vec![
                 label(format!("Options: {items_text}"))
                     .font_size(small)
@@ -832,7 +833,7 @@ fn build_property_editors(
         Widget::Tabs { labels, active } => {
             let items_text = labels.join(", ");
             let tc = theme.colors();
-            let small = theme.small_size();
+            let small = theme.text_style(TextTier::Caption).size;
             vec![
                 label(format!("Tabs: {items_text}"))
                     .font_size(small)
@@ -939,7 +940,7 @@ fn build_property_editors(
             properties,
         } => {
             let tc = theme.colors();
-            let small = theme.small_size();
+            let small = theme.text_style(TextTier::Caption).size;
             let mut v = vec![
                 label(format!("Type: {type_name}"))
                     .font_size(small)
@@ -961,7 +962,7 @@ fn build_property_editors(
         // ── Data ────────────────────────────────────────────────────────
         Widget::Table { columns, row_count } => {
             let tc = theme.colors();
-            let small = theme.small_size();
+            let small = theme.text_style(TextTier::Caption).size;
             let headers: String = columns
                 .iter()
                 .map(|c| c.header.as_str())
@@ -989,7 +990,7 @@ fn build_property_editors(
         }
         Widget::TreeView { items } => {
             let tc = theme.colors();
-            let small = theme.small_size();
+            let small = theme.text_style(TextTier::Caption).size;
             vec![
                 label(format!("Items: {}", items.len()))
                     .font_size(small)
@@ -999,7 +1000,7 @@ fn build_property_editors(
         }
         Widget::ListView { items } => {
             let tc = theme.colors();
-            let small = theme.small_size();
+            let small = theme.text_style(TextTier::Caption).size;
             vec![
                 label(format!("Items: {}", items.len()))
                     .font_size(small)
@@ -1011,7 +1012,7 @@ fn build_property_editors(
         // ── Navigation ─────────────────────────────────────────────────────
         Widget::Breadcrumb { segments, .. } => {
             let tc = theme.colors();
-            let small = theme.small_size();
+            let small = theme.text_style(TextTier::Caption).size;
             vec![
                 label(format!("Segments: {}", segments.join(" / ")))
                     .font_size(small)
@@ -1021,7 +1022,7 @@ fn build_property_editors(
         }
         Widget::MenuBar { labels } => {
             let tc = theme.colors();
-            let small = theme.small_size();
+            let small = theme.text_style(TextTier::Caption).size;
             vec![
                 label(format!("Menus: {}", labels.join(", ")))
                     .font_size(small)
@@ -1086,7 +1087,7 @@ fn build_property_editors(
         }
         Widget::Menu { items } => {
             let tc = theme.colors();
-            let small = theme.small_size();
+            let small = theme.text_style(TextTier::Caption).size;
             vec![
                 label(format!("Items: {}", items.join(", ")))
                     .font_size(small)
@@ -1145,7 +1146,7 @@ fn text_editor(
     theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut Widget, String),
 ) -> View {
-    let body = theme.font_size();
+    let body = theme.text_style(TextTier::Body).size;
     let tc = theme.colors();
     let state = cache.borrow_mut().text_state(label_text, value);
 
@@ -1179,7 +1180,7 @@ fn number_editor(
     theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut Widget, f32),
 ) -> View {
-    let body = theme.font_size();
+    let body = theme.text_style(TextTier::Body).size;
     let tc = theme.colors();
     let state = cache.borrow_mut().number_state(label_text, value);
 
@@ -1216,7 +1217,7 @@ fn enum_editor(
     theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut Widget, usize),
 ) -> View {
-    let body = theme.font_size();
+    let body = theme.text_style(TextTier::Body).size;
     let tc = theme.colors();
     let sig = cache.borrow_mut().enum_signal(label_text, current);
     let open = cache
@@ -1282,7 +1283,7 @@ fn name_editor(
     current_name: &str,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> View {
-    let body = theme.font_size();
+    let body = theme.text_style(TextTier::Body).size;
     let tc = theme.colors();
     let state = cache.borrow_mut().text_state("__name__", current_name);
 
@@ -1346,7 +1347,7 @@ fn slider_row(
     theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut NodeStyle, f32),
 ) -> View {
-    let body = theme.font_size();
+    let body = theme.text_style(TextTier::Body).size;
     let tc = theme.colors();
     let num = cache.borrow_mut().number_state(cache_key, value);
     let sig = num.signal();
@@ -1411,7 +1412,7 @@ fn dimension_editor(
     theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut NodeStyle, Option<Dimension>),
 ) -> View {
-    let body = theme.font_size();
+    let body = theme.text_style(TextTier::Body).size;
     let tc = theme.colors();
 
     let (mode_idx, num_val) = match value {
@@ -1518,7 +1519,7 @@ fn edges_editor(
     theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut NodeStyle, Option<Edges>),
 ) -> View {
-    let body = theme.font_size();
+    let body = theme.text_style(TextTier::Body).size;
     let tc = theme.colors();
 
     let [top, right, bottom, left] = match value {
@@ -1716,7 +1717,7 @@ fn color_editor(
     theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut NodeStyle, Option<ColorValue>),
 ) -> View {
-    let body = theme.font_size();
+    let body = theme.text_style(TextTier::Body).size;
     let tc = theme.colors();
 
     let color = value.as_ref().and_then(|c| c.to_color()).unwrap_or(default);
@@ -1773,7 +1774,7 @@ fn style_select_editor(
     current: usize,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> View {
-    let body = theme.font_size();
+    let body = theme.text_style(TextTier::Body).size;
     let tc = theme.colors();
 
     let sig = cache
@@ -1799,7 +1800,7 @@ fn style_select_editor(
 /// Section label helper for subsection headers.
 fn section_label(text: &str, theme: &dyn lumina_ui::theme::Theme) -> View {
     let tc = theme.colors();
-    let small = theme.small_size();
+    let small = theme.text_style(TextTier::Caption).size;
     label(text)
         .font_size(small)
         .color(tc.text_secondary)
@@ -1853,7 +1854,7 @@ fn build_style_editors(
         active_screen: active_screen.clone(),
         undo: undo.clone(),
     };
-    let body = theme.font_size();
+    let body = theme.text_style(TextTier::Body).size;
     let tc = theme.colors();
     let mut items = Vec::new();
 
@@ -2166,7 +2167,7 @@ fn build_repeater_editors(
     repeater: Option<&RepeaterBinding>,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
-    let body = theme.font_size();
+    let body = theme.text_style(TextTier::Body).size;
     let tc = theme.colors();
     let doc = DocRef {
         project: project.clone(),
@@ -2365,8 +2366,8 @@ fn build_event_editors(
     widget: &Widget,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
-    let body = theme.font_size();
-    let small = theme.small_size();
+    let body = theme.text_style(TextTier::Body).size;
+    let small = theme.text_style(TextTier::Caption).size;
     let tc = theme.colors();
     let doc = DocRef {
         project: project.clone(),

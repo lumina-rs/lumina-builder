@@ -19,6 +19,7 @@ use lumina_ui::layout::{divider, label, vstack};
 use lumina_ui::overlay::{
     Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration, Tooltip,
 };
+use lumina_ui::theme::TextTier;
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
     self, IconSource, MenuEntry, TextFieldState, ToolbarItem, drop_zone, icon, menu, menu_bar,
@@ -1952,7 +1953,7 @@ impl Workspace {
     fn build_status_bar(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let small = theme.small_size();
+        let small = theme.text_style(TextTier::Caption).size;
 
         let zoom_pct = (self.canvas.zoom.get() * 100.0) as u32;
         let sel_count = self.canvas.selection.get().len();
@@ -2023,7 +2024,7 @@ impl Workspace {
     fn build_screen_list(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let body = theme.font_size();
+        let body = theme.text_style(TextTier::Body).size;
         let proj = self.project.get();
         let active_idx = self.active_screen.get();
         let screen_count = proj.screens.len();
@@ -2117,8 +2118,8 @@ impl Workspace {
     ) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors().clone();
-        let body = theme.font_size();
-        let small = theme.small_size();
+        let body = theme.text_style(TextTier::Body).size;
+        let small = theme.text_style(TextTier::Caption).size;
         let text_color = if is_active { tc.primary } else { tc.text };
         let bg = if is_active {
             tc.primary.with_alpha(0.1)
@@ -2428,8 +2429,8 @@ impl Workspace {
 
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let body = theme.font_size();
-        let small = theme.small_size();
+        let body = theme.text_style(TextTier::Body).size;
+        let small = theme.text_style(TextTier::Caption).size;
 
         // Query input — autofocuses on open so the user can start typing
         // immediately. Pressing Enter picks the first hit; Escape closes.

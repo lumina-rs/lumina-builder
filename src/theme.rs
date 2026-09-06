@@ -21,9 +21,9 @@ use lumina_ui::theme::{
     DragTheme, FocusIndicatorStyle, FocusRingTheme, IconButtonMetrics, InteractionStates,
     LabelTheme, ListTheme, MenuBarTheme, MenuTheme, PanelTheme, ProgressTheme, RadioTheme,
     ScrollViewTheme, SelectTheme, ShadowLevel, ShadowPreset, ShortcutTheme, SliderTheme,
-    SplitViewTheme, StatusBarTheme, TableTheme, TabsTheme, TextInputTheme, Theme, ThemeAnimation,
-    ThemeColors, ThemeRadii, ThemeSpacing, ThumbMaterial, ThumbVisuals, ToastTheme, ToggleTheme,
-    ToolbarTheme, TooltipTheme, TypeScale,
+    SplitViewTheme, StatusBarTheme, TableTheme, TabsTheme, TextInputTheme, TextTier, Theme,
+    ThemeAnimation, ThemeColors, ThemeRadii, ThemeSpacing, ThumbMaterial, ThumbVisuals, ToastTheme,
+    ToggleTheme, ToolbarTheme, TooltipTheme, TypeRamp, TypeScale,
 };
 
 // =============================================================================
@@ -477,6 +477,29 @@ impl SizeMetrics {
         }
     }
 
+    /// The preset's type ramp.
+    ///
+    /// The four tabulated sizes anchor the ramp — `heading` is the dialog
+    /// and sheet title, `subheading` the emphasized row title, `body` the
+    /// reading and control size, `small` the caption — and the remaining
+    /// tiers sit at fixed offsets from them so every preset keeps the same
+    /// rhythm: display and title above the subtitle, a section heading one
+    /// step over the subheading, chrome one step over the caption, and the
+    /// footnote one step under it.
+    fn ramp(&self) -> TypeRamp {
+        TypeRamp::neutral()
+            .with_size(TextTier::Display, self.heading + 8.0)
+            .with_size(TextTier::Title, self.heading + 2.0)
+            .with_size(TextTier::Subtitle, self.heading)
+            .with_size(TextTier::Heading, self.subheading + 1.0)
+            .with_size(TextTier::Subheading, self.subheading)
+            .with_size(TextTier::Body, self.body)
+            .with_size(TextTier::Control, self.body)
+            .with_size(TextTier::Callout, self.small + 1.0)
+            .with_size(TextTier::Caption, self.small)
+            .with_size(TextTier::Footnote, self.small - 1.0)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn new(
         body: f32,
@@ -853,7 +876,7 @@ impl StudioTheme {
                 ghost_border_color: None,
                 disabled_background: Some(pal!(DISABLED_BG)),
                 disabled_text: Some(pal!(DISABLED_TEXT)),
-                font_size: m.body,
+                text: TextTier::Control,
                 gradient_strength: 0.0,
                 primary_surface: None,
                 secondary_surface: None,
@@ -875,7 +898,7 @@ impl StudioTheme {
                 cursor_color: Some(pal!(ACCENT)),
                 cursor_width: 1.5,
                 cursor_blink_ms: 530,
-                font_size: m.body,
+                text: TextTier::Control,
                 line_height_multiplier: None,
                 stepper_width: 32.0,
                 field_gloss: None,
@@ -893,7 +916,7 @@ impl StudioTheme {
                 hover_background: Some(pal!(HOVER_OVERLAY)),
                 unchecked_gloss: None,
                 checked_gloss: None,
-                font_size: m.body,
+                text: TextTier::Control,
             },
 
             slider: SliderTheme {
@@ -977,13 +1000,8 @@ impl StudioTheme {
             },
 
             label: LabelTheme {
-                font_size: m.body,
-                heading_size: m.heading,
-                subheading_size: m.subheading,
-                small_size: m.small,
                 color: Some(pal!(TEXT_PRIMARY)),
                 secondary_color: Some(pal!(TEXT_SECONDARY)),
-                line_height: 1.5,
             },
 
             panel: PanelTheme {
@@ -1069,7 +1087,7 @@ impl StudioTheme {
                 indicator_radius: 1.0,
                 active_gloss: None,
                 tab_corner_radii: [0.0; 4],
-                font_size: m.body,
+                text: TextTier::Control,
             },
 
             toast: ToastTheme {
@@ -1081,7 +1099,7 @@ impl StudioTheme {
                 text_color: Some(pal!(TEXT_PRIMARY)),
                 shadow: shadow_md.softness,
                 shadow_color: Some(shadow_md.color),
-                font_size: m.body,
+                text: TextTier::Body,
                 max_width: m.toast_max_width,
                 dismiss_placement: ControlPlacement::Inline,
                 dismiss_inset: 6.0,
@@ -1143,7 +1161,8 @@ impl StudioTheme {
                 separator_inset: 12.0,
                 separator_padding: 4.0,
 
-                section_font_size: m.small,
+                item_text: TextTier::Control,
+                section_text: TextTier::Footnote,
                 section_color: Some(pal!(TEXT_SECONDARY)),
                 section_padding_top: 8.0,
 
@@ -1156,7 +1175,7 @@ impl StudioTheme {
                 border_width: 1.0,
                 border_color: Some(pal!(BORDER)),
                 title_padding_horizontal: m.tab_padding_h,
-                title_font_size: m.body,
+                title_text: TextTier::Callout,
                 title_color: Some(pal!(TEXT_PRIMARY)),
                 active_background: Some(pal!(SURFACE_3)),
                 active_text: Some(pal!(TEXT_PRIMARY)),
@@ -1177,7 +1196,7 @@ impl StudioTheme {
                 checked_border: Some(pal!(ACCENT)),
                 dot_color: Some(pal!(ACCENT)),
                 hover_color: Some(pal!(HOVER_OVERLAY)),
-                font_size: m.body,
+                text: TextTier::Control,
                 ..RadioTheme::default()
             },
 
@@ -1198,7 +1217,6 @@ impl StudioTheme {
             table: TableTheme {
                 header_background: Some(pal!(SURFACE_1)),
                 header_text_color: Some(pal!(TEXT_SECONDARY)),
-                header_font_size: m.small,
                 border_color: Some(pal!(BORDER)),
                 stripe_color: Some(pal!(SURFACE_2)),
                 resize_handle_color: Some(pal!(BORDER)),
@@ -1217,12 +1235,12 @@ impl StudioTheme {
                 height: m.control_height * 0.55,
                 padding_horizontal: m.control_padding_h * 0.5,
                 corner_radius: None, // pill
-                font_size: m.small,
+                text: TextTier::Footnote,
                 border_width: 1.0,
                 chip_height: m.control_height * 0.7,
                 chip_padding_horizontal: m.control_padding_h * 0.6,
                 chip_corner_radius: None, // pill
-                chip_font_size: m.small,
+                chip_text: TextTier::Callout,
                 chip_border_width: 1.0,
             },
 
@@ -1237,13 +1255,13 @@ impl StudioTheme {
                 separator_width: 1.0,
                 separator_margin: 6.0,
                 icon_size: m.icon_glyph,
-                font_size: m.body,
+                text: TextTier::Callout,
                 item_padding: m.control_padding_h * 0.5,
                 item_radius: 4.0,
             },
 
             breadcrumb: BreadcrumbTheme {
-                font_size: m.small,
+                text: TextTier::Callout,
                 separator: "\u{203A}".to_string(), // ›
                 gap: 4.0,
             },
@@ -1255,7 +1273,7 @@ impl StudioTheme {
                 border_color: Some(pal!(BORDER)),
                 text_color: Some(pal!(TEXT_SECONDARY)),
                 padding_horizontal: m.item_padding,
-                font_size: m.small,
+                text: TextTier::Caption,
                 item_gap: m.item_padding,
             },
 
@@ -1267,7 +1285,7 @@ impl StudioTheme {
                     Scheme::HighContrast => highcontrast::SURFACE_0,
                 }),
                 text_color: Some(pal!(TEXT_PRIMARY)),
-                font_size: m.small,
+                text: TextTier::Caption,
                 padding_horizontal: 8.0,
                 padding_vertical: 4.0,
                 corner_radius: 4.0,
@@ -1281,7 +1299,8 @@ impl StudioTheme {
             },
 
             shortcut: ShortcutTheme {
-                font_size: m.small,
+                text: TextTier::Caption,
+                overlay_title: TextTier::Subtitle,
                 text_color: Some(pal!(TEXT_TERTIARY)),
                 overlay_width: 360.0,
                 overlay_padding: 24.0,
@@ -1307,8 +1326,8 @@ impl StudioTheme {
             dialog: DialogTheme {
                 width: 400.0,
                 padding: m.panel_padding + 4.0,
-                title_font_size: m.heading,
-                body_font_size: m.body,
+                title_text: TextTier::Subtitle,
+                body_text: TextTier::Body,
                 corner_radius: 8.0,
                 button_gap: 8.0,
                 section_gap: 16.0,
@@ -1486,18 +1505,8 @@ impl Theme for StudioTheme {
             body_weight: 400,
             heading_weight: 600,
             label_weight: 500,
-            line_height: 1.4,
+            ramp: SizeMetrics::from_preset(self.size).ramp(),
         }
-    }
-
-    fn font_size(&self) -> f32 {
-        self.label.font_size
-    }
-    fn heading_size(&self) -> f32 {
-        self.label.heading_size
-    }
-    fn small_size(&self) -> f32 {
-        self.label.small_size
     }
 }
 
@@ -1799,26 +1808,15 @@ mod tests {
             for pair in sizes.windows(2) {
                 let smaller = StudioTheme::from_scheme(scheme, pair[0]);
                 let larger = StudioTheme::from_scheme(scheme, pair[1]);
-                assert!(
-                    larger.font_size() > smaller.font_size(),
-                    "body: {:?} ({}) should be < {:?} ({}) for {scheme:?}",
-                    pair[0],
-                    smaller.font_size(),
-                    pair[1],
-                    larger.font_size(),
-                );
-                assert!(
-                    larger.heading_size() > smaller.heading_size(),
-                    "heading: {:?} should be < {:?} for {scheme:?}",
-                    pair[0],
-                    pair[1],
-                );
-                assert!(
-                    larger.small_size() > smaller.small_size(),
-                    "small: {:?} should be < {:?} for {scheme:?}",
-                    pair[0],
-                    pair[1],
-                );
+                for tier in TextTier::ALL {
+                    let (lo, hi) = (smaller.text_style(tier).size, larger.text_style(tier).size);
+                    assert!(
+                        hi > lo,
+                        "{tier:?}: {:?} ({lo}) should be < {:?} ({hi}) for {scheme:?}",
+                        pair[0],
+                        pair[1],
+                    );
+                }
             }
         }
     }
@@ -1826,7 +1824,7 @@ mod tests {
     #[test]
     fn control_heights_exceed_body_font() {
         for t in all_themes() {
-            let body = t.font_size();
+            let body = t.text_style(TextTier::Body).size;
             assert!(
                 t.button().height >= body,
                 "button height ({}) < body ({}) for {:?}/{:?}",
@@ -1858,9 +1856,9 @@ mod tests {
     fn all_metrics_are_positive() {
         for t in all_themes() {
             let desc = format!("{:?}/{:?}", t.scheme(), t.size_preset());
-            assert!(t.font_size() > 0.0, "font_size for {desc}");
-            assert!(t.heading_size() > 0.0, "heading_size for {desc}");
-            assert!(t.small_size() > 0.0, "small_size for {desc}");
+            for tier in TextTier::ALL {
+                assert!(t.text_style(tier).size >= 10.0, "{tier:?} for {desc}");
+            }
             assert!(t.button().height > 0.0, "button.height for {desc}");
             assert!(t.text_input().height > 0.0, "text_input.height for {desc}");
             assert!(t.checkbox().size > 0.0, "checkbox.size for {desc}");

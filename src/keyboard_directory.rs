@@ -7,6 +7,7 @@
 
 use lumina::{AlignItems, FontWeight, Overflow, Role, Signal, Style, View};
 use lumina_ui::layout::{hstack, label, vstack};
+use lumina_ui::theme::TextTier;
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, ButtonVariant};
 use lumina_ui::{Modal, ModalBackdrop};
@@ -275,8 +276,8 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
     let density = theme.density().scale;
-    let body = theme.font_size();
-    let small = theme.small_size();
+    let body = theme.text_style(TextTier::Body).size;
+    let small = theme.text_style(TextTier::Caption).size;
 
     // ── Header ──────────────────────────────────────────────────────────
     let title = label("Keyboard Shortcuts")

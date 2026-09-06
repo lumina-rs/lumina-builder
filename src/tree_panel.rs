@@ -17,6 +17,7 @@ use lumina_ui::ScrollState;
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::label;
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
+use lumina_ui::theme::TextTier;
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::widgets::{
     MenuEntry, TextFieldState, TreeNode, icon, menu, menu_item, menu_separator, panel, scroll_view,
@@ -200,8 +201,8 @@ impl TreePanelState {
     pub fn build(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors().clone();
-        let body = theme.font_size();
-        let small = theme.small_size();
+        let body = theme.text_style(TextTier::Body).size;
+        let small = theme.text_style(TextTier::Caption).size;
 
         let proj = self.canvas.project.get();
         let idx = self.canvas.active_screen.get();
