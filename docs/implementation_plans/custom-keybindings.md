@@ -3,7 +3,7 @@
 Design for user-remappable keyboard shortcuts in Lumina Builder.
 
 **Status:** Proposed
-**Depends on:** Keyboard directory modal (in progress)
+**Depends on:** Keyboard directory modal (done — `src/keyboard_directory.rs`, Help > Keyboard Shortcuts… / Cmd+/)
 
 ---
 
