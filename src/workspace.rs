@@ -3,7 +3,7 @@
 //! Ties together palette (left), canvas (center), and inspector (right)
 //! in a split-pane layout with toolbar and status bar.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 #[cfg(feature = "profiler")]
@@ -720,18 +720,6 @@ pub struct Workspace {
     pub search_query: TextFieldState,
     /// Scroll state for the search results list.
     search_results_scroll: Signal<ScrollState>,
-
-    // Layout-derived scroll bounds (Rc<Cell> to avoid reactive rebuild loops).
-    pub palette_content_h: Rc<Cell<f32>>,
-    pub palette_viewport_h: Rc<Cell<f32>>,
-    pub inspector_content_h: Rc<Cell<f32>>,
-    pub inspector_viewport_h: Rc<Cell<f32>>,
-    pub screen_content_h: Rc<Cell<f32>>,
-    pub screen_viewport_h: Rc<Cell<f32>>,
-    pub prefs_content_h: Rc<Cell<f32>>,
-    pub prefs_viewport_h: Rc<Cell<f32>>,
-    pub layers_content_h: Rc<Cell<f32>>,
-    pub layers_viewport_h: Rc<Cell<f32>>,
 }
 
 impl Workspace {
@@ -792,16 +780,6 @@ impl Workspace {
             search_visible: Signal::new(false),
             search_query: TextFieldState::new(""),
             search_results_scroll: Signal::new(ScrollState::new()),
-            palette_content_h: Rc::new(Cell::new(0.0)),
-            palette_viewport_h: Rc::new(Cell::new(0.0)),
-            inspector_content_h: Rc::new(Cell::new(0.0)),
-            inspector_viewport_h: Rc::new(Cell::new(0.0)),
-            screen_content_h: Rc::new(Cell::new(0.0)),
-            screen_viewport_h: Rc::new(Cell::new(0.0)),
-            prefs_content_h: Rc::new(Cell::new(0.0)),
-            prefs_viewport_h: Rc::new(Cell::new(0.0)),
-            layers_content_h: Rc::new(Cell::new(0.0)),
-            layers_viewport_h: Rc::new(Cell::new(0.0)),
         }
     }
 
