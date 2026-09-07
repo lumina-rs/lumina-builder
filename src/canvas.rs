@@ -1910,12 +1910,16 @@ fn render_widget(
                 .enumerate()
                 .map(|(i, item)| widgets::ListItem::new(i as u64, item.clone()))
                 .collect();
-            widgets::list_view(&list_items, move |data, _selected| {
-                label(data.as_str())
-                    .typography(body)
-                    .color(text_color)
-                    .build()
-            })
+            widgets::list_view(
+                &widgets::ListState::new(),
+                list_items,
+                move |data, _selected| {
+                    label(data.as_str())
+                        .typography(body)
+                        .color(text_color)
+                        .build()
+                },
+            )
             .viewport_height(120.0)
             .theme(theme)
             .build()
