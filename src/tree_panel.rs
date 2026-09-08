@@ -27,6 +27,7 @@ use lumina_ui::widgets::{
 use crate::canvas::CanvasState;
 use crate::description::{Widget, WidgetNode};
 use crate::icons::TreeIcons;
+use crate::shortcuts;
 
 // =============================================================================
 // Constants
@@ -488,21 +489,21 @@ impl TreePanelState {
 
             let mut entries: Vec<MenuEntry> = vec![
                 menu_item("Cut")
-                    .shortcut("\u{2318}X")
+                    .shortcut(shortcuts::cut())
                     .action({
                         let c = canvas.clone();
                         move || c.cut_selected()
                     })
                     .into(),
                 menu_item("Copy")
-                    .shortcut("\u{2318}C")
+                    .shortcut(shortcuts::copy())
                     .action({
                         let c = canvas.clone();
                         move || c.copy_selected()
                     })
                     .into(),
                 menu_item("Paste")
-                    .shortcut("\u{2318}V")
+                    .shortcut(shortcuts::paste())
                     .disabled(!has_clipboard)
                     .action({
                         let c = canvas.clone();
@@ -510,14 +511,14 @@ impl TreePanelState {
                     })
                     .into(),
                 menu_item("Duplicate")
-                    .shortcut("\u{2318}D")
+                    .shortcut(shortcuts::duplicate())
                     .action({
                         let c = canvas.clone();
                         move || c.duplicate_selected()
                     })
                     .into(),
                 menu_item("Delete")
-                    .shortcut("\u{232B}")
+                    .shortcut(shortcuts::delete_selected())
                     .action({
                         let c = canvas.clone();
                         move || c.delete_selected()
@@ -543,7 +544,7 @@ impl TreePanelState {
             entries.push(menu_separator());
             entries.extend([
                 menu_item("Wrap in VStack")
-                    .shortcut("\u{2318}G")
+                    .shortcut(shortcuts::wrap_in_container())
                     .action({
                         let c = canvas.clone();
                         move || c.wrap_selected_in(Widget::VStack { gap: Some(8.0) })
@@ -568,7 +569,7 @@ impl TreePanelState {
                     })
                     .into(),
                 menu_item("Unwrap")
-                    .shortcut("\u{21E7}\u{2318}G")
+                    .shortcut(shortcuts::unwrap_container())
                     .disabled(!is_container)
                     .action({
                         let c = canvas.clone();
@@ -596,7 +597,7 @@ impl TreePanelState {
             // Nothing targeted — just paste (mirrors the canvas fallback).
             vec![
                 menu_item("Paste")
-                    .shortcut("\u{2318}V")
+                    .shortcut(shortcuts::paste())
                     .disabled(!has_clipboard)
                     .action({
                         let c = canvas.clone();

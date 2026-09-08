@@ -3,14 +3,16 @@
 //! Shows shortcuts organized by category in a two-column layout for
 //! easy scanning. The dialog sizes itself to fit all content so
 //! everything is visible at a glance. Opened via the Help menu or
-//! Cmd+/.
+//! its own shortcut.
 
-use lumina::{AlignItems, FontWeight, Overflow, Role, Signal, Style, View};
+use lumina::{AlignItems, FontWeight, Overflow, Role, Shortcut, Signal, Style, View};
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::{StyledText, TextStyle, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, ButtonVariant};
 use lumina_ui::{Modal, ModalBackdrop};
+
+use crate::shortcuts;
 
 // =============================================================================
 // State
@@ -48,185 +50,92 @@ impl Default for KeyboardDirectoryState {
 
 /// A single shortcut entry for display.
 struct ShortcutEntry {
-    keys: &'static str,
+    keys: Shortcut,
     description: &'static str,
 }
 
 /// A named category of shortcuts.
 struct ShortcutCategory {
     name: &'static str,
-    entries: &'static [ShortcutEntry],
+    entries: Vec<ShortcutEntry>,
+}
+
+fn entry(keys: Shortcut, description: &'static str) -> ShortcutEntry {
+    ShortcutEntry { keys, description }
 }
 
 /// All keyboard shortcuts in the app, organized by category.
-///
-/// Mac symbols: \u{2318} Cmd, \u{21E7} Shift, \u{2325} Option/Alt,
-/// \u{232B} Delete/Backspace
-const SHORTCUT_CATEGORIES: &[ShortcutCategory] = &[
-    ShortcutCategory {
-        name: "File",
-        entries: &[
-            ShortcutEntry {
-                keys: "\u{2318}N",
-                description: "New project",
-            },
-            ShortcutEntry {
-                keys: "\u{2318}O",
-                description: "Open project",
-            },
-            ShortcutEntry {
-                keys: "\u{2318}S",
-                description: "Save",
-            },
-            ShortcutEntry {
-                keys: "\u{21E7}\u{2318}S",
-                description: "Save as\u{2026}",
-            },
-        ],
-    },
-    ShortcutCategory {
-        name: "Edit",
-        entries: &[
-            ShortcutEntry {
-                keys: "\u{2318}Z",
-                description: "Undo",
-            },
-            ShortcutEntry {
-                keys: "\u{21E7}\u{2318}Z",
-                description: "Redo",
-            },
-            ShortcutEntry {
-                keys: "\u{2318}X",
-                description: "Cut",
-            },
-            ShortcutEntry {
-                keys: "\u{2318}C",
-                description: "Copy",
-            },
-            ShortcutEntry {
-                keys: "\u{2318}V",
-                description: "Paste",
-            },
-            ShortcutEntry {
-                keys: "\u{2318}D",
-                description: "Duplicate",
-            },
-            ShortcutEntry {
-                keys: "\u{232B}",
-                description: "Delete selected",
-            },
-        ],
-    },
-    ShortcutCategory {
-        name: "Canvas",
-        entries: &[
-            ShortcutEntry {
-                keys: "\u{2318}G",
-                description: "Wrap in container",
-            },
-            ShortcutEntry {
-                keys: "\u{21E7}\u{2318}G",
-                description: "Unwrap container",
-            },
-            ShortcutEntry {
-                keys: "\u{2318}F",
-                description: "Search project",
-            },
-            ShortcutEntry {
-                keys: "Esc",
-                description: "Dismiss",
-            },
-        ],
-    },
-    ShortcutCategory {
-        name: "Tools",
-        entries: &[
-            ShortcutEntry {
-                keys: "V",
-                description: "Selection tool",
-            },
-            ShortcutEntry {
-                keys: "H",
-                description: "Hand tool",
-            },
-            ShortcutEntry {
-                keys: "Space",
-                description: "Hold to pan",
-            },
-        ],
-    },
-    ShortcutCategory {
-        name: "View",
-        entries: &[
-            ShortcutEntry {
-                keys: "\u{2318}0",
-                description: "Zoom to fit",
-            },
-            ShortcutEntry {
-                keys: "\u{2318}1",
-                description: "Zoom to selection",
-            },
-            ShortcutEntry {
-                keys: "\u{2318}]",
-                description: "Increase UI size",
-            },
-            ShortcutEntry {
-                keys: "\u{2318}[",
-                description: "Decrease UI size",
-            },
-            ShortcutEntry {
-                keys: "\u{21E7}D",
-                description: "Cycle theme",
-            },
-        ],
-    },
-    ShortcutCategory {
-        name: "Alignment",
-        entries: &[
-            ShortcutEntry {
-                keys: "\u{2318}\u{2325}\u{2190}",
-                description: "Align left",
-            },
-            ShortcutEntry {
-                keys: "\u{2318}\u{2325}\u{2192}",
-                description: "Align right",
-            },
-            ShortcutEntry {
-                keys: "\u{2318}\u{2325}\u{2191}",
-                description: "Align top",
-            },
-            ShortcutEntry {
-                keys: "\u{2318}\u{2325}\u{2193}",
-                description: "Align bottom",
-            },
-            ShortcutEntry {
-                keys: "\u{2318}\u{2325}H",
-                description: "Center horizontally",
-            },
-            ShortcutEntry {
-                keys: "\u{2318}\u{2325}M",
-                description: "Center vertically",
-            },
-        ],
-    },
-    ShortcutCategory {
-        name: "App",
-        entries: &[
-            ShortcutEntry {
-                keys: "\u{2318},",
-                description: "Preferences",
-            },
-            ShortcutEntry {
-                keys: "\u{2318}/",
-                description: "Keyboard shortcuts",
-            },
-            ShortcutEntry {
-                keys: "\u{2318}Q",
-                description: "Quit",
-            },
-        ],
-    },
-];
+fn shortcut_categories() -> Vec<ShortcutCategory> {
+    vec![
+        ShortcutCategory {
+            name: "File",
+            entries: vec![
+                entry(shortcuts::new_project(), "New project"),
+                entry(shortcuts::open_project(), "Open project"),
+                entry(shortcuts::save(), "Save"),
+                entry(shortcuts::save_as(), "Save as\u{2026}"),
+            ],
+        },
+        ShortcutCategory {
+            name: "Edit",
+            entries: vec![
+                entry(shortcuts::undo(), "Undo"),
+                entry(shortcuts::redo(), "Redo"),
+                entry(shortcuts::cut(), "Cut"),
+                entry(shortcuts::copy(), "Copy"),
+                entry(shortcuts::paste(), "Paste"),
+                entry(shortcuts::duplicate(), "Duplicate"),
+                entry(shortcuts::delete_selected(), "Delete selected"),
+            ],
+        },
+        ShortcutCategory {
+            name: "Canvas",
+            entries: vec![
+                entry(shortcuts::wrap_in_container(), "Wrap in container"),
+                entry(shortcuts::unwrap_container(), "Unwrap container"),
+                entry(shortcuts::search_project(), "Search project"),
+                entry(shortcuts::dismiss(), "Dismiss"),
+            ],
+        },
+        ShortcutCategory {
+            name: "Tools",
+            entries: vec![
+                entry(shortcuts::selection_tool(), "Selection tool"),
+                entry(shortcuts::hand_tool(), "Hand tool"),
+                entry(shortcuts::pan_while_held(), "Hold to pan"),
+            ],
+        },
+        ShortcutCategory {
+            name: "View",
+            entries: vec![
+                entry(shortcuts::zoom_to_fit(), "Zoom to fit"),
+                entry(shortcuts::zoom_to_selection(), "Zoom to selection"),
+                entry(shortcuts::increase_ui_size(), "Increase UI size"),
+                entry(shortcuts::decrease_ui_size(), "Decrease UI size"),
+                entry(shortcuts::cycle_theme(), "Cycle theme"),
+            ],
+        },
+        ShortcutCategory {
+            name: "Alignment",
+            entries: vec![
+                entry(shortcuts::align_left(), "Align left"),
+                entry(shortcuts::align_right(), "Align right"),
+                entry(shortcuts::align_top(), "Align top"),
+                entry(shortcuts::align_bottom(), "Align bottom"),
+                entry(shortcuts::center_horizontally(), "Center horizontally"),
+                entry(shortcuts::center_vertically(), "Center vertically"),
+            ],
+        },
+        ShortcutCategory {
+            name: "App",
+            entries: vec![
+                entry(shortcuts::preferences(), "Preferences"),
+                entry(shortcuts::keyboard_directory(), "Keyboard shortcuts"),
+                entry(shortcuts::quit(), "Quit"),
+            ],
+        },
+    ]
+}
 
 // =============================================================================
 // Build
@@ -307,9 +216,9 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
     // ── Two-column shortcut grid ────────────────────────────────────────
     // Split categories across two columns for scanability; an odd count
     // leaves the extra category on the left.
-    let mid = SHORTCUT_CATEGORIES.len().div_ceil(2);
-    let left_cats = &SHORTCUT_CATEGORIES[..mid];
-    let right_cats = &SHORTCUT_CATEGORIES[mid..];
+    let categories = shortcut_categories();
+    let mid = categories.len().div_ceil(2);
+    let (left_cats, right_cats) = categories.split_at(mid);
 
     let left_col = build_column(left_cats, tc, body, small);
     let right_col = build_column(right_cats, tc, body, small);
@@ -412,7 +321,7 @@ fn build_category(
 
     let mut rows: Vec<View> = vec![heading];
 
-    for entry in category.entries {
+    for entry in &category.entries {
         rows.push(shortcut_row(entry, tc, small));
     }
 
@@ -429,7 +338,7 @@ fn shortcut_row(entry: &ShortcutEntry, tc: &ThemeColors, small: TextStyle) -> Vi
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
-    let key_label = label(entry.keys)
+    let key_label = label(entry.keys.display())
         .typography(small)
         .color(tc.text)
         .weight(FontWeight::Medium)
@@ -474,7 +383,7 @@ mod tests {
 
     #[test]
     fn categories_are_non_empty() {
-        for category in SHORTCUT_CATEGORIES {
+        for category in shortcut_categories() {
             assert!(
                 !category.name.is_empty(),
                 "category name should not be empty"
@@ -488,14 +397,13 @@ mod tests {
     }
 
     #[test]
-    fn all_entries_have_keys_and_descriptions() {
-        for category in SHORTCUT_CATEGORIES {
-            for entry in category.entries {
-                assert!(!entry.keys.is_empty(), "shortcut key should not be empty");
+    fn all_entries_have_descriptions() {
+        for category in shortcut_categories() {
+            for entry in &category.entries {
                 assert!(
                     !entry.description.is_empty(),
-                    "description should not be empty for key '{}'",
-                    entry.keys
+                    "description should not be empty for shortcut '{}'",
+                    entry.keys.display()
                 );
             }
         }
@@ -509,9 +417,10 @@ mod tests {
         let density = lumina_ui::theme::Density::default();
         let body = scale.resolve(TextTier::Body, &density);
         let small = scale.resolve(TextTier::Caption, &density);
-        let mid = SHORTCUT_CATEGORIES.len().div_ceil(2);
-        let left_h = estimate_column_height(&SHORTCUT_CATEGORIES[..mid], body, small);
-        let right_h = estimate_column_height(&SHORTCUT_CATEGORIES[mid..], body, small);
+        let categories = shortcut_categories();
+        let (left, right) = categories.split_at(categories.len().div_ceil(2));
+        let left_h = estimate_column_height(left, body, small);
+        let right_h = estimate_column_height(right, body, small);
 
         // Both columns should be non-trivial height
         assert!(left_h > 200.0, "left column too short: {left_h}");

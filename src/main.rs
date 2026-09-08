@@ -15,6 +15,7 @@ mod palette;
 mod preferences;
 mod preferences_dialog;
 mod project_file;
+mod shortcuts;
 mod theme;
 mod tree_panel;
 mod undo;
@@ -28,7 +29,7 @@ mod workspace;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use lumina::{Key, Modifier, Shortcut};
+use lumina::Key;
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::theme::ThemeContext;
 
@@ -131,7 +132,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         // ── Theme shortcuts ────────────────────────────────────────────
-        .shortcut(Shortcut::new(Modifier::Shift, Key::D), "Cycle theme", {
+        .shortcut(shortcuts::cycle_theme(), "Cycle theme", {
             let appearance = appearance.clone();
             let widget_icons = widget_icons.clone();
             move || {
@@ -145,183 +146,135 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 save_preferences(&appearance);
             }
         })
-        .shortcut(
-            Shortcut::new(Modifier::Primary, Key::BracketRight),
-            "Increase UI size",
-            {
-                let appearance = appearance.clone();
-                let widget_icons = widget_icons.clone();
-                move || {
-                    let current = appearance.size_preset.get_untracked();
-                    let next = current.next();
-                    if next != current {
-                        appearance.size_preset.set(next);
-                        set_studio_theme(
-                            appearance.scheme.get_untracked(),
-                            next,
-                            widget_icons.get(),
-                        );
-                        save_preferences(&appearance);
-                    }
+        .shortcut(shortcuts::increase_ui_size(), "Increase UI size", {
+            let appearance = appearance.clone();
+            let widget_icons = widget_icons.clone();
+            move || {
+                let current = appearance.size_preset.get_untracked();
+                let next = current.next();
+                if next != current {
+                    appearance.size_preset.set(next);
+                    set_studio_theme(appearance.scheme.get_untracked(), next, widget_icons.get());
+                    save_preferences(&appearance);
                 }
-            },
-        )
-        .shortcut(
-            Shortcut::new(Modifier::Primary, Key::BracketLeft),
-            "Decrease UI size",
-            {
-                let appearance = appearance.clone();
-                let widget_icons = widget_icons.clone();
-                move || {
-                    let current = appearance.size_preset.get_untracked();
-                    let prev = current.prev();
-                    if prev != current {
-                        appearance.size_preset.set(prev);
-                        set_studio_theme(
-                            appearance.scheme.get_untracked(),
-                            prev,
-                            widget_icons.get(),
-                        );
-                        save_preferences(&appearance);
-                    }
+            }
+        })
+        .shortcut(shortcuts::decrease_ui_size(), "Decrease UI size", {
+            let appearance = appearance.clone();
+            let widget_icons = widget_icons.clone();
+            move || {
+                let current = appearance.size_preset.get_untracked();
+                let prev = current.prev();
+                if prev != current {
+                    appearance.size_preset.set(prev);
+                    set_studio_theme(appearance.scheme.get_untracked(), prev, widget_icons.get());
+                    save_preferences(&appearance);
                 }
-            },
-        )
-        .shortcut(Shortcut::quit(), "Quit", || {
+            }
+        })
+        .shortcut(shortcuts::quit(), "Quit", || {
             #[cfg(not(target_arch = "wasm32"))]
             std::process::exit(0);
         })
         // ── File shortcuts ───────────────────────────────────────────────
-        .shortcut(Shortcut::new(Modifier::Primary, Key::N), "New project", {
+        .shortcut(shortcuts::new_project(), "New project", {
             let ws = ws.clone();
             move || ws.new_project()
         })
-        .shortcut(Shortcut::new(Modifier::Primary, Key::O), "Open project", {
+        .shortcut(shortcuts::open_project(), "Open project", {
             let ws = ws.clone();
             move || ws.open_project()
         })
-        .shortcut(Shortcut::new(Modifier::Primary, Key::S), "Save", {
+        .shortcut(shortcuts::save(), "Save", {
             let ws = ws.clone();
             move || {
                 ws.save();
             }
         })
-        .shortcut(
-            Shortcut::with_modifiers([Modifier::Primary, Modifier::Shift], Key::S),
-            "Save As\u{2026}",
-            {
-                let ws = ws.clone();
-                move || {
-                    ws.save_as();
-                }
-            },
-        )
+        .shortcut(shortcuts::save_as(), "Save As\u{2026}", {
+            let ws = ws.clone();
+            move || {
+                ws.save_as();
+            }
+        })
         // ── Preferences shortcut ─────────────────────────────────────
-        .shortcut(
-            Shortcut::new(Modifier::Primary, Key::Comma),
-            "Preferences",
-            {
-                let prefs = prefs_state.clone();
-                move || {
-                    let is_open = prefs.visible.get();
-                    if is_open {
-                        // Closing via shortcut acts like Cancel — revert to snapshot.
-                        if let Some(snapshot) = prefs.open_snapshot.get() {
-                            prefs.apply_settings(&snapshot);
-                        }
-                        prefs.open_snapshot.set(None);
-                        prefs.visible.set(false);
-                    } else {
-                        prefs.visible.set(true);
+        .shortcut(shortcuts::preferences(), "Preferences", {
+            let prefs = prefs_state.clone();
+            move || {
+                let is_open = prefs.visible.get();
+                if is_open {
+                    // Closing via shortcut acts like Cancel — revert to snapshot.
+                    if let Some(snapshot) = prefs.open_snapshot.get() {
+                        prefs.apply_settings(&snapshot);
                     }
+                    prefs.open_snapshot.set(None);
+                    prefs.visible.set(false);
+                } else {
+                    prefs.visible.set(true);
                 }
-            },
-        )
+            }
+        })
         // ── Undo/Redo shortcuts ──────────────────────────────────────────
-        .shortcut(Shortcut::new(Modifier::Primary, Key::Z), "Undo", {
+        .shortcut(shortcuts::undo(), "Undo", {
             let ws = ws.clone();
             move || ws.undo()
         })
-        .shortcut(
-            Shortcut::with_modifiers([Modifier::Primary, Modifier::Shift], Key::Z),
-            "Redo",
-            {
-                let ws = ws.clone();
-                move || ws.redo()
-            },
-        )
+        .shortcut(shortcuts::redo(), "Redo", {
+            let ws = ws.clone();
+            move || ws.redo()
+        })
         // ── Canvas editing shortcuts ───────────────────────────────────
-        .shortcut(Shortcut::key_only(Key::Backspace), "Delete selected", {
+        .shortcut(shortcuts::delete_selected(), "Delete selected", {
             let canvas = ws.canvas.clone();
             move || canvas.delete_selected()
         })
-        .shortcut(Shortcut::key_only(Key::Delete), "Delete selected", {
+        .shortcut(shortcuts::delete_selected_forward(), "Delete selected", {
             let canvas = ws.canvas.clone();
             move || canvas.delete_selected()
         })
-        .shortcut(Shortcut::new(Modifier::Primary, Key::X), "Cut", {
+        .shortcut(shortcuts::cut(), "Cut", {
             let canvas = ws.canvas.clone();
             move || canvas.cut_selected()
         })
-        .shortcut(Shortcut::copy(), "Copy", {
+        .shortcut(shortcuts::copy(), "Copy", {
             let canvas = ws.canvas.clone();
             move || canvas.copy_selected()
         })
-        .shortcut(Shortcut::paste(), "Paste", {
+        .shortcut(shortcuts::paste(), "Paste", {
             let canvas = ws.canvas.clone();
             move || canvas.paste()
         })
-        .shortcut(Shortcut::new(Modifier::Primary, Key::D), "Duplicate", {
+        .shortcut(shortcuts::duplicate(), "Duplicate", {
             let canvas = ws.canvas.clone();
             move || canvas.duplicate_selected()
         })
-        .shortcut(
-            Shortcut::new(Modifier::Primary, Key::G),
-            "Wrap in container",
-            {
-                let canvas = ws.canvas.clone();
-                move || canvas.wrap_selected()
-            },
-        )
-        .shortcut(
-            Shortcut::with_modifiers([Modifier::Primary, Modifier::Shift], Key::G),
-            "Unwrap container",
-            {
-                let canvas = ws.canvas.clone();
-                move || canvas.unwrap_selected()
-            },
-        )
+        .shortcut(shortcuts::wrap_in_container(), "Wrap in container", {
+            let canvas = ws.canvas.clone();
+            move || canvas.wrap_selected()
+        })
+        .shortcut(shortcuts::unwrap_container(), "Unwrap container", {
+            let canvas = ws.canvas.clone();
+            move || canvas.unwrap_selected()
+        })
         // ── Canvas zoom shortcuts ─────────────────────────────────────
-        .shortcut(
-            Shortcut::new(Modifier::Primary, Key::Num0),
-            "Zoom to fit",
-            {
-                let canvas = ws.canvas.clone();
-                move || canvas.zoom_to_fit()
-            },
-        )
-        .shortcut(
-            Shortcut::new(Modifier::Primary, Key::Num1),
-            "Zoom to selection",
-            {
-                let canvas = ws.canvas.clone();
-                move || canvas.zoom_to_selection()
-            },
-        )
+        .shortcut(shortcuts::zoom_to_fit(), "Zoom to fit", {
+            let canvas = ws.canvas.clone();
+            move || canvas.zoom_to_fit()
+        })
+        .shortcut(shortcuts::zoom_to_selection(), "Zoom to selection", {
+            let canvas = ws.canvas.clone();
+            move || canvas.zoom_to_selection()
+        })
         // ── Search ─────────────────────────────────────────────────────
-        .shortcut(
-            Shortcut::new(Modifier::Primary, Key::F),
-            "Search project",
-            {
-                let ws = ws.clone();
-                move || ws.toggle_search()
-            },
-        )
+        .shortcut(shortcuts::search_project(), "Search project", {
+            let ws = ws.clone();
+            move || ws.toggle_search()
+        })
         // ── Escape (global — fires even when a text input has focus) ──
         // Priority: search palette > screen rename > tree panel rename.
         // Each check is gated so Escape is a no-op when nothing dismissable
         // is open, allowing the key to propagate normally.
-        .global_shortcut(Shortcut::key_only(Key::Escape), "Dismiss", {
+        .global_shortcut(shortcuts::dismiss(), "Dismiss", {
             let ws = ws.clone();
             move || {
                 if ws.search_visible.get_untracked() {
@@ -334,11 +287,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         // ── Tool mode shortcuts ────────────────────────────────────────
-        .shortcut(Shortcut::key_only(Key::V), "Selection tool", {
+        .shortcut(shortcuts::selection_tool(), "Selection tool", {
             let tool_mode = ws.canvas.tool_mode.clone();
             move || tool_mode.set(canvas::ToolMode::Select)
         })
-        .shortcut(Shortcut::key_only(Key::H), "Hand tool", {
+        .shortcut(shortcuts::hand_tool(), "Hand tool", {
             let tool_mode = ws.canvas.tool_mode.clone();
             move || tool_mode.set(canvas::ToolMode::Pan)
         })
@@ -346,70 +299,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Cmd+Alt+arrow aligns the selection's flow-container parent along
         // the corresponding edge; Cmd+Alt+H/V centers. No-ops silently when
         // the selection's parent isn't a flow container.
-        .shortcut(
-            Shortcut::with_modifiers([Modifier::Primary, Modifier::Alt], Key::Left),
-            "Align left",
-            {
-                let canvas = ws.canvas.clone();
-                move || canvas.align_selected(canvas::AlignAction::Left)
-            },
-        )
-        .shortcut(
-            Shortcut::with_modifiers([Modifier::Primary, Modifier::Alt], Key::Right),
-            "Align right",
-            {
-                let canvas = ws.canvas.clone();
-                move || canvas.align_selected(canvas::AlignAction::Right)
-            },
-        )
-        .shortcut(
-            Shortcut::with_modifiers([Modifier::Primary, Modifier::Alt], Key::Up),
-            "Align top",
-            {
-                let canvas = ws.canvas.clone();
-                move || canvas.align_selected(canvas::AlignAction::Top)
-            },
-        )
-        .shortcut(
-            Shortcut::with_modifiers([Modifier::Primary, Modifier::Alt], Key::Down),
-            "Align bottom",
-            {
-                let canvas = ws.canvas.clone();
-                move || canvas.align_selected(canvas::AlignAction::Bottom)
-            },
-        )
-        .shortcut(
-            Shortcut::with_modifiers([Modifier::Primary, Modifier::Alt], Key::H),
-            "Center horizontally",
-            {
-                let canvas = ws.canvas.clone();
-                move || canvas.align_selected(canvas::AlignAction::CenterH)
-            },
-        )
-        .shortcut(
-            Shortcut::with_modifiers([Modifier::Primary, Modifier::Alt], Key::M),
-            "Center vertically",
-            {
-                let canvas = ws.canvas.clone();
-                move || canvas.align_selected(canvas::AlignAction::CenterV)
-            },
-        )
+        .shortcut(shortcuts::align_left(), "Align left", {
+            let canvas = ws.canvas.clone();
+            move || canvas.align_selected(canvas::AlignAction::Left)
+        })
+        .shortcut(shortcuts::align_right(), "Align right", {
+            let canvas = ws.canvas.clone();
+            move || canvas.align_selected(canvas::AlignAction::Right)
+        })
+        .shortcut(shortcuts::align_top(), "Align top", {
+            let canvas = ws.canvas.clone();
+            move || canvas.align_selected(canvas::AlignAction::Top)
+        })
+        .shortcut(shortcuts::align_bottom(), "Align bottom", {
+            let canvas = ws.canvas.clone();
+            move || canvas.align_selected(canvas::AlignAction::Bottom)
+        })
+        .shortcut(shortcuts::center_horizontally(), "Center horizontally", {
+            let canvas = ws.canvas.clone();
+            move || canvas.align_selected(canvas::AlignAction::CenterH)
+        })
+        .shortcut(shortcuts::center_vertically(), "Center vertically", {
+            let canvas = ws.canvas.clone();
+            move || canvas.align_selected(canvas::AlignAction::CenterV)
+        })
         // ── Keyboard shortcut directory ─────────────────────────────────
-        .shortcut(
-            Shortcut::new(Modifier::Primary, Key::Slash),
-            "Keyboard shortcuts",
-            {
-                let kbd = kbd_state.clone();
-                move || {
-                    let is_open = kbd.visible.get();
-                    if is_open {
-                        kbd.visible.set(false);
-                    } else {
-                        kbd.open();
-                    }
+        .shortcut(shortcuts::keyboard_directory(), "Keyboard shortcuts", {
+            let kbd = kbd_state.clone();
+            move || {
+                let is_open = kbd.visible.get();
+                if is_open {
+                    kbd.visible.set(false);
+                } else {
+                    kbd.open();
                 }
-            },
-        )
+            }
+        })
         // ── Build UI ────────────────────────────────────────────────────
         .build({
             let scheme = scheme.clone();

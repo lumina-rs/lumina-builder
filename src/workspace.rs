@@ -13,6 +13,8 @@ use lumina::{
     CursorStyle, DragData, EventResult, Key, KeyEvent, Role, Signal, Style, StyleOverride, View,
 };
 use lumina_ui::ScrollState;
+
+use crate::shortcuts;
 use lumina_ui::component;
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::{divider, label, vstack};
@@ -1433,23 +1435,23 @@ impl Workspace {
 
                 vec![
                     menu_item("New")
-                        .shortcut("\u{2318}N")
+                        .shortcut(shortcuts::new_project())
                         .action(move || ws_new.new_project())
                         .into(),
                     menu_item("Open\u{2026}")
-                        .shortcut("\u{2318}O")
+                        .shortcut(shortcuts::open_project())
                         .action(move || ws_open.open_project())
                         .into(),
                     menu_item("Open Recent").submenu(recent_entries).into(),
                     menu_separator(),
                     menu_item("Save")
-                        .shortcut("\u{2318}S")
+                        .shortcut(shortcuts::save())
                         .action(move || {
                             ws_save.save();
                         })
                         .into(),
                     menu_item("Save As\u{2026}")
-                        .shortcut("\u{21E7}\u{2318}S")
+                        .shortcut(shortcuts::save_as())
                         .action(move || {
                             ws_save_as.save_as();
                         })
@@ -1472,7 +1474,7 @@ impl Workspace {
                         .into(),
                     menu_separator(),
                     menu_item("Export\u{2026}")
-                        .shortcut("\u{21E7}\u{2318}E")
+                        .shortcut(shortcuts::export())
                         .disabled(true)
                         .into(),
                 ]
@@ -1482,7 +1484,7 @@ impl Workspace {
                 let can_redo = self.undo.borrow().can_redo();
                 vec![
                     menu_item("Undo")
-                        .shortcut("\u{2318}Z")
+                        .shortcut(shortcuts::undo())
                         .disabled(!can_undo)
                         .action({
                             let undo = self.undo.clone();
@@ -1505,7 +1507,7 @@ impl Workspace {
                         })
                         .into(),
                     menu_item("Redo")
-                        .shortcut("\u{21E7}\u{2318}Z")
+                        .shortcut(shortcuts::redo())
                         .disabled(!can_redo)
                         .action({
                             let undo = self.undo.clone();
@@ -1529,7 +1531,7 @@ impl Workspace {
                         .into(),
                     menu_separator(),
                     menu_item("Preferences\u{2026}")
-                        .shortcut("\u{2318},")
+                        .shortcut(shortcuts::preferences())
                         .action({
                             let visible = self.prefs.visible.clone();
                             move || visible.set(true)
@@ -1541,22 +1543,26 @@ impl Workspace {
                 "View",
                 vec![
                     menu_item("Zoom In")
-                        .shortcut("\u{2318}+")
+                        .shortcut(shortcuts::zoom_in())
                         .disabled(true)
                         .into(),
                     menu_item("Zoom Out")
-                        .shortcut("\u{2318}\u{2212}")
+                        .shortcut(shortcuts::zoom_out())
                         .disabled(true)
                         .into(),
-                    menu_item("Zoom to Fit").shortcut("\u{2318}0").into(),
-                    menu_item("Zoom to Selection").shortcut("\u{2318}1").into(),
+                    menu_item("Zoom to Fit")
+                        .shortcut(shortcuts::zoom_to_fit())
+                        .into(),
+                    menu_item("Zoom to Selection")
+                        .shortcut(shortcuts::zoom_to_selection())
+                        .into(),
                 ],
             ),
             menu_bar_item("Help", {
                 let kbd_visible = self.keyboard_directory.visible.clone();
                 vec![
                     menu_item("Keyboard Shortcuts\u{2026}")
-                        .shortcut("\u{2318}/")
+                        .shortcut(shortcuts::keyboard_directory())
                         .action(move || kbd_visible.set(true))
                         .into(),
                 ]
@@ -1836,14 +1842,20 @@ impl Workspace {
                     let canvas = self.canvas.clone();
                     move || canvas.zoom_to_fit()
                 })
-                .with_tooltip("Zoom to fit (\u{2318}0)"),
+                .with_tooltip(format!(
+                    "Zoom to fit ({})",
+                    shortcuts::zoom_to_fit().display()
+                )),
             );
             items.push(
                 ToolbarItem::icon(wi.fullscreen_exit, "Zoom to selection", {
                     let canvas = self.canvas.clone();
                     move || canvas.zoom_to_selection()
                 })
-                .with_tooltip("Zoom to selection (\u{2318}1)"),
+                .with_tooltip(format!(
+                    "Zoom to selection ({})",
+                    shortcuts::zoom_to_selection().display()
+                )),
             );
         }
 
@@ -1870,19 +1882,22 @@ impl Workspace {
             items.push(align_btn(
                 ti.align_left,
                 "Align left",
-                "Align left (\u{2318}\u{2325}\u{2190})",
+                &format!("Align left ({})", shortcuts::align_left().display()),
                 AlignAction::Left,
             ));
             items.push(align_btn(
                 ti.align_center_h,
                 "Align center horizontal",
-                "Align center (\u{2318}\u{2325}H)",
+                &format!(
+                    "Align center ({})",
+                    shortcuts::center_horizontally().display()
+                ),
                 AlignAction::CenterH,
             ));
             items.push(align_btn(
                 ti.align_right,
                 "Align right",
-                "Align right (\u{2318}\u{2325}\u{2192})",
+                &format!("Align right ({})", shortcuts::align_right().display()),
                 AlignAction::Right,
             ));
 
@@ -1891,19 +1906,22 @@ impl Workspace {
             items.push(align_btn(
                 ti.align_top,
                 "Align top",
-                "Align top (\u{2318}\u{2325}\u{2191})",
+                &format!("Align top ({})", shortcuts::align_top().display()),
                 AlignAction::Top,
             ));
             items.push(align_btn(
                 ti.align_center_v,
                 "Align center vertical",
-                "Align middle (\u{2318}\u{2325}M)",
+                &format!(
+                    "Align middle ({})",
+                    shortcuts::center_vertically().display()
+                ),
                 AlignAction::CenterV,
             ));
             items.push(align_btn(
                 ti.align_bottom,
                 "Align bottom",
-                "Align bottom (\u{2318}\u{2325}\u{2193})",
+                &format!("Align bottom ({})", shortcuts::align_bottom().display()),
                 AlignAction::Bottom,
             ));
 

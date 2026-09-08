@@ -29,6 +29,7 @@ use crate::description::{
     AppTheme, BadgeVariant, ButtonVariant, FontWeight as DescFontWeight, NodeStyle, Project,
     Widget, WidgetNode,
 };
+use crate::shortcuts;
 use crate::undo::UndoStack;
 
 // =============================================================================
@@ -567,21 +568,21 @@ impl CanvasState {
 
                     vec![
                         menu_item("Cut")
-                            .shortcut("\u{2318}X")
+                            .shortcut(shortcuts::cut())
                             .action({
                                 let c = c.clone();
                                 move || c.cut_selected()
                             })
                             .into(),
                         menu_item("Copy")
-                            .shortcut("\u{2318}C")
+                            .shortcut(shortcuts::copy())
                             .action({
                                 let c = c.clone();
                                 move || c.copy_selected()
                             })
                             .into(),
                         menu_item("Paste")
-                            .shortcut("\u{2318}V")
+                            .shortcut(shortcuts::paste())
                             .disabled(!has_clipboard)
                             .action({
                                 let c = c.clone();
@@ -589,14 +590,14 @@ impl CanvasState {
                             })
                             .into(),
                         menu_item("Duplicate")
-                            .shortcut("\u{2318}D")
+                            .shortcut(shortcuts::duplicate())
                             .action({
                                 let c = c.clone();
                                 move || c.duplicate_selected()
                             })
                             .into(),
                         menu_item("Delete")
-                            .shortcut("\u{232B}")
+                            .shortcut(shortcuts::delete_selected())
                             .action({
                                 let c = c.clone();
                                 move || c.delete_selected()
@@ -604,7 +605,7 @@ impl CanvasState {
                             .into(),
                         menu_separator(),
                         menu_item("Wrap in VStack")
-                            .shortcut("\u{2318}G")
+                            .shortcut(shortcuts::wrap_in_container())
                             .action({
                                 let c = c.clone();
                                 move || c.wrap_selected_in(Widget::VStack { gap: Some(8.0) })
@@ -629,7 +630,7 @@ impl CanvasState {
                             })
                             .into(),
                         menu_item("Unwrap")
-                            .shortcut("\u{21E7}\u{2318}G")
+                            .shortcut(shortcuts::unwrap_container())
                             .disabled(!is_container)
                             .action({
                                 let c = c.clone();
@@ -656,7 +657,7 @@ impl CanvasState {
                     // Right-clicked on empty canvas — paste only
                     vec![
                         menu_item("Paste")
-                            .shortcut("\u{2318}V")
+                            .shortcut(shortcuts::paste())
                             .disabled(!has_clipboard)
                             .action({
                                 let c = c.clone();
