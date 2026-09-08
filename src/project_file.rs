@@ -20,6 +20,7 @@ use lumina::FileFilter;
 use crate::description::Project;
 
 /// Extension used for Lumina project files.
+#[cfg(not(target_arch = "wasm32"))]
 pub const FILE_EXTENSION: &str = "lumina";
 
 /// File filter for open/save dialogs.
@@ -32,6 +33,7 @@ pub const FILE_FILTER: FileFilter = FileFilter::new("Lumina Project", &["lumina"
 
 /// Errors that can occur when reading or writing a project file.
 #[derive(Debug)]
+#[cfg(not(target_arch = "wasm32"))]
 pub enum ProjectFileError {
     /// Filesystem I/O failure (missing file, permission denied, disk full).
     Io(std::io::Error),
@@ -39,6 +41,7 @@ pub enum ProjectFileError {
     Parse(serde_json::Error),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl std::fmt::Display for ProjectFileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -48,6 +51,7 @@ impl std::fmt::Display for ProjectFileError {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl std::error::Error for ProjectFileError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
@@ -57,12 +61,14 @@ impl std::error::Error for ProjectFileError {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl From<std::io::Error> for ProjectFileError {
     fn from(e: std::io::Error) -> Self {
         Self::Io(e)
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl From<serde_json::Error> for ProjectFileError {
     fn from(e: serde_json::Error) -> Self {
         Self::Parse(e)
@@ -168,6 +174,7 @@ impl ProjectFile {
     }
 
     /// Marks the given project state as the new clean baseline.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn mark_clean(&mut self, project: &Project) {
         self.clean_state = project.clone();
     }

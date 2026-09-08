@@ -15,7 +15,9 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use lumina::{Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View};
+use lumina::{Color, FontWeight, Overflow, Role, Signal, Style, View};
+#[cfg(not(target_arch = "wasm32"))]
+use lumina::{CursorStyle, StyleOverride};
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::{StyledText, TextStyle, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
@@ -396,8 +398,8 @@ fn recent_row(
     _actions: WelcomeActions,
     _visible: Signal<bool>,
     _tc: &ThemeColors,
-    _body: f32,
-    _small: f32,
+    _body: TextStyle,
+    _small: TextStyle,
 ) -> View {
     View::new()
 }
@@ -425,6 +427,7 @@ fn empty_recent_state(tc: &ThemeColors, body: TextStyle, small: TextStyle) -> Vi
 /// purpose — the welcome screen needs an at-a-glance recency cue, not
 /// minute-precision. "Today / Yesterday / 3 days ago / 2 weeks ago /
 /// N months ago / N years ago".
+#[cfg(not(target_arch = "wasm32"))]
 fn format_relative_time(unix_seconds: u64) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

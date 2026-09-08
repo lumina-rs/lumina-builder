@@ -210,6 +210,7 @@ impl CanvasBackground {
 // =============================================================================
 
 /// Maximum number of recent projects to remember.
+#[cfg(not(target_arch = "wasm32"))]
 pub const MAX_RECENT_PROJECTS: usize = 10;
 
 /// Project-related settings.
@@ -241,6 +242,7 @@ impl ProjectSettings {
     /// recently-touched project always lands at position 0 with no duplicate
     /// stale entry trailing behind it. The list is then trimmed to
     /// [`MAX_RECENT_PROJECTS`].
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn touch_recent(&mut self, path: impl Into<String>) {
         let path = path.into();
         self.recent_projects.retain(|r| r.path != path);
@@ -258,6 +260,7 @@ impl ProjectSettings {
 
     /// Removes any recent project entry matching `path`. Used when a recent
     /// entry is found to no longer exist on disk.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn forget_recent(&mut self, path: &str) {
         self.recent_projects.retain(|r| r.path != path);
     }
@@ -265,6 +268,7 @@ impl ProjectSettings {
 
 /// Returns the current Unix timestamp in seconds, or `0` on systems where
 /// the clock is somehow before 1970 (only possible on misconfigured devices).
+#[cfg(not(target_arch = "wasm32"))]
 fn now_unix_seconds() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
