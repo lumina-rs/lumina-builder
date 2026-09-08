@@ -2,18 +2,16 @@
 # https://embarkstudios.github.io/cargo-deny/
 
 [advisories]
+db-path = "~/.cargo/advisory-db"
+db-urls = ["https://github.com/rustsec/advisory-db"]
+# Vulnerable and unlicensed crates are errors by default. Unmaintained is
+# scoped to direct dependencies: the transitive unmaintained crates (the
+# gtk3 bindings via tray-icon, ttf-parser via cosmic-text, paste via wgpu,
+# proc-macro-error via gtk3-macros) are ecosystem facts not actionable here.
+unmaintained = "workspace"
+yanked = "warn"
 ignore = [
-    # GTK3 bindings — unmaintained but required by tray-icon (transitive dep via lumina).
-    { id = "RUSTSEC-2024-0412", reason = "gdk: transitive GTK3 dep from tray-icon" },
-    { id = "RUSTSEC-2024-0413", reason = "atk: transitive GTK3 dep from tray-icon" },
-    { id = "RUSTSEC-2024-0415", reason = "gtk: transitive GTK3 dep from tray-icon" },
-    { id = "RUSTSEC-2024-0416", reason = "atk-sys: transitive GTK3 dep from tray-icon" },
-    { id = "RUSTSEC-2024-0418", reason = "gdk-sys: transitive GTK3 dep from tray-icon" },
-    { id = "RUSTSEC-2024-0419", reason = "gtk3-macros: transitive GTK3 dep from tray-icon" },
-    { id = "RUSTSEC-2024-0420", reason = "gtk-sys: transitive GTK3 dep from tray-icon" },
     { id = "RUSTSEC-2024-0429", reason = "glib VariantStrIter unsoundness — not exercised" },
-    { id = "RUSTSEC-2024-0436", reason = "paste: unmaintained, transitive via metal/wgpu" },
-    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error: unmaintained, transitive via gtk3-macros" },
 ]
 
 [licenses]

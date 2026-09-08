@@ -43,6 +43,12 @@ jobs:
           ssh-key: ${{ secrets.LUMINA_DEVTOOLS_DEPLOY_KEY }}
           path: lumina-devtools
 
+      # gtk3/libxdo: lumina's desktop stack links tray-icon and muda on
+      # Linux. wayland/xkbcommon: winit's Linux backends.
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libxdo-dev libwayland-dev libxkbcommon-dev
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -121,15 +127,6 @@ jobs:
         with:
           components: rustfmt
       - run: cargo fmt --check
-
-  audit:
-    name: Security Audit
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
 
   deny:
     name: cargo-deny
