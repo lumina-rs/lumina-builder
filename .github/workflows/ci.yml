@@ -49,6 +49,49 @@ jobs:
         working-directory: lumina-builder
         run: cargo clippy -- -D warnings
 
+  wasm:
+    name: Web (wasm32)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: lumina-builder
+
+      # Sibling path dependencies
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/lumina
+          path: lumina
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/lumina-ui
+          path: lumina-ui
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/cargo-ship
+          path: cargo-ship
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: lumina-builder
+          key: wasm32
+
+      # The web build is what `trunk serve` ships; nothing native exercises
+      # the wasm-only code paths, so this is the only gate that catches
+      # drift behind a `cfg(target_arch = "wasm32")`.
+      - name: cargo check (wasm32)
+        working-directory: lumina-builder
+        run: cargo check --target wasm32-unknown-unknown
+
+      - name: cargo clippy (wasm32)
+        working-directory: lumina-builder
+        run: cargo clippy --target wasm32-unknown-unknown -- -D warnings
+
   fmt:
     name: Format
     runs-on: ubuntu-latest
