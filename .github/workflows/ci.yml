@@ -19,19 +19,29 @@ jobs:
         with:
           path: lumina-builder
 
-      # Sibling path dependencies
+      # Sibling path dependencies, read through per-repo deploy keys.
+      # fontdf and lumina-devtools are optional deps of lumina and lumina-ui
+      # that cargo still has to see to resolve the graph.
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository_owner }}/lumina
+          repository: lumina-rs/lumina
+          ssh-key: ${{ secrets.LUMINA_DEPLOY_KEY }}
           path: lumina
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository_owner }}/lumina-ui
+          repository: lumina-rs/lumina-ui
+          ssh-key: ${{ secrets.LUMINA_UI_DEPLOY_KEY }}
           path: lumina-ui
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository_owner }}/cargo-ship
-          path: cargo-ship
+          repository: lumina-rs/fontdf
+          ssh-key: ${{ secrets.FONTDF_DEPLOY_KEY }}
+          path: fontdf
+      - uses: actions/checkout@v4
+        with:
+          repository: lumina-rs/lumina-devtools
+          ssh-key: ${{ secrets.LUMINA_DEVTOOLS_DEPLOY_KEY }}
+          path: lumina-devtools
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -57,19 +67,29 @@ jobs:
         with:
           path: lumina-builder
 
-      # Sibling path dependencies
+      # Sibling path dependencies, read through per-repo deploy keys.
+      # fontdf and lumina-devtools are optional deps of lumina and lumina-ui
+      # that cargo still has to see to resolve the graph.
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository_owner }}/lumina
+          repository: lumina-rs/lumina
+          ssh-key: ${{ secrets.LUMINA_DEPLOY_KEY }}
           path: lumina
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository_owner }}/lumina-ui
+          repository: lumina-rs/lumina-ui
+          ssh-key: ${{ secrets.LUMINA_UI_DEPLOY_KEY }}
           path: lumina-ui
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository_owner }}/cargo-ship
-          path: cargo-ship
+          repository: lumina-rs/fontdf
+          ssh-key: ${{ secrets.FONTDF_DEPLOY_KEY }}
+          path: fontdf
+      - uses: actions/checkout@v4
+        with:
+          repository: lumina-rs/lumina-devtools
+          ssh-key: ${{ secrets.LUMINA_DEVTOOLS_DEPLOY_KEY }}
+          path: lumina-devtools
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -119,18 +139,29 @@ jobs:
         with:
           path: lumina-builder
 
+      # Sibling path dependencies, read through per-repo deploy keys.
+      # fontdf and lumina-devtools are optional deps of lumina and lumina-ui
+      # that cargo still has to see to resolve the graph.
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository_owner }}/lumina
+          repository: lumina-rs/lumina
+          ssh-key: ${{ secrets.LUMINA_DEPLOY_KEY }}
           path: lumina
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository_owner }}/lumina-ui
+          repository: lumina-rs/lumina-ui
+          ssh-key: ${{ secrets.LUMINA_UI_DEPLOY_KEY }}
           path: lumina-ui
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository_owner }}/cargo-ship
-          path: cargo-ship
+          repository: lumina-rs/fontdf
+          ssh-key: ${{ secrets.FONTDF_DEPLOY_KEY }}
+          path: fontdf
+      - uses: actions/checkout@v4
+        with:
+          repository: lumina-rs/lumina-devtools
+          ssh-key: ${{ secrets.LUMINA_DEVTOOLS_DEPLOY_KEY }}
+          path: lumina-devtools
 
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
