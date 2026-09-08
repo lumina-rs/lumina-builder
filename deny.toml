@@ -12,6 +12,12 @@ unmaintained = "workspace"
 yanked = "warn"
 ignore = [
     { id = "RUSTSEC-2024-0429", reason = "glib VariantStrIter unsoundness — not exercised" },
+    # quick-xml DoS advisories: reached only through wayland-scanner, a
+    # build-time proc-macro parsing the locked, trusted Wayland protocol
+    # XML — never attacker-controlled input. Same reasoning as lumina's
+    # deny.toml; drop when wayland-scanner releases against quick-xml >= 0.41.
+    "RUSTSEC-2026-0194",
+    "RUSTSEC-2026-0195",
 ]
 
 [licenses]
