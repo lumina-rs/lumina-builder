@@ -354,18 +354,12 @@ impl PaletteState {
             .fill()
             .build();
 
-        // Splits the sidebar evenly with the layers panel: a zero basis keeps
-        // the palette's long list from outweighing a short layer tree, and a
-        // percent height would claim the whole column.
+        // Shares the sidebar evenly with the layers panel; a percent height
+        // here would claim the whole column.
         panel()
             .corner_radius(0.0)
             .build(vec![scrollable])
-            .with_style(|s| {
-                s.width_percent(100.0)
-                    .flex_grow(1.0)
-                    .flex_basis(0.0)
-                    .min_height(0.0)
-            })
+            .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0))
             .role(Role::Navigation)
             .label("Widget palette")
     }
