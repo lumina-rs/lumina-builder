@@ -99,6 +99,10 @@ cargo run
 
 Requires sibling checkouts of `lumina` and `lumina-ui` at `../lumina` and `../lumina-ui`.
 
+## Contributing
+
+Bug reports and feature requests are welcome without a patch — open an [issue](https://github.com/lumina-rs/lumina-builder/issues). See [CONTRIBUTING.md](CONTRIBUTING.md) for what makes a report actionable, where code belongs between the builder and lumina-ui, the UX conventions, and the checks CI runs.
+
 ## License
 
 MIT OR Apache-2.0
