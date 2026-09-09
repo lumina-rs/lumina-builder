@@ -9,7 +9,8 @@
 //! the snapshot taken when the dialog was opened.
 
 use lumina::{
-    AlignItems, EventResult, FontWeight, Key, KeyEvent, Overflow, Role, Signal, Style, View,
+    AlignItems, CursorStyle, EventResult, FontWeight, Key, KeyEvent, Overflow, Role, Signal, Style,
+    StyleOverride, View,
 };
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
@@ -197,6 +198,7 @@ impl PreferencesState {
                 } else {
                     lumina::Color::TRANSPARENT
                 };
+                let hover_bg = tc.primary.with_alpha(if is_active { 0.14 } else { 0.06 });
                 label(*name)
                     .typography(body)
                     .color(text_color)
@@ -206,7 +208,9 @@ impl PreferencesState {
                             .width_percent(100.0)
                             .background(bg)
                             .corner_radius(4.0)
+                            .cursor(CursorStyle::Pointer)
                     })
+                    .hover_style(StyleOverride::new().background(hover_bg))
                     .role(Role::Tab)
                     .label(*name)
                     .on_click({
@@ -616,6 +620,75 @@ mod tests {
     use super::*;
     use crate::preferences::{LiveAppearance, Settings};
     use lumina::ViewTree;
+
+    struct FlatMeasurer;
+    impl lumina::TextMeasurer for FlatMeasurer {
+        fn measure_text(
+            &mut self,
+            text: &str,
+            font_size: f32,
+            line_height: f32,
+            _: Option<f32>,
+            _: Option<u16>,
+            _: Option<&str>,
+        ) -> (f32, f32) {
+            (text.len() as f32 * font_size * 0.6, line_height)
+        }
+    }
+
+    /// Hover over a dropdown trigger inside the open modal must reach it: the
+    /// overlay tree shares the app's interaction context, and the renderer's
+    /// spring for the trigger must then move toward the hover style.
+    #[test]
+    fn dropdowns_inside_the_modal_take_hover() {
+        use lumina::{InteractionContext, PointerEvent, PointerEventKind, Style, Transition};
+        use lumina_ui::StandardResolver;
+
+        lumina_ui::reset_build_ids();
+        let settings = Settings::default();
+        let state = PreferencesState::new(&settings, LiveAppearance::from_settings(&settings));
+        state.visible.set(true);
+        let root = View::new()
+            .style(Style::new().width(1400.0).height(900.0))
+            .child(state.build());
+        let mut tree = ViewTree::new(root).expect("root");
+        tree.set_overlay_resolver(Some(Box::new(StandardResolver::new())));
+        tree.compute_layout_with_text(1400.0, 900.0, &mut FlatMeasurer)
+            .expect("layout");
+
+        let layer = tree.overlays().next().expect("the modal layer");
+        let mut triggers = Vec::new();
+        layer.tree.for_each_view(|v| {
+            if let Some(k) = v.get_key()
+                && k.contains("dropdown")
+            {
+                triggers.push(k.to_owned());
+            }
+        });
+        let key = triggers
+            .first()
+            .cloned()
+            .unwrap_or_else(|| panic!("no dropdown trigger"));
+        let (_, local) = layer.tree.view_by_key(&key).expect("trigger bounds");
+        let (ox, oy) = layer
+            .tree
+            .transform()
+            .map(|t| t.offset)
+            .unwrap_or((0.0, 0.0));
+        let (x, y) = (
+            ox + local.x + local.width / 2.0,
+            oy + local.y + local.height / 2.0,
+        );
+
+        let mut ctx = InteractionContext::new();
+        ctx.init_animations_from_tree(&layer.tree, Transition::SMOOTH);
+        tree.handle_pointer_event(&mut ctx, PointerEvent::new(x, y), PointerEventKind::Move);
+        assert_eq!(ctx.hovered(), Some(key.as_str()), "triggers: {triggers:?}");
+
+        ctx.update_animations(0.1);
+        let anim = ctx.get_animation(&key).expect("the trigger has springs");
+        assert!(anim.hover.position() > 0.0, "hover spring did not move");
+    }
 
     /// The content pane is a filled scroller inside the body row; the row
     /// must stretch it to full height or the pane lays out to nothing.
