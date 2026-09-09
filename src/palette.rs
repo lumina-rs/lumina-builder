@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use lumina::{AlignItems, CursorStyle, DragData, FontWeight, Role, Signal, Style, View};
-use lumina_ui::ScrollState;
+use lumina_ui::ScrollController;
 use lumina_ui::layout::{label, vstack};
 use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::ThemeContext;
@@ -240,7 +240,7 @@ pub struct PaletteState {
     /// Which categories are expanded (by name). All expanded by default.
     expanded: Signal<HashSet<&'static str>>,
     /// Scroll state for the palette content.
-    pub scroll: Signal<ScrollState>,
+    pub scroll: ScrollController,
 }
 
 impl PaletteState {
@@ -258,7 +258,7 @@ impl PaletteState {
             undo,
             search: TextFieldState::new(""),
             expanded: Signal::new(all_expanded),
-            scroll: Signal::new(ScrollState::new()),
+            scroll: ScrollController::new(0.0, 0.0).key_prefix("palette"),
         }
     }
 
@@ -350,16 +350,22 @@ impl PaletteState {
 
         let content = vstack(items).gap(2.0).build();
         let scrollable = scroll_view(content)
-            .scroll(&self.scroll)
-            .key_prefix("palette")
-            .external_bounds()
-            .build()
-            .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0));
+            .controller(&self.scroll)
+            .fill()
+            .build();
 
+        // Splits the sidebar evenly with the layers panel: a zero basis keeps
+        // the palette's long list from outweighing a short layer tree, and a
+        // percent height would claim the whole column.
         panel()
             .corner_radius(0.0)
             .build(vec![scrollable])
-            .with_style(|s| s.width_percent(100.0).height_percent(100.0))
+            .with_style(|s| {
+                s.width_percent(100.0)
+                    .flex_grow(1.0)
+                    .flex_basis(0.0)
+                    .min_height(0.0)
+            })
             .role(Role::Navigation)
             .label("Widget palette")
     }

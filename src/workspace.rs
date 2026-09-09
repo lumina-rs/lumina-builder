@@ -12,7 +12,7 @@ use web_time::Instant;
 use lumina::{
     CursorStyle, DragData, EventResult, Key, KeyEvent, Role, Signal, Style, StyleOverride, View,
 };
-use lumina_ui::ScrollState;
+use lumina_ui::ScrollController;
 
 use crate::shortcuts;
 use lumina_ui::component;
@@ -700,7 +700,7 @@ pub struct Workspace {
     pub version_history: crate::version_history_dialog::VersionHistoryState,
 
     /// Scroll state for the screen list.
-    pub screen_list_scroll: Signal<ScrollState>,
+    pub screen_list_scroll: ScrollController,
 
     // ── Screen list context menu + rename state ────────────────────────────
     /// Whether the screen list context menu is visible.
@@ -721,7 +721,7 @@ pub struct Workspace {
     /// refilter of the results list.
     pub search_query: TextFieldState,
     /// Scroll state for the search results list.
-    search_results_scroll: Signal<ScrollState>,
+    search_results_scroll: ScrollController,
 }
 
 impl Workspace {
@@ -773,7 +773,7 @@ impl Workspace {
             welcome,
             #[cfg(not(target_arch = "wasm32"))]
             version_history: crate::version_history_dialog::VersionHistoryState::new(),
-            screen_list_scroll: Signal::new(ScrollState::new()),
+            screen_list_scroll: ScrollController::new(0.0, 0.0).key_prefix("screens"),
             screen_ctx_visible: Signal::new(false),
             screen_ctx_position: Signal::new((0.0, 0.0)),
             screen_ctx_target: Signal::new(None),
@@ -781,7 +781,7 @@ impl Workspace {
             screen_rename_buffer: TextFieldState::new(""),
             search_visible: Signal::new(false),
             search_query: TextFieldState::new(""),
-            search_results_scroll: Signal::new(ScrollState::new()),
+            search_results_scroll: ScrollController::new(0.0, 0.0).key_prefix("search-results"),
         }
     }
 
@@ -2061,11 +2061,14 @@ impl Workspace {
             .role(Role::List)
             .label("Screens");
         let scrollable = scroll_view(content)
-            .scroll(&self.screen_list_scroll)
-            .key_prefix("screens")
+            .controller(&self.screen_list_scroll)
             .external_bounds()
             .build()
-            .with_style(|s| s.width_percent(100.0).height(200.0 * theme.density().scale))
+            .with_style(|s| {
+                s.width_percent(100.0)
+                    .height(200.0 * theme.density().scale)
+                    .flex_shrink(0.0)
+            })
             .on_key_down({
                 let active = self.active_screen.clone();
                 let selection = self.canvas.selection.clone();
@@ -2504,8 +2507,7 @@ impl Workspace {
                     .build()
                     .with_style(|s| s.width_percent(100.0)),
             )
-            .scroll(&self.search_results_scroll)
-            .key_prefix("search-results")
+            .controller(&self.search_results_scroll)
             .external_bounds()
             .build()
             .with_style(|s| s.width_percent(100.0).max_height(360.0))
@@ -2624,6 +2626,33 @@ mod tests {
             .iter()
             .map(|s| s.name.clone())
             .collect()
+    }
+
+    /// The left sidebar is a shrink contest between the screen list, the
+    /// layers panel, and the palette. The screen list keeps its fixed height
+    /// and the two growing panels split the rest, so neither collapses to its
+    /// floor.
+    #[test]
+    fn left_sidebar_shares_height_between_layers_and_palette() {
+        use lumina::ViewTree;
+
+        let ws = test_workspace();
+        let (w, h) = (1400.0, 900.0);
+        let mut tree = ViewTree::new(ws.build()).expect("workspace view");
+        tree.compute_layout(w, h).expect("layout");
+        let height = |key: &str| {
+            let id = tree.find_view_by_key(key).unwrap_or_else(|| panic!("{key} view"));
+            tree.get_bounds(id).expect("bounds").height
+        };
+
+        let layers = height("layers");
+        let palette = height("palette");
+        assert!(layers > 150.0, "layers panel squeezed to {layers} px");
+        assert!(palette > 150.0, "palette squeezed to {palette} px");
+        assert!(
+            (layers - palette).abs() < layers.max(palette) * 0.5,
+            "panels should share the sidebar, got layers {layers} px and palette {palette} px"
+        );
     }
 
     #[test]

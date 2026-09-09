@@ -13,7 +13,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use lumina::{Color, CursorStyle, EventResult, Role, Signal, View};
-use lumina_ui::ScrollState;
+use lumina_ui::ScrollController;
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::label;
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
@@ -76,7 +76,7 @@ pub struct TreePanelState {
     expanded: Signal<HashSet<u64>>,
 
     /// Scroll state for the tree content.
-    pub scroll: Signal<ScrollState>,
+    pub scroll: ScrollController,
 
     /// The single-node selection most recently revealed in the tree. Reveal
     /// (auto-expand ancestors + scroll into view) is gated on this changing,
@@ -105,7 +105,7 @@ impl TreePanelState {
         Self {
             canvas,
             expanded: Signal::new(HashSet::new()),
-            scroll: Signal::new(ScrollState::new()),
+            scroll: ScrollController::new(0.0, 0.0).key_prefix("layers"),
             last_revealed: Signal::new(None),
             ctx_visible: Signal::new(false),
             ctx_position: Signal::new((0.0, 0.0)),
@@ -161,8 +161,8 @@ impl TreePanelState {
     /// `item_height` is the tree's per-row height (`theme.list().item_height`),
     /// passed in so the row→offset math stays consistent with the renderer and
     /// the helper is testable without a theme context. The viewport height is
-    /// read from the scroll state, which `main.rs`'s `after_layout` pass keeps
-    /// current; reveal scrolls only once a real viewport has been measured.
+    /// read from the scroll controller, which the app runner measures after
+    /// every layout; reveal scrolls only once a real viewport has been measured.
     fn reveal_selection(&self, root: &WidgetNode, selection: &HashSet<String>, item_height: f32) {
         let single = if selection.len() == 1 {
             selection.iter().next().cloned()
@@ -187,14 +187,15 @@ impl TreePanelState {
 
         // Scroll the row into view. Needs a measured viewport; until layout has
         // run once it is zero, so skip rather than scroll against a null window.
-        let viewport_height = self.scroll.get_untracked().viewport_height();
+        let signal = self.scroll.scroll_signal();
+        let viewport_height = signal.get_untracked().viewport_height();
         if viewport_height <= 0.0 {
             return;
         }
         if let Some(index) = visible_row_index(root, &self.expanded.get_untracked(), &id) {
-            let mut scroll = self.scroll.get_untracked();
+            let mut scroll = signal.get_untracked();
             scroll.scroll_to_item_ex(index, item_height, viewport_height, true);
-            self.scroll.set_quiet(scroll);
+            signal.set_quiet(scroll);
         }
     }
 
@@ -404,11 +405,9 @@ impl TreePanelState {
         let tree = tv.build();
 
         let scrollable = scroll_view(tree)
-            .scroll(&self.scroll)
-            .key_prefix("layers")
-            .external_bounds()
-            .build()
-            .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0));
+            .controller(&self.scroll)
+            .fill()
+            .build();
 
         // ── Shared context menu (single registration for the whole panel) ──
         let ctx_registration = self.build_context_menu_registration();
@@ -416,7 +415,12 @@ impl TreePanelState {
         panel()
             .corner_radius(0.0)
             .build(vec![header, scrollable])
-            .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(60.0))
+            .with_style(|s| {
+                s.width_percent(100.0)
+                    .flex_grow(1.0)
+                    .flex_basis(0.0)
+                    .min_height(60.0)
+            })
             .user_data(ctx_registration)
             .role(Role::Navigation)
             .label("Layers")
@@ -739,6 +743,7 @@ fn build_action_icon(widget_icons: Option<&WidgetIcons>, which: ActionIcon, colo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lumina_ui::ScrollState;
     use crate::description::{Project, Widget, WidgetNode};
 
     #[test]
@@ -1000,7 +1005,7 @@ mod tests {
         // `a`=1, b=2) — comfortably below the viewport.
         let mut scroll = ScrollState::new().with_manual_clock();
         scroll.set_vertical_bounds(5.0 * 28.0, 28.0);
-        panel.scroll.set(scroll);
+        panel.scroll.scroll_signal().set(scroll);
 
         let sel: HashSet<String> = [b_id].into_iter().collect();
         panel.reveal_selection(&root, &sel, 28.0);
@@ -1008,7 +1013,7 @@ mod tests {
         // Advance the scroll physics; the offset must move down from 0 to bring
         // the off-screen row into view. (Guards the scroll wiring itself, which
         // the viewport-less helper tests above can't exercise.)
-        let mut scroll = panel.scroll.get_untracked();
+        let mut scroll = panel.scroll.scroll_signal().get_untracked();
         for _ in 0..60 {
             scroll.advance_time(0.05);
             scroll.tick(0.05);

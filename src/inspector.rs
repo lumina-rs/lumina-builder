@@ -12,7 +12,7 @@ use std::rc::Rc;
 use web_time::Instant;
 
 use lumina::{Color, EventResult, FontWeight, Role, Signal, View};
-use lumina_ui::ScrollState;
+use lumina_ui::{ScrollController, ScrollState};
 use lumina_ui::layout::{divider, hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{StyledText, TextTier};
@@ -141,7 +141,7 @@ pub struct InspectorState {
     undo: Rc<RefCell<UndoStack>>,
     cache: Rc<RefCell<EditorCache>>,
     /// Scroll state for the inspector panel.
-    pub scroll: Signal<ScrollState>,
+    pub scroll: ScrollController,
 }
 
 impl InspectorState {
@@ -157,7 +157,7 @@ impl InspectorState {
             selection,
             undo,
             cache: Rc::new(RefCell::new(EditorCache::default())),
-            scroll: Signal::new(ScrollState::new()),
+            scroll: ScrollController::new(0.0, 0.0).key_prefix("inspector"),
         }
     }
 
@@ -238,7 +238,7 @@ impl InspectorState {
             let node_changed = cache.node_id.as_deref() != Some(id);
             cache.ensure_for(id);
             if node_changed {
-                self.scroll.set(ScrollState::new());
+                self.scroll.scroll_signal().set(ScrollState::new());
             }
         }
 
@@ -381,17 +381,15 @@ impl InspectorState {
 // Panel Helper
 // =============================================================================
 
-fn build_panel(items: Vec<View>, scroll: &Signal<ScrollState>) -> View {
+fn build_panel(items: Vec<View>, scroll: &ScrollController) -> View {
     let content = vstack(items)
         .gap(8.0)
         .build()
         .with_style(|s| s.width_percent(100.0).padding_vh(4.0, 8.0));
     let scrollable = scroll_view(content)
-        .scroll(scroll)
-        .key_prefix("inspector")
-        .external_bounds()
-        .build()
-        .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0));
+        .controller(scroll)
+        .fill()
+        .build();
 
     panel()
         .corner_radius(0.0)
