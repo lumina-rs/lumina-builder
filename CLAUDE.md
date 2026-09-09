@@ -62,7 +62,7 @@ trunk build        # web production build to dist/
 
 **Requires sibling checkouts** of `lumina` and `lumina-ui` at `../lumina` and `../lumina-ui` (referenced as path dependencies in Cargo.toml).
 
-Rust edition 2024, minimum toolchain version 1.88.
+Rust edition 2024, minimum toolchain version 1.94.
 
 ## Architecture
 
