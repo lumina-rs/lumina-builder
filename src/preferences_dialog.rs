@@ -8,7 +8,9 @@
 //! "Save" persists to disk and closes. "Cancel" reverts all signals to
 //! the snapshot taken when the dialog was opened.
 
-use lumina::{EventResult, FontWeight, Key, KeyEvent, Overflow, Role, Signal, Style, View};
+use lumina::{
+    AlignItems, EventResult, FontWeight, Key, KeyEvent, Overflow, Role, Signal, Style, View,
+};
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{StyledText, TextStyle, TextTier};
@@ -290,7 +292,11 @@ impl PreferencesState {
         );
 
         // ── Body: sidebar | divider | content ───────────────────────────
+        // Stretch, not hstack's default centering: the panes must take the
+        // row's full height for the content pane's fill scroller to have a
+        // bounded height at all.
         let body_row = hstack(vec![sidebar, divider, content_panel])
+            .align(AlignItems::Stretch)
             .build()
             .with_style(|s| s.flex_grow(1.0).min_height(0.0).width_percent(100.0));
 
@@ -603,4 +609,29 @@ fn pref_row(lbl: &str, control: View, label_color: lumina::Color, label_style: T
     .gap(8.0)
     .build()
     .with_style(|s| s.width_percent(100.0).align(lumina::AlignItems::Center))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::preferences::{LiveAppearance, Settings};
+    use lumina::ViewTree;
+
+    /// The content pane is a filled scroller inside the body row; the row
+    /// must stretch it to full height or the pane lays out to nothing.
+    #[test]
+    fn content_pane_fills_the_dialog_body() {
+        let settings = Settings::default();
+        let state = PreferencesState::new(&settings, LiveAppearance::from_settings(&settings));
+        let mut tree = ViewTree::new(state.build_dialog()).expect("dialog view");
+        tree.compute_layout(1400.0, 900.0).expect("layout");
+        let (_, pane) = tree
+            .view_by_key("prefs-content-scroll-viewport")
+            .expect("content pane in the tree");
+        assert!(
+            pane.height > 250.0,
+            "content pane collapsed to {} px",
+            pane.height
+        );
+    }
 }

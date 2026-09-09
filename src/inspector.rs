@@ -12,7 +12,6 @@ use std::rc::Rc;
 use web_time::Instant;
 
 use lumina::{Color, EventResult, FontWeight, Role, Signal, View};
-use lumina_ui::{ScrollController, ScrollState};
 use lumina_ui::layout::{divider, hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{StyledText, TextTier};
@@ -20,6 +19,7 @@ use lumina_ui::widgets::{
     self, ColorSwatchState, NumberInputState, SelectOption, TextFieldState, panel, scroll_view,
     select_items, select_option, text_input,
 };
+use lumina_ui::{ScrollController, ScrollState};
 
 use crate::description::{
     AlignItems, BadgeVariant, ButtonVariant, ColorValue, Dimension, Edges, EventAction,
@@ -386,10 +386,7 @@ fn build_panel(items: Vec<View>, scroll: &ScrollController) -> View {
         .gap(8.0)
         .build()
         .with_style(|s| s.width_percent(100.0).padding_vh(4.0, 8.0));
-    let scrollable = scroll_view(content)
-        .controller(scroll)
-        .fill()
-        .build();
+    let scrollable = scroll_view(content).controller(scroll).fill().build();
 
     panel()
         .corner_radius(0.0)

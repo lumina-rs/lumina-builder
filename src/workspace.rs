@@ -2641,7 +2641,9 @@ mod tests {
         let mut tree = ViewTree::new(ws.build()).expect("workspace view");
         tree.compute_layout(w, h).expect("layout");
         let height = |key: &str| {
-            let id = tree.find_view_by_key(key).unwrap_or_else(|| panic!("{key} view"));
+            let id = tree
+                .find_view_by_key(key)
+                .unwrap_or_else(|| panic!("{key} view"));
             tree.get_bounds(id).expect("bounds").height
         };
 

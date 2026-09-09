@@ -404,10 +404,7 @@ impl TreePanelState {
 
         let tree = tv.build();
 
-        let scrollable = scroll_view(tree)
-            .controller(&self.scroll)
-            .fill()
-            .build();
+        let scrollable = scroll_view(tree).controller(&self.scroll).fill().build();
 
         // ── Shared context menu (single registration for the whole panel) ──
         let ctx_registration = self.build_context_menu_registration();
@@ -738,8 +735,8 @@ fn build_action_icon(widget_icons: Option<&WidgetIcons>, which: ActionIcon, colo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lumina_ui::ScrollState;
     use crate::description::{Project, Widget, WidgetNode};
+    use lumina_ui::ScrollState;
 
     #[test]
     fn hash_id_is_deterministic() {
