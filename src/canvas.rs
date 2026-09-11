@@ -58,8 +58,10 @@ const SELECTION_COLOR: Color = Color::hex(0x3B82F6);
 #[allow(dead_code)]
 const CANVAS_BG_FALLBACK: Color = Color::hex(0xEBEBEB);
 
-/// Resolves an `AppTheme` enum to a concrete theme instance for canvas rendering.
-fn resolve_app_theme(app_theme: &AppTheme) -> Rc<dyn Theme> {
+/// Resolves an `AppTheme` enum to a concrete theme instance — the theme the
+/// canvas renders the design in, and the one the exporter reads the spacing
+/// scale and type ramp from so generated code names the same steps.
+pub(crate) fn resolve_app_theme(app_theme: &AppTheme) -> Rc<dyn Theme> {
     match app_theme {
         AppTheme::Frosted => Rc::new(lumina_ui::theme::FrostedTheme::new()),
         AppTheme::Obsidian => Rc::new(lumina_ui::theme::ObsidianTheme::new()),

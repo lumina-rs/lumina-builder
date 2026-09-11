@@ -3,8 +3,14 @@
 //! Regenerated on every export from your Lumina Builder design. Your state and
 //! event handlers live in `app.rs`, which is never overwritten. Navigation is
 //! wired directly to `state.nav`; named events call your handlers in `app.rs`.
+//!
+//! Images, icons, and custom widgets have no crate-side form yet, so they
+//! export as a labelled panel holding their place in the layout, exactly as
+//! the canvas draws them.
 
+use lumina::{AlignItems, Dimension, FontWeight, JustifyContent, RichText};
 use lumina_ui::prelude::*;
+use lumina_ui::theme::TextTier;
 
 use crate::app::AppState;
 
@@ -15,6 +21,52 @@ pub enum Screen {
     Home,
     Settings,
     Profile,
+}
+
+/// The widget state the generated view owns: one field per control that
+/// holds a value. Every field is a cheap, cloneable handle, so `UiState`
+/// is `Clone` and every clone observes the same cells. Read them from your
+/// handlers as `state.ui.<field>`.
+#[derive(Clone)]
+pub struct UiState {
+    pub settings_notifications: Signal<bool>,
+    pub settings_checkbox: Signal<bool>,
+    pub settings_dark_mode: Signal<bool>,
+    pub settings_size: Signal<usize>,
+    pub settings_volume: Signal<f32>,
+    pub settings_search: TextFieldState,
+    pub settings_api_key: TextFieldState,
+    pub settings_notes: TextFieldState,
+    pub settings_retries: NumberInputState,
+    pub settings_accent: Signal<Hsv>,
+    pub settings_region: Signal<Option<usize>>,
+    pub settings_region_open: Signal<bool>,
+    pub settings_section: Signal<usize>,
+    pub profile_recent: ListState,
+    pub profile_body: Signal<ScrollState>,
+}
+
+impl UiState {
+    /// Creates the widget state, seeded from the design.
+    pub fn new() -> Self {
+        Self {
+            settings_notifications: Signal::new(true),
+            settings_checkbox: Signal::new(false),
+            settings_dark_mode: Signal::new(false),
+            settings_size: Signal::new(1),
+            settings_volume: Signal::new(7.5),
+            settings_search: TextFieldState::new("draft"),
+            settings_api_key: TextFieldState::new(""),
+            settings_notes: TextFieldState::new(""),
+            settings_retries: NumberInputState::new(3.0),
+            settings_accent: Signal::new(Hsv::new(0.0, 0.0, 1.0)),
+            settings_region: Signal::new(Some(0)),
+            settings_region_open: Signal::new(false),
+            settings_section: Signal::new(0),
+            profile_recent: ListState::new(),
+            profile_body: Signal::new(ScrollState::new()),
+        }
+    }
 }
 
 /// The app's root view: the navigation stack over the screens.
@@ -45,51 +97,268 @@ fn screen_label(route: &Screen) -> String {
 }
 
 fn home_view(state: &AppState) -> View {
-    // Placeholder body: this screen's wired events, shown as buttons.
-    // Full widget-layout export is not implemented yet.
+    let theme = ThemeContext::current_theme();
     vstack(vec![
-        label("Home").build(),
-        button("\u{2192} Settings").build().on_click({
-            let nav = state.nav.clone();
-            move || nav.push(Screen::Settings)
+        label("Demo App")
+            .tier(TextTier::Title)
+            .weight(FontWeight::Bold)
+            .color(Color::hex(0x1A1A1A))
+            .build(),
+        label("A tour of \u{201c}every\u{201d} widget.")
+            .tier(TextTier::Body)
+            .font_size(15.0)
+            .build(),
+        panel()
+            .glass(12.0)
+            .build(vec![
+                badge("New").variant(BadgeVariant::Success).build(),
+                {
+                    let ts = theme.text_style(TextTier::Footnote);
+                    chip("Filter")
+                        .selected(true)
+                        .font_size(ts.size)
+                        .font_weight(ts.weight)
+                        .build()
+                },
+                progress_bar(0.4).label("Syncing").build(),
+                spinner().size(20.0).build(),
+            ])
+            .with_style(|mut s| {
+                s.width = Dimension::Percent(100.0);
+                s.height = Dimension::Px(180.0);
+                s.min_width = Dimension::Px(240.0);
+                s.min_height = Dimension::Auto;
+                s.max_width = Dimension::Px(640.0);
+                s.max_height = Dimension::Percent(80.0);
+                s.padding = [16.0, 16.0, 16.0, 16.0];
+                s.margin = [0.0, 8.0, 12.0, 8.0];
+                s = s.flex_grow(1.0);
+                s = s.flex_shrink(0.0);
+                s = s.opacity(0.95);
+                s = s.corner_radius(10.0);
+                s = s.border(1.0, Color::hex(0xD0D0D8));
+                s = s.background(Color::hex(0xF5F5F7));
+                s = s.align(AlignItems::Center);
+                s = s.justify(JustifyContent::SpaceBetween);
+                s
+            }),
+        hstack(vec![
+            panel().build(vec![label("Icon: save").build()]),
+            rich_label(RichText::new().text("Formatted text")).build(),
+            spacer().min(24.0).build(),
+            Divider::vertical().thickness(2.0).build(),
+        ])
+        .gap(Space::Px(13.0))
+        .build()
+        .with_style(|mut s| {
+            s = s.border(1.0, Color::hex(0x888888));
+            s
         }),
-        button("Saved").build().on_click({
-            let state = state.clone();
-            move || crate::app::saved(&state)
-        }),
+        zstack(vec![label("Layered").build()])
+            .build()
+            .with_style(|mut s| {
+                s = s.inert();
+                let dimmed = s.opacity * 0.5;
+                s = s.opacity(dimmed);
+                s
+            }),
+        divider()
+            .color(Color::hex(0xE0E0E0).with_alpha(0.5019608))
+            .build(),
+        button("x")
+            .variant(ButtonVariant::Primary)
+            .build()
+            .on_click({
+                let nav = state.nav.clone();
+                move || nav.push(Screen::Settings)
+            }),
+        button("x")
+            .variant(ButtonVariant::Primary)
+            .build()
+            .on_click({
+                let state = state.clone();
+                move || crate::app::saved(&state)
+            }),
     ])
-    .gap(Space::Lg)
+    .gap(Space::Md)
     .build()
 }
 
 fn settings_view(state: &AppState) -> View {
-    // Placeholder body: this screen's wired events, shown as buttons.
-    // Full widget-layout export is not implemented yet.
     vstack(vec![
-        label("Settings").build(),
-        button("\u{2192} Profile (replace)").build().on_click({
-            let nav = state.nav.clone();
-            move || nav.replace_top(Screen::Profile)
-        }),
-        button("\u{2192} Home (reset)").build().on_click({
-            let nav = state.nav.clone();
-            move || nav.set_root(Screen::Home)
-        }),
+        checkbox(state.ui.settings_notifications.get(), "Email me")
+            .build()
+            .on_click({
+                let sig = state.ui.settings_notifications.clone();
+                let state = state.clone();
+                move || {
+                    sig.update(|v| *v = !*v);
+                    crate::app::saved(&state)
+                }
+            }),
+        checkbox(state.ui.settings_checkbox.get(), "Also SMS")
+            .build()
+            .on_click({
+                let sig = state.ui.settings_checkbox.clone();
+                move || sig.update(|v| *v = !*v)
+            }),
+        toggle(&state.ui.settings_dark_mode, "Dark mode")
+            .on_change({
+                let state = state.clone();
+                move |_| crate::app::saved(&state)
+            })
+            .build(),
+        radio_group(&["Small", "Medium", "Large"], &state.ui.settings_size).build(),
+        slider(&state.ui.settings_volume)
+            .range(0.0, 11.0)
+            .step(0.5)
+            .on_change({
+                let state = state.clone();
+                move |_| crate::app::saved(&state)
+            })
+            .build(),
+        text_input(&state.ui.settings_search)
+            .placeholder("Search")
+            .on_submit({
+                let state = state.clone();
+                move |_| crate::app::saved(&state)
+            })
+            .build(),
+        text_input(&state.ui.settings_api_key)
+            .placeholder("sk-\u{2026}")
+            .disabled(true)
+            .build(),
+        text_area(&state.ui.settings_notes)
+            .placeholder("Anything else?")
+            .rows(4)
+            .build(),
+        number_input(&state.ui.settings_retries)
+            .range(0.0, 10.0)
+            .step(1.0)
+            .precision(0)
+            .build(),
+        color_picker(&state.ui.settings_accent).build(),
+        select(
+            &["EU", "US"],
+            &state.ui.settings_region,
+            &state.ui.settings_region_open,
+        )
+        .placeholder("Pick one")
+        .on_change({
+            let state = state.clone();
+            move |_, _| crate::app::saved(&state)
+        })
+        .build(),
+        tabs(&["General", "Advanced"], &state.ui.settings_section).build(),
+        button("x")
+            .variant(ButtonVariant::Primary)
+            .build()
+            .on_click({
+                let nav = state.nav.clone();
+                move || nav.replace_top(Screen::Profile)
+            }),
+        button("x")
+            .variant(ButtonVariant::Primary)
+            .build()
+            .on_click({
+                let nav = state.nav.clone();
+                move || nav.set_root(Screen::Home)
+            }),
     ])
-    .gap(Space::Lg)
+    .gap(Space::Md)
     .build()
 }
 
 fn profile_view(state: &AppState) -> View {
-    // Placeholder body: this screen's wired events, shown as buttons.
-    // Full widget-layout export is not implemented yet.
+    let theme = ThemeContext::current_theme();
     vstack(vec![
-        label("Profile").build(),
-        button("LoggedOut").build().on_click({
+        breadcrumb(&["Home", "Profile"]).separator("/").build(),
+        menu_bar(vec![
+            menu_bar_item("File", vec![]),
+            menu_bar_item("Edit", vec![]),
+        ])
+        .build(),
+        toolbar(vec![ToolbarItem::custom(
+            icon_button(IconSource::glyph('\u{2699}'), "Settings")
+                .size(16.0)
+                .build()
+                .on_click({
+                    let nav = state.nav.clone();
+                    move || nav.push(Screen::Settings)
+                }),
+        )])
+        .build(),
+        menu(vec![
+            menu_item("Rename")
+                .action({
+                    let state = state.clone();
+                    move || crate::app::logged_out(&state)
+                })
+                .into(),
+            menu_item("Delete")
+                .action({
+                    let state = state.clone();
+                    move || crate::app::logged_out(&state)
+                })
+                .into(),
+        ])
+        .build(),
+        table(
+            &[
+                TableColumn::new("Name", 160.0),
+                TableColumn::new("Size", 80.0),
+            ],
+            &(0..3).collect::<Vec<usize>>(),
+            |_row, _col, _selected| label("\u{2014}").build(),
+        )
+        .on_activate({
             let state = state.clone();
-            move || crate::app::logged_out(&state)
-        }),
+            move |_| crate::app::logged_out(&state)
+        })
+        .build(),
+        tree_view(
+            &[
+                TreeNode::leaf(0, "Documents".to_string()),
+                TreeNode::leaf(1, "Pictures".to_string()),
+            ],
+            |data, _depth, _selected| label(data.as_str()).build(),
+        )
+        .build(),
+        list_view(
+            &state.ui.profile_recent,
+            vec![
+                ListItem::new(0, "Report".to_string()),
+                ListItem::new(1, "Invoice".to_string()),
+            ],
+            |data, _selected| label(data.as_str()).build(),
+        )
+        .build(),
+        scroll_view(vstack(vec![label("Scrolls").build()]).build())
+            .scroll(&state.ui.profile_body)
+            .build(),
+        split_view(label("Sidebar").build(), label("Detail").build())
+            .initial_ratio(0.35)
+            .build(),
+        panel().build(vec![label("Image: Profile photo").build()]),
+        panel().build(vec![label("Custom widget: SparkLine").build()]),
+        status_bar().left(vec![label("Ready").build()]).build(),
+        {
+            let ts = theme.text_style(TextTier::Control);
+            button("Sign out")
+                .variant(ButtonVariant::Danger)
+                .font_size(ts.size)
+                .font_weight(ts.weight)
+                .disabled(true)
+                .build()
+        },
+        button("x")
+            .variant(ButtonVariant::Primary)
+            .build()
+            .on_click({
+                let state = state.clone();
+                move || crate::app::logged_out(&state)
+            }),
     ])
-    .gap(Space::Lg)
+    .gap(Space::Md)
     .build()
 }

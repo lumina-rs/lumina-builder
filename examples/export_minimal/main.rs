@@ -1,7 +1,7 @@
 //! Generated entry point - do not edit.
 //!
-//! Regenerated on every export. The window title and size come from the
-//! project; Escape is wired to navigation back.
+//! Regenerated on every export. The window title, size, and theme come
+//! from the project; Escape is wired to navigation back.
 
 mod app;
 mod ui;
@@ -12,6 +12,8 @@ use crate::app::AppState;
 use crate::ui::view;
 
 fn main() {
+    let theme = FrostedTheme::new();
+    ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));
     let state = AppState::new();
     lumina_ui::app("Minimal")
         .size(480, 720)

@@ -1,6 +1,6 @@
 # Export Codegen — Widget Trees, Styles, and the Type Ramp (§1.5)
 
-**Status:** proposed (not yet implemented). Scope: generating each screen's
+**Status:** implemented. Scope: generating each screen's
 real widget tree from its `WidgetNode`s — the widget calls, the `NodeStyle`
 overrides on them, and the typography a node names through the type ramp.
 This is the "per-widget-tree codegen" that
@@ -24,7 +24,7 @@ one button per wired event. Three things the builder captures never leave it:
 
 | Captured by the builder | Lives in | Exported as |
 |---|---|---|
-| The widget tree (30 `Widget` variants, containers with children) | `WidgetNode` | nothing |
+| The widget tree (37 `Widget` variants, containers with children) | `WidgetNode` | nothing |
 | Style overrides: dimensions, spacing, flex, visual, alignment, disabled | `NodeStyle` | nothing |
 | Typography: `text_tier`, `font_size`, `font_weight`, `text_color` | `NodeStyle` | nothing |
 
@@ -123,10 +123,24 @@ point of exporting.
 None. `NodeStyle.text_tier` (mirroring `lumina_ui::theme::TextTier`) already
 exists; every other field this design lowers is already serialized.
 
+The generated *crate* does gain a direct `lumina` dependency, though:
+`Dimension`, `AlignItems`, `JustifyContent`, `FontWeight`, and `RichText` are
+not in `lumina_ui::prelude`, so `ui.rs` imports them from `lumina` and the
+Cargo.toml generator must list it when that lands.
+
 ## 8. Scope boundaries & deferred
 
 - **Theme tokens as colors.** `ColorValue` is a hex literal today; emitting
   `theme.colors().surface` for a token-bound color waits on §3.1 Token System.
+  A token-valued field emits nothing, so the theme's own value stands.
+- **Images, icons, and custom widgets.** An image needs bytes in the generated
+  crate (the on-disk crate writer), an icon needs a name → `IconSource` mapping
+  (the icon-set browser), and a custom widget has no type to instantiate. All
+  three export as a labelled `panel()` holding their place in the layout, which
+  is what the canvas draws for them too.
+- **A colour for `ColorPicker`.** The description carries none, so the exported
+  picker opens on white. Adding an initial colour is a description change and
+  belongs with the inspector editor for it.
 - **Custom widgets, repeaters, node states, tooltips, validation** each have
   their own §1.5 bullet and lower through the same emitter once their
   description types exist.
@@ -136,12 +150,79 @@ exists; every other field this design lowers is already serialized.
 
 ## 9. Decisions
 
-Open:
+Settled:
 
-1. **Where stateful nodes keep their signals** — `UiState` (reactions §4) or a
-   per-screen struct. Recommendation: `UiState`, because the reaction wrappers
-   already reach for `state.ui` and a second home splits the generated state.
-2. **Whether `Label::tier` or `typography(theme.text_style(..))` is the emitted
-   form for labels.** Recommendation: `.tier(..)` — it is the documented
-   authoring path in lumina-ui's design guide, reads as intent, and keeps
-   ratio leading under a size override.
+1. **Where stateful nodes keep their signals — `UiState`.** The minimal form of
+   the reactions design's §4.2 struct ships with this slice rather than waiting
+   for it: nine widget kinds hold a value, and deferring them would have exported
+   a form-shaped screen with no working controls. `UiState` is generated into
+   `ui.rs`, `AppState` holds it as one `ui` field, and it appears only when the
+   design has at least one stateful widget — so reactions codegen widens the
+   trigger to "a stateful widget *or* a reaction" and adds its guard signals and
+   toast host to the same struct. No second home; nothing to migrate.
+
+   One field per stateful node, named `{screen}_{node}` from the node's own name
+   (or its widget type where the designer never named it), deduplicated the way
+   handler identifiers are. A `Select` claims two — its selection and its open
+   flag, both of which `select()` requires.
+
+2. **`Label::tier` for labels.** As recommended: it reads as intent, keeps the
+   ratio leading under a size override, and needs no theme binding. Note that
+   the canvas uses `typography(resolved_text(..))` instead, and is *right* to —
+   it renders the designed app inside the Studio's own ambient theme, so it has
+   to pass the design's theme explicitly. In an exported app the designed theme
+   *is* the ambient one, which is what makes the tier name sufficient; generated
+   `main.rs` installs it through `ThemeContext` before the first build.
+
+   Controls (`Button`, `Badge`, `Chip`) take a size and weight rather than a
+   tier, so they resolve through one `let theme = ThemeContext::current_theme();`
+   per screen and a `let ts = theme.text_style(TextTier::X);` per control. A
+   `tier()` on those builders would read better and is worth proposing upstream;
+   it is not needed for this slice.
+
+---
+
+## 10. As built
+
+Three things the design did not anticipate, all visible in the goldens
+(`examples/export_fixture/`, `examples/export_minimal/`):
+
+**The emitter builds an expression, not a string.** Whether
+`vstack(vec![..]).gap(..).build()` fits on one line depends on how deep it sits
+and on how its children rendered, so `src/export/expr.rs` holds a small builder-
+call IR and a printer that reproduces `rustfmt`'s own line-breaking. That is what
+keeps `generated_code_is_rustfmt_clean` passing for arbitrary nesting; the rules
+it implements were measured against `rustfmt` rather than assumed.
+
+**Two callbacks were missing downstream.** `Toggle` and `RadioGroup` drove their
+bound signal but let no one observe the change, unlike every other control, so an
+`on_change` designed on either had nowhere to attach. Added in lumina-ui
+(`bbe124e`) with tests. In the other direction, the inspector offered `on_submit`
+on a text area and a number input, neither of which has one — a text area's
+Return inserts a newline and a number input commits through `on_change` — so
+`available_events` no longer offers it, and `ExportError::UnsupportedEvent`
+guards a design saved before that.
+
+**Where the canvas is not yet the spec.** The design treats `render_widget` as
+the executable reference, and it mostly is. These arms are simplified there and
+lower properly here, so the exported app is *better* than the preview until the
+canvas catches up — each is a canvas follow-up, not an export one:
+
+| Widget | Canvas | Export |
+|---|---|---|
+| `ScrollView` | a plain `vstack` | `scroll_view(..).scroll(&state.ui.*)` |
+| `SplitView` | a `vstack`/`hstack` of all children | `split_view(first, second).initial_ratio(..)` |
+| `Toolbar` / `StatusBar` | an `hstack` with a gap | `toolbar(..)` / `status_bar().left(..)` |
+| `Divider` | `vertical`, `thickness`, `color` dropped | all three emitted |
+| `ColorPicker` | a fixed orange swatch | `color_picker(&state.ui.*)` |
+| a disabled control | half opacity | the widget's own `.disabled(true)` |
+
+`Image`, `Icon`, and `Custom` go the other way: neither the canvas nor the
+exporter can draw them, so both show a labelled placeholder and the generated
+header says so. Icons wait on an icon-set browser (there is no name → source
+mapping to lower), images on the asset pipeline, custom widgets on §8.
+
+Also as built: a hidden node exports nothing — and, so that no orphan handler is
+scaffolded for it, contributes no event names either. A `repeater` binding is
+still ignored (§8).
+

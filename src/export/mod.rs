@@ -5,26 +5,30 @@
 //! [`generate`] turns a [`Project`](crate::description::Project) into the three
 //! source files of an exported app:
 //!
-//! - **`ui.rs`** — generated, overwritten every export: the `Screen` route enum
-//!   and the `view` / `screen_label` / per-screen functions.
+//! - **`ui.rs`** — generated, overwritten every export: the `Screen` route enum,
+//!   the `UiState` holding the designed controls' values, and the `view` /
+//!   `screen_label` / per-screen functions, each a screen's widget tree.
 //! - **`app.rs`** — user-owned, scaffolded once: `AppState`, `AppState::new`
-//!   (seeds the start screen), and one handler function per named event.
-//! - **`main.rs`** — generated glue: the `app(..).build(..).run()` runner with
-//!   Escape bound to navigation back.
+//!   (seeds the start screen and `UiState`), and one handler per named event.
+//! - **`main.rs`** — generated glue: the `app(..).build(..).run()` runner, the
+//!   designed theme installed before the first build, and Escape bound to back.
 //!
 //! The model is signal-native: a `NavigateTo` lowers to a direct `state.nav.push`
 //! / `replace_top` / `set_root` call (per [`NavMode`](crate::description::NavMode));
 //! a named event lowers to a call to a user-owned handler in `app.rs`. There is
 //! no message enum or dispatch loop — handlers mutate signals, the way every
-//! lumina-ui app does. The full design is in `docs/completed/export-navigation-codegen.md`.
+//! lumina-ui app does. The full design is in `docs/completed/export-navigation-codegen.md`,
+//! and the widget-tree lowering in
+//! `docs/implementation_plans/export-widget-tree-codegen.md`.
 //!
-//! This is the *navigation core*. Per-widget layout codegen (screen bodies are
-//! placeholders today), overlay presentation, and asset embedding are separate,
-//! later slices.
+//! Overlay presentation, cross-cutting reactions, and asset embedding are
+//! separate, later slices.
 
 mod codegen;
+mod expr;
 mod idents;
 mod manifest;
+mod tree;
 
 #[allow(unused_imports)] // Public re-exports for callers; not yet used within this bin crate.
 pub use manifest::{ExportChange, ExportEvent, ExportManifest, diff};
@@ -80,6 +84,19 @@ pub enum ExportError {
         /// The event name that was not registered as a handler.
         action_name: String,
     },
+    /// A widget carries an event its lumina-ui builder has nowhere to attach —
+    /// an `on_submit` on a text area, say. Emitting the widget without the
+    /// binding would drop behaviour the design asked for, so the export stops
+    /// and names it. The inspector only offers events that lower, so this
+    /// reports a design saved before that list was corrected.
+    UnsupportedEvent {
+        /// The screen containing the event.
+        source_screen: String,
+        /// The event binding (e.g. `on_submit`).
+        event_name: String,
+        /// The widget type that cannot carry it.
+        widget: String,
+    },
 }
 
 impl std::fmt::Display for ExportError {
@@ -105,6 +122,14 @@ impl std::fmt::Display for ExportError {
             } => write!(
                 f,
                 "screen {source_screen:?} ({event_name}) references event {action_name:?}, which has no handler"
+            ),
+            ExportError::UnsupportedEvent {
+                source_screen,
+                event_name,
+                widget,
+            } => write!(
+                f,
+                "screen {source_screen:?}: a {widget} has no {event_name} to attach to; remove the binding or move it to a widget that does"
             ),
         }
     }
@@ -148,7 +173,11 @@ pub fn generate(project: &Project) -> Result<GeneratedProject, ExportError> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use crate::description::{EventAction, NavMode, Screen, Widget, WidgetNode};
+    use crate::description::{
+        AlignItems, BadgeVariant, ButtonVariant, ColorValue, Dimension, Edges, EventAction,
+        FontWeight, JustifyContent, NavMode, NodeStyle, Screen, TableColumnDef, TextTier, Widget,
+        WidgetNode,
+    };
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
@@ -172,39 +201,405 @@ mod tests {
         s
     }
 
-    /// Three screens exercising every `NavMode` and two named events.
+    /// A node with no name, style, or events.
+    fn node(widget: Widget) -> WidgetNode {
+        WidgetNode::new(widget)
+    }
+
+    /// A node the designer named — the name its `UiState` field is built from.
+    fn named(name: &str, widget: Widget) -> WidgetNode {
+        let mut n = WidgetNode::new(widget);
+        n.name = Some(name.to_string());
+        n
+    }
+
+    /// A node carrying one wired event.
+    fn wired(mut n: WidgetNode, event: &str, action: EventAction) -> WidgetNode {
+        n.events.insert(event.to_string(), action);
+        n
+    }
+
+    /// A container node with children.
+    fn parent(mut n: WidgetNode, children: Vec<WidgetNode>) -> WidgetNode {
+        n.children = children;
+        n
+    }
+
+    /// A node whose text names a ramp tier.
+    fn tiered(mut n: WidgetNode, tier: TextTier) -> WidgetNode {
+        n.style.text_tier = Some(tier);
+        n
+    }
+
+    /// Three screens covering every `Widget` variant, every `NodeStyle` field,
+    /// the type ramp on both a label and a control, every `NavMode`, and two
+    /// named events. The goldens this produces are compiled by the ordinary
+    /// build, so the whole emitter is checked against the real lumina-ui.
     fn fixture_project() -> Project {
         let mut project = Project::new("Demo App");
         project.screens = vec![
-            screen_with(
-                "Home",
-                true,
-                vec![
-                    button("on_click", EventAction::navigate_to("Settings")),
-                    button("on_click", EventAction::handler("Saved")),
-                ],
-            ),
-            screen_with(
-                "Settings",
-                false,
-                vec![
-                    button(
-                        "on_click",
-                        EventAction::navigate_to_with_mode("Profile", NavMode::Replace),
-                    ),
-                    button(
-                        "on_click",
-                        EventAction::navigate_to_with_mode("Home", NavMode::Reset),
-                    ),
-                ],
-            ),
-            screen_with(
-                "Profile",
-                false,
-                vec![button("on_click", EventAction::handler("LoggedOut"))],
-            ),
+            screen_with("Home", true, home_children()),
+            screen_with("Settings", false, settings_children()),
+            screen_with("Profile", false, profile_children()),
         ];
         project
+    }
+
+    /// Layout, display, styling, and typography.
+    fn home_children() -> Vec<WidgetNode> {
+        let mut title = tiered(
+            named(
+                "Title",
+                Widget::Label {
+                    text: "Demo App".to_string(),
+                },
+            ),
+            TextTier::Title,
+        );
+        title.style.text_color = Some(ColorValue::hex("#1A1A1A"));
+        title.style.font_weight = Some(FontWeight::Bold);
+
+        let mut lead = tiered(
+            node(Widget::Label {
+                text: "A tour of \u{201c}every\u{201d} widget.".to_string(),
+            }),
+            TextTier::Body,
+        );
+        lead.style.font_size = Some(15.0);
+
+        // Every `NodeStyle` field at once, on a container.
+        let mut card = parent(
+            node(Widget::Panel { glass: Some(12.0) }),
+            vec![
+                node(Widget::Badge {
+                    text: "New".to_string(),
+                    variant: BadgeVariant::Success,
+                }),
+                tiered(
+                    node(Widget::Chip {
+                        text: "Filter".to_string(),
+                        selected: true,
+                    }),
+                    TextTier::Footnote,
+                ),
+                node(Widget::ProgressBar {
+                    value: 0.4,
+                    label: Some("Syncing".to_string()),
+                }),
+                node(Widget::Spinner {
+                    size: Some(20.0),
+                    label: None,
+                }),
+            ],
+        );
+        card.style = NodeStyle {
+            width: Some(Dimension::Percent(100.0)),
+            height: Some(Dimension::Px(180.0)),
+            min_width: Some(Dimension::Px(240.0)),
+            min_height: Some(Dimension::Auto),
+            max_width: Some(Dimension::Px(640.0)),
+            max_height: Some(Dimension::Percent(80.0)),
+            padding: Some(Edges::Uniform(16.0)),
+            margin: Some(Edges::Individual {
+                top: 0.0,
+                right: 8.0,
+                bottom: 12.0,
+                left: 8.0,
+            }),
+            flex_grow: Some(1.0),
+            flex_shrink: Some(0.0),
+            background: Some(ColorValue::hex("#F5F5F7")),
+            corner_radius: Some(10.0),
+            border_width: Some(1.0),
+            border_color: Some(ColorValue::hex("#D0D0D8")),
+            opacity: Some(0.95),
+            align_items: Some(AlignItems::Center),
+            justify_content: Some(JustifyContent::SpaceBetween),
+            ..NodeStyle::default()
+        };
+
+        // A gap the scale has no step for, and a border colour left to the
+        // fallback because the design names a token the theme still owns.
+        let mut row = parent(
+            node(Widget::HStack { gap: Some(13.0) }),
+            vec![
+                node(Widget::Icon {
+                    name: "save".to_string(),
+                    size: Some(18.0),
+                    color: Some(ColorValue::hex("#3B82F6")),
+                }),
+                node(Widget::RichLabel {
+                    text: "Formatted text".to_string(),
+                }),
+                node(Widget::Spacer {
+                    min_size: Some(24.0),
+                }),
+                node(Widget::Divider {
+                    vertical: true,
+                    thickness: Some(2.0),
+                    color: None,
+                }),
+            ],
+        );
+        row.style.border_width = Some(1.0);
+        row.style.border_color = Some(ColorValue::token("surface-border"));
+
+        // A container marked disabled has no disabled state of its own, so it
+        // dims and goes inert.
+        let mut muted = parent(
+            node(Widget::ZStack),
+            vec![node(Widget::Label {
+                text: "Layered".to_string(),
+            })],
+        );
+        muted.style.disabled = Some(true);
+
+        let mut hidden = node(Widget::Label {
+            text: "Never exported".to_string(),
+        });
+        hidden.hidden = true;
+
+        vec![
+            title,
+            lead,
+            card,
+            row,
+            muted,
+            hidden,
+            node(Widget::Divider {
+                vertical: false,
+                thickness: None,
+                color: Some(ColorValue::hex("#E0E0E080")),
+            }),
+            wired(
+                button("on_click", EventAction::navigate_to("Settings")),
+                "on_click",
+                EventAction::navigate_to("Settings"),
+            ),
+            button("on_click", EventAction::handler("Saved")),
+        ]
+    }
+
+    /// Every widget that holds a value, so every `UiState` field type appears.
+    fn settings_children() -> Vec<WidgetNode> {
+        let mut disabled_field = named(
+            "Api Key",
+            Widget::TextInput {
+                placeholder: "sk-\u{2026}".to_string(),
+                value: String::new(),
+            },
+        );
+        disabled_field.style.disabled = Some(true);
+
+        vec![
+            wired(
+                named(
+                    "Notifications",
+                    Widget::Checkbox {
+                        label: "Email me".to_string(),
+                        checked: true,
+                    },
+                ),
+                "on_change",
+                EventAction::handler("Saved"),
+            ),
+            node(Widget::Checkbox {
+                label: "Also SMS".to_string(),
+                checked: false,
+            }),
+            wired(
+                named(
+                    "Dark Mode",
+                    Widget::Toggle {
+                        label: "Dark mode".to_string(),
+                        on: false,
+                    },
+                ),
+                "on_change",
+                EventAction::handler("Saved"),
+            ),
+            named(
+                "Size",
+                Widget::RadioGroup {
+                    options: vec![
+                        "Small".to_string(),
+                        "Medium".to_string(),
+                        "Large".to_string(),
+                    ],
+                    selected: 1,
+                },
+            ),
+            wired(
+                named(
+                    "Volume",
+                    Widget::Slider {
+                        min: 0.0,
+                        max: 11.0,
+                        value: 7.5,
+                        step: Some(0.5),
+                    },
+                ),
+                "on_change",
+                EventAction::handler("Saved"),
+            ),
+            wired(
+                named(
+                    "Search",
+                    Widget::TextInput {
+                        placeholder: "Search".to_string(),
+                        value: "draft".to_string(),
+                    },
+                ),
+                "on_submit",
+                EventAction::handler("Saved"),
+            ),
+            disabled_field,
+            named(
+                "Notes",
+                Widget::TextArea {
+                    placeholder: "Anything else?".to_string(),
+                    value: String::new(),
+                    rows: Some(4),
+                },
+            ),
+            named(
+                "Retries",
+                Widget::NumberInput {
+                    value: 3.0,
+                    min: Some(0.0),
+                    max: Some(10.0),
+                    step: Some(1.0),
+                    precision: Some(0),
+                },
+            ),
+            named("Accent", Widget::ColorPicker),
+            wired(
+                named(
+                    "Region",
+                    Widget::Select {
+                        options: vec!["EU".to_string(), "US".to_string()],
+                        selected: Some(0),
+                        placeholder: "Pick one".to_string(),
+                    },
+                ),
+                "on_change",
+                EventAction::handler("Saved"),
+            ),
+            named(
+                "Section",
+                Widget::Tabs {
+                    labels: vec!["General".to_string(), "Advanced".to_string()],
+                    active: 0,
+                },
+            ),
+            button(
+                "on_click",
+                EventAction::navigate_to_with_mode("Profile", NavMode::Replace),
+            ),
+            button(
+                "on_click",
+                EventAction::navigate_to_with_mode("Home", NavMode::Reset),
+            ),
+        ]
+    }
+
+    /// Data, navigation, chrome, containers, and the widgets that have no
+    /// crate-side form yet.
+    fn profile_children() -> Vec<WidgetNode> {
+        let mut heading = tiered(
+            node(Widget::Button {
+                text: "Sign out".to_string(),
+                variant: ButtonVariant::Danger,
+            }),
+            TextTier::Control,
+        );
+        heading.style.disabled = Some(true);
+
+        vec![
+            node(Widget::Breadcrumb {
+                segments: vec!["Home".to_string(), "Profile".to_string()],
+                separator: Some("/".to_string()),
+            }),
+            node(Widget::MenuBar {
+                labels: vec!["File".to_string(), "Edit".to_string()],
+            }),
+            parent(
+                node(Widget::Toolbar),
+                vec![wired(
+                    node(Widget::IconButton {
+                        icon: "\u{2699}".to_string(),
+                        label: "Settings".to_string(),
+                        size: Some(16.0),
+                    }),
+                    "on_click",
+                    EventAction::navigate_to("Settings"),
+                )],
+            ),
+            wired(
+                node(Widget::Menu {
+                    items: vec!["Rename".to_string(), "Delete".to_string()],
+                }),
+                "on_select",
+                EventAction::handler("LoggedOut"),
+            ),
+            wired(
+                node(Widget::Table {
+                    columns: vec![
+                        TableColumnDef::new("Name", 160.0),
+                        TableColumnDef::new("Size", 80.0),
+                    ],
+                    row_count: 3,
+                }),
+                "on_select",
+                EventAction::handler("LoggedOut"),
+            ),
+            node(Widget::TreeView {
+                items: vec!["Documents".to_string(), "Pictures".to_string()],
+            }),
+            named(
+                "Recent",
+                Widget::ListView {
+                    items: vec!["Report".to_string(), "Invoice".to_string()],
+                },
+            ),
+            parent(
+                named("Body", Widget::ScrollView),
+                vec![node(Widget::Label {
+                    text: "Scrolls".to_string(),
+                })],
+            ),
+            parent(
+                node(Widget::SplitView {
+                    ratio: 0.35,
+                    vertical: false,
+                }),
+                vec![
+                    node(Widget::Label {
+                        text: "Sidebar".to_string(),
+                    }),
+                    node(Widget::Label {
+                        text: "Detail".to_string(),
+                    }),
+                ],
+            ),
+            node(Widget::Image {
+                source: "assets/avatar.png".to_string(),
+                fit: None,
+                alt: "Profile photo".to_string(),
+            }),
+            node(Widget::Custom {
+                type_name: "SparkLine".to_string(),
+                properties: Default::default(),
+            }),
+            parent(
+                node(Widget::StatusBar),
+                vec![node(Widget::Label {
+                    text: "Ready".to_string(),
+                })],
+            ),
+            heading,
+            button("on_click", EventAction::handler("LoggedOut")),
+        ]
     }
 
     /// A single screen with no events — covers the no-handler path, the

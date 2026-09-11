@@ -24,10 +24,11 @@
 
 use std::fmt::Write as _;
 
-use crate::description::{EventAction, NavMode, Project, WidgetNode};
+use crate::description::{AppTheme, EventAction, NavMode, Project};
 
 use super::ExportError;
 use super::idents::IdentMap;
+use super::tree::{LoweredTree, Lowerer, UiField};
 
 /// The three generated source files.
 pub(super) struct RenderedFiles {
@@ -42,28 +43,27 @@ pub(super) fn render(project: &Project, idents: &IdentMap) -> Result<RenderedFil
     let resolved = resolve_screens(project, idents)?;
     Ok(RenderedFiles {
         ui_rs: ui_rs(&resolved),
-        app_rs: app_rs(idents),
+        app_rs: app_rs(idents, !resolved.ui_fields.is_empty()),
         main_rs: main_rs(project),
     })
 }
 
-/// One wired event, lowered to the pieces of its generated `on_click` closure.
+/// One wired event, lowered to the pieces of the closure the widget carries.
 ///
-/// The placeholder widget-tree renders each as a button; real per-widget codegen
-/// (a separate task) will attach the same `binding` + `body` to the actual
-/// widget and event.
+/// The widget decides the closure's parameters — a button's `on_click` takes
+/// none, a slider's `on_change` takes the value — so the lowering stops at the
+/// capture line and the call they wrap.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct LoweredEvent {
-    /// The button label, already escaped for a Rust string literal.
-    label: String,
+pub(super) struct LoweredEvent {
     /// The closure's capture line, e.g. `let nav = state.nav.clone();`.
-    binding: String,
-    /// The closure body, e.g. `move || nav.push(Screen::Settings)`.
-    body: String,
+    pub(super) binding: String,
+    /// The call the closure makes, e.g. `nav.push(Screen::Settings)`.
+    pub(super) call: String,
 }
 
 /// A screen resolved to everything the emitters need: its identifiers and its
-/// lowered events. Screens with no events take `_state` and stay warning-clean.
+/// lowered widget tree. A screen whose body never reads `state` takes `_state`
+/// and stays warning-clean.
 #[derive(Debug, Clone)]
 struct ResolvedScreen {
     /// The screen's display name (for `screen_label`), escaped at emit time.
@@ -72,67 +72,50 @@ struct ResolvedScreen {
     variant: String,
     /// The `{snake}_view` function name.
     view_fn: String,
-    /// The screen's lowered events, in pre-order.
-    events: Vec<LoweredEvent>,
+    /// The lowered widget tree and what its function must bind.
+    body: LoweredTree,
 }
 
-impl ResolvedScreen {
-    fn uses_state(&self) -> bool {
-        !self.events.is_empty()
-    }
+/// Every screen resolved, plus the `UiState` the stateful widgets among them
+/// claimed.
+struct ResolvedProject {
+    screens: Vec<ResolvedScreen>,
+    ui_fields: Vec<UiField>,
+    /// Whether any widget lowered to a stand-in (design §8).
+    placeholders: bool,
 }
 
-/// Lowers every screen's events, in project order. Fails on the first broken
-/// navigation reference or unregistered handler (both carry the source screen
-/// and event for a clear diagnostic).
-fn resolve_screens(
-    project: &Project,
-    idents: &IdentMap,
-) -> Result<Vec<ResolvedScreen>, ExportError> {
-    let mut resolved = Vec::with_capacity(project.screens.len());
+/// Lowers every screen's widget tree, in project order. Fails on the first
+/// broken navigation reference, unregistered handler, or event the widget has
+/// nowhere to attach (each carries the source screen for a clear diagnostic).
+fn resolve_screens(project: &Project, idents: &IdentMap) -> Result<ResolvedProject, ExportError> {
+    let mut lowerer = Lowerer::new(project, idents);
+    let mut screens = Vec::with_capacity(project.screens.len());
     for (screen, ident) in project.screens.iter().zip(idents.screens()) {
-        let mut events = Vec::new();
-        lower_tree(&screen.root, &screen.name, idents, &mut events)?;
-        resolved.push(ResolvedScreen {
+        screens.push(ResolvedScreen {
             name: screen.name.clone(),
             variant: ident.variant.clone(),
             view_fn: ident.view_fn.clone(),
-            events,
+            body: lowerer.screen(screen)?,
         });
     }
-    Ok(resolved)
-}
-
-/// Walks a widget subtree pre-order, lowering each event (in `BTreeMap` key
-/// order per node) into `out`.
-fn lower_tree(
-    node: &WidgetNode,
-    source_screen: &str,
-    idents: &IdentMap,
-    out: &mut Vec<LoweredEvent>,
-) -> Result<(), ExportError> {
-    for (event_name, action) in &node.events {
-        out.push(lower_event(action, source_screen, event_name, idents)?);
-    }
-    for child in &node.children {
-        lower_tree(child, source_screen, idents, out)?;
-    }
-    Ok(())
+    Ok(ResolvedProject {
+        screens,
+        ui_fields: lowerer.fields().to_vec(),
+        placeholders: lowerer.has_placeholders(),
+    })
 }
 
 /// Lowers one event action to its closure pieces (design §4.4).
 ///
 /// Navigation lowers to a direct `state.nav.*` call chosen by [`NavMode`]; a
-/// named event lowers to a call to its user-owned handler in `app.rs`. The
-/// button label reuses the action's `Display`, so the placeholder reads as what
-/// it does.
-fn lower_event(
+/// named event lowers to a call to its user-owned handler in `app.rs`.
+pub(super) fn lower_event(
     action: &EventAction,
     source_screen: &str,
     event_name: &str,
     idents: &IdentMap,
 ) -> Result<LoweredEvent, ExportError> {
-    let label = escape_str(&action.to_string());
     match action {
         EventAction::NavigateTo { screen, mode } => {
             let target = idents
@@ -148,9 +131,8 @@ fn lower_event(
                 NavMode::Reset => "set_root",
             };
             Ok(LoweredEvent {
-                label,
                 binding: "let nav = state.nav.clone();".to_string(),
-                body: format!("move || nav.{method}(Screen::{target})"),
+                call: format!("nav.{method}(Screen::{target})"),
             })
         }
         EventAction::Handler { name } => {
@@ -163,9 +145,8 @@ fn lower_event(
                         action_name: name.clone(),
                     })?;
             Ok(LoweredEvent {
-                label,
                 binding: "let state = state.clone();".to_string(),
-                body: format!("move || crate::app::{handler}(&state)"),
+                call: format!("crate::app::{handler}(&state)"),
             })
         }
     }
@@ -174,7 +155,7 @@ fn lower_event(
 /// Escapes a string for a Rust string literal. Quotes, backslashes, and the
 /// common whitespace controls are escaped; every other control or non-ASCII
 /// character becomes `\u{..}`, so generated literals are pure ASCII.
-fn escape_str(s: &str) -> String {
+pub(super) fn escape_str(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
         match ch {
@@ -202,28 +183,80 @@ const UI_HEADER: &str = "\
 //! Regenerated on every export from your Lumina Builder design. Your state and
 //! event handlers live in `app.rs`, which is never overwritten. Navigation is
 //! wired directly to `state.nav`; named events call your handlers in `app.rs`.
-
-use lumina_ui::prelude::*;
-
-use crate::app::AppState;
 ";
 
-/// Emits `ui.rs`: the `Screen` enum, the `view` stack, `screen_label`, and one
-/// `{name}_view` per screen.
-fn ui_rs(resolved: &[ResolvedScreen]) -> String {
+/// The extra line the header carries when some node could not be lowered.
+const UI_HEADER_PLACEHOLDERS: &str = "\
+//!
+//! Images, icons, and custom widgets have no crate-side form yet, so they
+//! export as a labelled panel holding their place in the layout, exactly as
+//! the canvas draws them.
+";
+
+/// Symbols the emitted bodies may reach for that `lumina_ui::prelude` does not
+/// re-export, paired with the module they come from. The import list is built
+/// by looking for them in the emitted source, so it can never name something
+/// the bodies stopped using.
+const EXTRA_IMPORTS: [(&str, &str); 6] = [
+    ("lumina", "AlignItems"),
+    ("lumina", "Dimension"),
+    ("lumina", "FontWeight"),
+    ("lumina", "JustifyContent"),
+    ("lumina", "RichText"),
+    ("lumina_ui::theme", "TextTier"),
+];
+
+/// The `use` lines `body` needs beyond the prelude: the `lumina` line and the
+/// `lumina_ui::theme` line, either of which may be empty.
+fn extra_imports(body: &str) -> (String, String) {
+    let line = |module: &str| {
+        let used: Vec<&str> = EXTRA_IMPORTS
+            .iter()
+            .filter(|(m, symbol)| *m == module && body.contains(&format!("{symbol}::")))
+            .map(|(_, symbol)| *symbol)
+            .collect();
+        match used.len() {
+            0 => String::new(),
+            1 => format!("use {module}::{};\n", used[0]),
+            _ => format!("use {module}::{{{}}};\n", used.join(", ")),
+        }
+    };
+    (line("lumina"), line("lumina_ui::theme"))
+}
+
+/// Emits `ui.rs`: the `Screen` enum, `UiState`, the `view` stack,
+/// `screen_label`, and one `{name}_view` per screen.
+fn ui_rs(resolved: &ResolvedProject) -> String {
+    let bodies = screen_views(resolved);
+
     let mut out = String::new();
     out.push_str(UI_HEADER);
+    if resolved.placeholders {
+        out.push_str(UI_HEADER_PLACEHOLDERS);
+    }
     out.push('\n');
+    // Sorted the way `rustfmt` sorts a contiguous run of imports: `lumina`
+    // before `lumina_ui`, and `prelude` before `theme` within it.
+    let (lumina, lumina_ui_theme) = extra_imports(&bodies);
+    out.push_str(&lumina);
+    out.push_str("use lumina_ui::prelude::*;\n");
+    out.push_str(&lumina_ui_theme);
+    out.push_str("\nuse crate::app::AppState;\n");
+    out.push('\n');
+
+    let screens = &resolved.screens;
 
     // Screen enum.
     out.push_str("/// The app's screens - the route type driving `NavPath` and\n");
     out.push_str("/// `NavigationStack`. One unit variant per screen.\n");
     out.push_str("#[derive(Clone, PartialEq, Eq)]\n");
     out.push_str("pub enum Screen {\n");
-    for screen in resolved {
+    for screen in screens {
         let _ = writeln!(out, "    {},", screen.variant);
     }
     out.push_str("}\n\n");
+
+    emit_ui_state(&mut out, &resolved.ui_fields);
 
     // view().
     out.push_str("/// The app's root view: the navigation stack over the screens.\n");
@@ -232,7 +265,7 @@ fn ui_rs(resolved: &[ResolvedScreen]) -> String {
     out.push_str("        .destination({\n");
     out.push_str("            let state = state.clone();\n");
     out.push_str("            move |route, _scope| match route {\n");
-    for screen in resolved {
+    for screen in screens {
         let _ = writeln!(
             out,
             "                Screen::{} => {}(&state),",
@@ -252,7 +285,7 @@ fn ui_rs(resolved: &[ResolvedScreen]) -> String {
     out.push_str("/// announcement read by assistive technology.\n");
     out.push_str("fn screen_label(route: &Screen) -> String {\n");
     out.push_str("    match route {\n");
-    for screen in resolved {
+    for screen in screens {
         let _ = writeln!(
             out,
             "        Screen::{} => \"{}\".to_string(),",
@@ -263,19 +296,57 @@ fn ui_rs(resolved: &[ResolvedScreen]) -> String {
     out.push_str("    }\n");
     out.push_str("}\n");
 
-    // Per-screen view functions.
-    for screen in resolved {
-        out.push('\n');
-        emit_screen_view(&mut out, screen);
-    }
-
+    out.push_str(&bodies);
     out
 }
 
-/// Emits one `{name}_view` function: a placeholder body whose wired events are
-/// rendered as buttons carrying the lowered closures.
+/// Emits `UiState` — one field per stateful widget in the design — and its
+/// constructor, seeded from the values the designer set. It is generated, so
+/// adding a control grows this struct rather than the user's `app.rs`, which
+/// holds it as one stable `ui` field. A design with no stateful widget emits
+/// nothing at all.
+fn emit_ui_state(out: &mut String, fields: &[UiField]) {
+    if fields.is_empty() {
+        return;
+    }
+    out.push_str("/// The widget state the generated view owns: one field per control that\n");
+    out.push_str("/// holds a value. Every field is a cheap, cloneable handle, so `UiState`\n");
+    out.push_str("/// is `Clone` and every clone observes the same cells. Read them from your\n");
+    out.push_str("/// handlers as `state.ui.<field>`.\n");
+    out.push_str("#[derive(Clone)]\n");
+    out.push_str("pub struct UiState {\n");
+    for field in fields {
+        let _ = writeln!(out, "    pub {}: {},", field.name, field.ty);
+    }
+    out.push_str("}\n\n");
+
+    out.push_str("impl UiState {\n");
+    out.push_str("    /// Creates the widget state, seeded from the design.\n");
+    out.push_str("    pub fn new() -> Self {\n");
+    out.push_str("        Self {\n");
+    for field in fields {
+        let _ = writeln!(out, "            {}: {},", field.name, field.init);
+    }
+    out.push_str("        }\n");
+    out.push_str("    }\n");
+    out.push_str("}\n\n");
+}
+
+/// Emits every `{name}_view` function, separated by a blank line and preceded
+/// by one, in the order the screens are declared.
+fn screen_views(resolved: &ResolvedProject) -> String {
+    let mut out = String::new();
+    for screen in &resolved.screens {
+        out.push('\n');
+        emit_screen_view(&mut out, screen);
+    }
+    out
+}
+
+/// Emits one `{name}_view` function: the screen's widget tree, preceded by the
+/// bindings its body reaches for.
 fn emit_screen_view(out: &mut String, screen: &ResolvedScreen) {
-    let state_param = if screen.uses_state() {
+    let state_param = if screen.body.uses_state {
         "state"
     } else {
         "_state"
@@ -285,35 +356,12 @@ fn emit_screen_view(out: &mut String, screen: &ResolvedScreen) {
         "fn {}({state_param}: &AppState) -> View {{",
         screen.view_fn
     );
-    let label = escape_str(&screen.name);
-    if screen.events.is_empty() {
-        out.push_str(
-            "    // Placeholder body. Full widget-layout export is not implemented yet.\n",
-        );
-        // rustfmt collapses a single-element vstack to one line.
-        let _ = writeln!(
-            out,
-            "    vstack(vec![label(\"{label}\").build()]).gap(Space::Lg).build()"
-        );
-    } else {
-        out.push_str("    // Placeholder body: this screen's wired events, shown as buttons.\n");
-        out.push_str("    // Full widget-layout export is not implemented yet.\n");
-        out.push_str("    vstack(vec![\n");
-        let _ = writeln!(out, "        label(\"{label}\").build(),");
-        for event in &screen.events {
-            let _ = writeln!(
-                out,
-                "        button(\"{}\").build().on_click({{",
-                event.label
-            );
-            let _ = writeln!(out, "            {}", event.binding);
-            let _ = writeln!(out, "            {}", event.body);
-            out.push_str("        }),\n");
-        }
-        out.push_str("    ])\n");
-        out.push_str("    .gap(Space::Lg)\n");
-        out.push_str("    .build()\n");
+    if screen.body.needs_theme {
+        out.push_str("    let theme = ThemeContext::current_theme();\n");
     }
+    // One step inside the function.
+    const BODY_INDENT: usize = 4;
+    let _ = writeln!(out, "    {}", screen.body.view.render(BODY_INDENT));
     out.push_str("}\n");
 }
 
@@ -324,7 +372,11 @@ fn emit_screen_view(out: &mut String, screen: &ResolvedScreen) {
 /// Emits the `app.rs` scaffold (written only on the first export): `AppState`,
 /// its `new` constructor seeding the start screen, and one stub handler function
 /// per named event.
-fn app_rs(idents: &IdentMap) -> String {
+///
+/// `has_ui_state` adds the `ui` field that holds the generated `UiState`. It is
+/// the one seam between the two files: a design that grows another control
+/// grows `UiState` in `ui.rs` and leaves this scaffold alone.
+fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
     let start_variant = idents.start().map(|s| s.variant.as_str()).unwrap_or("");
 
     let mut out = String::new();
@@ -336,7 +388,11 @@ fn app_rs(idents: &IdentMap) -> String {
     out.push_str("//! reports changes here (new or removed events, a moved start screen); it\n");
     out.push_str("//! never edits your code.\n\n");
     out.push_str("use lumina_ui::NavPath;\n\n");
-    out.push_str("use crate::ui::Screen;\n\n");
+    if has_ui_state {
+        out.push_str("use crate::ui::{Screen, UiState};\n\n");
+    } else {
+        out.push_str("use crate::ui::Screen;\n\n");
+    }
 
     out.push_str("/// The application state. Every field is a cheap, cloneable handle (a\n");
     out.push_str("/// `Signal`, `NavPath`, or `Rc`-backed type), so `AppState` is `Clone` and\n");
@@ -346,6 +402,11 @@ fn app_rs(idents: &IdentMap) -> String {
     out.push_str("pub struct AppState {\n");
     out.push_str("    /// The navigation history. The visible screen is its top entry.\n");
     out.push_str("    pub nav: NavPath<Screen>,\n");
+    if has_ui_state {
+        out.push_str("    /// The designed controls' values, generated from the design. Read\n");
+        out.push_str("    /// them here; the builder regenerates the struct, never this field.\n");
+        out.push_str("    pub ui: UiState,\n");
+    }
     out.push_str("    // Your fields go below (use `Signal<T>` for reactive state); re-export\n");
     out.push_str("    // never touches them.\n");
     out.push_str("}\n\n");
@@ -358,6 +419,9 @@ fn app_rs(idents: &IdentMap) -> String {
         out,
         "            nav: NavPath::new(Screen::{start_variant}),"
     );
+    if has_ui_state {
+        out.push_str("            ui: UiState::new(),\n");
+    }
     out.push_str("        }\n");
     out.push_str("    }\n");
     out.push_str("}\n");
@@ -391,12 +455,13 @@ fn app_rs(idents: &IdentMap) -> String {
 fn main_rs(project: &Project) -> String {
     let title = escape_str(&project.metadata.name);
     let (width, height) = window_size(project);
+    let theme = theme_type(&project.app_theme);
 
     let mut out = String::new();
     out.push_str("//! Generated entry point - do not edit.\n");
     out.push_str("//!\n");
-    out.push_str("//! Regenerated on every export. The window title and size come from the\n");
-    out.push_str("//! project; Escape is wired to navigation back.\n\n");
+    out.push_str("//! Regenerated on every export. The window title, size, and theme come\n");
+    out.push_str("//! from the project; Escape is wired to navigation back.\n\n");
     out.push_str("mod app;\n");
     out.push_str("mod ui;\n\n");
     out.push_str("use lumina_ui::prelude::*;\n\n");
@@ -404,6 +469,10 @@ fn main_rs(project: &Project) -> String {
     out.push_str("use crate::ui::view;\n\n");
 
     out.push_str("fn main() {\n");
+    // The design's tiers and spacing steps are names; they only resolve to the
+    // sizes the canvas showed once the designed theme is the ambient one.
+    let _ = writeln!(out, "    let theme = {theme}::new();");
+    out.push_str("    ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));\n");
     out.push_str("    let state = AppState::new();\n");
     let _ = writeln!(out, "    lumina_ui::app(\"{title}\")");
     let _ = writeln!(out, "        .size({width}, {height})");
@@ -424,6 +493,17 @@ fn main_rs(project: &Project) -> String {
     out.push_str("}\n");
 
     out
+}
+
+/// The lumina-ui theme type for the project's designed theme — the same
+/// mapping the canvas renders through (`canvas::resolve_app_theme`), so the
+/// exported app resolves every named step and tier the way the canvas did.
+fn theme_type(app_theme: &AppTheme) -> &'static str {
+    match app_theme {
+        AppTheme::Frosted => "FrostedTheme",
+        AppTheme::Obsidian => "ObsidianTheme",
+        AppTheme::HighContrast => "HighContrastTheme",
+    }
 }
 
 /// The window size for the generated app: the start screen's dimensions, which
@@ -475,7 +555,7 @@ mod tests {
             &idents,
         )
         .unwrap();
-        assert_eq!(push.body, "move || nav.push(Screen::Next)");
+        assert_eq!(push.call, "nav.push(Screen::Next)");
         assert_eq!(push.binding, "let nav = state.nav.clone();");
 
         let replace = lower_event(
@@ -485,7 +565,7 @@ mod tests {
             &idents,
         )
         .unwrap();
-        assert_eq!(replace.body, "move || nav.replace_top(Screen::Next)");
+        assert_eq!(replace.call, "nav.replace_top(Screen::Next)");
 
         let reset = lower_event(
             &EventAction::navigate_to_with_mode("Next", NavMode::Reset),
@@ -494,7 +574,7 @@ mod tests {
             &idents,
         )
         .unwrap();
-        assert_eq!(reset.body, "move || nav.set_root(Screen::Next)");
+        assert_eq!(reset.call, "nav.set_root(Screen::Next)");
     }
 
     #[test]
@@ -510,7 +590,7 @@ mod tests {
         let handled =
             lower_event(&EventAction::handler("Saved"), "Home", "on_click", &idents).unwrap();
         assert_eq!(handled.binding, "let state = state.clone();");
-        assert_eq!(handled.body, "move || crate::app::saved(&state)");
+        assert_eq!(handled.call, "crate::app::saved(&state)");
     }
 
     #[test]

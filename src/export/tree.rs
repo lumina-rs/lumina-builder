@@ -1,0 +1,1433 @@
+//! Widget-tree lowering — turning a screen's [`WidgetNode`]s into the
+//! lumina-ui builder calls that rebuild it.
+//!
+//! The canvas renderer (`crate::canvas::render_widget`, `apply_node_style`,
+//! `resolved_text`) is the reference: it already lowers every description type
+//! to lumina-ui calls in Rust, so this module emits the *source form* of the
+//! same calls and a designer's screen exports as what they saw. Two places
+//! where a preview and a real app legitimately differ:
+//!
+//! - **State.** The canvas makes a throwaway `Signal` per render, which is
+//!   right for a preview and wrong for an app — the control would reset on
+//!   every rebuild and nothing could read it. Every stateful widget instead
+//!   claims a field on the generated [`UiField`] set, which becomes `UiState`
+//!   in `ui.rs` (design §9, decision 1).
+//! - **Theme.** The canvas renders the designed app inside the Studio's own
+//!   theme, so it passes `.theme(app_theme)` explicitly. An exported app *is*
+//!   the designed app: its theme is ambient, and every builder picks it up
+//!   without being told.
+//!
+//! Type-ramp tiers are emitted by name, never as the size they resolve to, so
+//! that a re-themed app keeps the designer's intent (design §5).
+
+use crate::description::{
+    BadgeVariant, ButtonVariant, ColorValue, Dimension, Edges, FontWeight, NodeStyle,
+    TableColumnDef, TextTier, Widget, WidgetNode,
+};
+
+use super::ExportError;
+use super::codegen::{LoweredEvent, escape_str, lower_event};
+use super::expr::Expr;
+use super::idents::{Deduper, field_ident};
+
+/// One field of the generated `UiState`: the home for a stateful widget's
+/// value, which must outlive the view rebuild that reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct UiField {
+    /// The field name, unique across the project.
+    pub(super) name: String,
+    /// The field's Rust type, as written in `ui.rs`.
+    pub(super) ty: String,
+    /// The expression `UiState::new` seeds it with.
+    pub(super) init: String,
+}
+
+/// A screen's lowered body, plus what the enclosing function must provide.
+#[derive(Debug, Clone)]
+pub(super) struct LoweredTree {
+    /// The expression the `{name}_view` function returns.
+    pub(super) view: Expr,
+    /// Whether the body reads `state` — for events or for `UiState` fields.
+    pub(super) uses_state: bool,
+    /// Whether the body needs `let theme = ThemeContext::current_theme();`,
+    /// which a control resolving a type-ramp tier does.
+    pub(super) needs_theme: bool,
+}
+
+/// The named steps of the spacing scale, largest last, with the source they
+/// are written as.
+const SPACE_STEPS: [(lumina_ui::theme::Space, &str); 6] = [
+    (lumina_ui::theme::Space::Xs, "Space::Xs"),
+    (lumina_ui::theme::Space::Sm, "Space::Sm"),
+    (lumina_ui::theme::Space::Md, "Space::Md"),
+    (lumina_ui::theme::Space::Lg, "Space::Lg"),
+    (lumina_ui::theme::Space::Xl, "Space::Xl"),
+    (lumina_ui::theme::Space::Xxl, "Space::Xxl"),
+];
+
+/// The default border color `apply_node_style` falls back to when a node sets
+/// a border width but no color.
+const DEFAULT_BORDER_COLOR: &str = "Color::hex(0x888888)";
+
+/// Lowers widget trees for one project, accumulating the `UiState` fields the
+/// stateful widgets claim along the way.
+pub(super) struct Lowerer<'a> {
+    idents: &'a super::idents::IdentMap,
+    /// The project's theme, which resolves a designed gap back to the named
+    /// spacing step that produced it.
+    theme: std::rc::Rc<dyn lumina_ui::theme::Theme>,
+    fields: Vec<UiField>,
+    field_names: Deduper,
+    placeholders: bool,
+}
+
+impl<'a> Lowerer<'a> {
+    pub(super) fn new(
+        project: &crate::description::Project,
+        idents: &'a super::idents::IdentMap,
+    ) -> Self {
+        Self {
+            idents,
+            theme: crate::canvas::resolve_app_theme(&project.app_theme),
+            fields: Vec::new(),
+            field_names: Deduper::new(),
+            placeholders: false,
+        }
+    }
+
+    /// The `UiState` fields claimed so far, in the order they were claimed.
+    pub(super) fn fields(&self) -> &[UiField] {
+        &self.fields
+    }
+
+    /// Whether any node lowered to a stand-in rather than the widget itself,
+    /// which the generated header warns the reader about.
+    pub(super) fn has_placeholders(&self) -> bool {
+        self.placeholders
+    }
+
+    /// Lowers one screen's root node to the body of its view function.
+    pub(super) fn screen(
+        &mut self,
+        screen: &crate::description::Screen,
+    ) -> Result<LoweredTree, ExportError> {
+        let before = self.fields.len();
+        let mut ctx = NodeContext {
+            screen: &screen.name,
+            needs_theme: false,
+            uses_state: false,
+        };
+        let view = self.node(&screen.root, &mut ctx)?;
+        Ok(LoweredTree {
+            view,
+            uses_state: ctx.uses_state || self.fields.len() > before,
+            needs_theme: ctx.needs_theme,
+        })
+    }
+
+    /// Lowers one node and its children. Hidden nodes render nothing on the
+    /// canvas and so export nothing.
+    fn node(&mut self, node: &WidgetNode, ctx: &mut NodeContext) -> Result<Expr, ExportError> {
+        let children: Vec<Expr> = node
+            .children
+            .iter()
+            .filter(|c| !c.hidden)
+            .map(|c| self.node(c, ctx))
+            .collect::<Result<_, _>>()?;
+
+        if !node.events.is_empty() {
+            // Every lowered event captures from `state`, whether it navigates
+            // or calls a handler.
+            ctx.uses_state = true;
+        }
+        let mut wired = WiredEvents::new(node, ctx.screen, self.idents)?;
+        let expr = self.widget(node, children, &mut wired, ctx)?;
+        wired.finish()?;
+
+        let expr = match style_closure(&self.style_stmts(&node.style, node)) {
+            Some(closure) => expr.method("with_style", vec![closure]),
+            None => expr,
+        };
+
+        Ok(match self.tier_binding(&node.style, node) {
+            Some(stmt) => {
+                ctx.needs_theme = true;
+                Expr::Block {
+                    stmts: vec![stmt],
+                    tail: Box::new(expr),
+                }
+            }
+            None => expr,
+        })
+    }
+
+    /// Lowers a widget to its builder chain, consuming the events it can carry.
+    fn widget(
+        &mut self,
+        node: &WidgetNode,
+        children: Vec<Expr>,
+        wired: &mut WiredEvents,
+        ctx: &mut NodeContext,
+    ) -> Result<Expr, ExportError> {
+        let style = &node.style;
+        let disabled = matches!(style.disabled, Some(true));
+        let expr = match &node.widget {
+            // ── Layout ──────────────────────────────────────────────────
+            Widget::VStack { gap } => self.stack("vstack", *gap, children),
+            Widget::HStack { gap } => self.stack("hstack", *gap, children),
+            Widget::ZStack => Expr::call("zstack", vec![Expr::Vector(children)]).method0("build"),
+            Widget::Spacer { min_size } => match min_size {
+                Some(min) => Expr::call0("spacer")
+                    .method("min", vec![num(*min)])
+                    .method0("build"),
+                None => Expr::call0("spacer").method0("build"),
+            },
+            Widget::Divider {
+                vertical,
+                thickness,
+                color,
+            } => {
+                let mut e = if *vertical {
+                    Expr::call0("Divider::vertical")
+                } else {
+                    Expr::call0("divider")
+                };
+                if let Some(t) = thickness {
+                    e = e.method("thickness", vec![num(*t)]);
+                }
+                if let Some(c) = hex_color(color.as_ref()) {
+                    e = e.method("color", vec![c]);
+                }
+                e.method0("build")
+            }
+
+            // ── Containers ──────────────────────────────────────────────
+            Widget::ScrollView => {
+                let field = self.claim(
+                    node,
+                    ctx,
+                    "Signal<ScrollState>",
+                    "Signal::new(ScrollState::new())",
+                );
+                Expr::call("scroll_view", vec![stack_of("vstack", children)])
+                    .method("scroll", vec![Expr::atom(format!("&{field}"))])
+                    .method0("build")
+            }
+            Widget::SplitView { ratio, vertical } => {
+                let (first, second) = split_panes(children);
+                let mut e = Expr::call("split_view", vec![first, second]);
+                if *vertical {
+                    e = e.method0("vertical");
+                }
+                e.method("initial_ratio", vec![num(*ratio)])
+                    .method0("build")
+            }
+            Widget::Panel { glass } => {
+                let mut e = Expr::call0("panel");
+                if let Some(blur) = glass {
+                    e = e.method("glass", vec![num(*blur)]);
+                }
+                e.method("build", vec![Expr::Vector(children)])
+            }
+
+            // ── Input ───────────────────────────────────────────────────
+            Widget::Button { text, variant } => {
+                let mut e = Expr::call("button", vec![string(text)])
+                    .method("variant", vec![Expr::atom(button_variant(*variant))]);
+                e = control_typography(e, style);
+                if disabled {
+                    e = e.method("disabled", vec![Expr::atom("true")]);
+                }
+                e = e.method0("build");
+                match wired.take("on_click") {
+                    Some(event) => e.method("on_click", vec![handler(&event, "move ||")]),
+                    None => e,
+                }
+            }
+            Widget::Checkbox { label, checked } => {
+                let field = self.claim(
+                    node,
+                    ctx,
+                    "Signal<bool>",
+                    &format!("Signal::new({checked})"),
+                );
+                let mut e = Expr::call(
+                    "checkbox",
+                    vec![Expr::atom(format!("{field}.get()")), string(label)],
+                );
+                if disabled {
+                    e = e.method("disabled", vec![Expr::atom("true")]);
+                }
+                // lumina-ui's checkbox reads a bool and leaves the write to the
+                // caller, so the flip is ours to wire (its own doc example).
+                let flip = "sig.update(|v| *v = !*v);".to_string();
+                let mut stmts = vec![format!("let sig = {field}.clone();")];
+                let body = match wired.take("on_change") {
+                    Some(event) => {
+                        stmts.push(event.binding);
+                        Expr::Block {
+                            stmts: vec![flip],
+                            tail: Box::new(Expr::atom(event.call)),
+                        }
+                    }
+                    None => Expr::atom("sig.update(|v| *v = !*v)"),
+                };
+                e.method0("build").method(
+                    "on_click",
+                    vec![Expr::Block {
+                        stmts,
+                        tail: Box::new(Expr::Closure {
+                            params: "move ||".to_string(),
+                            body: Box::new(body),
+                        }),
+                    }],
+                )
+            }
+            Widget::Toggle { label, on } => {
+                let field = self.claim(node, ctx, "Signal<bool>", &format!("Signal::new({on})"));
+                let mut e = Expr::call(
+                    "toggle",
+                    vec![Expr::atom(format!("&{field}")), string(label)],
+                );
+                if disabled {
+                    e = e.method("disabled", vec![Expr::atom("true")]);
+                }
+                if let Some(event) = wired.take("on_change") {
+                    e = e.method("on_change", vec![handler(&event, "move |_|")]);
+                }
+                e.method0("build")
+            }
+            Widget::RadioGroup { options, selected } => {
+                let field = self.claim(
+                    node,
+                    ctx,
+                    "Signal<usize>",
+                    &format!("Signal::new({selected})"),
+                );
+                let mut e = Expr::call(
+                    "radio_group",
+                    vec![options_slice(options), Expr::atom(format!("&{field}"))],
+                );
+                if disabled {
+                    e = e.method("disabled", vec![Expr::atom("true")]);
+                }
+                if let Some(event) = wired.take("on_change") {
+                    e = e.method("on_change", vec![handler(&event, "move |_|")]);
+                }
+                e.method0("build")
+            }
+            Widget::Slider {
+                min,
+                max,
+                value,
+                step,
+            } => {
+                let field = self.claim(
+                    node,
+                    ctx,
+                    "Signal<f32>",
+                    &format!("Signal::new({})", float(*value)),
+                );
+                let mut e = Expr::call("slider", vec![Expr::atom(format!("&{field}"))])
+                    .method("range", vec![num(*min), num(*max)]);
+                if let Some(s) = step {
+                    e = e.method("step", vec![num(*s)]);
+                }
+                if disabled {
+                    e = e.method("disabled", vec![Expr::atom("true")]);
+                }
+                if let Some(event) = wired.take("on_change") {
+                    e = e.method("on_change", vec![handler(&event, "move |_|")]);
+                }
+                e.method0("build")
+            }
+            Widget::TextInput { placeholder, value } => {
+                let field = self.claim(
+                    node,
+                    ctx,
+                    "TextFieldState",
+                    &format!("TextFieldState::new(\"{}\")", escape_str(value)),
+                );
+                let mut e = Expr::call("text_input", vec![Expr::atom(format!("&{field}"))]);
+                if !placeholder.is_empty() {
+                    e = e.method("placeholder", vec![string(placeholder)]);
+                }
+                if disabled {
+                    e = e.method("disabled", vec![Expr::atom("true")]);
+                }
+                if let Some(event) = wired.take("on_change") {
+                    e = e.method("on_change", vec![handler(&event, "move |_|")]);
+                }
+                if let Some(event) = wired.take("on_submit") {
+                    e = e.method("on_submit", vec![handler(&event, "move |_|")]);
+                }
+                e.method0("build")
+            }
+            Widget::TextArea {
+                placeholder,
+                value,
+                rows,
+            } => {
+                let field = self.claim(
+                    node,
+                    ctx,
+                    "TextFieldState",
+                    &format!("TextFieldState::new(\"{}\")", escape_str(value)),
+                );
+                let mut e = Expr::call("text_area", vec![Expr::atom(format!("&{field}"))]);
+                if !placeholder.is_empty() {
+                    e = e.method("placeholder", vec![string(placeholder)]);
+                }
+                if let Some(r) = rows {
+                    e = e.method("rows", vec![Expr::atom(r.to_string())]);
+                }
+                if disabled {
+                    e = e.method("disabled", vec![Expr::atom("true")]);
+                }
+                if let Some(event) = wired.take("on_change") {
+                    e = e.method("on_change", vec![handler(&event, "move |_|")]);
+                }
+                e.method0("build")
+            }
+            Widget::NumberInput {
+                value,
+                min,
+                max,
+                step,
+                precision,
+            } => {
+                let field = self.claim(
+                    node,
+                    ctx,
+                    "NumberInputState",
+                    &format!("NumberInputState::new({})", float(*value)),
+                );
+                let mut e = Expr::call("number_input", vec![Expr::atom(format!("&{field}"))]);
+                if let (Some(lo), Some(hi)) = (min, max) {
+                    e = e.method("range", vec![num(*lo), num(*hi)]);
+                }
+                if let Some(s) = step {
+                    e = e.method("step", vec![num(*s)]);
+                }
+                if let Some(p) = precision {
+                    e = e.method("precision", vec![Expr::atom(p.to_string())]);
+                }
+                if disabled {
+                    e = e.method("disabled", vec![Expr::atom("true")]);
+                }
+                if let Some(event) = wired.take("on_change") {
+                    e = e.method("on_change", vec![handler(&event, "move |_|")]);
+                }
+                e.method0("build")
+            }
+            Widget::ColorPicker => {
+                // The description carries no colour, so the picker opens on
+                // white until the format grows one (design §8).
+                let field = self.claim(
+                    node,
+                    ctx,
+                    "Signal<Hsv>",
+                    "Signal::new(Hsv::new(0.0, 0.0, 1.0))",
+                );
+                Expr::call("color_picker", vec![Expr::atom(format!("&{field}"))]).method0("build")
+            }
+            Widget::Select {
+                options,
+                selected,
+                placeholder,
+            } => {
+                let seed = match selected {
+                    Some(i) => format!("Signal::new(Some({i}))"),
+                    None => "Signal::new(None)".to_string(),
+                };
+                let field = self.claim(node, ctx, "Signal<Option<usize>>", &seed);
+                let open =
+                    self.claim_named(node, ctx, "open", "Signal<bool>", "Signal::new(false)");
+                let mut e = Expr::call(
+                    "select",
+                    vec![
+                        options_slice(options),
+                        Expr::atom(format!("&{field}")),
+                        Expr::atom(format!("&{open}")),
+                    ],
+                );
+                if !placeholder.is_empty() {
+                    e = e.method("placeholder", vec![string(placeholder)]);
+                }
+                if disabled {
+                    e = e.method("disabled", vec![Expr::atom("true")]);
+                }
+                if let Some(event) = wired.take("on_change") {
+                    e = e.method("on_change", vec![handler(&event, "move |_, _|")]);
+                }
+                e.method0("build")
+            }
+
+            // ── Display ─────────────────────────────────────────────────
+            Widget::Label { text } => {
+                let mut e = Expr::call("label", vec![string(text)]);
+                if let Some(tier) = style.text_tier {
+                    e = e.method("tier", vec![Expr::atom(text_tier(tier))]);
+                }
+                if let Some(size) = style.font_size {
+                    e = e.method("font_size", vec![num(size)]);
+                }
+                if matches!(style.font_weight, Some(FontWeight::Bold)) {
+                    e = e.method("weight", vec![Expr::atom("FontWeight::Bold")]);
+                }
+                if let Some(color) = hex_color(style.text_color.as_ref()) {
+                    e = e.method("color", vec![color]);
+                }
+                e.method0("build")
+            }
+            Widget::Image { source, alt, .. } => {
+                self.placeholders = true;
+                let detail = if alt.is_empty() { source } else { alt };
+                not_yet_exportable("Image", detail)
+            }
+            Widget::Icon { name, .. } => {
+                self.placeholders = true;
+                not_yet_exportable("Icon", name)
+            }
+            Widget::Tabs { labels, active } => {
+                let field = self.claim(
+                    node,
+                    ctx,
+                    "Signal<usize>",
+                    &format!("Signal::new({active})"),
+                );
+                let mut e = Expr::call(
+                    "tabs",
+                    vec![options_slice(labels), Expr::atom(format!("&{field}"))],
+                );
+                if disabled {
+                    e = e.method("disabled", vec![Expr::atom("true")]);
+                }
+                if let Some(event) = wired.take("on_change") {
+                    e = e.method("on_tab_change", vec![handler(&event, "move |_|")]);
+                }
+                e.method0("build")
+            }
+            Widget::ProgressBar { value, label } => {
+                let mut e = Expr::call("progress_bar", vec![num(*value)]);
+                if let Some(text) = label {
+                    e = e.method("label", vec![string(text)]);
+                }
+                e.method0("build")
+            }
+            Widget::Badge { text, variant } => {
+                let e = Expr::call("badge", vec![string(text)])
+                    .method("variant", vec![Expr::atom(badge_variant(*variant))]);
+                control_typography(e, style).method0("build")
+            }
+            Widget::Chip { text, selected } => {
+                let mut e = Expr::call("chip", vec![string(text)])
+                    .method("selected", vec![Expr::atom(selected.to_string())]);
+                e = control_typography(e, style);
+                if let Some(event) = wired.take("on_click") {
+                    e = e.method("on_click", vec![handler(&event, "move ||")]);
+                }
+                e.method0("build")
+            }
+
+            // ── Data ────────────────────────────────────────────────────
+            Widget::Table { columns, row_count } => {
+                let mut e = Expr::call(
+                    "table",
+                    vec![
+                        Expr::Slice(columns.iter().map(table_column).collect()),
+                        Expr::atom(format!("&(0..{row_count}).collect::<Vec<usize>>()")),
+                        Expr::Closure {
+                            params: "|_row, _col, _selected|".to_string(),
+                            body: Box::new(
+                                Expr::call("label", vec![Expr::atom("\"\\u{2014}\"")])
+                                    .method0("build"),
+                            ),
+                        },
+                    ],
+                );
+                if let Some(event) = wired.take("on_select") {
+                    e = e.method("on_activate", vec![handler(&event, "move |_|")]);
+                }
+                e.method0("build")
+            }
+            Widget::TreeView { items } => {
+                let mut e = Expr::call(
+                    "tree_view",
+                    vec![
+                        Expr::Slice(
+                            items
+                                .iter()
+                                .enumerate()
+                                .map(|(i, item)| {
+                                    Expr::call(
+                                        "TreeNode::leaf",
+                                        vec![Expr::atom(i.to_string()), owned_string(item)],
+                                    )
+                                })
+                                .collect(),
+                        ),
+                        Expr::Closure {
+                            params: "|data, _depth, _selected|".to_string(),
+                            body: Box::new(
+                                Expr::call("label", vec![Expr::atom("data.as_str()")])
+                                    .method0("build"),
+                            ),
+                        },
+                    ],
+                );
+                if let Some(event) = wired.take("on_select") {
+                    e = e.method("on_select", vec![handler(&event, "move |_|")]);
+                }
+                e.method0("build")
+            }
+            Widget::ListView { items } => {
+                let field = self.claim(node, ctx, "ListState", "ListState::new()");
+                let mut e = Expr::call(
+                    "list_view",
+                    vec![
+                        Expr::atom(format!("&{field}")),
+                        Expr::Vector(
+                            items
+                                .iter()
+                                .enumerate()
+                                .map(|(i, item)| {
+                                    Expr::call(
+                                        "ListItem::new",
+                                        vec![Expr::atom(i.to_string()), owned_string(item)],
+                                    )
+                                })
+                                .collect(),
+                        ),
+                        Expr::Closure {
+                            params: "|data, _selected|".to_string(),
+                            body: Box::new(
+                                Expr::call("label", vec![Expr::atom("data.as_str()")])
+                                    .method0("build"),
+                            ),
+                        },
+                    ],
+                );
+                if let Some(event) = wired.take("on_select") {
+                    e = e.method("on_activate", vec![handler(&event, "move |_|")]);
+                }
+                e.method0("build")
+            }
+
+            // ── Navigation ──────────────────────────────────────────────
+            Widget::Breadcrumb {
+                segments,
+                separator,
+            } => {
+                let mut e = Expr::call("breadcrumb", vec![options_slice(segments)]);
+                if let Some(sep) = separator {
+                    e = e.method("separator", vec![string(sep)]);
+                }
+                if let Some(event) = wired.take("on_navigate") {
+                    e = e.method("on_navigate", vec![handler(&event, "move |_|")]);
+                }
+                e.method0("build")
+            }
+            Widget::MenuBar { labels } => Expr::call(
+                "menu_bar",
+                vec![Expr::Vector(
+                    labels
+                        .iter()
+                        .map(|l| {
+                            Expr::call("menu_bar_item", vec![string(l), Expr::Vector(Vec::new())])
+                        })
+                        .collect(),
+                )],
+            )
+            .method0("build"),
+
+            // ── Feedback ────────────────────────────────────────────────
+            Widget::Spinner { size, label } => {
+                let mut e = Expr::call0("spinner");
+                if let Some(s) = size {
+                    e = e.method("size", vec![num(*s)]);
+                }
+                if let Some(text) = label {
+                    e = e.method("label", vec![string(text)]);
+                }
+                e.method0("build")
+            }
+
+            // ── Compound ────────────────────────────────────────────────
+            Widget::RichLabel { text } => Expr::call(
+                "rich_label",
+                vec![Expr::call0("RichText::new").method("text", vec![string(text)])],
+            )
+            .method0("build"),
+            Widget::IconButton { icon, label, size } => {
+                let mut e = Expr::call(
+                    "icon_button",
+                    vec![
+                        Expr::call("IconSource::glyph", vec![Expr::atom(glyph(icon))]),
+                        string(label),
+                    ],
+                );
+                if let Some(s) = size {
+                    e = e.method("size", vec![num(*s)]);
+                }
+                e = e.method0("build");
+                match wired.take("on_click") {
+                    Some(event) => e.method("on_click", vec![handler(&event, "move ||")]),
+                    None => e,
+                }
+            }
+            Widget::Menu { items } => {
+                let select = wired.take("on_select");
+                Expr::call(
+                    "menu",
+                    vec![Expr::Vector(
+                        items
+                            .iter()
+                            .map(|item| {
+                                let entry = Expr::call("menu_item", vec![string(item)]);
+                                match &select {
+                                    Some(event) => entry
+                                        .method("action", vec![handler(event, "move ||")])
+                                        .method0("into"),
+                                    None => entry.method0("into"),
+                                }
+                            })
+                            .collect(),
+                    )],
+                )
+                .method0("build")
+            }
+
+            // ── Chrome ──────────────────────────────────────────────────
+            Widget::Toolbar => Expr::call(
+                "toolbar",
+                vec![Expr::Vector(
+                    children
+                        .into_iter()
+                        .map(|c| Expr::call("ToolbarItem::custom", vec![c]))
+                        .collect(),
+                )],
+            )
+            .method0("build"),
+            Widget::StatusBar => Expr::call0("status_bar")
+                .method("left", vec![Expr::Vector(children)])
+                .method0("build"),
+
+            // ── Custom ──────────────────────────────────────────────────
+            Widget::Custom { type_name, .. } => {
+                self.placeholders = true;
+                not_yet_exportable("Custom widget", type_name)
+            }
+        };
+        Ok(expr)
+    }
+
+    /// `vstack`/`hstack` with the designed gap resolved back to a named step.
+    fn stack(&self, name: &str, gap: Option<f32>, children: Vec<Expr>) -> Expr {
+        let stack = Expr::call(name, vec![Expr::Vector(children)]);
+        match gap {
+            Some(g) => stack.method("gap", vec![Expr::atom(self.space(g))]),
+            None => stack,
+        }
+        .method0("build")
+    }
+
+    /// The source for a gap: the named step that resolves to this measure
+    /// under the project's theme, so a re-themed app keeps the designer's
+    /// rhythm, and `Space::Px` only where the scale has no step for it.
+    fn space(&self, px: f32) -> String {
+        SPACE_STEPS
+            .iter()
+            .find(|(step, _)| (step.resolve(&*self.theme) - px).abs() < 0.01)
+            .map(|(_, name)| (*name).to_string())
+            .unwrap_or_else(|| format!("Space::Px({})", float(px)))
+    }
+
+    /// Claims a `UiState` field for this node, returning the path to read it
+    /// through (`state.ui.settings_volume`).
+    fn claim(&mut self, node: &WidgetNode, ctx: &mut NodeContext, ty: &str, init: &str) -> String {
+        self.claim_named(node, ctx, "", ty, init)
+    }
+
+    /// Claims a `UiState` field, with `role` distinguishing a widget's second
+    /// piece of state (a select's open flag from its selection).
+    fn claim_named(
+        &mut self,
+        node: &WidgetNode,
+        ctx: &mut NodeContext,
+        role: &str,
+        ty: &str,
+        init: &str,
+    ) -> String {
+        let base = node
+            .name
+            .as_deref()
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| node.widget.type_name());
+        let stem = if role.is_empty() {
+            format!("{} {}", ctx.screen, base)
+        } else {
+            format!("{} {} {role}", ctx.screen, base)
+        };
+        let name = self.field_names.unique(&field_ident(&stem));
+        self.fields.push(UiField {
+            name: name.clone(),
+            ty: ty.to_string(),
+            init: init.to_string(),
+        });
+        ctx.uses_state = true;
+        format!("state.ui.{name}")
+    }
+
+    /// The statements a node's [`NodeStyle`] contributes to its style closure,
+    /// mirroring `canvas::apply_node_style` field for field. Fields left `None`
+    /// contribute nothing, so the theme's defaults apply exactly as they do on
+    /// the canvas.
+    fn style_stmts(&self, style: &NodeStyle, node: &WidgetNode) -> Vec<String> {
+        if style.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (field, value) in [
+            ("width", style.width),
+            ("height", style.height),
+            ("min_width", style.min_width),
+            ("min_height", style.min_height),
+            ("max_width", style.max_width),
+            ("max_height", style.max_height),
+        ] {
+            if let Some(dim) = value {
+                out.push(format!("s.{field} = {};", dimension(dim)));
+            }
+        }
+        for (field, value) in [("padding", &style.padding), ("margin", &style.margin)] {
+            if let Some(edges) = value {
+                out.push(format!("s.{field} = {};", edge_array(edges)));
+            }
+        }
+        for (method, value) in [
+            ("flex_grow", style.flex_grow),
+            ("flex_shrink", style.flex_shrink),
+            ("opacity", style.opacity),
+            ("corner_radius", style.corner_radius),
+        ] {
+            if let Some(v) = value {
+                out.push(format!("s = s.{method}({});", float(v)));
+            }
+        }
+        if let Some(width) = style.border_width {
+            let color = hex_color_source(style.border_color.as_ref())
+                .unwrap_or_else(|| DEFAULT_BORDER_COLOR.to_string());
+            out.push(format!("s = s.border({}, {color});", float(width)));
+        }
+        if let Some(color) = hex_color_source(style.background.as_ref()) {
+            out.push(format!("s = s.background({color});"));
+        }
+        // A label colours its own text through `Label::color`; setting it again
+        // through the style would say the same thing twice.
+        if !matches!(node.widget, Widget::Label { .. })
+            && let Some(color) = hex_color_source(style.text_color.as_ref())
+        {
+            out.push(format!("s = s.text_color({color});"));
+        }
+        if let Some(align) = style.align_items {
+            out.push(format!("s = s.align({});", align_items(align)));
+        }
+        if let Some(justify) = style.justify_content {
+            out.push(format!("s = s.justify({});", justify_content(justify)));
+        }
+        // A widget that has its own disabled state uses it — the theme draws
+        // the control as disabled and stops it responding. Anything else is
+        // dimmed and made inert, which is the canvas's dimming plus the part a
+        // preview has no need for.
+        if matches!(style.disabled, Some(true)) && !takes_disabled(&node.widget) {
+            out.push("s = s.inert();".to_string());
+            out.push("let dimmed = s.opacity * 0.5;".to_string());
+            out.push("s = s.opacity(dimmed);".to_string());
+        }
+        out
+    }
+
+    /// The `let ts = …` line a control needs when it names a type-ramp tier,
+    /// or `None` when its text needs no resolved style.
+    fn tier_binding(&self, style: &NodeStyle, node: &WidgetNode) -> Option<String> {
+        let tier = style.text_tier?;
+        takes_resolved_text(&node.widget)
+            .then(|| format!("let ts = theme.text_style({});", text_tier(tier)))
+    }
+}
+
+/// What the enclosing view function has to provide for the node being lowered.
+struct NodeContext<'a> {
+    screen: &'a str,
+    needs_theme: bool,
+    uses_state: bool,
+}
+
+/// A node's wired events, handed out one at a time so that an event the widget
+/// has nowhere to attach is reported rather than silently dropped.
+struct WiredEvents {
+    remaining: std::collections::BTreeMap<String, LoweredEvent>,
+    screen: String,
+    widget: &'static str,
+}
+
+impl WiredEvents {
+    fn new(
+        node: &WidgetNode,
+        screen: &str,
+        idents: &super::idents::IdentMap,
+    ) -> Result<Self, ExportError> {
+        let mut remaining = std::collections::BTreeMap::new();
+        for (name, action) in &node.events {
+            remaining.insert(name.clone(), lower_event(action, screen, name, idents)?);
+        }
+        Ok(Self {
+            remaining,
+            screen: screen.to_string(),
+            widget: node.widget.type_name(),
+        })
+    }
+
+    /// The lowered event bound to `name`, removed from the set still to place.
+    fn take(&mut self, name: &str) -> Option<LoweredEvent> {
+        self.remaining.remove(name)
+    }
+
+    /// Fails if the widget left an event unplaced — the binding would have
+    /// been dropped from the exported app without a word.
+    fn finish(mut self) -> Result<(), ExportError> {
+        match self.remaining.pop_first() {
+            Some((event_name, _)) => Err(ExportError::UnsupportedEvent {
+                source_screen: self.screen,
+                event_name,
+                widget: self.widget.to_string(),
+            }),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The two panes of a split view. Children past the second share the second
+/// pane, so no part of the design is dropped.
+fn split_panes(children: Vec<Expr>) -> (Expr, Expr) {
+    let empty = || Expr::call0("View::new");
+    let mut panes = children.into_iter();
+    let first = panes.next().unwrap_or_else(empty);
+    let mut rest: Vec<Expr> = panes.collect();
+    let second = match rest.len() {
+        0 => empty(),
+        1 => rest.remove(0),
+        _ => stack_of("vstack", rest),
+    };
+    (first, second)
+}
+
+/// `vstack(vec![…]).build()`, the container a widget that takes one `View`
+/// wraps its children in.
+fn stack_of(name: &str, children: Vec<Expr>) -> Expr {
+    Expr::call(name, vec![Expr::Vector(children)]).method0("build")
+}
+
+/// The closure `with_style` takes, or `None` when the node overrides nothing.
+fn style_closure(stmts: &[String]) -> Option<Expr> {
+    if stmts.is_empty() {
+        return None;
+    }
+    Some(Expr::Closure {
+        params: "|mut s|".to_string(),
+        body: Box::new(Expr::Block {
+            stmts: stmts.to_vec(),
+            tail: Box::new(Expr::atom("s")),
+        }),
+    })
+}
+
+/// The capture block and closure an event lowers to.
+fn handler(event: &LoweredEvent, params: &str) -> Expr {
+    Expr::Block {
+        stmts: vec![event.binding.clone()],
+        tail: Box::new(Expr::Closure {
+            params: params.to_string(),
+            body: Box::new(Expr::atom(event.call.clone())),
+        }),
+    }
+}
+
+/// Sizes and weights a control's text from the ramp (design §5). A control
+/// takes a resolved `TextStyle` rather than a tier, so the tier is resolved
+/// into the `ts` binding `Lowerer::tier_binding` emits.
+fn control_typography(expr: Expr, style: &NodeStyle) -> Expr {
+    let mut out = expr;
+    match (style.text_tier, style.font_size) {
+        (Some(_), Some(size)) => {
+            out = out
+                .method("font_size", vec![num(size)])
+                .method("font_weight", vec![Expr::atom("ts.weight")]);
+        }
+        (Some(_), None) => {
+            out = out
+                .method("font_size", vec![Expr::atom("ts.size")])
+                .method("font_weight", vec![Expr::atom("ts.weight")]);
+        }
+        (None, Some(size)) => out = out.method("font_size", vec![num(size)]),
+        (None, None) => {}
+    }
+    if matches!(style.font_weight, Some(FontWeight::Bold)) {
+        out = out.method("font_weight", vec![Expr::atom("FontWeight::Bold")]);
+    }
+    out
+}
+
+/// Whether the widget's builder takes a disabled state of its own.
+fn takes_disabled(widget: &Widget) -> bool {
+    matches!(
+        widget,
+        Widget::Button { .. }
+            | Widget::Checkbox { .. }
+            | Widget::Toggle { .. }
+            | Widget::RadioGroup { .. }
+            | Widget::Slider { .. }
+            | Widget::TextInput { .. }
+            | Widget::TextArea { .. }
+            | Widget::NumberInput { .. }
+            | Widget::Select { .. }
+            | Widget::Tabs { .. }
+    )
+}
+
+/// Whether the widget takes its text style as a resolved size and weight
+/// rather than naming a tier the way a label does.
+fn takes_resolved_text(widget: &Widget) -> bool {
+    matches!(
+        widget,
+        Widget::Button { .. } | Widget::Badge { .. } | Widget::Chip { .. }
+    )
+}
+
+/// A `TextTier` variant by name — never the size it resolves to, so the
+/// exported app can re-theme.
+fn text_tier(tier: TextTier) -> String {
+    format!("TextTier::{}", tier.label())
+}
+
+fn button_variant(variant: ButtonVariant) -> &'static str {
+    match variant {
+        ButtonVariant::Primary => "ButtonVariant::Primary",
+        ButtonVariant::Secondary => "ButtonVariant::Secondary",
+        ButtonVariant::Ghost => "ButtonVariant::Ghost",
+        ButtonVariant::Danger => "ButtonVariant::Danger",
+    }
+}
+
+fn badge_variant(variant: BadgeVariant) -> &'static str {
+    match variant {
+        BadgeVariant::Default => "BadgeVariant::Default",
+        BadgeVariant::Success => "BadgeVariant::Success",
+        BadgeVariant::Warning => "BadgeVariant::Warning",
+        BadgeVariant::Error => "BadgeVariant::Error",
+    }
+}
+
+fn align_items(align: crate::description::AlignItems) -> &'static str {
+    use crate::description::AlignItems as A;
+    match align {
+        A::Stretch => "AlignItems::Stretch",
+        A::Start => "AlignItems::Start",
+        A::End => "AlignItems::End",
+        A::Center => "AlignItems::Center",
+    }
+}
+
+fn justify_content(justify: crate::description::JustifyContent) -> &'static str {
+    use crate::description::JustifyContent as J;
+    match justify {
+        J::Start => "JustifyContent::Start",
+        J::End => "JustifyContent::End",
+        J::Center => "JustifyContent::Center",
+        J::SpaceBetween => "JustifyContent::SpaceBetween",
+        J::SpaceAround => "JustifyContent::SpaceAround",
+        J::SpaceEvenly => "JustifyContent::SpaceEvenly",
+    }
+}
+
+fn dimension(dim: Dimension) -> String {
+    match dim {
+        Dimension::Auto => "Dimension::Auto".to_string(),
+        Dimension::Px(px) => format!("Dimension::Px({})", float(px)),
+        Dimension::Percent(pct) => format!("Dimension::Percent({})", float(pct)),
+    }
+}
+
+fn edge_array(edges: &Edges) -> String {
+    let [top, right, bottom, left] = edges.to_array();
+    format!(
+        "[{}, {}, {}, {}]",
+        float(top),
+        float(right),
+        float(bottom),
+        float(left)
+    )
+}
+
+/// A colour the designer picked, as `Color::hex(0x…)`. A design-token
+/// reference resolves through the theme and has no literal yet (design §8), so
+/// it emits nothing and the theme's own value stands.
+fn hex_color_source(value: Option<&ColorValue>) -> Option<String> {
+    let color = value?;
+    if !color.is_hex() {
+        return None;
+    }
+    let digits = color.0.strip_prefix('#')?;
+    match digits.len() {
+        6 => u32::from_str_radix(digits, 16)
+            .ok()
+            .map(|rgb| format!("Color::hex(0x{rgb:06X})")),
+        8 => {
+            let rgb = u32::from_str_radix(&digits[..6], 16).ok()?;
+            let alpha = u32::from_str_radix(&digits[6..], 16).ok()?;
+            Some(format!(
+                "Color::hex(0x{rgb:06X}).with_alpha({})",
+                float(alpha as f32 / 255.0)
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn hex_color(value: Option<&ColorValue>) -> Option<Expr> {
+    hex_color_source(value).map(Expr::atom)
+}
+
+fn table_column(column: &TableColumnDef) -> Expr {
+    Expr::call(
+        "TableColumn::new",
+        vec![string(&column.header), num(column.width)],
+    )
+}
+
+/// `&["a", "b"]` — the option list the list-shaped widgets take.
+fn options_slice(options: &[String]) -> Expr {
+    Expr::Slice(options.iter().map(|o| string(o)).collect())
+}
+
+/// A `String` argument, for the widgets whose data is owned.
+fn owned_string(text: &str) -> Expr {
+    Expr::call0(format!("\"{}\".to_string", escape_str(text)))
+}
+
+/// A `&str` literal argument.
+fn string(text: &str) -> Expr {
+    Expr::atom(format!("\"{}\"", escape_str(text)))
+}
+
+/// The glyph an icon name stands in for until icon assets land (design §8).
+fn glyph(name: &str) -> String {
+    let ch = name.chars().next().unwrap_or('\u{2022}');
+    // `escape_default` covers the quote and backslash and writes anything
+    // outside printable ASCII as `\u{..}`, keeping the literal ASCII-only.
+    format!("'{}'", ch.escape_default())
+}
+
+fn num(value: f32) -> Expr {
+    Expr::atom(float(value))
+}
+
+/// A float as Rust source, always with a decimal point so `1` reads as `1.0`.
+fn float(value: f32) -> String {
+    if value == value.trunc() && value.is_finite() {
+        format!("{value:.1}")
+    } else {
+        value.to_string()
+    }
+}
+
+/// The stand-in for a widget whose content the description cannot yet carry
+/// into a crate: an image with no asset pipeline behind it, an icon name with
+/// no icon set to resolve it, or a custom widget with no type to instantiate
+/// (design §8). It keeps the node's place in the layout and names what is
+/// missing, which is what the canvas shows too — the `ui.rs` header tells the
+/// reader to expect it.
+fn not_yet_exportable(kind: &str, detail: &str) -> Expr {
+    let text = if detail.is_empty() {
+        kind.to_string()
+    } else {
+        format!("{kind}: {detail}")
+    };
+    Expr::call0("panel").method(
+        "build",
+        vec![Expr::Vector(vec![
+            Expr::call("label", vec![string(&text)]).method0("build"),
+        ])],
+    )
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crate::description::{EventAction, Project, Screen};
+    use crate::export::idents::IdentMap;
+
+    /// Lowers a one-screen project whose root holds `children`, returning the
+    /// rendered body and the `UiState` fields it claimed.
+    fn lower(children: Vec<WidgetNode>) -> (String, Vec<UiField>) {
+        let mut project = Project::new("T");
+        let mut screen = Screen::start("Home");
+        screen.root.children = children;
+        project.screens = vec![screen];
+        let idents = IdentMap::build(&project);
+        let mut lowerer = Lowerer::new(&project, &idents);
+        let tree = lowerer
+            .screen(&project.screens[0])
+            .expect("the fixture lowers");
+        (tree.view.render(4), lowerer.fields().to_vec())
+    }
+
+    fn node_named(name: &str, widget: Widget) -> WidgetNode {
+        let mut node = WidgetNode::new(widget);
+        node.name = Some(name.to_string());
+        node
+    }
+
+    #[test]
+    fn a_label_names_its_tier_rather_than_the_size_it_resolves_to() {
+        let mut node = WidgetNode::new(Widget::Label {
+            text: "Hello".to_string(),
+        });
+        node.style.text_tier = Some(TextTier::Subtitle);
+        let (body, _) = lower(vec![node]);
+        assert!(
+            body.contains("label(\"Hello\").tier(TextTier::Subtitle).build()"),
+            "{body}"
+        );
+        // The Frosted subtitle resolves to 18px; a number here would not
+        // survive the exported app being re-themed.
+        assert!(!body.contains("18"), "{body}");
+    }
+
+    #[test]
+    fn a_control_resolves_its_tier_through_the_theme_once() {
+        let mut node = WidgetNode::new(Widget::Button {
+            text: "Save".to_string(),
+            variant: ButtonVariant::Primary,
+        });
+        node.style.text_tier = Some(TextTier::Control);
+        let (body, _) = lower(vec![node]);
+        assert!(
+            body.contains("let ts = theme.text_style(TextTier::Control);"),
+            "{body}"
+        );
+        assert!(body.contains(".font_size(ts.size)"), "{body}");
+        assert!(body.contains(".font_weight(ts.weight)"), "{body}");
+    }
+
+    #[test]
+    fn a_size_override_keeps_the_tier_for_a_label_and_replaces_it_for_a_control() {
+        let mut text = WidgetNode::new(Widget::Label {
+            text: "T".to_string(),
+        });
+        text.style.text_tier = Some(TextTier::Title);
+        text.style.font_size = Some(40.0);
+        let mut control = WidgetNode::new(Widget::Badge {
+            text: "B".to_string(),
+            variant: BadgeVariant::Default,
+        });
+        control.style.text_tier = Some(TextTier::Title);
+        control.style.font_size = Some(40.0);
+
+        let (body, _) = lower(vec![text, control]);
+        assert!(
+            body.contains("label(\"T\").tier(TextTier::Title).font_size(40.0).build()"),
+            "{body}"
+        );
+        // The control takes the override for its size and the tier for the
+        // weight the designer never touched.
+        assert!(body.contains(".font_size(40.0)\n"), "{body}");
+        assert!(body.contains(".font_weight(ts.weight)"), "{body}");
+    }
+
+    #[test]
+    fn a_gap_on_the_scale_emits_its_step_and_one_off_it_stays_a_measure() {
+        let stepped = WidgetNode::new(Widget::VStack { gap: Some(16.0) });
+        let measured = WidgetNode::new(Widget::HStack { gap: Some(13.0) });
+        let (body, _) = lower(vec![stepped, measured]);
+        assert!(
+            body.contains("vstack(vec![]).gap(Space::Lg).build()"),
+            "{body}"
+        );
+        assert!(
+            body.contains("hstack(vec![]).gap(Space::Px(13.0)).build()"),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn a_stateful_widget_claims_a_field_named_for_its_screen_and_node() {
+        let (body, fields) = lower(vec![
+            node_named(
+                "Dark Mode",
+                Widget::Toggle {
+                    label: "Dark".to_string(),
+                    on: true,
+                },
+            ),
+            WidgetNode::new(Widget::Toggle {
+                label: "Other".to_string(),
+                on: false,
+            }),
+        ]);
+        assert_eq!(
+            fields
+                .iter()
+                .map(|f| (f.name.as_str(), f.ty.as_str(), f.init.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("home_dark_mode", "Signal<bool>", "Signal::new(true)"),
+                ("home_toggle", "Signal<bool>", "Signal::new(false)"),
+            ]
+        );
+        assert!(
+            body.contains("toggle(&state.ui.home_dark_mode, \"Dark\")"),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn a_select_claims_both_the_selection_and_the_open_flag() {
+        let (_, fields) = lower(vec![node_named(
+            "Region",
+            Widget::Select {
+                options: vec!["EU".to_string()],
+                selected: None,
+                placeholder: String::new(),
+            },
+        )]);
+        assert_eq!(
+            fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+            vec!["home_region", "home_region_open"]
+        );
+    }
+
+    #[test]
+    fn an_empty_style_emits_no_closure_and_a_none_field_emits_nothing() {
+        let bare = WidgetNode::new(Widget::Label {
+            text: "A".to_string(),
+        });
+        let mut one = WidgetNode::new(Widget::Label {
+            text: "B".to_string(),
+        });
+        one.style.corner_radius = Some(4.0);
+
+        let (body, _) = lower(vec![bare, one]);
+        assert!(body.contains("label(\"A\").build(),"), "{body}");
+        // Only the field that was set appears; every other stays the theme's.
+        let closure = body
+            .split_once("label(\"B\")")
+            .and_then(|(_, rest)| rest.split_once("})"))
+            .map(|(closure, _)| closure)
+            .expect("the styled label carries a closure");
+        assert!(closure.contains("s = s.corner_radius(4.0);"), "{closure}");
+        assert_eq!(closure.matches("s = s.").count(), 1, "{closure}");
+    }
+
+    #[test]
+    fn a_disabled_control_uses_its_own_state_and_anything_else_is_dimmed() {
+        let mut control = WidgetNode::new(Widget::Button {
+            text: "Go".to_string(),
+            variant: ButtonVariant::Primary,
+        });
+        control.style.disabled = Some(true);
+        let mut container = WidgetNode::new(Widget::ZStack);
+        container.style.disabled = Some(true);
+
+        let (body, _) = lower(vec![control, container]);
+        assert!(body.contains(".disabled(true)"), "{body}");
+        assert!(body.contains("s = s.inert();"), "{body}");
+        assert!(body.contains("let dimmed = s.opacity * 0.5;"), "{body}");
+    }
+
+    #[test]
+    fn a_colour_token_leaves_the_theme_in_charge() {
+        let mut node = WidgetNode::new(Widget::VStack { gap: None });
+        node.style.background = Some(ColorValue::token("surface"));
+        node.style.border_width = Some(1.0);
+        let (body, _) = lower(vec![node]);
+        assert!(!body.contains("background"), "{body}");
+        // The border still draws, in the fallback the canvas uses.
+        assert!(
+            body.contains("s = s.border(1.0, Color::hex(0x888888));"),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn a_hidden_node_and_its_children_export_nothing() {
+        let mut hidden = WidgetNode::new(Widget::VStack { gap: None });
+        hidden.hidden = true;
+        hidden.children.push(node_named(
+            "Buried",
+            Widget::Toggle {
+                label: "x".to_string(),
+                on: false,
+            },
+        ));
+        let (body, fields) = lower(vec![
+            hidden,
+            WidgetNode::new(Widget::Label {
+                text: "Shown".to_string(),
+            }),
+        ]);
+        assert_eq!(
+            body,
+            "vstack(vec![label(\"Shown\").build()]).gap(Space::Md).build()"
+        );
+        assert!(fields.is_empty(), "{fields:?}");
+    }
+
+    #[test]
+    fn an_event_the_widget_cannot_carry_stops_the_export() {
+        let mut node = WidgetNode::new(Widget::TextArea {
+            placeholder: String::new(),
+            value: String::new(),
+            rows: None,
+        });
+        node.events
+            .insert("on_submit".to_string(), EventAction::handler("Sent"));
+
+        let mut project = Project::new("T");
+        let mut screen = Screen::start("Home");
+        screen.root.children = vec![node];
+        project.screens = vec![screen];
+        let idents = IdentMap::build(&project);
+        let err = Lowerer::new(&project, &idents)
+            .screen(&project.screens[0])
+            .unwrap_err();
+        assert!(
+            matches!(&err, ExportError::UnsupportedEvent { source_screen, event_name, widget }
+                if source_screen == "Home" && event_name == "on_submit" && widget == "TextArea"),
+            "expected UnsupportedEvent with context, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn a_checkbox_writes_its_own_signal_before_it_calls_the_handler() {
+        let mut node = node_named(
+            "Agree",
+            Widget::Checkbox {
+                label: "I agree".to_string(),
+                checked: false,
+            },
+        );
+        node.events
+            .insert("on_change".to_string(), EventAction::handler("Agreed"));
+        let (body, _) = lower(vec![node]);
+        let flip = body
+            .find("sig.update(|v| *v = !*v);")
+            .expect("the flip is wired");
+        let call = body
+            .find("crate::app::agreed(&state)")
+            .expect("the handler runs");
+        assert!(flip < call, "the handler must see the new value: {body}");
+    }
+}

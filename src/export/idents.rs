@@ -164,7 +164,8 @@ impl IdentMap {
 /// Walks a widget subtree pre-order, appending each distinct named-event name in
 /// first-use order. Event order within a node follows the `BTreeMap`'s sorted
 /// keys, keeping the result deterministic. Navigation events carry no name and
-/// are skipped.
+/// are skipped, as does a hidden node's subtree — it reaches neither the canvas
+/// nor the exported tree, so nothing there can fire.
 fn collect_event_names(node: &WidgetNode, ordered: &mut Vec<String>, seen: &mut HashSet<String>) {
     for action in node.events.values() {
         if let EventAction::Handler { name } = action
@@ -174,7 +175,9 @@ fn collect_event_names(node: &WidgetNode, ordered: &mut Vec<String>, seen: &mut 
         }
     }
     for child in &node.children {
-        collect_event_names(child, ordered, seen);
+        if !child.hidden {
+            collect_event_names(child, ordered, seen);
+        }
     }
 }
 
@@ -273,20 +276,35 @@ fn to_snake(pascal: &str) -> String {
     out
 }
 
+/// Converts a display name to a snake_case field identifier for the generated
+/// `UiState`, following the same rules as a handler name.
+pub(super) fn field_ident(name: &str) -> String {
+    let mut ident = to_snake(&to_pascal(name));
+    if ident.is_empty() {
+        ident = "field".to_string();
+    } else if ident.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        ident = format!("field_{ident}");
+    }
+    if KEYWORDS.contains(&ident.as_str()) {
+        ident.push('_');
+    }
+    ident
+}
+
 /// Hands out unique identifiers: returns the requested base if free, otherwise
 /// appends the smallest numeric suffix that is (`base2`, `base3`, …, design §9).
-struct Deduper {
+pub(super) struct Deduper {
     used: HashSet<String>,
 }
 
 impl Deduper {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             used: HashSet::new(),
         }
     }
 
-    fn unique(&mut self, base: &str) -> String {
+    pub(super) fn unique(&mut self, base: &str) -> String {
         if self.used.insert(base.to_string()) {
             return base.to_string();
         }

@@ -8,7 +8,7 @@
 
 use lumina_ui::NavPath;
 
-use crate::ui::Screen;
+use crate::ui::{Screen, UiState};
 
 /// The application state. Every field is a cheap, cloneable handle (a
 /// `Signal`, `NavPath`, or `Rc`-backed type), so `AppState` is `Clone` and
@@ -18,6 +18,9 @@ use crate::ui::Screen;
 pub struct AppState {
     /// The navigation history. The visible screen is its top entry.
     pub nav: NavPath<Screen>,
+    /// The designed controls' values, generated from the design. Read
+    /// them here; the builder regenerates the struct, never this field.
+    pub ui: UiState,
     // Your fields go below (use `Signal<T>` for reactive state); re-export
     // never touches them.
 }
@@ -27,6 +30,7 @@ impl AppState {
     pub fn new() -> Self {
         Self {
             nav: NavPath::new(Screen::Home),
+            ui: UiState::new(),
         }
     }
 }
