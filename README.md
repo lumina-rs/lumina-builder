@@ -10,7 +10,7 @@ Built entirely with [Lumina UI](https://github.com/example/lumina-ui), the build
 
 Traditional tools create a handoff gap. Designers produce mockups in one tool; developers reimplement the vision in another. The mockup drifts from reality. Details are lost. Time is wasted.
 
-Lumina Builder eliminates the gap. The designer's canvas produces the actual `View` tree that ships. The developer's only job is to fill in the logic — match arms on a message enum, one per interaction. The visual artifact IS the production UI.
+Lumina Builder eliminates the gap. The designer's canvas produces the actual `View` tree that ships. The developer's only job is to fill in the logic — one handler function per named interaction. The visual artifact IS the production UI.
 
 App building becomes the art of writing callbacks.
 
@@ -41,9 +41,9 @@ App building becomes the art of writing callbacks.
 Lumina Builder separates **visual design** from **behavioral logic**:
 
 1. **Design** — drag widgets onto the canvas, arrange layout, set properties, pick a theme
-2. **Name & Wire** — select widgets and name the events they emit (e.g., `SaveClicked`, `FilenameSubmitted`), building a message enum automatically
-3. **Export** — generate `ui.rs` (regenerated every export) and `app.rs` (scaffolded once, never overwritten)
-4. **Implement** — write handler logic as match arms on the message enum
+2. **Name & Wire** — select widgets and name the events they emit (e.g., `SaveClicked`, `FilenameSubmitted`), or point them at another screen to wire navigation directly
+3. **Export** — generate `ui.rs` and `main.rs` (regenerated every export) and `app.rs` (scaffolded once, never overwritten)
+4. **Implement** — fill in the handler `app.rs` scaffolds for each named event: mutate a `Signal` on `AppState` and the view rebuilds reactively
 5. **Iterate** — modify the design, re-export; your logic is never touched
 
 See [docs/reference/workflow.md](docs/reference/workflow.md) for the full workflow documentation.
