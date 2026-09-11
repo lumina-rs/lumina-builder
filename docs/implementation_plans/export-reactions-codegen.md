@@ -198,6 +198,7 @@ place. The resolution: a **generated** `UiState` struct in `ui.rs`, *embedded* i
 // ui.rs — GENERATED, regenerated every export
 #[derive(Clone)]
 pub struct UiState {
+    pub settings_volume: Signal<f32>,      // one per stateful widget (already emitted)
     pub delete_item_guard: Signal<bool>,   // one per guarded event
     pub toasts: ToastHost,                  // present iff any toast configured (§4.6)
 }
@@ -239,17 +240,25 @@ smaller cost.
 
 ### 4.3 The seam is introduced lazily
 
-`UiState` and the `ui` field appear **only when the project has at least one
-reaction**:
+> **Built already.** Widget-tree codegen
+> ([`export-widget-tree-codegen.md`](../completed/export-widget-tree-codegen.md)
+> §9) brought `UiState` forward: a stateful widget needs the same home a guard
+> signal does, and splitting them would have made the second one a migration.
+> The struct, the `ui` field, and the lazy rule below all exist; this design adds
+> *fields* to a struct that is already there, and widens the trigger from
+> "at least one reaction" to "at least one stateful widget **or** reaction".
 
-- **First export with reactions present** → the `app.rs` scaffold already includes
+`UiState` and the `ui` field appear **only when the project has at least one
+stateful widget or reaction**:
+
+- **First export with either present** → the `app.rs` scaffold already includes
   `pub ui: UiState` and `ui: UiState::new()`. No user action.
-- **Reactions added to a project exported earlier without any** → the existing
+- **Either added to a project exported earlier without any** → the existing
   user-owned `app.rs` lacks `ui`, and the regenerated `ui.rs` now references
   `state.ui.*`, so it won't compile until the user adds two lines. Re-export
   **reports** this once (§8), the same "your `app.rs` predates this — add it" model
   used for newly-added event handlers. After the field exists, no further edits.
-- **Zero reactions** → no `UiState`, no `ui`, byte-identical to today.
+- **Neither** → no `UiState`, no `ui`, byte-identical to the navigation core.
 
 ### 4.4 The wrapper `fire_<h>`
 
@@ -767,13 +776,16 @@ proves the guard pattern), and the `ToastHost` lines (`UiState.toasts`,
 
 ## 10. Scope boundaries & deferred
 
-- **Per-widget codegen attaches `fire_<h>` to the real event.** Screen bodies are
-  still placeholders (nav design §10). When real widget-tree codegen lands, it
-  attaches the same lowering (`fire_<h>` / `crate::app::<h>`) to the actual widget
-  event — the reaction model is independent of that work.
-- **Value-bearing events** (`on_change(value)`) thread the value into the handler
-  (nav design §4.4); a wrapper would forward it: `fire_<h>(state, value)`. Out of
-  scope until per-widget codegen defines event signatures.
+- **Per-widget codegen attaches `fire_<h>` to the real event.** Landed
+  ([`export-widget-tree-codegen.md`](../completed/export-widget-tree-codegen.md)):
+  each wired event now lowers onto the widget's own callback, so this design's
+  only change there is substituting `fire_<h>` for `crate::app::<h>` at those
+  call sites.
+- **Value-bearing events.** Widget-tree codegen lowers `on_change` to
+  `move |_| crate::app::<h>(&state)` and lets the handler read the new value from
+  `state.ui.<field>` — the control has already written it. Threading the value
+  through as `fire_<h>(state, value)` instead stays out of scope; it would be a
+  second path to the same number.
 - **Guarding navigation** is the `NavigationStack` pop-guard's job (`block_pop` /
   `on_pop_blocked`, as `navigation_demo` uses), *not* a reaction. Reactions key to
   named events only. A per-screen "confirm before leaving" toggle → `block_pop` is

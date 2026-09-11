@@ -4,8 +4,8 @@
 real widget tree from its `WidgetNode`s — the widget calls, the `NodeStyle`
 overrides on them, and the typography a node names through the type ramp.
 This is the "per-widget-tree codegen" that
-[`export-navigation-codegen.md`](../completed/export-navigation-codegen.md) §10
-and [`export-reactions-codegen.md`](export-reactions-codegen.md) §10 both defer;
+[`export-navigation-codegen.md`](export-navigation-codegen.md) §10
+and [`export-reactions-codegen.md`](../implementation_plans/export-reactions-codegen.md) §10 both defer;
 neither mentions that *styling* is part of it, and until this lands a design's
 sizes, colors, spacing, and text tiers reach the canvas and the saved `.lumina`
 file but never the exported crate.

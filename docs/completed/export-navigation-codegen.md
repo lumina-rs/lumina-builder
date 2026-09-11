@@ -4,8 +4,9 @@
 route type, the screen dispatch, per-screen view functions, event wiring (both
 navigation and named handlers), and the `AppState`/`main.rs` plumbing that makes
 them run. **Out of scope here** (tracked separately): overlay presentation
-(§1.14), per-widget-tree codegen for individual widgets (screen bodies are
-placeholders today), and asset embedding.
+(§1.14), per-widget-tree codegen for individual widgets (landed since — see
+[`export-widget-tree-codegen.md`](export-widget-tree-codegen.md)), and asset
+embedding.
 
 This design is grounded on the *as-built* lumina-ui runtime
 (`../lumina-ui/docs/completed/NAVIGATION_PLAN.md`, `src/nav/`, `src/overlay/`) and on the
@@ -369,10 +370,11 @@ already catches dangling `NavigateTo` targets *before* export.
 
 ## 10. Scope boundaries & deferred
 
-- **Per-widget-tree codegen.** Screen bodies are placeholders (the wired events
-  as buttons). Generating the real widget tree from each `WidgetNode` — including
-  matching value-bearing events (`on_change(value)`) to handler signatures — is a
-  separate task.
+- **Per-widget-tree codegen.** Landed as a separate task since
+  ([`export-widget-tree-codegen.md`](export-widget-tree-codegen.md)): screen
+  bodies are the real `WidgetNode` tree, and a value-bearing event lowers to
+  `move |_| crate::app::<h>(&state)` with the value read back from the generated
+  `UiState`, rather than widening the handler signature.
 - **Overlays (§1.14).** `view()` will append one `.sheet/.drawer/.modal/`
   `.fullscreen_cover` (or `.present(..)`) per overlay screen, and present/dismiss
   will lower to direct `Signal<bool>` sets (the signal-native treatment, like

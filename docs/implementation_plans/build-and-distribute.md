@@ -22,8 +22,11 @@ design ──▶ .lumina file ──▶ exported crate ──▶ cargo-ship ─�
 writes them anywhere; the module is `#![allow(dead_code)]` and the File menu's
 `Export…` item is `.disabled(true)` (`src/workspace.rs:1476`). There is no
 `Cargo.toml` emitter, so there is no crate for cargo-ship to build. Screen
-bodies are placeholder labels until
-[`export-widget-tree-codegen.md`](export-widget-tree-codegen.md) lands.
+bodies are real now — widget tree, styling, and type ramp
+([`export-widget-tree-codegen.md`](../completed/export-widget-tree-codegen.md),
+landed) — so the missing piece is only the writer, not the content. That
+document's §7 also names the one thing it adds to the manifest: the generated
+crate needs `lumina` as a direct dependency alongside `lumina-ui`.
 
 **cargo-ship side.** The library API is real: `ShipPipeline::new(config)
 .project_dir(..).on_progress(..).run(platform)` runs compile → icons → bundle →
@@ -287,15 +290,16 @@ ShipConfig`, unit-testable without touching the filesystem.
    `Export…` enabled, re-export report. Builder-only; no new dependency yet.
 2. **Upstream** — P1+P2, P3, P4, P5, P7 in cargo-ship; P8 in lumina. Each with
    tests in its own repo.
-3. **Widget-tree codegen** —
-   [`export-widget-tree-codegen.md`](export-widget-tree-codegen.md), so the
-   first artifact this pipeline produces looks like the design rather than a
-   column of placeholder labels (decision §10.2).
+3. ~~**Widget-tree codegen**~~ — **done**
+   ([`export-widget-tree-codegen.md`](../completed/export-widget-tree-codegen.md)),
+   so the first artifact this pipeline produces looks like the design rather
+   than a column of placeholder labels (decision §10.2).
 4. **Slices B + C** — `cargo-ship` added as a `cfg(not(target_arch = "wasm32"))`
    dependency, runner, panel, Linux targets end to end.
 5. **P6 + Web** — cargo-ship's web pipeline, then the Web target in the panel.
 
-Steps 2 and 3 are independent and can proceed in either order.
+Step 3 landed first; steps 1 and 2 are what remain before a slice B runner has
+anything to run.
 
 ## 8. Testing
 

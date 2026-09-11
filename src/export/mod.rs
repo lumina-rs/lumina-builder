@@ -19,7 +19,7 @@
 //! no message enum or dispatch loop — handlers mutate signals, the way every
 //! lumina-ui app does. The full design is in `docs/completed/export-navigation-codegen.md`,
 //! and the widget-tree lowering in
-//! `docs/implementation_plans/export-widget-tree-codegen.md`.
+//! `docs/completed/export-widget-tree-codegen.md`.
 //!
 //! Overlay presentation, cross-cutting reactions, and asset embedding are
 //! separate, later slices.
