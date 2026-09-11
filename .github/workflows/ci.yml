@@ -57,13 +57,17 @@ jobs:
         with:
           workspaces: lumina-builder
 
+      # --all-targets reaches the examples, which are the export generator's
+      # own output: checking them compiles generated code against the real
+      # lumina-ui, so an upstream API change cannot quietly break every
+      # exported project while the builder itself still builds.
       - name: cargo check
         working-directory: lumina-builder
-        run: cargo check
+        run: cargo check --all-targets
 
       - name: cargo clippy
         working-directory: lumina-builder
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --all-targets -- -D warnings
 
   wasm:
     name: Web (wasm32)
@@ -163,14 +167,9 @@ jobs:
           workspaces: lumina-builder
           key: test
 
-      # --include-ignored picks up `generated_project_compiles`, which builds a
-      # crate from the export generator's output against the real lumina-ui.
-      # Nothing else notices when an upstream API change breaks every exported
-      # project: the builder still compiles, and the other export tests only
-      # compare strings.
       - name: cargo test
         working-directory: lumina-builder
-        run: cargo test -- --include-ignored
+        run: cargo test
 
   fmt:
     name: Format

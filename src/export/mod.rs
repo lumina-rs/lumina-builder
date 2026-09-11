@@ -278,9 +278,15 @@ mod tests {
 
     // ── Golden files ──────────────────────────────────────────────────────────
 
+    /// The goldens live under `examples/` as two real example crates, so
+    /// `cargo check --all-targets` compiles the generator's own output against
+    /// lumina-ui on every build, sharing the workspace's artifacts. Together
+    /// with the equality asserted here, that is what proves a generated
+    /// project still compiles: output matches the golden, and the golden
+    /// builds.
     fn golden_path(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("src/export/golden")
+            .join("examples")
             .join(name)
     }
 
@@ -304,17 +310,17 @@ mod tests {
     #[test]
     fn golden_fixture() {
         let generated = generate(&fixture_project()).unwrap();
-        check_golden("fixture_ui.rs", &generated.ui_rs);
-        check_golden("fixture_app.rs", &generated.app_rs);
-        check_golden("fixture_main.rs", &generated.main_rs);
+        check_golden("export_fixture/ui.rs", &generated.ui_rs);
+        check_golden("export_fixture/app.rs", &generated.app_rs);
+        check_golden("export_fixture/main.rs", &generated.main_rs);
     }
 
     #[test]
     fn golden_minimal() {
         let generated = generate(&minimal_project()).unwrap();
-        check_golden("minimal_ui.rs", &generated.ui_rs);
-        check_golden("minimal_app.rs", &generated.app_rs);
-        check_golden("minimal_main.rs", &generated.main_rs);
+        check_golden("export_minimal/ui.rs", &generated.ui_rs);
+        check_golden("export_minimal/app.rs", &generated.app_rs);
+        check_golden("export_minimal/main.rs", &generated.main_rs);
     }
 
     // ── Formatting ──────────────────────────────────────────────────────────
@@ -363,63 +369,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    // ── Compilation ───────────────────────────────────────────────────────────
-
-    /// Assembles a throwaway crate from the generated files and compiles it
-    /// against the real `lumina-ui`, proving the output is valid Rust that
-    /// type-checks against the navigation primitives.
-    ///
-    /// Ignored by default: it checks `lumina-ui` (and `wgpu`/`winit`) into a
-    /// dedicated target dir, so the first run on a machine is slow (~25s).
-    /// Every run after that is a couple of seconds. CI runs it with
-    /// `cargo test -- --include-ignored`.
-    #[test]
-    #[ignore = "slow: compiles a generated crate against lumina-ui"]
-    fn generated_project_compiles() {
-        let generated = generate(&fixture_project()).unwrap();
-
-        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let crate_dir = manifest_dir.join("target/export-check/fixture");
-        let src_dir = crate_dir.join("src");
-        std::fs::create_dir_all(&src_dir).unwrap();
-        std::fs::write(src_dir.join("ui.rs"), &generated.ui_rs).unwrap();
-        std::fs::write(src_dir.join("app.rs"), &generated.app_rs).unwrap();
-        std::fs::write(src_dir.join("main.rs"), &generated.main_rs).unwrap();
-
-        let lumina_ui = manifest_dir.parent().unwrap().join("lumina-ui");
-        let cargo_toml = format!(
-            "[package]\n\
-             name = \"export-check\"\n\
-             version = \"0.0.0\"\n\
-             edition = \"2024\"\n\n\
-             [[bin]]\n\
-             name = \"export-check\"\n\
-             path = \"src/main.rs\"\n\n\
-             [dependencies]\n\
-             lumina-ui = {{ path = {lumina_ui:?} }}\n\n\
-             [workspace]\n"
-        );
-        std::fs::write(crate_dir.join("Cargo.toml"), cargo_toml).unwrap();
-
-        // A separate target dir avoids deadlocking on the parent `cargo test`'s
-        // lock on this crate's target.
-        //
-        // RUSTFLAGS is dropped rather than inherited: this crate stands in for
-        // a user's exported project, and our `-D warnings` is not their lint
-        // policy. The scaffolded handlers take a `state` they have yet to use,
-        // so inheriting it would fail the check on warnings that are correct.
-        let status = Command::new("cargo")
-            .args(["check", "--quiet"])
-            .current_dir(&crate_dir)
-            .env(
-                "CARGO_TARGET_DIR",
-                manifest_dir.join("target/export-check/build"),
-            )
-            .env_remove("RUSTFLAGS")
-            .status()
-            .expect("run cargo check on generated crate");
-        assert!(status.success(), "generated project failed to compile");
     }
 }

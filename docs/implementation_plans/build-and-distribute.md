@@ -299,8 +299,10 @@ Steps 2 and 3 are independent and can proceed in either order.
 
 ## 8. Testing
 
-- **Golden files** for `Cargo.toml`, `index.html`, `.gitignore` next to the
-  existing `src/export/golden/` set.
+- **Golden files** for `Cargo.toml`, `index.html`, `.gitignore` alongside the
+  existing set. The source goldens live in `examples/export_fixture/` and
+  `examples/export_minimal/`, which the ordinary build compiles; the three new
+  ones are not Rust, so they stay plain comparisons.
 - **Writer tests** in a temp directory: first export writes everything; second
   overwrites `ui.rs`/`main.rs` and leaves `app.rs`/`Cargo.toml` byte-identical;
   the diff reports a newly added event.
@@ -309,8 +311,12 @@ Steps 2 and 3 are independent and can proceed in either order.
 - **Runner state machine** — feed a scripted `Vec<PipelineEvent>` through the
   queue with no thread and no cargo, and assert the state, progress, and log
   ring. The panel is then testable without a three-minute build.
-- **`generated_project_compiles`** (already `#[ignore]`d) switches to the real
-  writer, which makes it a test of this slice as well as of codegen.
+- **An end-to-end build** of what the writer puts on disk. Compiling the
+  goldens as examples proves the *sources* type-check, but nothing yet proves
+  the emitted `Cargo.toml` resolves or that `index.html` and the wasm target
+  agree. That check has to shell out to cargo, so it belongs behind
+  `#[ignore]` with a CI job that runs it — the one thing the example goldens
+  cannot cover.
 
 ## 9. Scope boundaries
 
