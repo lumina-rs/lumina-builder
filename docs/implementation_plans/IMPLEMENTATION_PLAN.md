@@ -343,6 +343,8 @@ Package exported projects into distributable artifacts without leaving the build
 
 This phase integrates [cargo-ship](../cargo-ship) (`cargo_ship` crate) as a library dependency. cargo-ship is a framework-agnostic Rust packaging tool that handles the full compile -> icons -> bundle -> sign -> package pipeline. The builder wraps its programmatic API to provide a GUI-driven distribution workflow.
 
+> The as-built design — the on-disk crate scaffold export has to write first, the eight primitives cargo-ship and lumina are missing (streamed and cancellable subprocesses, binary-vs-display name, optional icons, host preflight, the web pipeline, Linux config mapping, reveal-in-file-manager), the threading model, and the sequencing against widget-tree codegen — is in [`build-and-distribute.md`](build-and-distribute.md). Where the sketch below differs, that document is canonical.
+
 #### Dependency
 
 ```toml
@@ -461,8 +463,8 @@ fn build_for_distribution(project: &BuilderProject, platform: Platform) -> Resul
 
 #### Prerequisites
 
-- Phase 1.5 (Export) must be complete — the builder needs to have exported a compilable Rust project before it can package it
-- cargo-ship Phase 8 (Library API) provides the `ShipPipeline` interface — but the config types and pipeline design are already defined, so builder UI work can proceed against the API contract
+- Phase 1.5 (Export) must be complete — and "complete" means writing a crate to disk (`Cargo.toml`, `src/`, `index.html`), which `export::generate` does not do yet: it returns source strings and nothing persists them. That writer is slice A of [`build-and-distribute.md`](build-and-distribute.md)
+- cargo-ship Phase 8 (Library API) provides the `ShipPipeline` interface, and it is real — but four properties the builder needs are not: streamed subprocess output, cancellation, a binary name distinct from the display name, and optional icons. Phase 4.3 (Linux config mapping) is a prerequisite for a usable `.deb`, and Phase 5 (web) does not exist. See [`build-and-distribute.md`](build-and-distribute.md) §3
 
 ### 1.10 Artboards & Device Framing
 
