@@ -19,7 +19,7 @@ use lumina::{Color, FontWeight, Overflow, Role, Signal, Style, View};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{CursorStyle, StyleOverride};
 use lumina_ui::layout::{hstack, label, vstack};
-use lumina_ui::theme::{StyledText, TextStyle, TextTier};
+use lumina_ui::theme::{Space, StyledText, TextStyle, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, ButtonVariant, scroll_view};
 use lumina_ui::{Modal, ModalBackdrop, ScrollState};
@@ -125,7 +125,7 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
         .build();
 
     let header = vstack(vec![title, tagline])
-        .gap(4.0)
+        .gap(Space::Sm)
         .build()
         .with_style(|s| s.padding(24.0).width_percent(100.0))
         .role(Role::Heading { level: 1 })
@@ -190,7 +190,7 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
     quick_items.push(sample_hint);
 
     let quick_column = vstack(quick_items)
-        .gap(4.0)
+        .gap(Space::Sm)
         .build()
         .with_style(|s| s.width_percent(100.0).flex_grow(1.0));
 
@@ -214,7 +214,7 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
             })
             .collect();
         let list = vstack(rows)
-            .gap(2.0)
+            .gap(Space::Xs)
             .build()
             .with_style(|s| s.width_percent(100.0));
         scroll_view(list)
@@ -225,13 +225,13 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
     };
 
     let recent_column = vstack(vec![recent_heading, recent_body])
-        .gap(10.0)
+        .gap(Space::Px(10.0))
         .build()
         .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0));
 
     // ── Two-column body ─────────────────────────────────────────────────
     let body_row = hstack(vec![quick_column, recent_column])
-        .gap(32.0)
+        .gap(Space::Xxl)
         .build()
         .with_style(|s| {
             s.width_percent(100.0)
@@ -356,12 +356,12 @@ fn recent_row(
         .build();
 
     let left = vstack(vec![title_view, path_view])
-        .gap(2.0)
+        .gap(Space::Xs)
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
     let row = hstack(vec![left, time_view])
-        .gap(12.0)
+        .gap(Space::Px(12.0))
         .build()
         .with_style(|s| {
             s.width_percent(100.0)
@@ -418,7 +418,7 @@ fn empty_recent_state(tc: &ThemeColors, body: TextStyle, small: TextStyle) -> Vi
         .color(tc.text_tertiary)
         .build();
     vstack(vec![icon, text, hint])
-        .gap(6.0)
+        .gap(Space::Px(6.0))
         .build()
         .with_style(|s| s.width_percent(100.0).flex_grow(1.0).center().padding(24.0))
 }

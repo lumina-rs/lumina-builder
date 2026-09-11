@@ -19,7 +19,7 @@ use lumina::{
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::Theme;
-use lumina_ui::theme::{StyledText, TextStyle, TextTier};
+use lumina_ui::theme::{Space, StyledText, TextStyle, TextTier};
 use lumina_ui::widgets::{
     self, ButtonVariant as UiButtonVariant, MenuEntry, NumberInputState, TextFieldState, drop_zone,
     menu, menu_item, menu_separator,
@@ -1612,14 +1612,14 @@ fn render_widget(
         Widget::VStack { gap } => {
             let mut s = vstack(children);
             if let Some(g) = gap {
-                s = s.gap(*g);
+                s = s.gap(Space::Px(*g));
             }
             s.build()
         }
         Widget::HStack { gap } => {
             let mut s = hstack(children);
             if let Some(g) = gap {
-                s = s.gap(*g);
+                s = s.gap(Space::Px(*g));
             }
             s.build()
         }
@@ -1982,11 +1982,11 @@ fn render_widget(
         // ── Chrome ──────────────────────────────────────────────────────
         Widget::Toolbar => {
             // Simplified: hstack container
-            hstack(children).gap(4.0).build()
+            hstack(children).gap(Space::Sm).build()
         }
         Widget::StatusBar => {
             // Simplified: hstack container
-            hstack(children).gap(8.0).build()
+            hstack(children).gap(Space::Md).build()
         }
         Widget::Custom { type_name, .. } => {
             // Placeholder for custom widgets

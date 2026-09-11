@@ -14,7 +14,7 @@ use lumina::{
 };
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
-use lumina_ui::theme::{StyledText, TextStyle, TextTier};
+use lumina_ui::theme::{Space, StyledText, TextStyle, TextTier};
 use lumina_ui::widgets::{self, NumberInputState, TextFieldState};
 use lumina_ui::{Modal, ScrollState, scroll_view};
 
@@ -221,7 +221,7 @@ impl PreferencesState {
             .collect();
 
         let sidebar = vstack(sidebar_items)
-            .gap(2.0)
+            .gap(Space::Xs)
             .build()
             .with_style(|s| {
                 s.padding(12.0)
@@ -350,7 +350,7 @@ impl PreferencesState {
             cancel_btn,
             save_btn,
         ])
-        .gap(8.0)
+        .gap(Space::Md)
         .build()
         .with_style(|s| s.width_percent(100.0).padding(16.0));
 
@@ -474,7 +474,7 @@ impl PreferencesState {
         }
 
         vstack(items)
-            .gap(8.0)
+            .gap(Space::Md)
             .build()
             .with_style(|s| s.width_percent(100.0))
     }
@@ -493,7 +493,7 @@ impl PreferencesState {
         ];
 
         vstack(items)
-            .gap(8.0)
+            .gap(Space::Md)
             .build()
             .with_style(|s| s.width_percent(100.0))
     }
@@ -544,7 +544,7 @@ impl PreferencesState {
         items.push(widgets::toggle(&self.pan_inertia, "Pan inertia (momentum)").build());
 
         vstack(items)
-            .gap(8.0)
+            .gap(Space::Md)
             .build()
             .with_style(|s| s.width_percent(100.0))
     }
@@ -610,7 +610,7 @@ fn pref_row(lbl: &str, control: View, label_color: lumina::Color, label_style: T
             .with_style(|s| s.min_width(120.0).flex_shrink(0.0)),
         control.with_style(|s| s.flex_grow(1.0)),
     ])
-    .gap(8.0)
+    .gap(Space::Md)
     .build()
     .with_style(|s| s.width_percent(100.0).align(lumina::AlignItems::Center))
 }

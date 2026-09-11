@@ -58,7 +58,7 @@ fn home_view(state: &AppState) -> View {
             move || crate::app::saved(&state)
         }),
     ])
-    .gap(12.0)
+    .gap(Space::Lg)
     .build()
 }
 
@@ -76,7 +76,7 @@ fn settings_view(state: &AppState) -> View {
             move || nav.set_root(Screen::Home)
         }),
     ])
-    .gap(12.0)
+    .gap(Space::Lg)
     .build()
 }
 
@@ -90,6 +90,6 @@ fn profile_view(state: &AppState) -> View {
             move || crate::app::logged_out(&state)
         }),
     ])
-    .gap(12.0)
+    .gap(Space::Lg)
     .build()
 }

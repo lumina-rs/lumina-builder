@@ -15,7 +15,7 @@ use lumina::{
     AlignItems, Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View,
 };
 use lumina_ui::layout::{hstack, label, vstack};
-use lumina_ui::theme::{StyledText, TextStyle, TextTier};
+use lumina_ui::theme::{Space, StyledText, TextStyle, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, ButtonVariant, scroll_view};
 use lumina_ui::{Modal, ModalBackdrop, ScrollState};
@@ -131,7 +131,7 @@ fn build_dialog(
         .color(tc.text_secondary)
         .build();
 
-    let header_text = vstack(vec![title, subtitle]).gap(2.0).build();
+    let header_text = vstack(vec![title, subtitle]).gap(Space::Xs).build();
 
     let header = hstack(vec![
         header_text,
@@ -163,7 +163,7 @@ fn build_dialog(
             .collect();
 
         let list = vstack(rows)
-            .gap(2.0)
+            .gap(Space::Xs)
             .build()
             .with_style(|s| s.width_percent(100.0));
 
@@ -179,7 +179,7 @@ fn build_dialog(
         // its children on the cross axis, which would leave the details
         // panel floating in the middle of the dialog body.
         hstack(vec![scrollable, details])
-            .gap(16.0)
+            .gap(Space::Lg)
             .align(AlignItems::Stretch)
             .build()
             .with_style(|s| {
@@ -246,7 +246,7 @@ fn build_dialog(
         cancel_btn,
         restore_btn,
     ])
-    .gap(8.0)
+    .gap(Space::Md)
     .build()
     .with_style(|s| s.width_percent(100.0).padding(16.0));
 
@@ -313,7 +313,7 @@ fn snapshot_row(
         .build();
 
     let left = vstack(vec![title_view, size_view])
-        .gap(2.0)
+        .gap(Space::Xs)
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
@@ -420,7 +420,7 @@ fn build_details(
         .style(panel_style(Style::new().column()))
         .children(vec![
             vstack(items)
-                .gap(8.0)
+                .gap(Space::Md)
                 .build()
                 .with_style(|s| s.width_percent(100.0)),
         ])
@@ -433,7 +433,7 @@ fn detail_row(label_text: &str, value: &str, tc: &ThemeColors, small: TextStyle)
         .build();
     let val = label(value).typography(small).color(tc.text).build();
     vstack(vec![lbl, val])
-        .gap(2.0)
+        .gap(Space::Xs)
         .build()
         .with_style(|s| s.width_percent(100.0))
 }
@@ -454,7 +454,7 @@ fn empty_state(tc: &ThemeColors, theme: &dyn lumina_ui::theme::Theme) -> View {
         .color(tc.text_tertiary)
         .build();
     vstack(vec![icon, text, hint])
-        .gap(6.0)
+        .gap(Space::Px(6.0))
         .build()
         .with_style(|s| s.width_percent(100.0).flex_grow(1.0).center().padding(24.0))
 }

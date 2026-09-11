@@ -7,7 +7,7 @@
 
 use lumina::{AlignItems, FontWeight, Overflow, Role, Shortcut, Signal, Style, View};
 use lumina_ui::layout::{hstack, label, vstack};
-use lumina_ui::theme::{StyledText, TextStyle, TextTier};
+use lumina_ui::theme::{Space, StyledText, TextStyle, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, ButtonVariant};
 use lumina_ui::{Modal, ModalBackdrop};
@@ -204,7 +204,7 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
         .color(tc.text_secondary)
         .build();
 
-    let header_text = vstack(vec![title, subtitle]).gap(2.0).build();
+    let header_text = vstack(vec![title, subtitle]).gap(Space::Xs).build();
 
     let header = hstack(vec![
         header_text,
@@ -224,7 +224,7 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
     let right_col = build_column(right_cats, tc, body, small);
 
     let columns = hstack(vec![left_col, right_col])
-        .gap(32.0)
+        .gap(Space::Xxl)
         .align(AlignItems::Start)
         .build()
         .with_style(|s| s.width_percent(100.0).padding_vh(12.0, 24.0));
@@ -242,7 +242,7 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
         View::new().with_style(|s| s.flex_grow(1.0)),
         close_btn,
     ])
-    .gap(8.0)
+    .gap(Space::Md)
     .build()
     .with_style(|s| s.width_percent(100.0).padding(16.0));
 
@@ -292,7 +292,7 @@ fn build_column(
         .collect();
 
     vstack(sections)
-        .gap(20.0)
+        .gap(Space::Px(20.0))
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0))
 }
@@ -326,7 +326,7 @@ fn build_category(
     }
 
     vstack(rows)
-        .gap(2.0)
+        .gap(Space::Xs)
         .build()
         .with_style(|s| s.width_percent(100.0))
 }

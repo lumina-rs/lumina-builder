@@ -40,5 +40,5 @@ fn screen_label(route: &Screen) -> String {
 
 fn main_view(_state: &AppState) -> View {
     // Placeholder body. Full widget-layout export is not implemented yet.
-    vstack(vec![label("Main").build()]).gap(12.0).build()
+    vstack(vec![label("Main").build()]).gap(Space::Lg).build()
 }

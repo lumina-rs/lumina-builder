@@ -293,7 +293,7 @@ fn emit_screen_view(out: &mut String, screen: &ResolvedScreen) {
         // rustfmt collapses a single-element vstack to one line.
         let _ = writeln!(
             out,
-            "    vstack(vec![label(\"{label}\").build()]).gap(12.0).build()"
+            "    vstack(vec![label(\"{label}\").build()]).gap(Space::Lg).build()"
         );
     } else {
         out.push_str("    // Placeholder body: this screen's wired events, shown as buttons.\n");
@@ -311,7 +311,7 @@ fn emit_screen_view(out: &mut String, screen: &ResolvedScreen) {
             out.push_str("        }),\n");
         }
         out.push_str("    ])\n");
-        out.push_str("    .gap(12.0)\n");
+        out.push_str("    .gap(Space::Lg)\n");
         out.push_str("    .build()\n");
     }
     out.push_str("}\n");

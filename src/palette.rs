@@ -12,7 +12,7 @@ use lumina_ui::ScrollController;
 use lumina_ui::layout::{label, vstack};
 use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::ThemeContext;
-use lumina_ui::theme::{StyledText, TextStyle, TextTier};
+use lumina_ui::theme::{Space, StyledText, TextStyle, TextTier};
 use lumina_ui::widgets::{
     IconSource, TextFieldState, draggable, icon, panel, scroll_view, text_input,
 };
@@ -348,7 +348,7 @@ impl PaletteState {
             }
         }
 
-        let content = vstack(items).gap(2.0).build();
+        let content = vstack(items).gap(Space::Xs).build();
         let scrollable = scroll_view(content).controller(&self.scroll).fill().build();
 
         // Shares the sidebar evenly with the layers panel; a percent height

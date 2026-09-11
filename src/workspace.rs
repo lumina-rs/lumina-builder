@@ -22,7 +22,7 @@ use lumina_ui::overlay::{
     Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration, Tooltip,
 };
 use lumina_ui::theme::ThemeContext;
-use lumina_ui::theme::{StyledText, TextStyle, TextTier};
+use lumina_ui::theme::{Space, StyledText, TextStyle, TextTier};
 use lumina_ui::widgets::{
     self, IconSource, MenuEntry, TextFieldState, ToolbarItem, drop_zone, icon, menu, menu_bar,
     menu_bar_item, menu_item, menu_separator, panel, scroll_view, split_view, status_bar,
@@ -2056,7 +2056,7 @@ impl Workspace {
         );
 
         let content = vstack(items)
-            .gap(4.0)
+            .gap(Space::Sm)
             .build()
             .role(Role::List)
             .label("Screens");
@@ -2503,7 +2503,7 @@ impl Workspace {
             }
             scroll_view(
                 vstack(rows)
-                    .gap(0.0)
+                    .gap(Space::Px(0.0))
                     .build()
                     .with_style(|s| s.width_percent(100.0)),
             )
@@ -2569,7 +2569,7 @@ impl Workspace {
             .build();
 
         let content = vstack(vec![main_line, sub_line])
-            .gap(2.0)
+            .gap(Space::Xs)
             .build()
             .with_style(|s| s.width_percent(100.0));
 

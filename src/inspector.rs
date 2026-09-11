@@ -14,7 +14,7 @@ use web_time::Instant;
 use lumina::{Color, EventResult, FontWeight, Role, Signal, View};
 use lumina_ui::layout::{divider, hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
-use lumina_ui::theme::{StyledText, TextTier};
+use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{
     self, ColorSwatchState, NumberInputState, SelectOption, TextFieldState, panel, scroll_view,
     select_items, select_option, text_input,
@@ -383,7 +383,7 @@ impl InspectorState {
 
 fn build_panel(items: Vec<View>, scroll: &ScrollController) -> View {
     let content = vstack(items)
-        .gap(8.0)
+        .gap(Space::Md)
         .build()
         .with_style(|s| s.width_percent(100.0).padding_vh(4.0, 8.0));
     let scrollable = scroll_view(content).controller(scroll).fill().build();
@@ -1162,7 +1162,7 @@ fn text_editor(
         })
         .build();
 
-    vstack(vec![lbl, input]).gap(2.0).build()
+    vstack(vec![lbl, input]).gap(Space::Xs).build()
 }
 
 /// Numeric property editor — uses cached NumberInputState so value persists.
@@ -1195,7 +1195,7 @@ fn number_editor(
         })
         .build();
 
-    vstack(vec![lbl, input]).gap(2.0).build()
+    vstack(vec![lbl, input]).gap(Space::Xs).build()
 }
 
 /// Enum property editor — uses cached Signal for select dropdown state.
@@ -1235,7 +1235,7 @@ fn enum_editor(
         })
         .build();
 
-    vstack(vec![lbl, sel]).gap(2.0).build()
+    vstack(vec![lbl, sel]).gap(Space::Xs).build()
 }
 
 /// Boolean property editor — real checkbox widget with click-to-toggle.
@@ -1313,7 +1313,7 @@ fn name_editor(
         })
         .build();
 
-    vstack(vec![lbl, input]).gap(2.0).build()
+    vstack(vec![lbl, input]).gap(Space::Xs).build()
 }
 
 // =============================================================================
@@ -1388,10 +1388,10 @@ fn slider_row(
         .with_style(|s| s.width(64.0).flex_shrink(0.0));
 
     let row = hstack(vec![s, ni])
-        .gap(4.0)
+        .gap(Space::Sm)
         .build()
         .with_style(|s| s.width_percent(100.0));
-    vstack(vec![lbl, row]).gap(2.0).build()
+    vstack(vec![lbl, row]).gap(Space::Xs).build()
 }
 
 /// Dimension editor — mode select (Default/Auto/Px/%) + number input for value.
@@ -1498,10 +1498,10 @@ fn dimension_editor(
         .with_style(|s| s.width(56.0).flex_shrink(0.0));
 
     let row = hstack(vec![mode_select, ni])
-        .gap(4.0)
+        .gap(Space::Sm)
         .build()
         .with_style(|s| s.width_percent(100.0));
-    vstack(vec![lbl, row]).gap(2.0).build()
+    vstack(vec![lbl, row]).gap(Space::Xs).build()
 }
 
 /// Edges editor — uniform or individual (T/R/B/L) number inputs for padding/margin.
@@ -1595,7 +1595,7 @@ fn edges_editor(
                 .typography(body)
                 .color(tc.text_secondary)
                 .build();
-            row_items.push(vstack(vec![name_lbl, ni]).gap(1.0).build());
+            row_items.push(vstack(vec![name_lbl, ni]).gap(Space::Px(1.0)).build());
         }
 
         // Toggle back to uniform (using the current top value from cache)
@@ -1632,10 +1632,10 @@ fn edges_editor(
             });
 
         let grid = hstack(row_items)
-            .gap(4.0)
+            .gap(Space::Sm)
             .build()
             .with_style(|s| s.width_percent(100.0));
-        vstack(vec![lbl, toggle, grid]).gap(2.0).build()
+        vstack(vec![lbl, toggle, grid]).gap(Space::Xs).build()
     } else {
         // Uniform: single number input
         let num = cache
@@ -1694,7 +1694,7 @@ fn edges_editor(
                 }
             });
 
-        vstack(vec![lbl, ni, toggle]).gap(2.0).build()
+        vstack(vec![lbl, ni, toggle]).gap(Space::Xs).build()
     }
 }
 
@@ -1754,11 +1754,11 @@ fn color_editor(
         });
 
     let row = hstack(vec![picker, clear])
-        .gap(4.0)
+        .gap(Space::Sm)
         .build()
         .with_style(|s| s.width_percent(100.0));
 
-    vstack(vec![lbl, row]).gap(2.0).build()
+    vstack(vec![lbl, row]).gap(Space::Xs).build()
 }
 
 /// Select editor for NodeStyle enums — each option carries its own on_select action.
@@ -1789,7 +1789,7 @@ fn style_select_editor(
         .build()
         .with_style(|s| s.width_percent(100.0));
 
-    vstack(vec![lbl, sel]).gap(2.0).build()
+    vstack(vec![lbl, sel]).gap(Space::Xs).build()
 }
 
 /// Section label helper for subsection headers.
@@ -2054,7 +2054,7 @@ fn build_style_editors(
                 })
                 .build(),
         ])
-        .gap(2.0)
+        .gap(Space::Xs)
         .build(),
     );
     items.push(color_editor(
@@ -2242,7 +2242,7 @@ fn build_repeater_editors(
                     })
                     .build(),
             ])
-            .gap(2.0)
+            .gap(Space::Xs)
             .build(),
         );
 
@@ -2271,7 +2271,7 @@ fn build_repeater_editors(
                     })
                     .build(),
             ])
-            .gap(2.0)
+            .gap(Space::Xs)
             .build(),
         );
 
@@ -2300,7 +2300,7 @@ fn build_repeater_editors(
                     })
                     .build(),
             ])
-            .gap(2.0)
+            .gap(Space::Xs)
             .build(),
         );
 
@@ -2333,7 +2333,7 @@ fn build_repeater_editors(
                     })
                     .build(),
             ])
-            .gap(2.0)
+            .gap(Space::Xs)
             .build(),
         );
     }
@@ -2420,7 +2420,7 @@ fn build_event_editors(
                     }
                 }),
         ])
-        .gap(4.0)
+        .gap(Space::Sm)
         .build();
         items.push(row);
     }

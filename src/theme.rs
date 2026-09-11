@@ -15,6 +15,7 @@
 //! the design language.
 
 use lumina::Color;
+use std::time::Duration;
 
 use lumina_ui::theme::{
     BadgeTheme, BreadcrumbTheme, ButtonTheme, CheckboxTheme, ControlPlacement, DialogTheme,
@@ -22,7 +23,7 @@ use lumina_ui::theme::{
     LabelTheme, ListTheme, MenuBarTheme, MenuTheme, PanelTheme, ProgressTheme, RadioTheme,
     ScrollViewTheme, SelectTheme, ShadowLevel, ShadowPreset, ShortcutTheme, SliderTheme,
     SplitViewTheme, StatusBarTheme, TableTheme, TabsTheme, TextInputTheme, TextTier, Theme,
-    ThemeAnimation, ThemeColors, ThemeRadii, ThemeSpacing, ThumbMaterial, ThumbVisuals, ToastTheme,
+    ThemeColors, ThemeRadii, ThemeSpacing, ThemeTiming, ThumbMaterial, ThumbVisuals, ToastTheme,
     ToggleTheme, ToolbarTheme, TooltipTheme, TypeRamp, TypeScale,
 };
 
@@ -608,7 +609,7 @@ pub struct StudioTheme {
     colors: ThemeColors,
     spacing: ThemeSpacing,
     radii: ThemeRadii,
-    animation: ThemeAnimation,
+    timing: ThemeTiming,
     focus_ring: FocusRingTheme,
     button: ButtonTheme,
     text_input: TextInputTheme,
@@ -837,12 +838,11 @@ impl StudioTheme {
                 full: 9999.0,
             },
 
-            animation: ThemeAnimation {
-                fast: 0.08,
-                normal: 0.12,
-                slow: 0.18,
-                spring_stiffness: 350.0,
-                spring_damping: 1.0,
+            timing: ThemeTiming {
+                fast: Duration::from_millis(80),
+                normal: Duration::from_millis(120),
+                slow: Duration::from_millis(180),
+                tooltip_delay: Duration::from_millis(500),
             },
 
             focus_ring: FocusRingTheme {
@@ -850,7 +850,6 @@ impl StudioTheme {
                 width: m.focus_width,
                 offset: m.focus_offset,
                 color: pal!(FOCUS_RING),
-                corner_radius_offset: 2.0,
                 danger_color: pal!(DANGER).with_alpha(if scheme == Scheme::HighContrast {
                     0.6
                 } else {
@@ -996,7 +995,6 @@ impl StudioTheme {
                     }),
                     focused: None,
                 },
-                show_tooltip: true,
             },
 
             label: LabelTheme {
@@ -1032,19 +1030,7 @@ impl StudioTheme {
             },
 
             select: SelectTheme {
-                menu_corner_radius: 6.0,
-                menu_border_width: 1.0,
-                menu_padding: m.menu_padding,
                 menu_min_width: m.menu_min_width,
-                menu_shadow: shadow_lg.softness,
-                menu_shadow_color: shadow_lg.color,
-                menu_background: Some(match scheme {
-                    Scheme::Light => light::CANVAS,
-                    Scheme::Dark => dark::SURFACE_1,
-                    Scheme::TrueBlack => trueblack::SURFACE_1,
-                    Scheme::HighContrast => highcontrast::SURFACE_1,
-                }),
-                menu_border_color: Some(pal!(BORDER)),
             },
 
             scroll_view: ScrollViewTheme {
@@ -1227,7 +1213,6 @@ impl StudioTheme {
             icon_button: IconButtonMetrics {
                 visual_size: m.icon_visual,
                 corner_radius: 4.0,
-                glyph_size: m.icon_glyph,
                 hover_opacity: if is_dark { 0.08 } else { 0.06 },
             },
 
@@ -1362,8 +1347,8 @@ impl Theme for StudioTheme {
     fn radii(&self) -> &ThemeRadii {
         &self.radii
     }
-    fn animation(&self) -> &ThemeAnimation {
-        &self.animation
+    fn timing(&self) -> &ThemeTiming {
+        &self.timing
     }
     fn focus_ring(&self) -> &FocusRingTheme {
         &self.focus_ring
@@ -1758,7 +1743,7 @@ mod tests {
             let t = StudioTheme::from_scheme(scheme, SizePreset::Compact);
             assert_eq!(t.panel().shadow, 0.0, "panel shadow for {scheme:?}");
             assert_eq!(t.toast().shadow, 0.0, "toast shadow for {scheme:?}");
-            assert_eq!(t.select().menu_shadow, 0.0, "select shadow for {scheme:?}");
+            assert_eq!(t.menu().shadow, 0.0, "menu shadow for {scheme:?}");
 
             // shadow_preset returns NONE for all levels
             for level in [
@@ -1795,7 +1780,7 @@ mod tests {
             let t = StudioTheme::from_scheme(scheme, SizePreset::Compact);
             assert!(t.panel().shadow > 0.0, "panel shadow for {scheme:?}");
             assert!(t.toast().shadow > 0.0, "toast shadow for {scheme:?}");
-            assert!(t.select().menu_shadow > 0.0, "select shadow for {scheme:?}");
+            assert!(t.menu().shadow > 0.0, "menu shadow for {scheme:?}");
         }
     }
 
@@ -1901,10 +1886,10 @@ mod tests {
             assert_eq!(r.none, 0.0, "radii.none for {desc}");
             assert!(r.full > r.xl, "radii.full for {desc}");
 
-            // Animation
-            let a = t.animation();
-            assert!(a.fast > 0.0, "animation.fast for {desc}");
-            assert!(a.slow > a.fast, "animation order for {desc}");
+            // Timing
+            let ti = t.timing();
+            assert!(ti.fast > Duration::ZERO, "timing.fast for {desc}");
+            assert!(ti.slow > ti.fast, "timing order for {desc}");
 
             // Widget themes — just access them to ensure no panic
             let _ = t.focus_ring();
