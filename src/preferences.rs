@@ -657,70 +657,76 @@ mod tests {
         );
     }
 
-    // ── Recent Projects ────────────────────────────────────────────────
+    /// The recent-projects list is maintained only on desktop — the web build
+    /// has no path to reopen — so `touch_recent` and friends carry that cfg,
+    /// and their tests carry it too.
+    #[cfg(not(target_arch = "wasm32"))]
+    mod recent_projects {
+        use crate::preferences::{MAX_RECENT_PROJECTS, ProjectSettings, Settings};
 
-    #[test]
-    fn touch_recent_inserts_at_front() {
-        let mut p = ProjectSettings::default();
-        p.touch_recent("/a.lumina");
-        p.touch_recent("/b.lumina");
-        assert_eq!(p.recent_projects.len(), 2);
-        assert_eq!(p.recent_projects[0].path, "/b.lumina");
-        assert_eq!(p.recent_projects[1].path, "/a.lumina");
-    }
-
-    #[test]
-    fn touch_recent_promotes_existing_entry() {
-        let mut p = ProjectSettings::default();
-        p.touch_recent("/a.lumina");
-        p.touch_recent("/b.lumina");
-        p.touch_recent("/a.lumina"); // promote
-        assert_eq!(p.recent_projects.len(), 2);
-        assert_eq!(p.recent_projects[0].path, "/a.lumina");
-        assert_eq!(p.recent_projects[1].path, "/b.lumina");
-    }
-
-    #[test]
-    fn touch_recent_caps_at_max() {
-        let mut p = ProjectSettings::default();
-        for i in 0..(MAX_RECENT_PROJECTS + 5) {
-            p.touch_recent(format!("/p{i}.lumina"));
+        #[test]
+        fn touch_recent_inserts_at_front() {
+            let mut p = ProjectSettings::default();
+            p.touch_recent("/a.lumina");
+            p.touch_recent("/b.lumina");
+            assert_eq!(p.recent_projects.len(), 2);
+            assert_eq!(p.recent_projects[0].path, "/b.lumina");
+            assert_eq!(p.recent_projects[1].path, "/a.lumina");
         }
-        assert_eq!(p.recent_projects.len(), MAX_RECENT_PROJECTS);
-        // The most recently touched should be at the front.
-        assert_eq!(
-            p.recent_projects[0].path,
-            format!("/p{}.lumina", MAX_RECENT_PROJECTS + 4)
-        );
-        // The oldest survivor is the (MAX+5 - MAX = 5)th from the start.
-        assert_eq!(
-            p.recent_projects[MAX_RECENT_PROJECTS - 1].path,
-            "/p5.lumina"
-        );
-    }
 
-    #[test]
-    fn forget_recent_removes_matching_entry() {
-        let mut p = ProjectSettings::default();
-        p.touch_recent("/a.lumina");
-        p.touch_recent("/b.lumina");
-        p.forget_recent("/a.lumina");
-        assert_eq!(p.recent_projects.len(), 1);
-        assert_eq!(p.recent_projects[0].path, "/b.lumina");
-    }
+        #[test]
+        fn touch_recent_promotes_existing_entry() {
+            let mut p = ProjectSettings::default();
+            p.touch_recent("/a.lumina");
+            p.touch_recent("/b.lumina");
+            p.touch_recent("/a.lumina"); // promote
+            assert_eq!(p.recent_projects.len(), 2);
+            assert_eq!(p.recent_projects[0].path, "/a.lumina");
+            assert_eq!(p.recent_projects[1].path, "/b.lumina");
+        }
 
-    #[test]
-    fn recent_projects_roundtrip() {
-        let mut p = ProjectSettings::default();
-        p.touch_recent("/a.lumina");
-        p.touch_recent("/b.lumina");
-        let s = Settings {
-            project: p,
-            ..Default::default()
-        };
-        let json = serde_json::to_string(&s).unwrap();
-        let restored: Settings = serde_json::from_str(&json).unwrap();
-        assert_eq!(restored.project.recent_projects.len(), 2);
-        assert_eq!(restored.project.recent_projects[0].path, "/b.lumina");
+        #[test]
+        fn touch_recent_caps_at_max() {
+            let mut p = ProjectSettings::default();
+            for i in 0..(MAX_RECENT_PROJECTS + 5) {
+                p.touch_recent(format!("/p{i}.lumina"));
+            }
+            assert_eq!(p.recent_projects.len(), MAX_RECENT_PROJECTS);
+            // The most recently touched should be at the front.
+            assert_eq!(
+                p.recent_projects[0].path,
+                format!("/p{}.lumina", MAX_RECENT_PROJECTS + 4)
+            );
+            // The oldest survivor is the (MAX+5 - MAX = 5)th from the start.
+            assert_eq!(
+                p.recent_projects[MAX_RECENT_PROJECTS - 1].path,
+                "/p5.lumina"
+            );
+        }
+
+        #[test]
+        fn forget_recent_removes_matching_entry() {
+            let mut p = ProjectSettings::default();
+            p.touch_recent("/a.lumina");
+            p.touch_recent("/b.lumina");
+            p.forget_recent("/a.lumina");
+            assert_eq!(p.recent_projects.len(), 1);
+            assert_eq!(p.recent_projects[0].path, "/b.lumina");
+        }
+
+        #[test]
+        fn recent_projects_roundtrip() {
+            let mut p = ProjectSettings::default();
+            p.touch_recent("/a.lumina");
+            p.touch_recent("/b.lumina");
+            let s = Settings {
+                project: p,
+                ..Default::default()
+            };
+            let json = serde_json::to_string(&s).unwrap();
+            let restored: Settings = serde_json::from_str(&json).unwrap();
+            assert_eq!(restored.project.recent_projects.len(), 2);
+            assert_eq!(restored.project.recent_projects[0].path, "/b.lumina");
+        }
     }
 }

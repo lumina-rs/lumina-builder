@@ -499,13 +499,6 @@ fn format_relative_time(unix_seconds: u64) -> String {
 mod tests {
     use super::*;
 
-    fn now() -> u64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0)
-    }
-
     #[test]
     fn welcome_state_starts_visible() {
         let s = WelcomeState::new();
@@ -521,74 +514,89 @@ mod tests {
         assert!(s.visible.get_untracked());
     }
 
-    #[test]
-    fn relative_time_just_now_for_zero_delta() {
-        assert_eq!(format_relative_time(now()), "Just now");
-    }
+    /// `format_relative_time` reads the wall clock through `std::time`, which
+    /// wasm32-unknown-unknown does not have. It is desktop-only, and so are
+    /// the tests that exercise it.
+    #[cfg(not(target_arch = "wasm32"))]
+    mod relative_time {
+        use crate::welcome::format_relative_time;
 
-    #[test]
-    fn relative_time_minutes() {
-        assert_eq!(
-            format_relative_time(now().saturating_sub(60)),
-            "1 minute ago"
-        );
-        assert_eq!(
-            format_relative_time(now().saturating_sub(180)),
-            "3 minutes ago"
-        );
-    }
+        fn now() -> u64 {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+        }
 
-    #[test]
-    fn relative_time_hours() {
-        assert_eq!(
-            format_relative_time(now().saturating_sub(3600)),
-            "1 hour ago"
-        );
-        assert_eq!(
-            format_relative_time(now().saturating_sub(7200)),
-            "2 hours ago"
-        );
-    }
+        #[test]
+        fn relative_time_just_now_for_zero_delta() {
+            assert_eq!(format_relative_time(now()), "Just now");
+        }
 
-    #[test]
-    fn relative_time_days() {
-        assert_eq!(
-            format_relative_time(now().saturating_sub(86_400)),
-            "Yesterday"
-        );
-        assert_eq!(
-            format_relative_time(now().saturating_sub(2 * 86_400)),
-            "2 days ago"
-        );
-        assert_eq!(
-            format_relative_time(now().saturating_sub(3 * 86_400)),
-            "3 days ago"
-        );
-    }
+        #[test]
+        fn relative_time_minutes() {
+            assert_eq!(
+                format_relative_time(now().saturating_sub(60)),
+                "1 minute ago"
+            );
+            assert_eq!(
+                format_relative_time(now().saturating_sub(180)),
+                "3 minutes ago"
+            );
+        }
 
-    #[test]
-    fn relative_time_weeks() {
-        assert_eq!(
-            format_relative_time(now().saturating_sub(7 * 86_400)),
-            "1 week ago"
-        );
-        assert_eq!(
-            format_relative_time(now().saturating_sub(14 * 86_400)),
-            "2 weeks ago"
-        );
-    }
+        #[test]
+        fn relative_time_hours() {
+            assert_eq!(
+                format_relative_time(now().saturating_sub(3600)),
+                "1 hour ago"
+            );
+            assert_eq!(
+                format_relative_time(now().saturating_sub(7200)),
+                "2 hours ago"
+            );
+        }
 
-    #[test]
-    fn relative_time_months() {
-        assert_eq!(
-            format_relative_time(now().saturating_sub(60 * 86_400)),
-            "2 months ago"
-        );
-    }
+        #[test]
+        fn relative_time_days() {
+            assert_eq!(
+                format_relative_time(now().saturating_sub(86_400)),
+                "Yesterday"
+            );
+            assert_eq!(
+                format_relative_time(now().saturating_sub(2 * 86_400)),
+                "2 days ago"
+            );
+            assert_eq!(
+                format_relative_time(now().saturating_sub(3 * 86_400)),
+                "3 days ago"
+            );
+        }
 
-    #[test]
-    fn relative_time_handles_future_or_zero() {
-        assert_eq!(format_relative_time(0), "");
-        assert_eq!(format_relative_time(now() + 1000), "");
+        #[test]
+        fn relative_time_weeks() {
+            assert_eq!(
+                format_relative_time(now().saturating_sub(7 * 86_400)),
+                "1 week ago"
+            );
+            assert_eq!(
+                format_relative_time(now().saturating_sub(14 * 86_400)),
+                "2 weeks ago"
+            );
+        }
+
+        #[test]
+        fn relative_time_months() {
+            assert_eq!(
+                format_relative_time(now().saturating_sub(60 * 86_400)),
+                "2 months ago"
+            );
+        }
+
+        #[test]
+        fn relative_time_handles_future_or_zero() {
+            assert_eq!(format_relative_time(0), "");
+            assert_eq!(format_relative_time(now() + 1000), "");
+        }
     }
 }

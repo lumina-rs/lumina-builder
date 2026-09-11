@@ -113,14 +113,16 @@ jobs:
 
       # The web build is what `trunk serve` ships; nothing native exercises
       # the wasm-only code paths, so this is the only gate that catches
-      # drift behind a `cfg(target_arch = "wasm32")`.
+      # drift behind a `cfg(target_arch = "wasm32")`. --all-targets reaches
+      # the test and example targets too, which is what keeps a desktop-only
+      # API from being tested unconditionally.
       - name: cargo check (wasm32)
         working-directory: lumina-builder
-        run: cargo check --target wasm32-unknown-unknown
+        run: cargo check --target wasm32-unknown-unknown --all-targets
 
       - name: cargo clippy (wasm32)
         working-directory: lumina-builder
-        run: cargo clippy --target wasm32-unknown-unknown -- -D warnings
+        run: cargo clippy --target wasm32-unknown-unknown --all-targets -- -D warnings
 
   test:
     name: Tests
