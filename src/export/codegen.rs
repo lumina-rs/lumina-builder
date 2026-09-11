@@ -366,11 +366,14 @@ fn app_rs(idents: &IdentMap) -> String {
     if !handlers.is_empty() {
         out.push('\n');
         out.push_str("// Event handlers: one per named event, called from the generated view.\n");
-        out.push_str("// Mutate `state` (its signals or `state.nav`) and the view rebuilds.\n");
+        out.push_str(
+            "// Mutate `state` (its signals or `state.nav`) and the view rebuilds; drop\n",
+        );
+        out.push_str("// the underscore from `_state` when you reach for it.\n");
         for handler in handlers {
             out.push('\n');
             let _ = writeln!(out, "/// Handles the `{}` event.", handler.name);
-            let _ = writeln!(out, "pub fn {}(state: &AppState) {{", handler.fn_name);
+            let _ = writeln!(out, "pub fn {}(_state: &AppState) {{", handler.fn_name);
             let _ = writeln!(out, "    // TODO: handle {}", handler.name);
             out.push_str("}\n");
         }

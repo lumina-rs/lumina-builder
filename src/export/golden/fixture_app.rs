@@ -32,14 +32,15 @@ impl AppState {
 }
 
 // Event handlers: one per named event, called from the generated view.
-// Mutate `state` (its signals or `state.nav`) and the view rebuilds.
+// Mutate `state` (its signals or `state.nav`) and the view rebuilds; drop
+// the underscore from `_state` when you reach for it.
 
 /// Handles the `Saved` event.
-pub fn saved(state: &AppState) {
+pub fn saved(_state: &AppState) {
     // TODO: handle Saved
 }
 
 /// Handles the `LoggedOut` event.
-pub fn logged_out(state: &AppState) {
+pub fn logged_out(_state: &AppState) {
     // TODO: handle LoggedOut
 }
