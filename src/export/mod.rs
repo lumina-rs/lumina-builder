@@ -371,9 +371,10 @@ mod tests {
     /// against the real `lumina-ui`, proving the output is valid Rust that
     /// type-checks against the navigation primitives.
     ///
-    /// Ignored by default: it builds `lumina-ui` (and `wgpu`/`winit`) into a
-    /// dedicated target dir, so the first run is slow. Run on demand with
-    /// `cargo test -- --ignored generated_project_compiles`.
+    /// Ignored by default: it checks `lumina-ui` (and `wgpu`/`winit`) into a
+    /// dedicated target dir, so the first run on a machine is slow (~25s).
+    /// Every run after that is a couple of seconds. CI runs it with
+    /// `cargo test -- --include-ignored`.
     #[test]
     #[ignore = "slow: compiles a generated crate against lumina-ui"]
     fn generated_project_compiles() {
@@ -404,15 +405,21 @@ mod tests {
 
         // A separate target dir avoids deadlocking on the parent `cargo test`'s
         // lock on this crate's target.
+        //
+        // RUSTFLAGS is dropped rather than inherited: this crate stands in for
+        // a user's exported project, and our `-D warnings` is not their lint
+        // policy. The scaffolded handlers take a `state` they have yet to use,
+        // so inheriting it would fail the check on warnings that are correct.
         let status = Command::new("cargo")
-            .args(["build", "--quiet"])
+            .args(["check", "--quiet"])
             .current_dir(&crate_dir)
             .env(
                 "CARGO_TARGET_DIR",
                 manifest_dir.join("target/export-check/build"),
             )
+            .env_remove("RUSTFLAGS")
             .status()
-            .expect("run cargo build on generated crate");
+            .expect("run cargo check on generated crate");
         assert!(status.success(), "generated project failed to compile");
     }
 }
