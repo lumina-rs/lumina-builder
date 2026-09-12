@@ -2,9 +2,9 @@
 
 **The art of writing callbacks.**
 
-Lumina Builder is a visual application builder for the [Lumina](https://github.com/example/lumina) ecosystem. It unifies the designer's experience with the programmer's — the designer builds the real UI, not a mockup, and the developer wires up behavior. Nothing gets lost in translation because there is no translation.
+Lumina Builder is a visual application builder for the [Lumina](https://github.com/lumina-rs/lumina) ecosystem. It unifies the designer's experience with the programmer's — the designer builds the real UI, not a mockup, and the developer wires up behavior. Nothing gets lost in translation because there is no translation.
 
-Built entirely with [Lumina UI](https://github.com/example/lumina-ui), the builder is also the flagship proof of the toolkit: every panel, canvas, and inspector widget is a Lumina UI component.
+Built entirely with [Lumina UI](https://github.com/lumina-rs/lumina-ui), the builder is also the flagship proof of the toolkit: every panel, canvas, and inspector widget is a Lumina UI component.
 
 ## The Idea
 
@@ -105,4 +105,17 @@ Bug reports and feature requests are welcome without a patch — open an [issue]
 
 ## License
 
-MIT OR Apache-2.0
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or
+  <http://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or
+  <http://opensource.org/licenses/MIT>)
+
+at your option.
+
+### Contribution
+
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in the work by you, as defined in the Apache-2.0 license, shall be
+dual licensed as above, without any additional terms or conditions.
