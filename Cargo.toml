@@ -18,7 +18,7 @@ devtools = ["lumina-ui/devtools"]
 profiler = ["lumina/profiler", "lumina-ui/profiler"]
 
 [dependencies]
-lumina = { path = "../lumina", features = ["serde", "webgpu"] }
+lumina = { package = "lumina-engine", path = "../lumina", features = ["serde", "webgpu"] }
 lumina-ui = { path = "../lumina-ui" }
 
 # Serialization for UI description format
