@@ -103,6 +103,18 @@ Requires sibling checkouts of `lumina` and `lumina-ui` at `../lumina` and `../lu
 
 Bug reports and feature requests are welcome without a patch — open an [issue](https://github.com/lumina-rs/lumina-builder/issues). See [CONTRIBUTING.md](CONTRIBUTING.md) for what makes a report actionable, where code belongs between the builder and lumina-ui, the UX conventions, and the checks CI runs.
 
+## AI built, human stewarded
+
+Lumina Builder is written with AI, and stewarded by a person. Direction, architecture,
+review, and the decision to merge anything are human, and someone who can say
+why the code is there answers for it when it turns out to be wrong.
+
+That is said here rather than left to be inferred from the commit history.
+Judge it the way you would judge any dependency you are thinking of taking on:
+read the source, run the tests, point it at the thing you actually need to
+build. Where it falls short, [open an issue](https://github.com/lumina-rs/lumina-builder/issues)
+and it gets fixed.
+
 ## License
 
 Licensed under either of
