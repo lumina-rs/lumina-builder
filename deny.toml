@@ -34,7 +34,9 @@ ignore = true
 
 [bans]
 multiple-versions = "warn"
-wildcards = "allow"
+# The sibling deps carry a version beside the path, so a versionless
+# dependency here is a real finding rather than an artefact of the layout.
+wildcards = "deny"
 
 [sources]
 unknown-registry = "deny"
