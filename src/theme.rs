@@ -1029,8 +1029,11 @@ impl StudioTheme {
                 stripe_color: None,
             },
 
+            // The builder's metrics model has one dropdown width, and it
+            // sizes both the menu and the field trigger.
             select: SelectTheme {
                 menu_min_width: m.menu_min_width,
+                trigger_min_width: m.menu_min_width,
             },
 
             scroll_view: ScrollViewTheme {
@@ -1243,6 +1246,8 @@ impl StudioTheme {
                 text: TextTier::Callout,
                 item_padding: m.control_padding_h * 0.5,
                 item_radius: 4.0,
+                active_background: None,
+                active_text: None,
             },
 
             breadcrumb: BreadcrumbTheme {
