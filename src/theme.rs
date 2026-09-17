@@ -880,6 +880,7 @@ impl StudioTheme {
                 primary_surface: None,
                 secondary_surface: None,
                 danger_surface: None,
+                ..Default::default()
             },
 
             text_input: TextInputTheme {
