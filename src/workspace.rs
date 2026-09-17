@@ -2657,6 +2657,64 @@ mod tests {
         );
     }
 
+    /// The screen list moves between screens on Up and Down. While a screen
+    /// is being renamed its field has focus, and the same keys move the caret
+    /// instead of switching screens under the rename.
+    #[test]
+    fn up_and_down_in_a_screen_rename_stay_in_the_field() {
+        use lumina::{
+            InteractionContext, Key, KeyEvent, Modifiers, PointerEvent, PointerEventKind,
+        };
+        use lumina::{Role, ViewTree};
+
+        let ws = test_workspace();
+        ws.add_screen();
+        ws.add_screen();
+        ws.active_screen.set(1);
+        ws.begin_screen_rename(1);
+
+        let mut tree = ViewTree::new(ws.build()).expect("workspace view");
+        tree.compute_layout(1400.0, 900.0).expect("layout");
+        let mut list = None;
+        tree.for_each_view(|v| {
+            if v.a11y().label.as_deref() == Some("Screen list") {
+                list = Some(v.id());
+            }
+        });
+        let list = tree
+            .get_bounds(list.expect("the screen list"))
+            .expect("list bounds");
+        let mut field = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::TextField
+                && let Some(b) = tree.get_bounds(v.id())
+                && list.contains(b.x + 1.0, b.y + 1.0)
+            {
+                field = Some(b);
+            }
+        });
+        let field = field.expect("the rename field inside the screen list");
+
+        let mut ctx = InteractionContext::new();
+        let press = PointerEvent::new(field.x + field.width / 2.0, field.y + field.height / 2.0);
+        tree.handle_pointer_event(&mut ctx, press, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, press, PointerEventKind::Up);
+        let none = Modifiers::default();
+        tree.handle_key_event(&mut ctx, KeyEvent::down(Key::Up, none));
+        assert_eq!(
+            ws.active_screen.get_untracked(),
+            1,
+            "Up leaves the screen put"
+        );
+        tree.handle_key_event(&mut ctx, KeyEvent::down(Key::Down, none));
+        assert_eq!(
+            ws.active_screen.get_untracked(),
+            1,
+            "Down leaves the screen put"
+        );
+        assert_eq!(ws.screen_rename_target.get_untracked(), Some(1));
+    }
+
     #[test]
     fn unique_screen_name_respects_existing() {
         let mut project = Project::new("P");

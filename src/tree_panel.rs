@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use lumina::{Color, CursorStyle, EventResult, Role, Signal, View};
+use lumina::{Color, CursorStyle, EventResult, Key, KeyEvent, Role, Signal, Style, View};
 use lumina_ui::ScrollController;
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::label;
@@ -260,7 +260,8 @@ impl TreePanelState {
         // Build the tree_view.
         let mut tv = tree_view(&tree_nodes, move |data: &NodeData, _depth, is_selected| {
             // If this row is the rename target, swap the label for an inline
-            // text_input. The wrapping view intercepts Escape to cancel.
+            // text_input. The field lets Escape through, and the wrapping view
+            // takes it to cancel the rename.
             if rename_target.as_deref() == Some(data.node_id.as_str()) {
                 let panel = panel_for_row.clone();
                 let input = text_input(&rename_buffer)
@@ -274,8 +275,20 @@ impl TreePanelState {
                         move || panel.commit_rename()
                     })
                     .build()
-                    .with_style(|s| s.width_percent(100.0).flex_grow(1.0));
-                return input;
+                    .with_style(|s| s.width_percent(100.0));
+                return View::new()
+                    .style(Style::new().width_percent(100.0).flex_grow(1.0))
+                    .child(input)
+                    .focusable(false)
+                    .on_key_down(move |e: &KeyEvent| match e {
+                        KeyEvent::Down {
+                            key: Key::Escape, ..
+                        } => {
+                            panel.cancel_rename();
+                            EventResult::Consume
+                        }
+                        _ => EventResult::Propagate,
+                    });
             }
 
             let color = if data.hidden {
@@ -824,12 +837,16 @@ mod tests {
         assert_eq!(node.and_then(|n| n.name.as_deref()), Some("Hero"));
     }
 
-    /// The rename field sits inside a tree row whose click commits a pending
-    /// rename. Placing the caret in the field presses the field, not the row,
-    /// so the rename must stay open.
-    #[test]
-    fn a_click_in_the_rename_field_keeps_the_rename_open() {
-        use lumina::{InteractionContext, PointerEvent, PointerEventKind, Style, ViewTree};
+    /// A tree panel renaming a child named "Greeting", laid out, with the
+    /// press that places the caret in the rename field already made. Returns
+    /// the panel, the child's id, the tree and the context holding focus.
+    fn pressed_rename_field() -> (
+        TreePanelState,
+        String,
+        lumina::ViewTree,
+        lumina::InteractionContext,
+    ) {
+        use lumina::{InteractionContext, PointerEvent, PointerEventKind, ViewTree};
 
         struct FlatMeasurer;
         impl lumina::TextMeasurer for FlatMeasurer {
@@ -848,7 +865,8 @@ mod tests {
 
         lumina_ui::reset_build_ids();
         let state = test_panel();
-        let child = WidgetNode::new(Widget::Label { text: "Hi".into() });
+        let mut child = WidgetNode::new(Widget::Label { text: "Hi".into() });
+        child.name = Some("Greeting".into());
         let child_id = child.id.0.clone();
         let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(child);
         state.canvas.project.update(|p| p.screens[0].root = root);
@@ -877,8 +895,34 @@ mod tests {
         let mut ctx = InteractionContext::new();
         tree.handle_pointer_event(&mut ctx, PointerEvent::new(x, y), PointerEventKind::Down);
         tree.handle_pointer_event(&mut ctx, PointerEvent::new(x, y), PointerEventKind::Up);
+        (state, child_id, tree, ctx)
+    }
+
+    /// The rename field sits inside a tree row whose click commits a pending
+    /// rename. Placing the caret in the field presses the field, not the row,
+    /// so the rename must stay open.
+    #[test]
+    fn a_click_in_the_rename_field_keeps_the_rename_open() {
+        let (state, child_id, _, _) = pressed_rename_field();
 
         assert_eq!(state.rename_target.get_untracked(), Some(child_id));
+    }
+
+    /// Escape in the rename field cancels the rename and keeps the old name.
+    #[test]
+    fn escape_in_the_rename_field_cancels_the_rename() {
+        use lumina::{Key, KeyEvent, Modifiers};
+
+        let (state, child_id, mut tree, mut ctx) = pressed_rename_field();
+        state.rename_buffer.set("Junk");
+
+        let escape = KeyEvent::down(Key::Escape, Modifiers::default());
+        assert!(tree.handle_key_event(&mut ctx, escape));
+
+        assert!(state.rename_target.get_untracked().is_none());
+        let proj = state.canvas.project.get_untracked();
+        let node = proj.screens[0].root.find_node(&child_id);
+        assert_eq!(node.and_then(|n| n.name.as_deref()), Some("Greeting"));
     }
 
     #[test]
