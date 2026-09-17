@@ -1030,10 +1030,9 @@ impl StudioTheme {
                 stripe_color: None,
             },
 
-            // The builder's metrics model has one dropdown width, and it
-            // sizes both the menu and the field trigger.
+            // The builder's metrics model has one dropdown width; it sizes
+            // the menu (above) and the field trigger.
             select: SelectTheme {
-                menu_min_width: m.menu_min_width,
                 trigger_min_width: m.menu_min_width,
             },
 
