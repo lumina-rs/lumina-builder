@@ -476,3 +476,72 @@ fn add_widget_to_project(
         sel.set(HashSet::from([id]));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::description::Project;
+    use lumina::{InteractionContext, PointerEvent, PointerEventKind, ViewTree};
+
+    struct FlatMeasurer;
+    impl lumina::TextMeasurer for FlatMeasurer {
+        fn measure_text(
+            &mut self,
+            text: &str,
+            font_size: f32,
+            line_height: f32,
+            _: Option<f32>,
+            _: Option<u16>,
+            _: Option<&str>,
+        ) -> (f32, f32) {
+            (text.len() as f32 * font_size * 0.6, line_height)
+        }
+    }
+
+    /// A widget's name carries its description tooltip, so it is interactive
+    /// for hover. A click on the name must still reach the row and add the
+    /// widget, as a click on the row's padding does.
+    #[test]
+    fn a_click_on_a_widget_name_adds_the_widget() {
+        lumina_ui::reset_build_ids();
+        let project = Signal::new(Project::new("Test"));
+        let palette = PaletteState::new(
+            project.clone(),
+            Signal::new(0),
+            Signal::new(HashSet::new()),
+            Rc::new(RefCell::new(UndoStack::new())),
+        );
+        let root = View::new()
+            .style(Style::new().width(320.0).height(8000.0))
+            .child(palette.build());
+        let mut tree = ViewTree::new(root).expect("palette");
+        tree.compute_layout_with_text(320.0, 8000.0, &mut FlatMeasurer)
+            .expect("layout");
+
+        let mut row = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::ListItem && v.a11y().label.as_deref() == Some("Button") {
+                row = Some(v.id());
+            }
+        });
+        let row = row.expect("a palette row for Button");
+        let bounds = tree.get_bounds(row).expect("row bounds");
+        // Just inside the name, past the row's 20 px leading padding.
+        let (x, y) = (bounds.x + 24.0, bounds.y + bounds.height / 2.0);
+        assert_ne!(
+            tree.node_at(x, y),
+            Some(row),
+            "the point must be on the name"
+        );
+
+        let children_before = project.get_untracked().screens[0].root.children.len();
+        let mut ctx = InteractionContext::new();
+        tree.handle_pointer_event(&mut ctx, PointerEvent::new(x, y), PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, PointerEvent::new(x, y), PointerEventKind::Up);
+
+        assert_eq!(
+            project.get_untracked().screens[0].root.children.len(),
+            children_before + 1
+        );
+    }
+}

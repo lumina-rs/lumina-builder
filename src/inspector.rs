@@ -1247,21 +1247,19 @@ fn bool_editor(
     _theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut Widget, bool),
 ) -> View {
-    let cb = widgets::checkbox(value, label_text)
+    widgets::checkbox(value, label_text)
         .build()
-        .with_style(|s| s.pointer_events_none());
-
-    View::new().child(cb).on_click_event({
-        let doc = doc.clone();
-        let id = node_id.to_string();
-        let new_val = !value;
-        move |_| {
-            doc.update_node(&id, move |node| {
-                updater(&mut node.widget, new_val);
-            });
-            EventResult::Consume
-        }
-    })
+        .on_click_event({
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            let new_val = !value;
+            move |_| {
+                doc.update_node(&id, move |node| {
+                    updater(&mut node.widget, new_val);
+                });
+                EventResult::Consume
+            }
+        })
 }
 
 // =============================================================================
@@ -1599,12 +1597,8 @@ fn edges_editor(
         }
 
         // Toggle back to uniform (using the current top value from cache)
-        let toggle = View::new()
-            .child(
-                widgets::checkbox(true, "Individual")
-                    .build()
-                    .with_style(|s| s.pointer_events_none()),
-            )
+        let toggle = widgets::checkbox(true, "Individual")
+            .build()
             .on_click_event({
                 let doc = doc.clone();
                 let id = node_id.to_string();
@@ -1664,12 +1658,8 @@ fn edges_editor(
             .with_style(|s| s.width_percent(100.0));
 
         // Toggle to individual (expanding uniform to all four sides)
-        let toggle = View::new()
-            .child(
-                widgets::checkbox(false, "Individual")
-                    .build()
-                    .with_style(|s| s.pointer_events_none()),
-            )
+        let toggle = widgets::checkbox(false, "Individual")
+            .build()
             .on_click_event({
                 let doc = doc.clone();
                 let id = node_id.to_string();
@@ -2144,12 +2134,8 @@ fn build_style_editors(
     items.push(section_label("Interaction", theme));
     let disabled_val = style.disabled.unwrap_or(false);
     items.push(
-        View::new()
-            .child(
-                widgets::checkbox(disabled_val, "Disabled")
-                    .build()
-                    .with_style(|s| s.pointer_events_none()),
-            )
+        widgets::checkbox(disabled_val, "Disabled")
+            .build()
             .on_click_event({
                 let doc = doc.clone();
                 let id = node_id.to_string();
@@ -2192,12 +2178,8 @@ fn build_repeater_editors(
 
     // Toggle: "Repeats over collection"
     items.push(
-        View::new()
-            .child(
-                widgets::checkbox(enabled, "Repeats over collection")
-                    .build()
-                    .with_style(|s| s.pointer_events_none()),
-            )
+        widgets::checkbox(enabled, "Repeats over collection")
+            .build()
             .on_click_event({
                 let doc = doc.clone();
                 let id = node_id.to_string();

@@ -824,6 +824,63 @@ mod tests {
         assert_eq!(node.and_then(|n| n.name.as_deref()), Some("Hero"));
     }
 
+    /// The rename field sits inside a tree row whose click commits a pending
+    /// rename. Placing the caret in the field presses the field, not the row,
+    /// so the rename must stay open.
+    #[test]
+    fn a_click_in_the_rename_field_keeps_the_rename_open() {
+        use lumina::{InteractionContext, PointerEvent, PointerEventKind, Style, ViewTree};
+
+        struct FlatMeasurer;
+        impl lumina::TextMeasurer for FlatMeasurer {
+            fn measure_text(
+                &mut self,
+                text: &str,
+                font_size: f32,
+                line_height: f32,
+                _: Option<f32>,
+                _: Option<u16>,
+                _: Option<&str>,
+            ) -> (f32, f32) {
+                (text.len() as f32 * font_size * 0.6, line_height)
+            }
+        }
+
+        lumina_ui::reset_build_ids();
+        let state = test_panel();
+        let child = WidgetNode::new(Widget::Label { text: "Hi".into() });
+        let child_id = child.id.0.clone();
+        let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(child);
+        state.canvas.project.update(|p| p.screens[0].root = root);
+        state.begin_rename(&child_id);
+
+        let view = View::new()
+            .style(Style::new().width(320.0).height(600.0))
+            .child(state.build());
+        let mut tree = ViewTree::new(view).expect("tree panel");
+        tree.compute_layout_with_text(320.0, 600.0, &mut FlatMeasurer)
+            .expect("layout");
+
+        let mut field = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::TextField {
+                field = Some(v.id());
+            }
+        });
+        let field = field.expect("the rename field");
+        let bounds = tree.get_bounds(field).expect("field bounds");
+        let (x, y) = (
+            bounds.x + bounds.width / 2.0,
+            bounds.y + bounds.height / 2.0,
+        );
+
+        let mut ctx = InteractionContext::new();
+        tree.handle_pointer_event(&mut ctx, PointerEvent::new(x, y), PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, PointerEvent::new(x, y), PointerEventKind::Up);
+
+        assert_eq!(state.rename_target.get_untracked(), Some(child_id));
+    }
+
     #[test]
     fn cancel_rename_discards_buffer() {
         let state = test_panel();
