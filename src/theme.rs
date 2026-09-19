@@ -1286,6 +1286,7 @@ impl StudioTheme {
                 arrow_size: 6.0,
                 border_width: 1.0,
                 border_color: Some(pal!(BORDER)),
+                arrow_width: None,
                 material: None,
             },
 
