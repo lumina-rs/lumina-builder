@@ -22,7 +22,7 @@ use lumina_ui::overlay::{
     Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration, Tooltip,
 };
 use lumina_ui::theme::ThemeContext;
-use lumina_ui::theme::{Space, StyledText, TextStyle, TextTier};
+use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::widgets::{
     self, IconSource, MenuEntry, TextFieldState, ToolbarItem, drop_zone, icon, menu, menu_bar,
     menu_bar_item, menu_item, menu_separator, panel, scroll_view, split_view, status_bar,
@@ -2550,8 +2550,8 @@ impl Workspace {
         &self,
         hit: &crate::description::SearchHit,
         tc: &lumina_ui::theme::ThemeColors,
-        body: TextStyle,
-        small: TextStyle,
+        body: TextMetrics,
+        small: TextMetrics,
     ) -> View {
         let display = hit.display_name.clone();
         let subtitle = match &hit.snippet {

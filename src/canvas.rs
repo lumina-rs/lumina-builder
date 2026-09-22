@@ -19,7 +19,7 @@ use lumina::{
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::Theme;
-use lumina_ui::theme::{Space, StyledText, TextStyle, TextTier};
+use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::widgets::{
     self, ButtonVariant as UiButtonVariant, MenuEntry, NumberInputState, TextFieldState, drop_zone,
     menu, menu_item, menu_separator,
@@ -2036,7 +2036,7 @@ const PLACEHOLDER_BORDER_COLOR: Color = Color::hex(0x888888);
 /// The node's text style when it names a ramp tier: the tier resolved
 /// through the designed app's theme, rescaled to an explicit `font_size` if
 /// one is set so the override keeps the tier's leading ratio.
-fn resolved_text(style: &NodeStyle, theme: &dyn Theme) -> Option<TextStyle> {
+fn resolved_text(style: &NodeStyle, theme: &dyn Theme) -> Option<TextMetrics> {
     let tier = style.text_tier?;
     let ts = theme.text_style(tier.into());
     Some(style.font_size.map_or(ts, |size| ts.with_size(size)))

@@ -19,7 +19,7 @@ use lumina::{Color, FontWeight, Overflow, Role, Signal, Style, View};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{CursorStyle, StyleOverride};
 use lumina_ui::layout::{hstack, label, vstack};
-use lumina_ui::theme::{Space, StyledText, TextStyle, TextTier};
+use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, ButtonVariant, scroll_view};
 use lumina_ui::{Modal, ModalBackdrop, ScrollState};
@@ -293,7 +293,7 @@ fn spacer(height: f32) -> View {
     View::new().style(Style::new().height(height).width_percent(100.0))
 }
 
-fn section_label(text: &str, color: Color, style: TextStyle) -> View {
+fn section_label(text: &str, color: Color, style: TextMetrics) -> View {
     label(text)
         .typography(style)
         .color(color)
@@ -302,7 +302,7 @@ fn section_label(text: &str, color: Color, style: TextStyle) -> View {
         .with_style(|s| s.padding_bottom(4.0))
 }
 
-fn subtitle_label(text: &str, tc: &ThemeColors, small: TextStyle) -> View {
+fn subtitle_label(text: &str, tc: &ThemeColors, small: TextMetrics) -> View {
     label(text)
         .typography(small)
         .color(tc.text_tertiary)
@@ -316,8 +316,8 @@ fn recent_row(
     actions: WelcomeActions,
     visible: Signal<bool>,
     tc: &ThemeColors,
-    body: TextStyle,
-    small: TextStyle,
+    body: TextMetrics,
+    small: TextMetrics,
 ) -> View {
     let path = PathBuf::from(&entry.path);
     let name = path
@@ -398,13 +398,13 @@ fn recent_row(
     _actions: WelcomeActions,
     _visible: Signal<bool>,
     _tc: &ThemeColors,
-    _body: TextStyle,
-    _small: TextStyle,
+    _body: TextMetrics,
+    _small: TextMetrics,
 ) -> View {
     View::new()
 }
 
-fn empty_recent_state(tc: &ThemeColors, body: TextStyle, small: TextStyle) -> View {
+fn empty_recent_state(tc: &ThemeColors, body: TextMetrics, small: TextMetrics) -> View {
     let icon = label("\u{2014}")
         .typography(body)
         .color(tc.text_tertiary)

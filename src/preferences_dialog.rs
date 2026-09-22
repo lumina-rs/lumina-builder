@@ -14,7 +14,7 @@ use lumina::{
 };
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
-use lumina_ui::theme::{Space, StyledText, TextStyle, TextTier};
+use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::widgets::{self, NumberInputState, TextFieldState};
 use lumina_ui::{Modal, ScrollState, scroll_view};
 
@@ -592,7 +592,7 @@ impl PreferencesState {
 // Helpers
 // =============================================================================
 
-fn section_heading(text: &str, color: lumina::Color, style: TextStyle) -> View {
+fn section_heading(text: &str, color: lumina::Color, style: TextMetrics) -> View {
     label(text)
         .typography(style)
         .color(color)
@@ -601,7 +601,12 @@ fn section_heading(text: &str, color: lumina::Color, style: TextStyle) -> View {
         .with_style(|s| s.padding_top(4.0))
 }
 
-fn pref_row(lbl: &str, control: View, label_color: lumina::Color, label_style: TextStyle) -> View {
+fn pref_row(
+    lbl: &str,
+    control: View,
+    label_color: lumina::Color,
+    label_style: TextMetrics,
+) -> View {
     hstack(vec![
         label(lbl)
             .typography(label_style)

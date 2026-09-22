@@ -12,7 +12,7 @@ use lumina_ui::ScrollController;
 use lumina_ui::layout::{label, vstack};
 use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::ThemeContext;
-use lumina_ui::theme::{Space, StyledText, TextStyle, TextTier};
+use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::widgets::{
     IconSource, TextFieldState, draggable, icon, panel, scroll_view, text_input,
 };
@@ -365,7 +365,7 @@ impl PaletteState {
     fn build_widget_item(
         &self,
         entry: &WidgetEntry,
-        style: TextStyle,
+        style: TextMetrics,
         text_color: lumina::Color,
     ) -> View {
         let widget_name = entry.name;

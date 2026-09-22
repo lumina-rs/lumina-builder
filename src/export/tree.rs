@@ -738,7 +738,7 @@ impl<'a> Lowerer<'a> {
     fn space(&self, px: f32) -> String {
         SPACE_STEPS
             .iter()
-            .find(|(step, _)| (step.resolve(&*self.theme) - px).abs() < 0.01)
+            .find(|(step, _)| (self.theme.space(*step) - px).abs() < 0.01)
             .map(|(_, name)| (*name).to_string())
             .unwrap_or_else(|| format!("Space::Px({})", float(px)))
     }
@@ -955,7 +955,7 @@ fn handler(event: &LoweredEvent, params: &str) -> Expr {
 }
 
 /// Sizes and weights a control's text from the ramp (design §5). A control
-/// takes a resolved `TextStyle` rather than a tier, so the tier is resolved
+/// takes a resolved `TextMetrics` rather than a tier, so the tier is resolved
 /// into the `ts` binding `Lowerer::tier_binding` emits.
 fn control_typography(expr: Expr, style: &NodeStyle) -> Expr {
     let mut out = expr;

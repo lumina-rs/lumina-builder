@@ -15,7 +15,7 @@ use lumina::{
     AlignItems, Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View,
 };
 use lumina_ui::layout::{hstack, label, vstack};
-use lumina_ui::theme::{Space, StyledText, TextStyle, TextTier};
+use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, ButtonVariant, scroll_view};
 use lumina_ui::{Modal, ModalBackdrop, ScrollState};
@@ -295,8 +295,8 @@ fn snapshot_row(
     is_selected: bool,
     selected_signal: Signal<Option<usize>>,
     tc: &ThemeColors,
-    body: TextStyle,
-    small: TextStyle,
+    body: TextMetrics,
+    small: TextMetrics,
 ) -> View {
     let label_text = version_history::format_timestamp_label(&snap.timestamp);
     let size_text = format_bytes(snap.size_bytes);
@@ -346,8 +346,8 @@ fn build_details(
     snapshots: &[SnapshotEntry],
     selected: Option<usize>,
     tc: &ThemeColors,
-    body: TextStyle,
-    small: TextStyle,
+    body: TextMetrics,
+    small: TextMetrics,
 ) -> View {
     let panel_style = |s: Style| {
         s.width(220.0)
@@ -426,7 +426,7 @@ fn build_details(
         ])
 }
 
-fn detail_row(label_text: &str, value: &str, tc: &ThemeColors, small: TextStyle) -> View {
+fn detail_row(label_text: &str, value: &str, tc: &ThemeColors, small: TextMetrics) -> View {
     let lbl = label(label_text)
         .typography(small)
         .color(tc.text_tertiary)

@@ -21,10 +21,10 @@ use lumina_ui::theme::{
     BadgeTheme, BreadcrumbTheme, ButtonTheme, CheckboxTheme, ControlPlacement, DialogTheme,
     DragTheme, FocusIndicatorStyle, FocusRingTheme, IconButtonMetrics, InteractionStates,
     LabelTheme, ListTheme, MenuBarTheme, MenuTheme, PanelTheme, ProgressTheme, RadioTheme,
-    ScrollViewTheme, SelectTheme, ShadowLevel, ShadowPreset, ShortcutTheme, SliderTheme,
-    SplitViewTheme, StatusBarTheme, TableTheme, TabsTheme, TextInputTheme, TextTier, Theme,
-    ThemeColors, ThemeRadii, ThemeSpacing, ThemeTiming, ThumbMaterial, ThumbVisuals, ToastTheme,
-    ToggleTheme, ToolbarTheme, TooltipTheme, TypeRamp, TypeScale,
+    RadiusScale, ScrollViewTheme, SelectTheme, ShadowLevel, ShadowPreset, ShortcutTheme,
+    SliderTheme, SpacingScale, SplitViewTheme, StatusBarTheme, TableTheme, TabsTheme,
+    TextInputTheme, TextTier, Theme, ThemeColors, ThemeTiming, ThumbMaterial, ThumbVisuals,
+    ToastTheme, ToggleTheme, ToolbarTheme, TooltipTheme, TypeRamp, TypeScale,
 };
 
 // =============================================================================
@@ -607,8 +607,8 @@ pub struct StudioTheme {
     scheme: Scheme,
     size: SizePreset,
     colors: ThemeColors,
-    spacing: ThemeSpacing,
-    radii: ThemeRadii,
+    spacing: SpacingScale,
+    radii: RadiusScale,
     timing: ThemeTiming,
     focus_ring: FocusRingTheme,
     button: ButtonTheme,
@@ -820,7 +820,7 @@ impl StudioTheme {
                 press_overlay: pal!(PRESS_OVERLAY),
             },
 
-            spacing: ThemeSpacing {
+            spacing: SpacingScale {
                 xs: 2.0,
                 sm: 4.0,
                 md: 8.0,
@@ -829,7 +829,7 @@ impl StudioTheme {
                 xxl: 32.0,
             },
 
-            radii: ThemeRadii {
+            radii: RadiusScale {
                 none: 0.0,
                 sm: 4.0,
                 md: 6.0,
@@ -1348,10 +1348,10 @@ impl Theme for StudioTheme {
     fn colors(&self) -> &ThemeColors {
         &self.colors
     }
-    fn spacing(&self) -> &ThemeSpacing {
+    fn spacing(&self) -> &SpacingScale {
         &self.spacing
     }
-    fn radii(&self) -> &ThemeRadii {
+    fn radii(&self) -> &RadiusScale {
         &self.radii
     }
     fn timing(&self) -> &ThemeTiming {

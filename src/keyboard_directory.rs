@@ -7,7 +7,7 @@
 
 use lumina::{AlignItems, FontWeight, Overflow, Role, Shortcut, Signal, Style, View};
 use lumina_ui::layout::{hstack, label, vstack};
-use lumina_ui::theme::{Space, StyledText, TextStyle, TextTier};
+use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, ButtonVariant};
 use lumina_ui::{Modal, ModalBackdrop};
@@ -161,8 +161,8 @@ pub fn build_keyboard_directory(state: &KeyboardDirectoryState) -> View {
 /// is visible without scrolling.
 fn estimate_column_height(
     categories: &[ShortcutCategory],
-    body: TextStyle,
-    small: TextStyle,
+    body: TextMetrics,
+    small: TextMetrics,
 ) -> f32 {
     let heading_h = body.line_height + 4.0; // heading text + padding_bottom
     let row_h = small.line_height + 8.0; // description text + vertical padding
@@ -283,8 +283,8 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
 fn build_column(
     categories: &[ShortcutCategory],
     tc: &ThemeColors,
-    body: TextStyle,
-    small: TextStyle,
+    body: TextMetrics,
+    small: TextMetrics,
 ) -> View {
     let sections: Vec<View> = categories
         .iter()
@@ -309,8 +309,8 @@ fn separator(tc: &ThemeColors) -> View {
 fn build_category(
     category: &ShortcutCategory,
     tc: &ThemeColors,
-    body: TextStyle,
-    small: TextStyle,
+    body: TextMetrics,
+    small: TextMetrics,
 ) -> View {
     let heading = label(category.name)
         .typography(body)
@@ -331,7 +331,7 @@ fn build_category(
         .with_style(|s| s.width_percent(100.0))
 }
 
-fn shortcut_row(entry: &ShortcutEntry, tc: &ThemeColors, small: TextStyle) -> View {
+fn shortcut_row(entry: &ShortcutEntry, tc: &ThemeColors, small: TextMetrics) -> View {
     let description = label(entry.description)
         .typography(small)
         .color(tc.text_secondary)
