@@ -65,6 +65,16 @@ const SPACE_STEPS: [(lumina_ui::theme::Space, &str); 6] = [
     (lumina_ui::theme::Space::Xxl, "Space::Xxl"),
 ];
 
+/// The named radius steps, in the order a measure is matched against them.
+const RADIUS_STEPS: [(lumina_ui::Radius, &str); 6] = [
+    (lumina_ui::Radius::None, "Radius::None"),
+    (lumina_ui::Radius::Sm, "Radius::Sm"),
+    (lumina_ui::Radius::Md, "Radius::Md"),
+    (lumina_ui::Radius::Lg, "Radius::Lg"),
+    (lumina_ui::Radius::Xl, "Radius::Xl"),
+    (lumina_ui::Radius::Full, "Radius::Full"),
+];
+
 /// The default border color `apply_node_style` falls back to when a node sets
 /// a border width but no color.
 const DEFAULT_BORDER_COLOR: &str = "Color::hex(0x888888)";
@@ -736,11 +746,39 @@ impl<'a> Lowerer<'a> {
     /// under the project's theme, so a re-themed app keeps the designer's
     /// rhythm, and `Space::Px` only where the scale has no step for it.
     fn space(&self, px: f32) -> String {
+        let tokens = self.theme.tokens();
         SPACE_STEPS
             .iter()
-            .find(|(step, _)| (self.theme.space(*step) - px).abs() < 0.01)
+            .find(|(step, _)| (tokens.space(*step) - px).abs() < 0.01)
             .map(|(_, name)| (*name).to_string())
             .unwrap_or_else(|| format!("Space::Px({})", float(px)))
+    }
+
+    /// The source for a corner radius, matched to a named step the same way
+    /// as [`space`](Self::space).
+    fn radius(&self, px: f32) -> String {
+        let tokens = self.theme.tokens();
+        RADIUS_STEPS
+            .iter()
+            .find(|(step, _)| (tokens.radius(*step) - px).abs() < 0.01)
+            .map(|(_, name)| (*name).to_string())
+            .unwrap_or_else(|| format!("Radius::Px({})", float(px)))
+    }
+
+    /// The padding statement for four edges: one step when they agree.
+    fn padding_stmt(&self, edges: &Edges) -> String {
+        let [top, right, bottom, left] = edges.to_array();
+        if top == right && right == bottom && bottom == left {
+            format!("s = s.padding({});", self.space(top))
+        } else {
+            format!(
+                "s = s.padding_edges({}, {}, {}, {});",
+                self.space(top),
+                self.space(right),
+                self.space(bottom),
+                self.space(left)
+            )
+        }
     }
 
     /// Claims a `UiState` field for this node, returning the path to read it
@@ -800,20 +838,23 @@ impl<'a> Lowerer<'a> {
                 out.push(format!("s.{field} = {};", dimension(dim)));
             }
         }
-        for (field, value) in [("padding", &style.padding), ("margin", &style.margin)] {
-            if let Some(edges) = value {
-                out.push(format!("s.{field} = {};", edge_array(edges)));
-            }
+        if let Some(edges) = &style.padding {
+            out.push(self.padding_stmt(edges));
+        }
+        if let Some(edges) = &style.margin {
+            out.push(format!("s.margin = {};", edge_array(edges)));
         }
         for (method, value) in [
             ("flex_grow", style.flex_grow),
             ("flex_shrink", style.flex_shrink),
             ("opacity", style.opacity),
-            ("corner_radius", style.corner_radius),
         ] {
             if let Some(v) = value {
                 out.push(format!("s = s.{method}({});", float(v)));
             }
+        }
+        if let Some(r) = style.corner_radius {
+            out.push(format!("s = s.corner_radius({});", self.radius(r)));
         }
         if let Some(width) = style.border_width {
             let color = hex_color_source(style.border_color.as_ref())
@@ -1327,8 +1368,45 @@ mod tests {
             .and_then(|(_, rest)| rest.split_once("})"))
             .map(|(closure, _)| closure)
             .expect("the styled label carries a closure");
-        assert!(closure.contains("s = s.corner_radius(4.0);"), "{closure}");
+        assert!(
+            closure.contains("s = s.corner_radius(Radius::Sm);"),
+            "{closure}"
+        );
         assert_eq!(closure.matches("s = s.").count(), 1, "{closure}");
+    }
+
+    #[test]
+    fn padding_and_radius_on_the_scale_emit_steps_and_off_it_stay_measures() {
+        let mut stepped = WidgetNode::new(Widget::Label {
+            text: "A".to_string(),
+        });
+        stepped.style.padding = Some(Edges::Uniform(16.0));
+        stepped.style.corner_radius = Some(9999.0);
+        let mut measured = WidgetNode::new(Widget::Label {
+            text: "B".to_string(),
+        });
+        measured.style.padding = Some(Edges::Individual {
+            top: 4.0,
+            right: 16.0,
+            bottom: 4.0,
+            left: 13.0,
+        });
+        measured.style.corner_radius = Some(10.0);
+
+        let (body, _) = lower(vec![stepped, measured]);
+        assert!(body.contains("s = s.padding(Space::Lg);"), "{body}");
+        assert!(
+            body.contains("s = s.corner_radius(Radius::Full);"),
+            "{body}"
+        );
+        assert!(
+            body.contains("s = s.padding_edges(Space::Sm, Space::Lg, Space::Sm, Space::Px(13.0));"),
+            "{body}"
+        );
+        assert!(
+            body.contains("s = s.corner_radius(Radius::Px(10.0));"),
+            "{body}"
+        );
     }
 
     #[test]

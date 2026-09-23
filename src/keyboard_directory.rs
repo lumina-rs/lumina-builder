@@ -10,7 +10,7 @@ use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, ButtonVariant};
-use lumina_ui::{Modal, ModalBackdrop};
+use lumina_ui::{Modal, ModalBackdrop, Radius};
 
 use crate::shortcuts;
 
@@ -211,7 +211,7 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
         View::new().with_style(|s| s.flex_grow(1.0)),
     ])
     .build()
-    .with_style(|s| s.width_percent(100.0).padding(20.0));
+    .with_style(|s| s.width_percent(100.0).padding(Space::Px(20.0)));
 
     // ── Two-column shortcut grid ────────────────────────────────────────
     // Split categories across two columns for scanability; an odd count
@@ -227,7 +227,10 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
         .gap(Space::Xxl)
         .align(AlignItems::Start)
         .build()
-        .with_style(|s| s.width_percent(100.0).padding_vh(12.0, 24.0));
+        .with_style(|s| {
+            s.width_percent(100.0)
+                .padding_vh(Space::Px(12.0), Space::Px(24.0))
+        });
 
     // ── Footer ──────────────────────────────────────────────────────────
     let close_btn = widgets::button("Close")
@@ -244,7 +247,7 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
     ])
     .gap(Space::Md)
     .build()
-    .with_style(|s| s.width_percent(100.0).padding(16.0));
+    .with_style(|s| s.width_percent(100.0).padding(Space::Px(16.0)));
 
     // ── Container ───────────────────────────────────────────────────────
     // Size the dialog to fit all content. The width is fixed; the height
@@ -266,7 +269,7 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
                 .width(dialog_w)
                 .height(dialog_h)
                 .background(tc.surface_elevated)
-                .corner_radius(12.0)
+                .corner_radius(Radius::Px(12.0))
                 .border(1.0, tc.border)
                 .overflow(Overflow::Hidden)
                 .column(),
@@ -317,7 +320,7 @@ fn build_category(
         .color(tc.text)
         .weight(FontWeight::SemiBold)
         .build()
-        .with_style(|s| s.padding_bottom(4.0));
+        .with_style(|s| s.padding_bottom(Space::Px(4.0)));
 
     let mut rows: Vec<View> = vec![heading];
 
@@ -344,9 +347,9 @@ fn shortcut_row(entry: &ShortcutEntry, tc: &ThemeColors, small: TextMetrics) -> 
         .weight(FontWeight::Medium)
         .build()
         .with_style(|s| {
-            s.padding_vh(2.0, 8.0)
+            s.padding_vh(Space::Px(2.0), Space::Px(8.0))
                 .background(tc.surface.with_alpha(0.6))
-                .corner_radius(4.0)
+                .corner_radius(Radius::Px(4.0))
                 .border(1.0, tc.border)
                 .flex_shrink(0.0)
         });
@@ -355,7 +358,7 @@ fn shortcut_row(entry: &ShortcutEntry, tc: &ThemeColors, small: TextMetrics) -> 
         .build()
         .with_style(|s| {
             s.width_percent(100.0)
-                .padding_vh(4.0, 0.0)
+                .padding_vh(Space::Px(4.0), Space::Px(0.0))
                 .align(lumina::AlignItems::Center)
         })
 }

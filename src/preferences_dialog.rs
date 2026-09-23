@@ -16,7 +16,7 @@ use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::widgets::{self, NumberInputState, TextFieldState};
-use lumina_ui::{Modal, ScrollState, scroll_view};
+use lumina_ui::{Modal, Radius, ScrollState, scroll_view};
 
 use crate::preferences::{CanvasBackground, LiveAppearance, SchemePreference, Settings};
 use crate::theme::SizePreset;
@@ -204,10 +204,10 @@ impl PreferencesState {
                     .color(text_color)
                     .build()
                     .with_style(move |s| {
-                        s.padding_vh(6.0, 8.0)
+                        s.padding_vh(Space::Px(6.0), Space::Px(8.0))
                             .width_percent(100.0)
                             .background(bg)
-                            .corner_radius(4.0)
+                            .corner_radius(Radius::Px(4.0))
                             .cursor(CursorStyle::Pointer)
                     })
                     .hover_style(StyleOverride::new().background(hover_bg))
@@ -224,7 +224,7 @@ impl PreferencesState {
             .gap(Space::Xs)
             .build()
             .with_style(|s| {
-                s.padding(12.0)
+                s.padding(Space::Px(12.0))
                     .width(160.0)
                     .min_width(160.0)
                     .flex_shrink(0.0)
@@ -266,7 +266,7 @@ impl PreferencesState {
 
         let content_inner = vstack(vec![content])
             .build()
-            .with_style(|s| s.padding(16.0).width_percent(100.0));
+            .with_style(|s| s.padding(Space::Px(16.0)).width_percent(100.0));
 
         let content_scroll = scroll_view(content_inner)
             .fill()
@@ -352,7 +352,7 @@ impl PreferencesState {
         ])
         .gap(Space::Md)
         .build()
-        .with_style(|s| s.width_percent(100.0).padding(16.0));
+        .with_style(|s| s.width_percent(100.0).padding(Space::Px(16.0)));
 
         // ── Footer: reset all ───────────────────────────────────────────
         let reset_btn = widgets::button("Reset All to Defaults")
@@ -371,7 +371,10 @@ impl PreferencesState {
             View::new().with_style(|s| s.flex_grow(1.0)),
         ])
         .build()
-        .with_style(|s| s.width_percent(100.0).padding_vh(8.0, 16.0));
+        .with_style(|s| {
+            s.width_percent(100.0)
+                .padding_vh(Space::Px(8.0), Space::Px(16.0))
+        });
 
         // ── Separator lines ─────────────────────────────────────────────
         let sep = || {
@@ -393,7 +396,7 @@ impl PreferencesState {
                     .width(dialog_w)
                     .height(dialog_h)
                     .background(tc.surface_elevated)
-                    .corner_radius(12.0)
+                    .corner_radius(Radius::Px(12.0))
                     .border(1.0, tc.border)
                     .overflow(Overflow::Hidden)
                     .column(),
@@ -598,7 +601,7 @@ fn section_heading(text: &str, color: lumina::Color, style: TextMetrics) -> View
         .color(color)
         .weight(FontWeight::Bold)
         .build()
-        .with_style(|s| s.padding_top(4.0))
+        .with_style(|s| s.padding_top(Space::Px(4.0)))
 }
 
 fn pref_row(

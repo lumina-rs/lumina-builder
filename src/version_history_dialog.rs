@@ -18,7 +18,7 @@ use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, ButtonVariant, scroll_view};
-use lumina_ui::{Modal, ModalBackdrop, ScrollState};
+use lumina_ui::{Modal, ModalBackdrop, Radius, ScrollState};
 
 use crate::description::Project;
 use crate::version_history::{self, SnapshotEntry};
@@ -138,7 +138,7 @@ fn build_dialog(
         View::new().with_style(|s| s.flex_grow(1.0)),
     ])
     .build()
-    .with_style(|s| s.width_percent(100.0).padding(20.0));
+    .with_style(|s| s.width_percent(100.0).padding(Space::Px(20.0)));
 
     // ── Snapshot list ───────────────────────────────────────────────────
     let selected_idx = state.selected.get();
@@ -186,7 +186,7 @@ fn build_dialog(
                 s.width_percent(100.0)
                     .flex_grow(1.0)
                     .min_height(0.0)
-                    .padding_vh(12.0, 16.0)
+                    .padding_vh(Space::Px(12.0), Space::Px(16.0))
             })
     };
 
@@ -248,7 +248,7 @@ fn build_dialog(
     ])
     .gap(Space::Md)
     .build()
-    .with_style(|s| s.width_percent(100.0).padding(16.0));
+    .with_style(|s| s.width_percent(100.0).padding(Space::Px(16.0)));
 
     // ── Container ───────────────────────────────────────────────────────
     let dialog_w = (640.0 * density).round();
@@ -260,7 +260,7 @@ fn build_dialog(
                 .width(dialog_w)
                 .height(dialog_h)
                 .background(tc.surface_elevated)
-                .corner_radius(12.0)
+                .corner_radius(Radius::Px(12.0))
                 .border(1.0, tc.border)
                 .overflow(Overflow::Hidden)
                 .column(),
@@ -327,8 +327,8 @@ fn snapshot_row(
         .build()
         .with_style(move |s| {
             s.width_percent(100.0)
-                .padding_vh(8.0, 12.0)
-                .corner_radius(6.0)
+                .padding_vh(Space::Px(8.0), Space::Px(12.0))
+                .corner_radius(Radius::Px(6.0))
                 .background(bg)
                 .cursor(CursorStyle::Pointer)
         })
@@ -351,7 +351,7 @@ fn build_details(
 ) -> View {
     let panel_style = |s: Style| {
         s.width(220.0)
-            .padding(16.0)
+            .padding(Space::Px(16.0))
             .background(tc.surface)
             .border(1.0, tc.border)
             .min_height(0.0)
@@ -456,7 +456,12 @@ fn empty_state(tc: &ThemeColors, theme: &dyn lumina_ui::theme::Theme) -> View {
     vstack(vec![icon, text, hint])
         .gap(Space::Px(6.0))
         .build()
-        .with_style(|s| s.width_percent(100.0).flex_grow(1.0).center().padding(24.0))
+        .with_style(|s| {
+            s.width_percent(100.0)
+                .flex_grow(1.0)
+                .center()
+                .padding(Space::Px(24.0))
+        })
 }
 
 /// Recursively counts every widget node in a tree.

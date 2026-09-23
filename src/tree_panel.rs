@@ -13,7 +13,6 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use lumina::{Color, CursorStyle, EventResult, Key, KeyEvent, Role, Signal, Style, View};
-use lumina_ui::ScrollController;
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::label;
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
@@ -23,6 +22,7 @@ use lumina_ui::widgets::{
     MenuEntry, TextFieldState, TreeNode, icon, menu, menu_item, menu_separator, panel, scroll_view,
     text_input, tree_view,
 };
+use lumina_ui::{Radius, ScrollController};
 
 use crate::canvas::CanvasState;
 use crate::description::{Widget, WidgetNode};
@@ -740,7 +740,7 @@ fn build_action_icon(widget_icons: Option<&WidgetIcons>, which: ActionIcon, colo
             s.background(color.with_alpha(0.5))
                 .width(ACTION_ICON_SIZE * 0.5)
                 .height(ACTION_ICON_SIZE * 0.5)
-                .corner_radius(ACTION_ICON_SIZE * 0.25)
+                .corner_radius(Radius::Px(ACTION_ICON_SIZE * 0.25))
         })
     }
 }

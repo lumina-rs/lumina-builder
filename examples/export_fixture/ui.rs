@@ -130,12 +130,12 @@ fn home_view(state: &AppState) -> View {
                 s.min_height = Dimension::Auto;
                 s.max_width = Dimension::Px(640.0);
                 s.max_height = Dimension::Percent(80.0);
-                s.padding = [16.0, 16.0, 16.0, 16.0];
+                s = s.padding(Space::Lg);
                 s.margin = [0.0, 8.0, 12.0, 8.0];
                 s = s.flex_grow(1.0);
                 s = s.flex_shrink(0.0);
                 s = s.opacity(0.95);
-                s = s.corner_radius(10.0);
+                s = s.corner_radius(Radius::Px(10.0));
                 s = s.border(1.0, Color::hex(0xD0D0D8));
                 s = s.background(Color::hex(0xF5F5F7));
                 s = s.align(AlignItems::Center);

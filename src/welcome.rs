@@ -22,7 +22,7 @@ use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, ButtonVariant, scroll_view};
-use lumina_ui::{Modal, ModalBackdrop, ScrollState};
+use lumina_ui::{Modal, ModalBackdrop, Radius, ScrollState};
 
 use crate::preferences::RecentProject;
 
@@ -127,7 +127,7 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
     let header = vstack(vec![title, tagline])
         .gap(Space::Sm)
         .build()
-        .with_style(|s| s.padding(24.0).width_percent(100.0))
+        .with_style(|s| s.padding(Space::Px(24.0)).width_percent(100.0))
         .role(Role::Heading { level: 1 })
         .label("Lumina Builder");
 
@@ -237,7 +237,7 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
             s.width_percent(100.0)
                 .flex_grow(1.0)
                 .min_height(0.0)
-                .padding_vh(0.0, 24.0)
+                .padding_vh(Space::Px(0.0), Space::Px(24.0))
         });
 
     // ── Footer ──────────────────────────────────────────────────────────
@@ -254,7 +254,7 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
         dismiss_btn,
     ])
     .build()
-    .with_style(|s| s.width_percent(100.0).padding(16.0));
+    .with_style(|s| s.width_percent(100.0).padding(Space::Px(16.0)));
 
     // ── Container ───────────────────────────────────────────────────────
     let dialog_w = (640.0 * density).round();
@@ -266,7 +266,7 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
                 .width(dialog_w)
                 .height(dialog_h)
                 .background(tc.surface_elevated)
-                .corner_radius(12.0)
+                .corner_radius(Radius::Px(12.0))
                 .border(1.0, tc.border)
                 .overflow(Overflow::Hidden)
                 .column(),
@@ -299,7 +299,7 @@ fn section_label(text: &str, color: Color, style: TextMetrics) -> View {
         .color(color)
         .weight(FontWeight::SemiBold)
         .build()
-        .with_style(|s| s.padding_bottom(4.0))
+        .with_style(|s| s.padding_bottom(Space::Px(4.0)))
 }
 
 fn subtitle_label(text: &str, tc: &ThemeColors, small: TextMetrics) -> View {
@@ -307,7 +307,7 @@ fn subtitle_label(text: &str, tc: &ThemeColors, small: TextMetrics) -> View {
         .typography(small)
         .color(tc.text_tertiary)
         .build()
-        .with_style(|s| s.padding_left(2.0))
+        .with_style(|s| s.padding_left(Space::Px(2.0)))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -365,8 +365,8 @@ fn recent_row(
         .build()
         .with_style(|s| {
             s.width_percent(100.0)
-                .padding_vh(8.0, 10.0)
-                .corner_radius(6.0)
+                .padding_vh(Space::Px(8.0), Space::Px(10.0))
+                .corner_radius(Radius::Px(6.0))
                 .cursor(if exists {
                     CursorStyle::Pointer
                 } else {
@@ -420,7 +420,12 @@ fn empty_recent_state(tc: &ThemeColors, body: TextMetrics, small: TextMetrics) -
     vstack(vec![icon, text, hint])
         .gap(Space::Px(6.0))
         .build()
-        .with_style(|s| s.width_percent(100.0).flex_grow(1.0).center().padding(24.0))
+        .with_style(|s| {
+            s.width_percent(100.0)
+                .flex_grow(1.0)
+                .center()
+                .padding(Space::Px(24.0))
+        })
 }
 
 /// Formats a Unix timestamp as a coarse "time ago" string. Coarse on

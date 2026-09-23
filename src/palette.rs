@@ -320,9 +320,9 @@ impl PaletteState {
                     Style::new()
                         .row()
                         .align(AlignItems::Center)
-                        .gap(4.0)
+                        .gap(Space::Px(4.0))
                         .cursor(CursorStyle::Pointer)
-                        .padding_top(4.0),
+                        .padding_top(Space::Px(4.0)),
                 )
                 .children(vec![chevron_view, cat_label])
                 .role(Role::Button)
@@ -395,9 +395,9 @@ impl PaletteState {
             .style(
                 Style::new()
                     .row()
-                    .padding_left(20.0)
-                    .padding_top(2.0)
-                    .padding_bottom(2.0)
+                    .padding_left(Space::Px(20.0))
+                    .padding_top(Space::Px(2.0))
+                    .padding_bottom(Space::Px(2.0))
                     .width_fill()
                     .cursor(CursorStyle::Pointer),
             )

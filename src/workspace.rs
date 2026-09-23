@@ -12,7 +12,7 @@ use web_time::Instant;
 use lumina::{
     CursorStyle, DragData, EventResult, Key, KeyEvent, Role, Signal, Style, StyleOverride, View,
 };
-use lumina_ui::ScrollController;
+use lumina_ui::{Radius, ScrollController};
 
 use crate::shortcuts;
 use lumina_ui::component;
@@ -1759,7 +1759,7 @@ impl Workspace {
                         .width(btn_size)
                         .height(btn_size)
                         .center()
-                        .corner_radius(btn_radius)
+                        .corner_radius(Radius::Px(btn_radius))
                         .background(bg)
                         .cursor(CursorStyle::Pointer),
                 )
@@ -2155,7 +2155,7 @@ impl Workspace {
                 Style::new()
                     .width(6.0)
                     .height(6.0)
-                    .corner_radius(3.0)
+                    .corner_radius(Radius::Px(3.0))
                     .background(tc.primary),
             );
             let lbl = label(&screen.name)
@@ -2173,7 +2173,7 @@ impl Workspace {
                 .style(
                     Style::new()
                         .row()
-                        .gap(6.0)
+                        .gap(Space::Px(6.0))
                         .align(lumina::AlignItems::Center)
                         .width_percent(100.0),
                 )
@@ -2191,10 +2191,10 @@ impl Workspace {
                 Style::new()
                     .row()
                     .align(lumina::AlignItems::Center)
-                    .padding_vh(4.0, 8.0)
+                    .padding_vh(Space::Px(4.0), Space::Px(8.0))
                     .width_percent(100.0)
                     .background(bg)
-                    .corner_radius(4.0)
+                    .corner_radius(Radius::Px(4.0))
                     .cursor(CursorStyle::Pointer),
             )
             .child(content)
@@ -2242,12 +2242,9 @@ impl Workspace {
 
         // Draggable + drop zone for reorder. Wrap before draggable so the
         // drop_zone sees the drag payload before the draggable handler.
-        let drop_highlight = StyleOverride {
-            border_width: Some(1.5),
-            border_color: Some(tc.primary.with_alpha(0.7)),
-            background: Some(tc.primary.with_alpha(0.08)),
-            ..StyleOverride::default()
-        };
+        let drop_highlight = StyleOverride::new()
+            .border(1.5, tc.primary.with_alpha(0.7))
+            .background(tc.primary.with_alpha(0.08));
         let mut row = drop_zone(row)
             .accepts_fn(|data| data.get::<ScreenDragPayload>().is_some())
             .on_drop({
@@ -2455,9 +2452,9 @@ impl Workspace {
             .style(
                 Style::new()
                     .row()
-                    .gap(8.0)
+                    .gap(Space::Px(8.0))
                     .align(lumina::AlignItems::Center)
-                    .padding(12.0)
+                    .padding(Space::Px(12.0))
                     .width_percent(100.0),
             )
             .child(input);
@@ -2477,13 +2474,13 @@ impl Workspace {
                 .typography(small)
                 .color(tc.text_secondary)
                 .build()
-                .with_style(|s| s.padding(12.0))
+                .with_style(|s| s.padding(Space::Px(12.0)))
         } else if hits.is_empty() {
             label("No widgets match your search.")
                 .typography(small)
                 .color(tc.text_secondary)
                 .build()
-                .with_style(|s| s.padding(12.0))
+                .with_style(|s| s.padding(Space::Px(12.0)))
         } else {
             let mut rows: Vec<View> = Vec::new();
             for hit in hits.iter().take(MAX_VISIBLE_RESULTS) {
@@ -2498,7 +2495,7 @@ impl Workspace {
                     .typography(small)
                     .color(tc.text_secondary)
                     .build()
-                    .with_style(|s| s.padding(8.0)),
+                    .with_style(|s| s.padding(Space::Px(8.0))),
                 );
             }
             scroll_view(
@@ -2579,7 +2576,7 @@ impl Workspace {
                     .row()
                     .align(lumina::AlignItems::Center)
                     .width_percent(100.0)
-                    .padding_vh(8.0, 12.0)
+                    .padding_vh(Space::Px(8.0), Space::Px(12.0))
                     .cursor(CursorStyle::Pointer),
             )
             .child(content)

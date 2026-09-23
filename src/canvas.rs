@@ -36,6 +36,7 @@ use crate::undo::UndoStack;
 // Profiler Counters
 // =============================================================================
 
+use lumina_ui::Radius;
 #[cfg(feature = "profiler")]
 use std::cell::Cell;
 
@@ -489,11 +490,11 @@ impl CanvasState {
                     .width(screen_width)
                     .height(screen_height)
                     .background(artboard_bg)
-                    .corner_radius(12.0)
+                    .corner_radius(Radius::Px(12.0))
                     .border(1.0, Color::hex(0x808080).with_alpha(0.2))
                     .overflow(Overflow::Hidden)
                     .column()
-                    .padding(24.0),
+                    .padding(Space::Px(24.0)),
             )
             .child(content);
 
@@ -1485,12 +1486,9 @@ impl CanvasState {
 
         // If this is a container, make it a drop zone for reorder/reparent
         if is_container {
-            let drop_highlight = StyleOverride {
-                border_width: Some(2.0),
-                border_color: Some(SELECTION_COLOR.with_alpha(0.6)),
-                background: Some(SELECTION_COLOR.with_alpha(0.08)),
-                ..StyleOverride::default()
-            };
+            let drop_highlight = StyleOverride::new()
+                .border(2.0, SELECTION_COLOR.with_alpha(0.6))
+                .background(SELECTION_COLOR.with_alpha(0.08));
 
             wrapper = drop_zone(wrapper)
                 .accepts_fn(|data| {
@@ -1744,7 +1742,7 @@ fn render_widget(
                 Style::new()
                     .size(32.0, 32.0)
                     .background(Color::hex(0xFF6600))
-                    .corner_radius(4.0),
+                    .corner_radius(Radius::Px(4.0)),
             )
         }
         Widget::Select {
@@ -1793,7 +1791,7 @@ fn render_widget(
                     Style::new()
                         .size(120.0, 80.0)
                         .background(theme.colors().surface)
-                        .corner_radius(4.0),
+                        .corner_radius(Radius::Px(4.0)),
                 )
                 .child(
                     label(alt_text)
@@ -1813,7 +1811,7 @@ fn render_widget(
                     Style::new()
                         .size(sz, sz)
                         .background(theme.colors().surface_elevated)
-                        .corner_radius(2.0),
+                        .corner_radius(Radius::Px(2.0)),
                 )
                 .child(
                     label(name)
@@ -1998,7 +1996,7 @@ fn render_widget(
                         .min_width(60.0)
                         .min_height(32.0)
                         .background(theme.colors().surface)
-                        .corner_radius(4.0),
+                        .corner_radius(Radius::Px(4.0)),
                 )
                 .child(
                     label(type_name)
@@ -2053,9 +2051,9 @@ fn build_empty_container_placeholder(type_name: &str, theme: &dyn Theme) -> View
                 .width_fill()
                 .border(1.0, PLACEHOLDER_BORDER_COLOR.with_alpha(0.5))
                 .stroke_pattern(StrokePattern::dashed(6.0, 4.0))
-                .corner_radius(6.0)
+                .corner_radius(Radius::Px(6.0))
                 .center()
-                .padding(8.0)
+                .padding(Space::Px(8.0))
                 .pointer_events_none(),
         )
         .child(
@@ -2131,8 +2129,13 @@ fn apply_node_style(view: View, style: &NodeStyle) -> View {
             s.max_height = mh;
         }
         // Spacing
-        if let Some(p) = padding {
-            s.padding = p;
+        if let Some([top, right, bottom, left]) = padding {
+            s = s.padding_edges(
+                Space::Px(top),
+                Space::Px(right),
+                Space::Px(bottom),
+                Space::Px(left),
+            );
         }
         if let Some(m) = margin {
             s.margin = m;
@@ -2149,7 +2152,7 @@ fn apply_node_style(view: View, style: &NodeStyle) -> View {
             s = s.opacity(o);
         }
         if let Some(r) = corner_radius {
-            s = s.corner_radius(r);
+            s = s.corner_radius(Radius::Px(r));
         }
         if let Some(bw) = border_width {
             s = s.border(bw, border_color);

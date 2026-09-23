@@ -382,10 +382,10 @@ impl InspectorState {
 // =============================================================================
 
 fn build_panel(items: Vec<View>, scroll: &ScrollController) -> View {
-    let content = vstack(items)
-        .gap(Space::Md)
-        .build()
-        .with_style(|s| s.width_percent(100.0).padding_vh(4.0, 8.0));
+    let content = vstack(items).gap(Space::Md).build().with_style(|s| {
+        s.width_percent(100.0)
+            .padding_vh(Space::Px(4.0), Space::Px(8.0))
+    });
     let scrollable = scroll_view(content).controller(scroll).fill().build();
 
     panel()
@@ -1790,7 +1790,7 @@ fn section_label(text: &str, theme: &dyn lumina_ui::theme::Theme) -> View {
         .typography(small)
         .color(tc.text_secondary)
         .build()
-        .with_style(|s| s.padding_top(4.0))
+        .with_style(|s| s.padding_top(Space::Px(4.0)))
         .role(Role::Heading { level: 3 })
 }
 
