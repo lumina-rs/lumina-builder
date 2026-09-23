@@ -2100,7 +2100,7 @@ impl Workspace {
         let ctx_registration = self.build_screen_context_menu_registration();
 
         panel()
-            .corner_radius(0.0)
+            .corner_radius(Radius::None)
             .build(vec![scrollable])
             .with_style(|s| s.width_percent(100.0))
             .user_data(ctx_registration)
@@ -2513,7 +2513,7 @@ impl Workspace {
         // Card — floating panel, limited width, anchored near the top.
         // The shadow and elevated surface read as "above the canvas."
         let card = panel()
-            .corner_radius(10.0)
+            .corner_radius(Radius::Px(10.0))
             .build(vec![header, divider().build(), results_view])
             .with_style(|s| {
                 s.width(520.0)

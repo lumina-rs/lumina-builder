@@ -19,7 +19,7 @@ use lumina_ui::widgets::{
     self, ColorSwatchState, NumberInputState, SelectOption, TextFieldState, panel, scroll_view,
     select_items, select_option, text_input,
 };
-use lumina_ui::{ScrollController, ScrollState};
+use lumina_ui::{Radius, ScrollController, ScrollState};
 
 use crate::description::{
     AlignItems, BadgeVariant, ButtonVariant, ColorValue, Dimension, Edges, EventAction,
@@ -389,7 +389,7 @@ fn build_panel(items: Vec<View>, scroll: &ScrollController) -> View {
     let scrollable = scroll_view(content).controller(scroll).fill().build();
 
     panel()
-        .corner_radius(0.0)
+        .corner_radius(Radius::None)
         .build(vec![scrollable])
         .with_style(|s| s.width_percent(100.0).height_percent(100.0))
         .role(Role::Group)

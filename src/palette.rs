@@ -8,7 +8,6 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use lumina::{AlignItems, CursorStyle, DragData, FontWeight, Role, Signal, Style, View};
-use lumina_ui::ScrollController;
 use lumina_ui::layout::{label, vstack};
 use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::ThemeContext;
@@ -16,6 +15,7 @@ use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::widgets::{
     IconSource, TextFieldState, draggable, icon, panel, scroll_view, text_input,
 };
+use lumina_ui::{Radius, ScrollController};
 
 use crate::canvas::PaletteDragPayload;
 use crate::description::{Project, Widget, WidgetNode};
@@ -354,7 +354,7 @@ impl PaletteState {
         // Shares the sidebar evenly with the layers panel; a percent height
         // here would claim the whole column.
         panel()
-            .corner_radius(0.0)
+            .corner_radius(Radius::None)
             .build(vec![scrollable])
             .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0))
             .role(Role::Navigation)

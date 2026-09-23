@@ -210,7 +210,7 @@ impl TreePanelState {
         let idx = self.canvas.active_screen.get();
         let Some(screen) = proj.screens.get(idx) else {
             return panel()
-                .corner_radius(0.0)
+                .corner_radius(Radius::None)
                 .build(vec![
                     label("No screen")
                         .typography(small)
@@ -423,7 +423,7 @@ impl TreePanelState {
         let ctx_registration = self.build_context_menu_registration();
 
         panel()
-            .corner_radius(0.0)
+            .corner_radius(Radius::None)
             .build(vec![header, scrollable])
             .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(60.0))
             .user_data(ctx_registration)
