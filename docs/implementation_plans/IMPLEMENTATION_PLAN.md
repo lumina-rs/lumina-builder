@@ -1420,7 +1420,6 @@ Inspect and edit running Lumina applications from the builder.
 ### 5.1 Inspector Protocol
 
 - `WidgetSnapshot`: serialized widget tree from a running app
-- `InspectorEvent`: incremental diffs as the app's UI changes
 - `InspectorCommand`: builder -> app commands (highlight, set property)
 - WebSocket transport via `lumina-devtools` crate
 

@@ -11,17 +11,16 @@ Lumina Builder can act as a **runtime inspector** for any running Lumina applica
 │  Lumina Builder   │  ◄──────────────────►    │  Running App     │
 │                   │                          │                  │
 │  Tree View panel  │  ← WidgetSnapshot        │  lumina-devtools │
-│  Inspector panel  │  ← InspectorEvent        │  WebSocket server│
+│  Inspector panel  │    (every frame)         │  WebSocket server│
 │  Highlight cmd  → │  → InspectorCommand      │  Inspector API   │
 └──────────────────┘                          └──────────────────┘
 ```
 
 1. The running app includes `lumina-devtools` and starts its WebSocket server (e.g., `ws://localhost:9229`)
 2. Lumina Builder connects to the app via a "Connect" dialog
-3. The app sends a full `WidgetSnapshot` (the serialized widget tree)
-4. The builder displays this in its existing tree view panel
-5. As the app's UI changes, `InspectorEvent` diffs keep the builder synchronized
-6. User interactions in the builder send `InspectorCommand`s back to the app
+3. The app sends a full `WidgetSnapshot` (the serialized widget tree) after every frame it renders while the builder is connected
+4. The builder displays the latest one in its existing tree view panel
+5. User interactions in the builder send `InspectorCommand`s back to the app
 
 ## User Workflow
 
@@ -48,7 +47,7 @@ Lumina Builder can act as a **runtime inspector** for any running Lumina applica
 
 This feature requires:
 
-- **`lumina`**: The serializable `WidgetSnapshot`, `InspectorEvent`, and `InspectorCommand` types (see `lumina/docs/INSPECTOR_PROTOCOL.md`)
+- **`lumina`**: The serializable `WidgetSnapshot` and `InspectorCommand` types (wire format: `lumina-devtools/docs/protocol.md`)
 - **`lumina-devtools`**: The WebSocket transport adapter that bridges the protocol over the network
 - **`lumina-builder`**: A connection manager and UI for the live tree view
 
