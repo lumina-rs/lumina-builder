@@ -902,6 +902,7 @@ impl StudioTheme {
                 line_height_multiplier: None,
                 stepper_width: 32.0,
                 field_gloss: None,
+                ..Default::default()
             },
 
             checkbox: CheckboxTheme {
