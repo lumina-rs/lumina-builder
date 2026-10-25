@@ -818,6 +818,7 @@ impl StudioTheme {
                 selection: pal!(SELECTION),
                 hover_overlay: pal!(HOVER_OVERLAY),
                 press_overlay: pal!(PRESS_OVERLAY),
+                row_stripe: pal!(SURFACE_2),
             },
 
             spacing: SpacingScale {
@@ -1208,7 +1209,6 @@ impl StudioTheme {
                 header_background: Some(pal!(SURFACE_1)),
                 header_text_color: Some(pal!(TEXT_SECONDARY)),
                 border_color: Some(pal!(BORDER)),
-                stripe_color: Some(pal!(SURFACE_2)),
                 resize_handle_color: Some(pal!(BORDER)),
                 sort_indicator_color: Some(pal!(TEXT_TERTIARY)),
                 ..TableTheme::default()
