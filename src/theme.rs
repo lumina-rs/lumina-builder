@@ -1172,6 +1172,7 @@ impl StudioTheme {
                 active_text: Some(pal!(TEXT_PRIMARY)),
                 hover_background: Some(pal!(HOVER_OVERLAY)),
                 gap: 0.0,
+                ..Default::default()
             },
 
             toggle: ToggleTheme {
