@@ -1,0 +1,879 @@
+//! Whether a project's values are ones the builder can hold.
+//!
+//! A project is data the builder interprets, and serde accepts any number or
+//! string of the right type. Not every such value is one the code it reaches
+//! can take: a negative screen size, a table of 2⁶⁴ rows, a font size of
+//! zero, a tree nested deeper than a file can hold. [`validate`] is the one
+//! statement of what the builder requires, and returns every problem it finds.
+//!
+//! It runs on a project read from a file, on a project about to be written,
+//! and on every edit before the edit is committed (`crate::edit`), so the
+//! project in memory is always one that draws, saves, and loads back. The
+//! inspector's editors clamp to the same [`Bounds`] it checks.
+//!
+//! Each rule guards a precondition some code has, or keeps a number where
+//! `f32` arithmetic on it stays exact. A value that is merely unusual passes.
+
+use std::collections::HashSet;
+use std::fmt;
+
+use lumina::Dimension;
+
+use crate::canvas::MAX_ZOOM;
+use crate::description::{
+    ColorValue, Edges, NodeStyle, Project, RepeaterBinding, SCHEMA_VERSION, Screen, Widget,
+    WidgetNode,
+};
+
+// =============================================================================
+// Limits
+// =============================================================================
+
+/// The largest magnitude a number in a project may have: 2²⁴, the last point
+/// at which `f32` tells neighbouring whole numbers apart. Past it a pixel
+/// position or a step of one is lost to rounding. Holding every number under
+/// it also keeps sums and products of them (a zoomed length, a range's span)
+/// finite: `f32` overflows near 3.4 × 10³⁸.
+pub const MAX_MAGNITUDE: f32 = 16_777_216.0;
+
+/// The most rows of placeholder data a table may show on the canvas. The
+/// canvas rebuilds on every edit and lists a table's rows each time, at
+/// 8 bytes and about 6 ns a row (10 million rows: 57 ms, debug build, Apple
+/// M4, 2026-11-14). 10,000 rows is 80 KB and about 60 µs, under 1% of a
+/// 60 Hz frame; the table draws only the rows inside its viewport, so more
+/// would not be seen.
+pub const MAX_TABLE_ROWS: usize = 10_000;
+
+/// The most widgets one screen may draw on the canvas, counting every copy a
+/// repeater previews. A copy is built again on each rebuild, at about 5 µs
+/// (100,000 copies of a label: 0.54 s, debug build, Apple M4, 2026-11-14).
+/// 10,000 is about 50 ms, half of the 100 ms within which an edit still
+/// feels immediate. Nested repeaters multiply, so the bound is on the
+/// screen's total and not on any one repeater's count.
+pub const MAX_PREVIEW_WIDGETS: usize = 10_000;
+
+/// The deepest JSON a project file may nest: serde_json stops reading at 128
+/// open arrays and objects, so 127 is the most a file can hold and still load.
+const MAX_JSON_DEPTH: usize = 127;
+
+/// JSON levels above a screen's root widget: the project, its `screens`
+/// array, and the screen.
+const JSON_LEVELS_ABOVE_ROOT: usize = 3;
+
+/// JSON levels a widget opens below its own object, at most: `widget`, its
+/// `columns` array, and a column. Style (`style`, then a per-side `padding`
+/// or a `width`) and events (`events`, then an action) open two.
+const JSON_LEVELS_IN_NODE: usize = 3;
+
+/// JSON levels between a custom widget's object and one of its property
+/// values: `widget` and `properties`.
+const JSON_LEVELS_ABOVE_PROPERTY: usize = 2;
+
+/// How deep a tree of ordinary widgets may nest, the root counting as one.
+/// A widget at depth `d` has its object at JSON level
+/// `JSON_LEVELS_ABOVE_ROOT + 2d - 1` (each level of the tree adds a
+/// `children` array and an object), and the deepest widget still has to fit
+/// what it opens itself.
+pub const MAX_TREE_DEPTH: usize =
+    (MAX_JSON_DEPTH + 1 - JSON_LEVELS_ABOVE_ROOT - JSON_LEVELS_IN_NODE) / 2;
+
+// =============================================================================
+// Bounds
+// =============================================================================
+
+/// The inclusive range a number may lie in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bounds {
+    pub min: f32,
+    pub max: f32,
+}
+
+impl Bounds {
+    const fn new(min: f32, max: f32) -> Self {
+        Self { min, max }
+    }
+
+    /// Whether `value` lies in the range. No range holds NaN.
+    pub fn contains(self, value: f32) -> bool {
+        value >= self.min && value <= self.max
+    }
+
+    /// The same range with its lower end raised to `min`, for an editor that
+    /// offers less than a file may hold.
+    pub fn at_least(self, min: f32) -> Self {
+        Self {
+            min: self.min.max(min),
+            ..self
+        }
+    }
+
+    fn holds_count(self, count: usize) -> bool {
+        // usize to f64 rounds only above 2⁵³, far past any count's bound.
+        let count = count as f64;
+        count >= f64::from(self.min) && count <= f64::from(self.max)
+    }
+}
+
+/// Any number: a length that may be negative (a margin), or a value with no
+/// unit (a slider's).
+pub const NUMBER: Bounds = Bounds::new(-MAX_MAGNITUDE, MAX_MAGNITUDE);
+
+/// A number that cannot be negative: a radius, a border, a flex factor.
+pub const NON_NEGATIVE: Bounds = Bounds::new(0.0, MAX_MAGNITUDE);
+
+/// A fraction: an opacity, a split ratio, a progress value.
+pub const UNIT: Bounds = Bounds::new(0.0, 1.0);
+
+/// A screen's width or height in logical pixels. The canvas clamps its pan
+/// to the artboard's extent, which needs that extent positive, and one pixel
+/// is the smallest screen there is. The upper end keeps the artboard within
+/// [`MAX_MAGNITUDE`] at the canvas's highest zoom.
+pub const SCREEN_SIZE: Bounds = Bounds::new(1.0, MAX_MAGNITUDE / MAX_ZOOM);
+
+/// A font size in logical pixels. Text shaping panics on a size of zero and
+/// does not return for a negative one, and below one pixel there is nothing
+/// to draw. lumina's glyph atlases are at most 4096 pixels on a side, so
+/// text set larger could never be drawn whole.
+pub const FONT_SIZE: Bounds = Bounds::new(1.0, 4096.0);
+
+/// Decimal places a number input shows. The smallest positive `f32` is
+/// 1.4 × 10⁻⁴⁵, so 45 places reach the first digit of any `f32` and further
+/// places are noise. (Formatting itself panics past 65,535.)
+pub const PRECISION: Bounds = Bounds::new(0.0, 45.0);
+
+/// Rows of placeholder data in a table: see [`MAX_TABLE_ROWS`].
+pub const TABLE_ROWS: Bounds = Bounds::new(0.0, MAX_TABLE_ROWS as f32);
+
+/// Copies of its template a repeater previews: see [`MAX_PREVIEW_WIDGETS`].
+pub const PREVIEW_COUNT: Bounds = Bounds::new(0.0, MAX_PREVIEW_WIDGETS as f32);
+
+/// Lines of text a text area is tall. A line is at most [`FONT_SIZE`]'s
+/// 4096 pixels, so 4096 lines keep the area's height within
+/// [`MAX_MAGNITUDE`].
+pub const TEXT_AREA_ROWS: Bounds = Bounds::new(0.0, MAX_MAGNITUDE / FONT_SIZE.max);
+
+// =============================================================================
+// Problems
+// =============================================================================
+
+/// One value the builder cannot hold, and where it is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Problem {
+    /// The screen the value belongs to, and the widget when it is a
+    /// widget's: `Screen “Main”, Table “Orders”`.
+    pub place: String,
+    /// The widget's id, by which its entry can be found in the project file.
+    pub id: Option<String>,
+    /// What is wrong with the value and what would be right.
+    pub issue: String,
+}
+
+impl Problem {
+    /// The problem without the widget's id, for a reader looking at the
+    /// widget and not at the file.
+    pub fn in_brief(&self) -> String {
+        format!("{}: {}", self.place, self.issue)
+    }
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.id {
+            Some(id) => write!(f, "{} (id {id}): {}", self.place, self.issue),
+            None => write!(f, "{}: {}", self.place, self.issue),
+        }
+    }
+}
+
+/// Every problem [`validate`] found in a project. Never empty.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InvalidProject {
+    pub problems: Vec<Problem>,
+}
+
+/// Problems an error message spells out before it counts the rest: a dialog
+/// is read, not scrolled.
+const PROBLEMS_LISTED: usize = 8;
+
+impl fmt::Display for InvalidProject {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (i, problem) in self.problems.iter().take(PROBLEMS_LISTED).enumerate() {
+            if i > 0 {
+                writeln!(f)?;
+            }
+            write!(f, "{problem}")?;
+        }
+        let unlisted = self.problems.len().saturating_sub(PROBLEMS_LISTED);
+        if unlisted > 0 {
+            write!(f, "\n\u{2026}and {unlisted} more.")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for InvalidProject {}
+
+// =============================================================================
+// Validation
+// =============================================================================
+
+/// Checks every value in `project`, returning all the problems found.
+pub fn validate(project: &Project) -> Result<(), InvalidProject> {
+    let mut problems = Vec::new();
+
+    if project.version != SCHEMA_VERSION {
+        let issue = if project.version > SCHEMA_VERSION {
+            format!(
+                "it is in format {}, written by a newer Lumina Builder; this one reads format {SCHEMA_VERSION}",
+                project.version
+            )
+        } else {
+            format!(
+                "it is in format {}, which is no longer read; this Lumina Builder reads format {SCHEMA_VERSION}",
+                project.version
+            )
+        };
+        problems.push(Problem {
+            place: "The project".to_string(),
+            id: None,
+            issue,
+        });
+    }
+
+    let mut ids = HashSet::new();
+    for screen in &project.screens {
+        check_screen(screen, &mut ids, &mut problems);
+    }
+
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(InvalidProject { problems })
+    }
+}
+
+fn check_screen<'a>(screen: &'a Screen, ids: &mut HashSet<&'a str>, problems: &mut Vec<Problem>) {
+    let place = format!("Screen \u{201C}{}\u{201D}", screen.name);
+    let mut on_screen = Checker {
+        place: &place,
+        id: None,
+        problems: &mut *problems,
+    };
+    on_screen.number("width", screen.width, SCREEN_SIZE);
+    on_screen.number("height", screen.height, SCREEN_SIZE);
+
+    // The walk keeps its own stack: a tree being checked may be deeper than
+    // the limit it is checked against.
+    let mut preview_widgets: usize = 0;
+    let mut pending = vec![(&screen.root, 1_usize, 1_usize)];
+    while let Some((node, depth, copies)) = pending.pop() {
+        preview_widgets = preview_widgets.saturating_add(copies);
+
+        let place = format!("{place}, {}", describe(node));
+        let mut on_node = Checker {
+            place: &place,
+            id: Some(&node.id.0),
+            problems: &mut *problems,
+        };
+        if !ids.insert(node.id.0.as_str()) {
+            on_node.report("it shares its id with another widget; every id must be unique");
+        }
+        on_node.depth(node, depth);
+        on_node.widget(&node.widget);
+        on_node.style(&node.style);
+        if let Some(repeater) = &node.repeater {
+            on_node.repeater(repeater);
+        }
+
+        let child_copies = copies.saturating_mul(preview_copies(node));
+        for child in &node.children {
+            pending.push((child, depth + 1, child_copies));
+        }
+    }
+
+    if preview_widgets > MAX_PREVIEW_WIDGETS {
+        problems.push(Problem {
+            place,
+            id: None,
+            issue: format!(
+                "its repeaters preview {preview_widgets} widgets on the canvas; a screen can preview {MAX_PREVIEW_WIDGETS}"
+            ),
+        });
+    }
+}
+
+/// How many times the canvas draws each of `node`'s children: once, or once
+/// per previewed copy when the node repeats them.
+fn preview_copies(node: &WidgetNode) -> usize {
+    node.repeater
+        .as_ref()
+        .map_or(1, |repeater| repeater.sample_count.max(1))
+}
+
+/// How many arrays and objects `value` opens, itself included.
+fn json_depth(value: &serde_json::Value) -> usize {
+    // Recursion is bounded: a value reaches a project only through
+    // serde_json, which reads no deeper than `MAX_JSON_DEPTH`.
+    match value {
+        serde_json::Value::Array(items) => 1 + items.iter().map(json_depth).max().unwrap_or(0),
+        serde_json::Value::Object(fields) => 1 + fields.values().map(json_depth).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// Collects the problems found at one place.
+struct Checker<'a> {
+    place: &'a str,
+    id: Option<&'a str>,
+    problems: &'a mut Vec<Problem>,
+}
+
+impl Checker<'_> {
+    fn report(&mut self, issue: impl Into<String>) {
+        self.problems.push(Problem {
+            place: self.place.to_string(),
+            id: self.id.map(str::to_string),
+            issue: issue.into(),
+        });
+    }
+
+    fn number(&mut self, field: &str, value: f32, bounds: Bounds) {
+        if !bounds.contains(value) {
+            self.report(format!(
+                "{field} is {value}; it must be from {} to {}",
+                bounds.min, bounds.max
+            ));
+        }
+    }
+
+    fn optional(&mut self, field: &str, value: Option<f32>, bounds: Bounds) {
+        if let Some(value) = value {
+            self.number(field, value, bounds);
+        }
+    }
+
+    fn count(&mut self, field: &str, value: usize, bounds: Bounds) {
+        if !bounds.holds_count(value) {
+            self.report(format!(
+                "{field} is {value}; it must be from {} to {}",
+                bounds.min, bounds.max
+            ));
+        }
+    }
+
+    fn color(&mut self, field: &str, value: Option<&ColorValue>) {
+        if let Some(color) = value
+            && color.is_hex()
+            && color.to_color().is_none()
+        {
+            self.report(format!(
+                "{field} is \u{201C}{}\u{201D}, which is not a color; write #RRGGBB or #RRGGBBAA",
+                color.0
+            ));
+        }
+    }
+
+    fn dimension(&mut self, field: &str, value: Option<Dimension>) {
+        match value {
+            Some(Dimension::Px(v) | Dimension::Percent(v)) => self.number(field, v, NUMBER),
+            Some(Dimension::Auto) | None => {}
+        }
+    }
+
+    fn edges(&mut self, field: &str, value: Option<&Edges>) {
+        match value {
+            Some(Edges::Uniform(all)) => self.number(field, *all, NUMBER),
+            Some(Edges::Individual {
+                top,
+                right,
+                bottom,
+                left,
+            }) => {
+                for (side, value) in [
+                    ("top", top),
+                    ("right", right),
+                    ("bottom", bottom),
+                    ("left", left),
+                ] {
+                    self.number(&format!("{field}.{side}"), *value, NUMBER);
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn depth(&mut self, node: &WidgetNode, depth: usize) {
+        let levels_in_node = match &node.widget {
+            Widget::Custom { properties, .. } => {
+                let deepest = properties.values().map(json_depth).max().unwrap_or(0);
+                JSON_LEVELS_IN_NODE.max(JSON_LEVELS_ABOVE_PROPERTY + deepest)
+            }
+            _ => JSON_LEVELS_IN_NODE,
+        };
+        // The root's object is one level below the screen's, and each level
+        // of the tree adds a `children` array and an object.
+        let node_level = JSON_LEVELS_ABOVE_ROOT + 2 * depth - 1;
+        if node_level + levels_in_node <= MAX_JSON_DEPTH {
+            return;
+        }
+        if depth > MAX_TREE_DEPTH {
+            self.report(format!(
+                "it is nested {depth} levels deep; a project can nest {MAX_TREE_DEPTH}"
+            ));
+        } else {
+            self.report(
+                "its properties nest too deeply for a widget this far down the tree to be saved",
+            );
+        }
+    }
+
+    fn style(&mut self, style: &NodeStyle) {
+        self.dimension("width", style.width);
+        self.dimension("height", style.height);
+        self.dimension("min_width", style.min_width);
+        self.dimension("min_height", style.min_height);
+        self.dimension("max_width", style.max_width);
+        self.dimension("max_height", style.max_height);
+        self.edges("padding", style.padding.as_ref());
+        self.edges("margin", style.margin.as_ref());
+        self.optional("flex_grow", style.flex_grow, NON_NEGATIVE);
+        self.optional("flex_shrink", style.flex_shrink, NON_NEGATIVE);
+        self.color("background", style.background.as_ref());
+        self.optional("corner_radius", style.corner_radius, NON_NEGATIVE);
+        self.optional("border_width", style.border_width, NON_NEGATIVE);
+        self.color("border_color", style.border_color.as_ref());
+        self.optional("opacity", style.opacity, UNIT);
+        self.optional("font_size", style.font_size, FONT_SIZE);
+        self.color("text_color", style.text_color.as_ref());
+    }
+
+    fn repeater(&mut self, repeater: &RepeaterBinding) {
+        self.count("sample_count", repeater.sample_count, PREVIEW_COUNT);
+    }
+
+    fn widget(&mut self, widget: &Widget) {
+        match widget {
+            Widget::VStack { gap } | Widget::HStack { gap } => self.optional("gap", *gap, NUMBER),
+            Widget::Spacer { min_size } => self.optional("min_size", *min_size, NUMBER),
+            Widget::Divider {
+                thickness, color, ..
+            } => {
+                self.optional("thickness", *thickness, NUMBER);
+                self.color("color", color.as_ref());
+            }
+            Widget::SplitView { ratio, .. } => self.number("ratio", *ratio, UNIT),
+            Widget::Panel { glass } => self.optional("glass", *glass, NUMBER),
+            Widget::Slider {
+                min,
+                max,
+                value,
+                step,
+            } => {
+                self.number("min", *min, NUMBER);
+                self.number("max", *max, NUMBER);
+                self.number("value", *value, NUMBER);
+                self.optional("step", *step, NUMBER);
+                // Reported only for a pair of numbers; `min >= max` is false
+                // for NaN, which the range checks above have already named.
+                if min >= max {
+                    self.report(format!(
+                        "min is {min} and max is {max}; min must be below max"
+                    ));
+                }
+            }
+            Widget::TextArea { rows, .. } => {
+                if let Some(rows) = rows {
+                    self.count("rows", *rows, TEXT_AREA_ROWS);
+                }
+            }
+            Widget::NumberInput {
+                value,
+                min,
+                max,
+                step,
+                precision,
+            } => {
+                self.number("value", *value, NUMBER);
+                self.optional("min", *min, NUMBER);
+                self.optional("max", *max, NUMBER);
+                self.optional("step", *step, NUMBER);
+                if let Some(precision) = precision {
+                    self.count("precision", *precision, PRECISION);
+                }
+            }
+            Widget::Icon { size, color, .. } => {
+                self.optional("size", *size, NUMBER);
+                self.color("color", color.as_ref());
+            }
+            Widget::ProgressBar { value, .. } => self.number("value", *value, UNIT),
+            Widget::Table { columns, row_count } => {
+                for column in columns {
+                    self.number("a column's width", column.width, NUMBER);
+                }
+                self.count("row_count", *row_count, TABLE_ROWS);
+            }
+            Widget::Spinner { size, .. } => self.optional("size", *size, NUMBER),
+            // An icon button draws its icon as a glyph of this size.
+            Widget::IconButton { size, .. } => self.optional("size", *size, FONT_SIZE),
+            Widget::ZStack
+            | Widget::ScrollView
+            | Widget::Button { .. }
+            | Widget::Checkbox { .. }
+            | Widget::Toggle { .. }
+            | Widget::RadioGroup { .. }
+            | Widget::TextInput { .. }
+            | Widget::ColorPicker
+            | Widget::Select { .. }
+            | Widget::Label { .. }
+            | Widget::Image { .. }
+            | Widget::Tabs { .. }
+            | Widget::Badge { .. }
+            | Widget::Chip { .. }
+            | Widget::TreeView { .. }
+            | Widget::ListView { .. }
+            | Widget::Breadcrumb { .. }
+            | Widget::MenuBar { .. }
+            | Widget::RichLabel { .. }
+            | Widget::Menu { .. }
+            | Widget::Toolbar
+            | Widget::StatusBar
+            | Widget::Custom { .. } => {}
+        }
+    }
+}
+
+/// A widget's type, and its name when it has one: `Table “Orders”`.
+fn describe(node: &WidgetNode) -> String {
+    match &node.name {
+        Some(name) => format!("{} \u{201C}{name}\u{201D}", node.widget.type_name()),
+        None => node.widget.type_name().to_string(),
+    }
+}
+
+// =============================================================================
+// Tests
+// =============================================================================
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crate::description::TableColumnDef;
+
+    /// A project whose one screen has `root` as its tree.
+    fn project_of(root: WidgetNode) -> Project {
+        let mut project = Project::new("Test");
+        project.screens[0].root = root;
+        project
+    }
+
+    /// A project holding one widget, read from its JSON the way a file's is.
+    fn project_with_widget(widget_json: &str) -> Project {
+        let widget: Widget = serde_json::from_str(widget_json).expect("the widget parses");
+        project_of(WidgetNode::new(Widget::ZStack).with_child(WidgetNode::new(widget)))
+    }
+
+    fn project_with_style(style_json: &str) -> Project {
+        let style: NodeStyle = serde_json::from_str(style_json).expect("the style parses");
+        project_of(WidgetNode::new(Widget::Label { text: "x".into() }).with_style(style))
+    }
+
+    /// The one problem `project` has, as text.
+    fn the_problem(project: &Project) -> String {
+        let invalid = validate(project).expect_err("the project is invalid");
+        assert_eq!(invalid.problems.len(), 1, "{invalid}");
+        invalid.to_string()
+    }
+
+    /// A chain of `depth` widgets, each the only child of the one above.
+    fn nested(depth: usize, leaf: Widget) -> WidgetNode {
+        let mut node = WidgetNode::new(leaf);
+        for _ in 1..depth {
+            node = WidgetNode::new(Widget::VStack { gap: None }).with_child(node);
+        }
+        node
+    }
+
+    fn loads_back(project: &Project) -> bool {
+        let json = serde_json::to_string(project).expect("the project serializes");
+        serde_json::from_str::<Project>(&json).is_ok_and(|read| &read == project)
+    }
+
+    #[test]
+    fn the_projects_the_builder_makes_are_valid() {
+        assert_eq!(validate(&Project::new("Untitled")), Ok(()));
+        let sample = crate::workspace::sample_project();
+        assert_eq!(validate(&sample), Ok(()));
+        assert!(loads_back(&sample));
+        for name in crate::palette::widget_type_names() {
+            let widget = Widget::default_for_type(name).expect("the palette's type exists");
+            let project =
+                project_of(WidgetNode::new(Widget::ZStack).with_child(WidgetNode::new(widget)));
+            assert_eq!(validate(&project), Ok(()), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_project_in_another_format_is_refused() {
+        let mut project = Project::new("Test");
+        project.version = SCHEMA_VERSION + 1;
+        assert!(the_problem(&project).contains("newer Lumina Builder"));
+        project.version = SCHEMA_VERSION - 1;
+        assert!(the_problem(&project).contains("no longer read"));
+    }
+
+    #[test]
+    fn a_screen_has_a_positive_finite_size() {
+        for (width, height) in [(-480.0, 720.0), (480.0, 0.0), (f32::INFINITY, 720.0)] {
+            let mut project = Project::new("Test");
+            project.screens[0].width = width;
+            project.screens[0].height = height;
+            let problem = the_problem(&project);
+            assert!(
+                problem.starts_with("Screen \u{201C}Main\u{201D}: "),
+                "{problem}"
+            );
+        }
+        let mut project = Project::new("Test");
+        project.screens[0].width = f32::NAN;
+        assert!(the_problem(&project).contains("width is NaN"));
+    }
+
+    #[test]
+    fn a_number_too_large_for_json_is_read_as_infinity_and_refused() {
+        let project = project_with_widget(r#"{"type":"VStack","gap":1e39}"#);
+        assert!(the_problem(&project).contains("gap is inf"));
+    }
+
+    #[test]
+    fn a_table_holds_a_bounded_number_of_rows() {
+        let project = project_with_widget(
+            r#"{"type":"Table","columns":[],"row_count":18446744073709551615}"#,
+        );
+        let problem = the_problem(&project);
+        assert!(
+            problem.contains("row_count is 18446744073709551615; it must be from 0 to 10000"),
+            "{problem}"
+        );
+
+        let at_the_limit = project_of(WidgetNode::new(Widget::Table {
+            columns: vec![TableColumnDef::new("Name", 120.0)],
+            row_count: MAX_TABLE_ROWS,
+        }));
+        assert_eq!(validate(&at_the_limit), Ok(()));
+    }
+
+    #[test]
+    fn a_number_input_shows_a_bounded_number_of_decimal_places() {
+        let project = project_with_widget(r#"{"type":"NumberInput","precision":65536}"#);
+        assert!(the_problem(&project).contains("precision is 65536"));
+        let project = project_with_widget(r#"{"type":"NumberInput","precision":45}"#);
+        assert_eq!(validate(&project), Ok(()));
+    }
+
+    #[test]
+    fn a_sliders_minimum_is_below_its_maximum() {
+        for json in [
+            r#"{"type":"Slider","min":10,"max":0}"#,
+            r#"{"type":"Slider","min":5,"max":5}"#,
+        ] {
+            let problem = the_problem(&project_with_widget(json));
+            assert!(problem.contains("min must be below max"), "{problem}");
+        }
+    }
+
+    #[test]
+    fn a_font_size_is_at_least_a_pixel() {
+        for size in ["0", "-14", "1e39"] {
+            let problem = the_problem(&project_with_style(&format!(r#"{{"font_size":{size}}}"#)));
+            assert!(problem.contains("font_size is"), "{problem}");
+        }
+        let problem = the_problem(&project_with_widget(
+            r#"{"type":"IconButton","icon":"plus","label":"Add","size":0}"#,
+        ));
+        assert!(problem.contains("size is 0"), "{problem}");
+    }
+
+    #[test]
+    fn a_colour_that_is_not_one_is_named() {
+        let problem = the_problem(&project_with_style(r##"{"text_color":"#12345é0"}"##));
+        assert!(
+            problem.contains("text_color is \u{201C}#12345é0\u{201D}"),
+            "{problem}"
+        );
+        // A name without `#` is a design token, resolved by the theme.
+        assert_eq!(
+            validate(&project_with_style(r#"{"background":"primary"}"#)),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn style_numbers_keep_to_their_ranges() {
+        for style in [
+            r#"{"opacity":1.5}"#,
+            r#"{"flex_grow":-1}"#,
+            r#"{"corner_radius":-4}"#,
+            r#"{"border_width":1e39}"#,
+            r#"{"width":{"px":1e39}}"#,
+            r#"{"padding":{"top":0,"right":0,"bottom":1e39,"left":0}}"#,
+            r#"{"margin":-1e39}"#,
+        ] {
+            assert!(validate(&project_with_style(style)).is_err(), "{style}");
+        }
+        // Negative margins are how elements overlap.
+        assert_eq!(validate(&project_with_style(r#"{"margin":-8}"#)), Ok(()));
+    }
+
+    #[test]
+    fn every_widget_has_its_own_id() {
+        let child = WidgetNode::new(Widget::Label { text: "a".into() });
+        let twin = child.clone();
+        let project = project_of(
+            WidgetNode::new(Widget::VStack { gap: None })
+                .with_child(child)
+                .with_child(twin),
+        );
+        assert!(the_problem(&project).contains("shares its id"));
+
+        let mut two_screens = Project::new("Test");
+        let copy = two_screens.screens[0].clone();
+        two_screens.screens.push(copy);
+        assert!(the_problem(&two_screens).contains("shares its id"));
+    }
+
+    #[test]
+    fn a_repeater_previews_a_bounded_number_of_copies() {
+        let repeating = |count: usize, child: WidgetNode| {
+            WidgetNode::new(Widget::VStack { gap: None })
+                .with_repeater(RepeaterBinding {
+                    sample_count: count,
+                    ..RepeaterBinding::default()
+                })
+                .with_child(child)
+        };
+        let label = || WidgetNode::new(Widget::Label { text: "row".into() });
+
+        let over = project_of(repeating(usize::MAX, label()));
+        let invalid = validate(&over).expect_err("an unbounded preview is refused");
+        assert!(
+            invalid
+                .to_string()
+                .contains("sample_count is 18446744073709551615")
+        );
+
+        // One repeater within its own bound, the screen at its limit: the
+        // repeater and 9,999 copies of the label.
+        let at_the_limit = project_of(repeating(MAX_PREVIEW_WIDGETS - 1, label()));
+        assert_eq!(validate(&at_the_limit), Ok(()));
+
+        // Each repeater is modest; nested, they multiply past the screen's.
+        let nested = project_of(repeating(100, repeating(100, repeating(100, label()))));
+        let problem = the_problem(&nested);
+        assert!(
+            problem.contains("its repeaters preview 1010101 widgets on the canvas"),
+            "{problem}"
+        );
+    }
+
+    #[test]
+    fn the_deepest_tree_a_project_holds_is_the_deepest_a_file_does() {
+        assert_eq!(MAX_TREE_DEPTH, 61);
+
+        // The widget that opens the most JSON below itself, at the limit.
+        let deepest_leaf = || Widget::Table {
+            columns: vec![TableColumnDef::new("Name", 120.0)],
+            row_count: 3,
+        };
+        let at_the_limit = project_of(nested(MAX_TREE_DEPTH, deepest_leaf()));
+        assert_eq!(validate(&at_the_limit), Ok(()));
+        assert!(loads_back(&at_the_limit));
+
+        let one_deeper = project_of(nested(MAX_TREE_DEPTH + 1, deepest_leaf()));
+        assert!(the_problem(&one_deeper).contains("nested 62 levels deep; a project can nest 61"));
+        assert!(!loads_back(&one_deeper));
+    }
+
+    #[test]
+    fn no_widget_opens_more_json_than_the_depth_rule_allows_for() {
+        let mut style: NodeStyle = serde_json::from_str(
+            r#"{"width":{"px":10},"padding":{"top":1,"right":1,"bottom":1,"left":1}}"#,
+        )
+        .unwrap();
+        style.font_size = Some(12.0);
+        for name in crate::palette::widget_type_names() {
+            let widget = Widget::default_for_type(name).expect("the palette's type exists");
+            let node = WidgetNode::new(widget)
+                .with_style(style.clone())
+                .with_repeater(RepeaterBinding::default())
+                .with_navigation("on_click", "Main");
+            let json = serde_json::to_value(&node).unwrap();
+            // `json_depth` counts the node's own object.
+            assert!(json_depth(&json) - 1 <= JSON_LEVELS_IN_NODE, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_custom_widgets_properties_count_toward_the_depth() {
+        let custom = |levels: usize| {
+            let mut value = serde_json::json!(1);
+            for _ in 0..levels {
+                value = serde_json::json!([value]);
+            }
+            Widget::Custom {
+                type_name: "Chart".into(),
+                properties: [("data".to_string(), value)].into(),
+            }
+        };
+        // At the deepest level a custom widget has room for one level of
+        // properties, as much as any widget opens.
+        let fits = project_of(nested(MAX_TREE_DEPTH, custom(1)));
+        assert_eq!(validate(&fits), Ok(()));
+        assert!(loads_back(&fits));
+
+        let too_deep = project_of(nested(MAX_TREE_DEPTH, custom(2)));
+        assert!(the_problem(&too_deep).contains("its properties nest too deeply"));
+        assert!(!loads_back(&too_deep));
+
+        // Higher up the tree there is room for them.
+        let higher = project_of(nested(MAX_TREE_DEPTH - 1, custom(3)));
+        assert_eq!(validate(&higher), Ok(()));
+        assert!(loads_back(&higher));
+    }
+
+    #[test]
+    fn every_problem_is_reported_and_a_long_list_is_counted() {
+        let mut root = WidgetNode::new(Widget::VStack { gap: None });
+        for _ in 0..PROBLEMS_LISTED + 3 {
+            root = root.with_child(WidgetNode::new(Widget::ProgressBar {
+                value: 2.0,
+                label: None,
+            }));
+        }
+        let invalid = validate(&project_of(root)).expect_err("the project is invalid");
+        assert_eq!(invalid.problems.len(), PROBLEMS_LISTED + 3);
+        let message = invalid.to_string();
+        assert_eq!(message.lines().count(), PROBLEMS_LISTED + 1);
+        assert!(message.ends_with("\u{2026}and 3 more."));
+    }
+
+    #[test]
+    fn a_problem_names_the_screen_the_widget_and_its_id() {
+        let table = WidgetNode::new(Widget::Table {
+            columns: vec![],
+            row_count: MAX_TABLE_ROWS + 1,
+        })
+        .with_name("Orders");
+        let id = table.id.0.clone();
+        let problem = the_problem(&project_of(
+            WidgetNode::new(Widget::ZStack).with_child(table),
+        ));
+        assert_eq!(
+            problem,
+            format!(
+                "Screen \u{201C}Main\u{201D}, Table \u{201C}Orders\u{201D} (id {id}): \
+                 row_count is 10001; it must be from 0 to 10000"
+            )
+        );
+    }
+}

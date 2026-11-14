@@ -16,8 +16,8 @@ use lumina_ui::layout::{divider, hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{
-    self, ColorSwatchState, NumberInputState, SelectOption, TextFieldState, panel, scroll_view,
-    select_items, select_option, text_input,
+    self, ColorSwatchState, NumberInputState, SelectOption, TextFieldState, ToastHost, panel,
+    scroll_view, select_items, select_option, text_input,
 };
 use lumina_ui::{Radius, ScrollController, ScrollState};
 
@@ -26,7 +26,12 @@ use crate::description::{
     FontWeight as DescFontWeight, JustifyContent, NodeStyle, Project, RepeaterBinding,
     TextTier as DescTextTier, Widget, WidgetNode,
 };
+use crate::edit;
 use crate::undo::UndoStack;
+use crate::validation::{
+    Bounds, FONT_SIZE, NON_NEGATIVE, NUMBER, PRECISION, PREVIEW_COUNT, TABLE_ROWS, TEXT_AREA_ROWS,
+    UNIT,
+};
 
 // =============================================================================
 // Per-Selection State Cache
@@ -139,6 +144,7 @@ pub struct InspectorState {
     active_screen: Signal<usize>,
     selection: Signal<HashSet<String>>,
     undo: Rc<RefCell<UndoStack>>,
+    toasts: ToastHost,
     cache: Rc<RefCell<EditorCache>>,
     /// Scroll state for the inspector panel.
     pub scroll: ScrollController,
@@ -150,12 +156,14 @@ impl InspectorState {
         active_screen: Signal<usize>,
         selection: Signal<HashSet<String>>,
         undo: Rc<RefCell<UndoStack>>,
+        toasts: ToastHost,
     ) -> Self {
         Self {
             project,
             active_screen,
             selection,
             undo,
+            toasts,
             cache: Rc::new(RefCell::new(EditorCache::default())),
             scroll: ScrollController::new(0.0, 0.0).key_prefix("inspector"),
         }
@@ -183,6 +191,12 @@ impl InspectorState {
             return build_panel(vec![header], &self.scroll);
         };
         let doc = &screen.root;
+        let edits = DocRef {
+            project: self.project.clone(),
+            active_screen: self.active_screen.clone(),
+            undo: self.undo.clone(),
+            toasts: self.toasts.clone(),
+        };
 
         // No selection
         if sel.is_empty() {
@@ -257,9 +271,7 @@ impl InspectorState {
 
         // Name editor
         items.push(name_editor(
-            &self.project,
-            &self.active_screen,
-            &self.undo,
+            &edits,
             &self.cache,
             id,
             node.name.as_deref().unwrap_or(""),
@@ -270,15 +282,7 @@ impl InspectorState {
         #[cfg(feature = "profiler")]
         let props_start = Instant::now();
 
-        let props = build_property_editors(
-            &self.project,
-            &self.active_screen,
-            &self.undo,
-            &self.cache,
-            id,
-            &node.widget,
-            &*theme,
-        );
+        let props = build_property_editors(&edits, &self.cache, id, &node.widget, &*theme);
 
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("inspector:property_editors", props_start.elapsed());
@@ -315,9 +319,7 @@ impl InspectorState {
                 .build(),
         );
         items.extend(build_style_editors(
-            &self.project,
-            &self.active_screen,
-            &self.undo,
+            &edits,
             &self.cache,
             id,
             &node.style,
@@ -338,9 +340,7 @@ impl InspectorState {
                     .build(),
             );
             items.extend(build_repeater_editors(
-                &self.project,
-                &self.active_screen,
-                &self.undo,
+                &edits,
                 &self.cache,
                 id,
                 node.repeater.as_ref(),
@@ -358,9 +358,7 @@ impl InspectorState {
                 .build(),
         );
         items.extend(build_event_editors(
-            &self.project,
-            &self.active_screen,
-            &self.undo,
+            &edits,
             &self.cache,
             id,
             &node.events,
@@ -401,30 +399,24 @@ fn build_panel(items: Vec<View>, scroll: &ScrollController) -> View {
 // =============================================================================
 
 fn build_property_editors(
-    project: &Signal<Project>,
-    active_screen: &Signal<usize>,
-    undo: &Rc<RefCell<UndoStack>>,
+    doc: &DocRef,
     cache: &Rc<RefCell<EditorCache>>,
     node_id: &str,
     widget: &Widget,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
-    let doc = DocRef {
-        project: project.clone(),
-        active_screen: active_screen.clone(),
-        undo: undo.clone(),
-    };
     match widget {
         // ── Layout ──────────────────────────────────────────────────────
         Widget::VStack { gap } | Widget::HStack { gap } => {
             let mut v = Vec::new();
             if let Some(g) = gap {
                 v.push(number_editor(
-                    &doc,
+                    doc,
                     cache,
                     node_id,
                     "Gap",
                     *g,
+                    NUMBER,
                     theme,
                     |w, val| match w {
                         Widget::VStack { gap } | Widget::HStack { gap } => *gap = Some(val),
@@ -438,11 +430,12 @@ fn build_property_editors(
             let mut v = Vec::new();
             if let Some(ms) = min_size {
                 v.push(number_editor(
-                    &doc,
+                    doc,
                     cache,
                     node_id,
                     "Min Size",
                     *ms,
+                    NUMBER,
                     theme,
                     |w, val| {
                         if let Widget::Spacer { min_size } = w {
@@ -455,7 +448,7 @@ fn build_property_editors(
         }
         Widget::Divider { vertical, .. } => {
             vec![bool_editor(
-                &doc,
+                doc,
                 node_id,
                 "Vertical",
                 *vertical,
@@ -471,12 +464,21 @@ fn build_property_editors(
         // ── Containers ──────────────────────────────────────────────────
         Widget::SplitView { ratio, vertical } => {
             vec![
-                number_editor(&doc, cache, node_id, "Ratio", *ratio, theme, |w, val| {
-                    if let Widget::SplitView { ratio, .. } = w {
-                        *ratio = val.clamp(0.0, 1.0);
-                    }
-                }),
-                bool_editor(&doc, node_id, "Vertical", *vertical, theme, |w, val| {
+                number_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Ratio",
+                    *ratio,
+                    UNIT,
+                    theme,
+                    |w, val| {
+                        if let Widget::SplitView { ratio, .. } = w {
+                            *ratio = val;
+                        }
+                    },
+                ),
+                bool_editor(doc, node_id, "Vertical", *vertical, theme, |w, val| {
                     if let Widget::SplitView { vertical, .. } = w {
                         *vertical = val;
                     }
@@ -487,11 +489,12 @@ fn build_property_editors(
             let mut v = Vec::new();
             if let Some(g) = glass {
                 v.push(number_editor(
-                    &doc,
+                    doc,
                     cache,
                     node_id,
                     "Glass",
                     *g,
+                    NUMBER,
                     theme,
                     |w, val| {
                         if let Widget::Panel { glass } = w {
@@ -512,13 +515,13 @@ fn build_property_editors(
                 ButtonVariant::Danger => 3,
             };
             vec![
-                text_editor(&doc, cache, node_id, "Text", text, theme, |w, val| {
+                text_editor(doc, cache, node_id, "Text", text, theme, |w, val| {
                     if let Widget::Button { text, .. } = w {
                         *text = val;
                     }
                 }),
                 enum_editor(
-                    &doc,
+                    doc,
                     cache,
                     node_id,
                     "Variant",
@@ -543,12 +546,12 @@ fn build_property_editors(
             checked,
         } => {
             vec![
-                text_editor(&doc, cache, node_id, "Label", lbl, theme, |w, val| {
+                text_editor(doc, cache, node_id, "Label", lbl, theme, |w, val| {
                     if let Widget::Checkbox { label, .. } = w {
                         *label = val;
                     }
                 }),
-                bool_editor(&doc, node_id, "Checked", *checked, theme, |w, val| {
+                bool_editor(doc, node_id, "Checked", *checked, theme, |w, val| {
                     if let Widget::Checkbox { checked, .. } = w {
                         *checked = val;
                     }
@@ -557,12 +560,12 @@ fn build_property_editors(
         }
         Widget::Toggle { label: lbl, on } => {
             vec![
-                text_editor(&doc, cache, node_id, "Label", lbl, theme, |w, val| {
+                text_editor(doc, cache, node_id, "Label", lbl, theme, |w, val| {
                     if let Widget::Toggle { label, .. } = w {
                         *label = val;
                     }
                 }),
-                bool_editor(&doc, node_id, "On", *on, theme, |w, val| {
+                bool_editor(doc, node_id, "On", *on, theme, |w, val| {
                     if let Widget::Toggle { on, .. } = w {
                         *on = val;
                     }
@@ -579,11 +582,12 @@ fn build_property_editors(
                     .color(tc.text)
                     .build(),
                 number_editor(
-                    &doc,
+                    doc,
                     cache,
                     node_id,
                     "Selected",
                     *selected as f32,
+                    NON_NEGATIVE,
                     theme,
                     |w, val| {
                         if let Widget::RadioGroup { selected, .. } = w {
@@ -600,17 +604,26 @@ fn build_property_editors(
             step,
         } => {
             let mut v = vec![
-                number_editor(&doc, cache, node_id, "Value", *value, theme, |w, val| {
-                    if let Widget::Slider { value, .. } = w {
-                        *value = val;
-                    }
-                }),
-                number_editor(&doc, cache, node_id, "Min", *min, theme, |w, val| {
+                number_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Value",
+                    *value,
+                    NUMBER,
+                    theme,
+                    |w, val| {
+                        if let Widget::Slider { value, .. } = w {
+                            *value = val;
+                        }
+                    },
+                ),
+                number_editor(doc, cache, node_id, "Min", *min, NUMBER, theme, |w, val| {
                     if let Widget::Slider { min, .. } = w {
                         *min = val;
                     }
                 }),
-                number_editor(&doc, cache, node_id, "Max", *max, theme, |w, val| {
+                number_editor(doc, cache, node_id, "Max", *max, NUMBER, theme, |w, val| {
                     if let Widget::Slider { max, .. } = w {
                         *max = val;
                     }
@@ -618,11 +631,12 @@ fn build_property_editors(
             ];
             if let Some(s) = step {
                 v.push(number_editor(
-                    &doc,
+                    doc,
                     cache,
                     node_id,
                     "Step",
                     *s,
+                    NUMBER,
                     theme,
                     |w, val| {
                         if let Widget::Slider { step, .. } = w {
@@ -635,13 +649,13 @@ fn build_property_editors(
         }
         Widget::TextInput { placeholder, value } => {
             vec![
-                text_editor(&doc, cache, node_id, "Value", value, theme, |w, val| {
+                text_editor(doc, cache, node_id, "Value", value, theme, |w, val| {
                     if let Widget::TextInput { value, .. } = w {
                         *value = val;
                     }
                 }),
                 text_editor(
-                    &doc,
+                    doc,
                     cache,
                     node_id,
                     "Placeholder",
@@ -661,13 +675,13 @@ fn build_property_editors(
             rows,
         } => {
             let mut v = vec![
-                text_editor(&doc, cache, node_id, "Value", value, theme, |w, val| {
+                text_editor(doc, cache, node_id, "Value", value, theme, |w, val| {
                     if let Widget::TextArea { value, .. } = w {
                         *value = val;
                     }
                 }),
                 text_editor(
-                    &doc,
+                    doc,
                     cache,
                     node_id,
                     "Placeholder",
@@ -682,11 +696,12 @@ fn build_property_editors(
             ];
             if let Some(r) = rows {
                 v.push(number_editor(
-                    &doc,
+                    doc,
                     cache,
                     node_id,
                     "Rows",
                     *r as f32,
+                    TEXT_AREA_ROWS,
                     theme,
                     |w, val| {
                         if let Widget::TextArea { rows, .. } = w {
@@ -704,11 +719,12 @@ fn build_property_editors(
             ..
         } => {
             let mut v = vec![number_editor(
-                &doc,
+                doc,
                 cache,
                 node_id,
                 "Value",
                 *value,
+                NUMBER,
                 theme,
                 |w, val| {
                     if let Widget::NumberInput { value, .. } = w {
@@ -718,11 +734,12 @@ fn build_property_editors(
             )];
             if let Some(s) = step {
                 v.push(number_editor(
-                    &doc,
+                    doc,
                     cache,
                     node_id,
                     "Step",
                     *s,
+                    NUMBER,
                     theme,
                     |w, val| {
                         if let Widget::NumberInput { step, .. } = w {
@@ -733,11 +750,12 @@ fn build_property_editors(
             }
             if let Some(p) = precision {
                 v.push(number_editor(
-                    &doc,
+                    doc,
                     cache,
                     node_id,
                     "Precision",
                     *p as f32,
+                    PRECISION,
                     theme,
                     |w, val| {
                         if let Widget::NumberInput { precision, .. } = w {
@@ -750,7 +768,7 @@ fn build_property_editors(
         }
         Widget::Select { placeholder, .. } => {
             vec![text_editor(
-                &doc,
+                doc,
                 cache,
                 node_id,
                 "Placeholder",
@@ -767,7 +785,7 @@ fn build_property_editors(
         // ── Display ─────────────────────────────────────────────────────
         Widget::Label { text } => {
             vec![text_editor(
-                &doc,
+                doc,
                 cache,
                 node_id,
                 "Text",
@@ -782,12 +800,12 @@ fn build_property_editors(
         }
         Widget::Image { source, alt, .. } => {
             vec![
-                text_editor(&doc, cache, node_id, "Source", source, theme, |w, val| {
+                text_editor(doc, cache, node_id, "Source", source, theme, |w, val| {
                     if let Widget::Image { source, .. } = w {
                         *source = val;
                     }
                 }),
-                text_editor(&doc, cache, node_id, "Alt Text", alt, theme, |w, val| {
+                text_editor(doc, cache, node_id, "Alt Text", alt, theme, |w, val| {
                     if let Widget::Image { alt, .. } = w {
                         *alt = val;
                     }
@@ -796,7 +814,7 @@ fn build_property_editors(
         }
         Widget::Icon { name, size, .. } => {
             let mut v = vec![text_editor(
-                &doc,
+                doc,
                 cache,
                 node_id,
                 "Name",
@@ -810,11 +828,12 @@ fn build_property_editors(
             )];
             if let Some(s) = size {
                 v.push(number_editor(
-                    &doc,
+                    doc,
                     cache,
                     node_id,
                     "Size",
                     *s,
+                    NUMBER,
                     theme,
                     |w, val| {
                         if let Widget::Icon { size, .. } = w {
@@ -835,11 +854,12 @@ fn build_property_editors(
                     .color(tc.text)
                     .build(),
                 number_editor(
-                    &doc,
+                    doc,
                     cache,
                     node_id,
                     "Active",
                     *active as f32,
+                    NON_NEGATIVE,
                     theme,
                     |w, val| {
                         if let Widget::Tabs { active, .. } = w {
@@ -851,21 +871,22 @@ fn build_property_editors(
         }
         Widget::ProgressBar { value, label: lbl } => {
             let mut v = vec![number_editor(
-                &doc,
+                doc,
                 cache,
                 node_id,
                 "Value",
                 *value,
+                UNIT,
                 theme,
                 |w, val| {
                     if let Widget::ProgressBar { value, .. } = w {
-                        *value = val.clamp(0.0, 1.0);
+                        *value = val;
                     }
                 },
             )];
             if let Some(l) = lbl {
                 v.push(text_editor(
-                    &doc,
+                    doc,
                     cache,
                     node_id,
                     "Label",
@@ -888,13 +909,13 @@ fn build_property_editors(
                 BadgeVariant::Error => 3,
             };
             vec![
-                text_editor(&doc, cache, node_id, "Text", text, theme, |w, val| {
+                text_editor(doc, cache, node_id, "Text", text, theme, |w, val| {
                     if let Widget::Badge { text, .. } = w {
                         *text = val;
                     }
                 }),
                 enum_editor(
-                    &doc,
+                    doc,
                     cache,
                     node_id,
                     "Variant",
@@ -916,12 +937,12 @@ fn build_property_editors(
         }
         Widget::Chip { text, selected } => {
             vec![
-                text_editor(&doc, cache, node_id, "Text", text, theme, |w, val| {
+                text_editor(doc, cache, node_id, "Text", text, theme, |w, val| {
                     if let Widget::Chip { text, .. } = w {
                         *text = val;
                     }
                 }),
-                bool_editor(&doc, node_id, "Selected", *selected, theme, |w, val| {
+                bool_editor(doc, node_id, "Selected", *selected, theme, |w, val| {
                     if let Widget::Chip { selected, .. } = w {
                         *selected = val;
                     }
@@ -969,15 +990,16 @@ fn build_property_editors(
                     .color(tc.text)
                     .build(),
                 number_editor(
-                    &doc,
+                    doc,
                     cache,
                     node_id,
                     "Rows",
                     *row_count as f32,
+                    TABLE_ROWS.at_least(1.0),
                     theme,
                     |w, val| {
                         if let Widget::Table { row_count, .. } = w {
-                            *row_count = (val as usize).max(1);
+                            *row_count = val as usize;
                         }
                     },
                 ),
@@ -1031,7 +1053,7 @@ fn build_property_editors(
             let mut v = Vec::new();
             if let Some(l) = lbl {
                 v.push(text_editor(
-                    &doc,
+                    doc,
                     cache,
                     node_id,
                     "Label",
@@ -1049,7 +1071,7 @@ fn build_property_editors(
         // ── Compound ───────────────────────────────────────────────────────
         Widget::RichLabel { text } => {
             vec![text_editor(
-                &doc,
+                doc,
                 cache,
                 node_id,
                 "Text",
@@ -1068,12 +1090,12 @@ fn build_property_editors(
             ..
         } => {
             vec![
-                text_editor(&doc, cache, node_id, "Icon", icon_name, theme, |w, val| {
+                text_editor(doc, cache, node_id, "Icon", icon_name, theme, |w, val| {
                     if let Widget::IconButton { icon, .. } = w {
                         *icon = val;
                     }
                 }),
-                text_editor(&doc, cache, node_id, "Label", lbl, theme, |w, val| {
+                text_editor(doc, cache, node_id, "Label", lbl, theme, |w, val| {
                     if let Widget::IconButton { label, .. } = w {
                         *label = val;
                     }
@@ -1104,20 +1126,23 @@ fn build_property_editors(
 // DocRef Helper
 // =============================================================================
 
-/// Helper to hold project + active_screen references for updating the document.
+/// What an editor needs to change the inspected widget: the project, the
+/// screen it is on, the undo history, and where a refused edit is reported.
 #[derive(Clone)]
 struct DocRef {
     project: Signal<Project>,
     active_screen: Signal<usize>,
     undo: Rc<RefCell<UndoStack>>,
+    toasts: ToastHost,
 }
 
 impl DocRef {
+    /// Edits the widget `id` as one undoable step. An edit that would leave
+    /// the project invalid is not made, and the user is told why.
     fn update_node(&self, id: &str, f: impl FnOnce(&mut WidgetNode) + 'static) {
         let idx = self.active_screen.get_untracked();
         let id = id.to_string();
-        self.undo.borrow_mut().push(self.project.get_untracked());
-        self.project.update(move |proj| {
+        edit::commit(&self.project, &self.undo, &self.toasts, move |proj| {
             if let Some(screen) = proj.screens.get_mut(idx)
                 && let Some(node) = screen.root.find_node_mut(&id)
             {
@@ -1166,12 +1191,18 @@ fn text_editor(
 }
 
 /// Numeric property editor — uses cached NumberInputState so value persists.
+/// The field clamps what is typed to `bounds`, the range the project may
+/// hold for this property.
+// Internal property-editor builder: each argument is a distinct piece of
+// row configuration; bundling them would only move the list into a struct.
+#[allow(clippy::too_many_arguments)]
 fn number_editor(
     doc: &DocRef,
     cache: &Rc<RefCell<EditorCache>>,
     node_id: &str,
     label_text: &str,
     value: f32,
+    bounds: Bounds,
     theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut Widget, f32),
 ) -> View {
@@ -1184,6 +1215,7 @@ fn number_editor(
         .color(tc.text_secondary)
         .build();
     let input = widgets::number_input(&state)
+        .range(bounds.min, bounds.max)
         .on_change({
             let doc = doc.clone();
             let id = node_id.to_string();
@@ -1268,9 +1300,7 @@ fn bool_editor(
 
 /// Widget name editor — text input at the top of the inspector.
 fn name_editor(
-    project: &Signal<Project>,
-    active_screen: &Signal<usize>,
-    undo: &Rc<RefCell<UndoStack>>,
+    doc: &DocRef,
     cache: &Rc<RefCell<EditorCache>>,
     node_id: &str,
     current_name: &str,
@@ -1287,9 +1317,7 @@ fn name_editor(
     let input = text_input(&state)
         .placeholder("(unnamed)")
         .on_change({
-            let project = project.clone();
-            let active_screen = active_screen.clone();
-            let undo = undo.clone();
+            let doc = doc.clone();
             let id = node_id.to_string();
             move |new_text: &str| {
                 let name = if new_text.is_empty() {
@@ -1297,16 +1325,7 @@ fn name_editor(
                 } else {
                     Some(new_text.to_string())
                 };
-                let idx = active_screen.get_untracked();
-                let id = id.clone();
-                undo.borrow_mut().push(project.get_untracked());
-                project.update(move |proj| {
-                    if let Some(screen) = proj.screens.get_mut(idx)
-                        && let Some(node) = screen.root.find_node_mut(&id)
-                    {
-                        node.name = name;
-                    }
-                });
+                doc.update_node(&id, move |node| node.name = name);
             }
         })
         .build();
@@ -1476,6 +1495,7 @@ fn dimension_editor(
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
     let ni = widgets::number_input(&val_num)
+        .range(NUMBER.min, NUMBER.max)
         .step(1.0)
         .precision(0)
         .on_change({
@@ -1536,6 +1556,7 @@ fn edges_editor(
                 .borrow_mut()
                 .number_state(&format!("__edges_{label_text}_{i}__"), val);
             let ni = widgets::number_input(&num)
+                .range(NUMBER.min, NUMBER.max)
                 .step(1.0)
                 .precision(0)
                 .on_change({
@@ -1636,6 +1657,7 @@ fn edges_editor(
             .borrow_mut()
             .number_state(&format!("__edges_{label_text}_uniform__"), top);
         let ni = widgets::number_input(&num)
+            .range(NUMBER.min, NUMBER.max)
             .step(1.0)
             .precision(0)
             .on_change({
@@ -1826,19 +1848,12 @@ fn make_enum_options<T: Copy + 'static>(
 }
 
 fn build_style_editors(
-    project: &Signal<Project>,
-    active_screen: &Signal<usize>,
-    undo: &Rc<RefCell<UndoStack>>,
+    doc: &DocRef,
     cache: &Rc<RefCell<EditorCache>>,
     node_id: &str,
     style: &NodeStyle,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
-    let doc = DocRef {
-        project: project.clone(),
-        active_screen: active_screen.clone(),
-        undo: undo.clone(),
-    };
     let body = theme.text_style(TextTier::Body);
     let tc = theme.colors();
     let mut items = Vec::new();
@@ -1866,14 +1881,14 @@ fn build_style_editors(
         ),
     ] {
         items.push(dimension_editor(
-            &doc, cache, node_id, name, value, theme, updater,
+            doc, cache, node_id, name, value, theme, updater,
         ));
     }
 
     // ── Spacing ─────────────────────────────────────────────────────────
     items.push(section_label("Spacing", theme));
     items.push(edges_editor(
-        &doc,
+        doc,
         cache,
         node_id,
         "Padding",
@@ -1882,7 +1897,7 @@ fn build_style_editors(
         |s, v| s.padding = v,
     ));
     items.push(edges_editor(
-        &doc,
+        doc,
         cache,
         node_id,
         "Margin",
@@ -1894,7 +1909,7 @@ fn build_style_editors(
     // ── Flex ────────────────────────────────────────────────────────────
     items.push(section_label("Flex", theme));
     items.push(slider_row(
-        &doc,
+        doc,
         cache,
         node_id,
         "Flex Grow",
@@ -1908,7 +1923,7 @@ fn build_style_editors(
         |s, v| s.flex_grow = if v.abs() < 0.001 { None } else { Some(v) },
     ));
     items.push(slider_row(
-        &doc,
+        doc,
         cache,
         node_id,
         "Flex Shrink",
@@ -1931,7 +1946,7 @@ fn build_style_editors(
     // ── Visual ──────────────────────────────────────────────────────────
     items.push(section_label("Visual", theme));
     items.push(slider_row(
-        &doc,
+        doc,
         cache,
         node_id,
         "Opacity",
@@ -1951,7 +1966,7 @@ fn build_style_editors(
         },
     ));
     items.push(slider_row(
-        &doc,
+        doc,
         cache,
         node_id,
         "Corner Radius",
@@ -1965,7 +1980,7 @@ fn build_style_editors(
         |s, v| s.corner_radius = if v.abs() < 0.001 { None } else { Some(v) },
     ));
     items.push(slider_row(
-        &doc,
+        doc,
         cache,
         node_id,
         "Border Width",
@@ -1979,7 +1994,7 @@ fn build_style_editors(
         |s, v| s.border_width = if v.abs() < 0.001 { None } else { Some(v) },
     ));
     items.push(color_editor(
-        &doc,
+        doc,
         cache,
         node_id,
         "Background",
@@ -1989,7 +2004,7 @@ fn build_style_editors(
         |s, v| s.background = v,
     ));
     items.push(color_editor(
-        &doc,
+        doc,
         cache,
         node_id,
         "Border Color",
@@ -2006,7 +2021,7 @@ fn build_style_editors(
     items.push(style_select_editor(
         cache,
         "Text Tier",
-        make_enum_options(&doc, node_id, &tier_variants, |s, v| s.text_tier = v),
+        make_enum_options(doc, node_id, &tier_variants, |s, v| s.text_tier = v),
         style
             .text_tier
             .and_then(|t| DescTextTier::ALL.iter().position(|&c| c == t))
@@ -2029,6 +2044,7 @@ fn build_style_editors(
                 .color(tc.text_secondary)
                 .build(),
             widgets::number_input(&fs_num)
+                .range(FONT_SIZE.min, FONT_SIZE.max)
                 .on_change({
                     let doc = doc.clone();
                     let id = node_id.to_string();
@@ -2048,7 +2064,7 @@ fn build_style_editors(
         .build(),
     );
     items.push(color_editor(
-        &doc,
+        doc,
         cache,
         node_id,
         "Text Color",
@@ -2061,7 +2077,7 @@ fn build_style_editors(
         cache,
         "Font Weight",
         make_enum_options(
-            &doc,
+            doc,
             node_id,
             &[
                 ("Normal", DescFontWeight::Normal),
@@ -2083,7 +2099,7 @@ fn build_style_editors(
         cache,
         "Align Items",
         make_enum_options(
-            &doc,
+            doc,
             node_id,
             &[
                 ("Start", AlignItems::Start),
@@ -2106,7 +2122,7 @@ fn build_style_editors(
         cache,
         "Justify Content",
         make_enum_options(
-            &doc,
+            doc,
             node_id,
             &[
                 ("Start", JustifyContent::Start),
@@ -2157,9 +2173,7 @@ fn build_style_editors(
 // =============================================================================
 
 fn build_repeater_editors(
-    project: &Signal<Project>,
-    active_screen: &Signal<usize>,
-    undo: &Rc<RefCell<UndoStack>>,
+    doc: &DocRef,
     cache: &Rc<RefCell<EditorCache>>,
     node_id: &str,
     repeater: Option<&RepeaterBinding>,
@@ -2167,11 +2181,6 @@ fn build_repeater_editors(
 ) -> Vec<View> {
     let body = theme.text_style(TextTier::Body);
     let tc = theme.colors();
-    let doc = DocRef {
-        project: project.clone(),
-        active_screen: active_screen.clone(),
-        undo: undo.clone(),
-    };
     let mut items = Vec::new();
 
     let enabled = repeater.is_some();
@@ -2268,11 +2277,12 @@ fn build_repeater_editors(
                     .color(tc.text_secondary)
                     .build(),
                 widgets::number_input(&count_num)
+                    .range(1.0, PREVIEW_COUNT.max)
                     .on_change({
                         let doc = doc.clone();
                         let id = node_id.to_string();
                         move |val: f32| {
-                            let count = (val as usize).max(1);
+                            let count = val as usize;
                             doc.update_node(&id, move |node| {
                                 if let Some(r) = &mut node.repeater {
                                     r.sample_count = count;
@@ -2352,9 +2362,7 @@ fn available_events(widget: &Widget) -> &'static [&'static str] {
 // per-widget context; bundling them would only move the list into a struct.
 #[allow(clippy::too_many_arguments)]
 fn build_event_editors(
-    project: &Signal<Project>,
-    active_screen: &Signal<usize>,
-    undo: &Rc<RefCell<UndoStack>>,
+    doc: &DocRef,
     _cache: &Rc<RefCell<EditorCache>>,
     node_id: &str,
     events: &std::collections::BTreeMap<String, EventAction>,
@@ -2364,11 +2372,6 @@ fn build_event_editors(
     let body = theme.text_style(TextTier::Body);
     let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
-    let doc = DocRef {
-        project: project.clone(),
-        active_screen: active_screen.clone(),
-        undo: undo.clone(),
-    };
     let mut items = Vec::new();
     let avail = available_events(widget);
 
@@ -2444,4 +2447,191 @@ fn build_event_editors(
     }
 
     items
+}
+
+// =============================================================================
+// Tests
+// =============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::validation::{MAX_TABLE_ROWS, validate};
+    use lumina::{ImeEvent, InteractionContext, PointerEvent, PointerEventKind, ViewTree};
+
+    struct FlatMeasurer;
+    impl lumina::TextMeasurer for FlatMeasurer {
+        fn measure_text(
+            &mut self,
+            text: &str,
+            font_size: f32,
+            line_height: f32,
+            _: Option<f32>,
+            _: Option<u16>,
+            _: Option<&str>,
+        ) -> (f32, f32) {
+            (text.len() as f32 * font_size * 0.6, line_height)
+        }
+    }
+
+    /// An inspector on a project whose one widget, `widget`, is selected.
+    struct Inspecting {
+        inspector: InspectorState,
+        project: Signal<Project>,
+        undo: Rc<RefCell<UndoStack>>,
+        toasts: ToastHost,
+        id: String,
+    }
+
+    impl Inspecting {
+        fn new(widget: Widget) -> Self {
+            lumina_ui::reset_build_ids();
+            let node = WidgetNode::new(widget);
+            let id = node.id.0.clone();
+            let mut project = Project::new("Test");
+            project.screens[0].root.children.push(node);
+            let project = Signal::new(project);
+            let undo = Rc::new(RefCell::new(UndoStack::new()));
+            let toasts = ToastHost::new();
+            let inspector = InspectorState::new(
+                project.clone(),
+                Signal::new(0),
+                Signal::new(HashSet::from([id.clone()])),
+                undo.clone(),
+                toasts.clone(),
+            );
+            Self {
+                inspector,
+                project,
+                undo,
+                toasts,
+                id,
+            }
+        }
+
+        fn doc(&self) -> DocRef {
+            DocRef {
+                project: self.project.clone(),
+                active_screen: Signal::new(0),
+                undo: self.undo.clone(),
+                toasts: self.toasts.clone(),
+            }
+        }
+
+        fn widget(&self) -> Widget {
+            self.project.get_untracked().screens[0].root.children[0]
+                .widget
+                .clone()
+        }
+
+        /// Focuses the inspector's `nth` text field from the top (the name
+        /// field is the first) and replaces what it holds with `text`, as a
+        /// platform edit or a screen reader's set-value does.
+        fn type_into_field(&self, nth: usize, text: &str) {
+            let root = View::new()
+                .style(lumina::Style::new().width(320.0).height(4000.0))
+                .child(self.inspector.build());
+            let mut tree = ViewTree::new(root).expect("inspector view");
+            tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+                .expect("layout");
+            let mut fields = Vec::new();
+            tree.for_each_view(|v| {
+                if v.a11y().role == Role::TextField
+                    && let Some(bounds) = tree.get_bounds(v.id())
+                {
+                    fields.push(bounds);
+                }
+            });
+            fields.sort_by(|a, b| a.y.total_cmp(&b.y));
+            let field = fields.get(nth).expect("the field");
+
+            let mut ctx = InteractionContext::new();
+            let press =
+                PointerEvent::new(field.x + field.width / 2.0, field.y + field.height / 2.0);
+            tree.handle_pointer_event(&mut ctx, press, PointerEventKind::Down);
+            tree.handle_pointer_event(&mut ctx, press, PointerEventKind::Up);
+            tree.handle_ime_event(
+                &ctx,
+                ImeEvent::ReplaceRange {
+                    range: (0, usize::MAX),
+                    text: text.to_string(),
+                },
+            );
+        }
+    }
+
+    fn table(row_count: usize) -> Widget {
+        Widget::Table {
+            columns: vec![],
+            row_count,
+        }
+    }
+
+    /// The Rows field is the second text field: the name comes first.
+    const FIRST_PROPERTY: usize = 1;
+
+    #[test]
+    fn the_rows_field_takes_a_number_within_the_bound() {
+        let inspecting = Inspecting::new(table(3));
+        inspecting.type_into_field(FIRST_PROPERTY, "25");
+        assert_eq!(inspecting.widget(), table(25));
+    }
+
+    #[test]
+    fn the_rows_field_clamps_a_number_past_the_bound() {
+        let inspecting = Inspecting::new(table(3));
+        inspecting.type_into_field(FIRST_PROPERTY, "4000000000");
+        assert_eq!(inspecting.widget(), table(MAX_TABLE_ROWS));
+        assert_eq!(inspecting.toasts.visible_count(), 0, "clamped, not refused");
+    }
+
+    #[test]
+    fn a_number_too_long_to_be_finite_is_clamped() {
+        let inspecting = Inspecting::new(Widget::VStack { gap: Some(8.0) });
+        // Forty digits: more than an f32 holds, so it parses as infinity.
+        inspecting.type_into_field(FIRST_PROPERTY, &"9".repeat(40));
+        assert_eq!(
+            inspecting.widget(),
+            Widget::VStack {
+                gap: Some(NUMBER.max)
+            }
+        );
+        assert_eq!(validate(&inspecting.project.get_untracked()), Ok(()));
+    }
+
+    #[test]
+    fn a_sliders_minimum_cannot_be_typed_above_its_maximum() {
+        let slider = Widget::Slider {
+            min: 0.0,
+            max: 100.0,
+            value: 50.0,
+            step: None,
+        };
+        let inspecting = Inspecting::new(slider.clone());
+        // Value, then Min.
+        inspecting.type_into_field(FIRST_PROPERTY + 1, "200");
+        assert_eq!(inspecting.widget(), slider);
+        assert_eq!(
+            inspecting.toasts.visible_count(),
+            1,
+            "refused, with the reason"
+        );
+        assert_eq!(inspecting.undo.borrow().undo_depth(), 0);
+    }
+
+    #[test]
+    fn an_editor_cannot_commit_what_the_project_cannot_hold() {
+        let inspecting = Inspecting::new(table(3));
+        inspecting.doc().update_node(&inspecting.id, |node| {
+            node.widget = table(usize::MAX);
+        });
+        assert_eq!(inspecting.widget(), table(3));
+        assert_eq!(inspecting.toasts.visible_count(), 1);
+
+        inspecting.doc().update_node(&inspecting.id, |node| {
+            node.style.font_size = Some(0.0);
+        });
+        assert_eq!(validate(&inspecting.project.get_untracked()), Ok(()));
+        assert_eq!(inspecting.undo.borrow().undo_depth(), 0);
+    }
 }

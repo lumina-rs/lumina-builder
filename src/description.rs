@@ -75,19 +75,18 @@ impl ColorValue {
     /// Returns `None` for token references (resolved at theme level)
     /// or malformed hex strings.
     pub fn to_color(&self) -> Option<lumina::Color> {
-        let s = &self.0;
-        if !s.starts_with('#') {
-            return None; // design token — resolve via theme
+        // No `#`: a design token, resolved by the theme.
+        let digits = self.0.strip_prefix('#')?;
+        // `from_str_radix` alone would take a leading `+`.
+        if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
         }
-        match s.len() {
-            7 => {
-                let hex = u32::from_str_radix(&s[1..], 16).ok()?;
-                Some(lumina::Color::hex(hex))
-            }
-            9 => {
-                let rgb = u32::from_str_radix(&s[1..7], 16).ok()?;
-                let alpha = u32::from_str_radix(&s[7..9], 16).ok()?;
-                Some(lumina::Color::hex(rgb).with_alpha(alpha as f32 / 255.0))
+        let value = u32::from_str_radix(digits, 16).ok()?;
+        match digits.len() {
+            6 => Some(lumina::Color::hex(value)),
+            8 => {
+                let alpha = (value & 0xFF) as f32 / 255.0;
+                Some(lumina::Color::hex(value >> 8).with_alpha(alpha))
             }
             _ => None,
         }
@@ -1786,6 +1785,15 @@ mod tests {
     fn color_value_invalid_hex_returns_none() {
         assert!(ColorValue::hex("#GGG").to_color().is_none());
         assert!(ColorValue::hex("#12345").to_color().is_none());
+    }
+
+    #[test]
+    fn color_value_of_the_right_length_but_not_hex_returns_none() {
+        // Nine bytes, with a two-byte character across the split between
+        // colour and alpha.
+        assert!(ColorValue::hex("#12345é0").to_color().is_none());
+        assert!(ColorValue::hex("#é12345").to_color().is_none());
+        assert!(ColorValue::hex("#+12345").to_color().is_none());
     }
 
     // ── Dimension & Edges ───────────────────────────────────────────────

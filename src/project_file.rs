@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 use lumina::FileFilter;
 
 use crate::description::Project;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::validation::{InvalidProject, validate};
 
 /// Extension used for Lumina project files.
 #[cfg(not(target_arch = "wasm32"))]
@@ -39,6 +41,8 @@ pub enum ProjectFileError {
     Io(std::io::Error),
     /// JSON parse / serialize failure (corrupted file, schema mismatch).
     Parse(serde_json::Error),
+    /// The JSON is a project, with values the builder cannot hold.
+    Invalid(InvalidProject),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -47,6 +51,7 @@ impl std::fmt::Display for ProjectFileError {
         match self {
             Self::Io(e) => write!(f, "{e}"),
             Self::Parse(e) => write!(f, "{e}"),
+            Self::Invalid(e) => write!(f, "{e}"),
         }
     }
 }
@@ -57,6 +62,7 @@ impl std::error::Error for ProjectFileError {
         match self {
             Self::Io(e) => Some(e),
             Self::Parse(e) => Some(e),
+            Self::Invalid(e) => Some(e),
         }
     }
 }
@@ -75,15 +81,24 @@ impl From<serde_json::Error> for ProjectFileError {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl From<InvalidProject> for ProjectFileError {
+    fn from(e: InvalidProject) -> Self {
+        Self::Invalid(e)
+    }
+}
+
 // =============================================================================
 // Pure I/O
 // =============================================================================
 
-/// Reads and deserializes a project from disk.
+/// Reads a project from disk. A file whose JSON is a project but whose
+/// values the builder cannot hold is an error naming each of them.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn read_project(path: &Path) -> Result<Project, ProjectFileError> {
     let bytes = std::fs::read(path)?;
     let project: Project = serde_json::from_slice(&bytes)?;
+    validate(&project)?;
     Ok(project)
 }
 
@@ -93,8 +108,12 @@ pub fn read_project(path: &Path) -> Result<Project, ProjectFileError> {
 /// sibling file and atomic rename so a crash mid-write can't corrupt an
 /// existing project file — readers either see the previous version or the
 /// new one, never a half-written tree.
+///
+/// A project [`read_project`] would refuse is not written: a file is only
+/// worth having if it opens again.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_project(path: &Path, project: &Project) -> Result<(), ProjectFileError> {
+    validate(project)?;
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -260,6 +279,100 @@ mod tests {
         let err = read_project(&path).unwrap_err();
         assert!(matches!(err, ProjectFileError::Parse(_)));
         cleanup(&path);
+    }
+
+    /// Writes `json` to a fresh file and reads it as a project.
+    fn read_json(stem: &str, json: &str) -> Result<Project, ProjectFileError> {
+        let path = temp_path(stem);
+        std::fs::write(&path, json).unwrap();
+        let result = read_project(&path);
+        cleanup(&path);
+        result
+    }
+
+    /// A project file holding `widget` under its root, with `screen` fields
+    /// beside the root.
+    fn file_with(screen: &str, widget: &str) -> String {
+        format!(
+            r#"{{"metadata":{{"name":"Hostile"}},"screens":[{{"name":"Main"{screen},"root":
+               {{"id":"root","widget":{{"type":"ZStack"}},"children":[
+               {{"id":"child","widget":{widget}}}]}}}}]}}"#
+        )
+    }
+
+    #[test]
+    fn a_file_whose_values_would_break_the_builder_is_an_error_naming_them() {
+        let label = r#"{"type":"Label","text":"x"}"#;
+        for (stem, json, named) in [
+            (
+                "negative-screen",
+                file_with(r#","width":-480"#, label),
+                "Screen \u{201C}Main\u{201D}: width is -480",
+            ),
+            (
+                "overflowing-screen",
+                file_with(r#","height":1e39"#, label),
+                "height is inf",
+            ),
+            (
+                "table-rows",
+                file_with(
+                    "",
+                    r#"{"type":"Table","columns":[],"row_count":18446744073709551615}"#,
+                ),
+                "row_count is 18446744073709551615",
+            ),
+            (
+                "precision",
+                file_with("", r#"{"type":"NumberInput","precision":70000}"#),
+                "precision is 70000",
+            ),
+            (
+                "slider",
+                file_with("", r#"{"type":"Slider","min":10,"max":0}"#),
+                "min must be below max",
+            ),
+            (
+                "future",
+                file_with("", label).replacen('{', r#"{"version":99,"#, 1),
+                "written by a newer Lumina Builder",
+            ),
+        ] {
+            match read_json(stem, &json) {
+                Err(ProjectFileError::Invalid(invalid)) => {
+                    let message = invalid.to_string();
+                    assert!(message.contains(named), "{stem}: {message}");
+                }
+                other => panic!("{stem}: expected an invalid project, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_with_a_colour_that_is_not_one_is_an_error_not_a_panic() {
+        let json = file_with("", r#"{"type":"Label","text":"x"}"#).replace(
+            r#""id":"child","#,
+            r##""id":"child","style":{"text_color":"#12345é0"},"##,
+        );
+        let err = read_json("colour", &json).unwrap_err();
+        assert!(err.to_string().contains("text_color"), "{err}");
+    }
+
+    #[test]
+    fn a_project_that_would_not_load_back_is_not_written() {
+        let path = temp_path("unloadable");
+        let mut project = Project::new("Unloadable");
+        // serde_json writes a non-finite number as `null`, which does not
+        // read back as a number.
+        project.screens[0].root = WidgetNode::new(Widget::Slider {
+            min: 0.0,
+            max: 100.0,
+            value: f32::INFINITY,
+            step: None,
+        });
+        let err = write_project(&path, &project).unwrap_err();
+        assert!(matches!(err, ProjectFileError::Invalid(_)), "{err}");
+        assert!(!path.exists());
     }
 
     #[test]

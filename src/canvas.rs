@@ -21,14 +21,15 @@ use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration
 use lumina_ui::theme::Theme;
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::widgets::{
-    self, ButtonVariant as UiButtonVariant, MenuEntry, NumberInputState, TextFieldState, drop_zone,
-    menu, menu_item, menu_separator,
+    self, ButtonVariant as UiButtonVariant, MenuEntry, NumberInputState, TextFieldState, ToastHost,
+    drop_zone, menu, menu_item, menu_separator,
 };
 
 use crate::description::{
     AppTheme, BadgeVariant, ButtonVariant, FontWeight as DescFontWeight, NodeStyle, Project,
     Widget, WidgetNode,
 };
+use crate::edit;
 use crate::shortcuts;
 use crate::undo::UndoStack;
 
@@ -206,7 +207,7 @@ impl AlignAction {
 const MIN_ZOOM: f32 = 0.25;
 
 /// Maximum zoom level.
-const MAX_ZOOM: f32 = 5.0;
+pub(crate) const MAX_ZOOM: f32 = 5.0;
 
 /// Round zoom levels that attract discrete scroll steps.
 const SNAP_LEVELS: &[f32] = &[0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0];
@@ -254,6 +255,10 @@ pub(crate) fn apply_zoom_at(
 ///
 /// Allows the artboard edge to reach the viewport center (50% margin),
 /// preventing the user from panning into unbounded void.
+///
+/// The artboard's size is a screen's, which a project holds only positive and
+/// finite (`validation::SCREEN_SIZE`): `clamp` panics on a range whose ends
+/// are reversed, as a negative size would make them.
 fn clamp_pan(
     pan_x: &Signal<f32>,
     pan_y: &Signal<f32>,
@@ -384,6 +389,9 @@ pub struct CanvasState {
 
     /// Undo stack (shared with workspace — not reactive, internal bookkeeping).
     pub undo: Rc<RefCell<UndoStack>>,
+
+    /// Where the reason for a refused edit is shown (shared with workspace).
+    pub toasts: ToastHost,
 }
 
 impl CanvasState {
@@ -391,6 +399,7 @@ impl CanvasState {
         project: Signal<Project>,
         active_screen: Signal<usize>,
         undo: Rc<RefCell<UndoStack>>,
+        toasts: ToastHost,
     ) -> Self {
         Self {
             project,
@@ -411,6 +420,7 @@ impl CanvasState {
             ctx_visible: Signal::new(false),
             ctx_position: Signal::new((0.0, 0.0)),
             undo,
+            toasts,
         }
     }
 
@@ -1011,8 +1021,7 @@ impl CanvasState {
 
         // Apply to the parent node's style.
         let parent_id = parent.id.0.clone();
-        self.snapshot_for_undo();
-        self.update_active_root(|root| {
+        self.edit_active_root(|root| {
             let Some(parent_node) = root.find_node_mut(&parent_id) else {
                 return;
             };
@@ -1029,22 +1038,20 @@ impl CanvasState {
 
     // ── Canvas Operations ──────────────────────────────────────────────
 
-    /// Pushes the current project state onto the undo stack.
-    ///
-    /// Call before any mutation that should be undoable.
-    fn snapshot_for_undo(&self) {
-        let current = self.project.get_untracked();
-        self.undo.borrow_mut().push(current);
+    /// Applies an edit to the project as one undoable step. Returns `false`,
+    /// having told the user why, if the project it would leave is invalid.
+    fn edit(&self, f: impl FnOnce(&mut Project)) -> bool {
+        edit::commit(&self.project, &self.undo, &self.toasts, f)
     }
 
-    /// Helper to mutate the active screen's root.
-    fn update_active_root(&self, f: impl FnOnce(&mut WidgetNode)) {
+    /// [`edit`](Self::edit), on the active screen's tree.
+    fn edit_active_root(&self, f: impl FnOnce(&mut WidgetNode)) -> bool {
         let idx = self.active_screen.get_untracked();
-        self.project.update(move |proj| {
+        self.edit(move |proj| {
             if let Some(screen) = proj.screens.get_mut(idx) {
                 f(&mut screen.root);
             }
-        });
+        })
     }
 
     /// Delete all selected nodes (skipping locked ones). Clears selection.
@@ -1073,8 +1080,7 @@ impl CanvasState {
             .collect();
 
         if !ids_to_delete.is_empty() {
-            self.snapshot_for_undo();
-            self.update_active_root(|root| {
+            self.edit_active_root(|root| {
                 for id in &ids_to_delete {
                     root.remove_node(id);
                 }
@@ -1110,8 +1116,7 @@ impl CanvasState {
         let sel = self.selection.get_untracked();
         let target_id = sel.iter().next().cloned();
 
-        self.snapshot_for_undo();
-        self.update_active_root(|root| {
+        self.edit_active_root(|root| {
             let cloned: Vec<WidgetNode> = cb.nodes.iter().map(|n| n.deep_clone()).collect();
             // Try to paste into selected container
             if let Some(ref tid) = target_id
@@ -1133,8 +1138,7 @@ impl CanvasState {
             return;
         }
 
-        self.snapshot_for_undo();
-        self.update_active_root(|root| {
+        self.edit_active_root(|root| {
             let ids: Vec<String> = sel.iter().cloned().collect();
             for id in &ids {
                 if let Some((children, idx)) = root.find_parent_of_mut(id) {
@@ -1153,9 +1157,8 @@ impl CanvasState {
 
     /// Toggle locked state on a specific node.
     pub fn toggle_lock(&self, node_id: &str) {
-        self.snapshot_for_undo();
         let id = node_id.to_string();
-        self.update_active_root(|root| {
+        self.edit_active_root(|root| {
             if let Some(node) = root.find_node_mut(&id) {
                 node.locked = !node.locked;
             }
@@ -1164,9 +1167,8 @@ impl CanvasState {
 
     /// Toggle hidden state on a specific node.
     pub fn toggle_hide(&self, node_id: &str) {
-        self.snapshot_for_undo();
         let id = node_id.to_string();
-        self.update_active_root(|root| {
+        self.edit_active_root(|root| {
             if let Some(node) = root.find_node_mut(&id) {
                 node.hidden = !node.hidden;
             }
@@ -1198,8 +1200,7 @@ impl CanvasState {
         if current == next {
             return;
         }
-        self.snapshot_for_undo();
-        self.update_active_root(|root| {
+        self.edit_active_root(|root| {
             if let Some(node) = root.find_node_mut(&id) {
                 node.name = next;
             }
@@ -1232,8 +1233,7 @@ impl CanvasState {
             }
         }
 
-        self.snapshot_for_undo();
-        self.project.update(|proj| {
+        let moved = self.edit(|proj| {
             // Remove from source, then push into target. The two indices are
             // read fresh here so the update closure doesn't capture stale
             // references.
@@ -1247,6 +1247,9 @@ impl CanvasState {
                 target.root.children.push(node);
             }
         });
+        if !moved {
+            return;
+        }
         self.active_screen.set(target_screen_idx);
         self.selection.update(|s| {
             s.clear();
@@ -1261,8 +1264,7 @@ impl CanvasState {
             return;
         }
 
-        self.snapshot_for_undo();
-        self.update_active_root(|root| {
+        let wrapped = self.edit_active_root(|root| {
             let ids: Vec<String> = sel.iter().cloned().collect();
 
             let Some(first_id) = ids.first() else {
@@ -1291,53 +1293,14 @@ impl CanvasState {
             parent_children.insert(insert_at, wrapper);
         });
 
-        self.selection.update(|s| s.clear());
+        if wrapped {
+            self.selection.update(|s| s.clear());
+        }
     }
 
     /// Wrap selected nodes in a VStack container.
     pub fn wrap_selected(&self) {
-        let sel = self.selection.get_untracked();
-        if sel.is_empty() {
-            return;
-        }
-
-        self.snapshot_for_undo();
-        self.update_active_root(|root| {
-            let ids: Vec<String> = sel.iter().cloned().collect();
-
-            // Find the parent that contains the first selected node
-            let Some(first_id) = ids.first() else {
-                return;
-            };
-            let Some((parent_children, first_idx)) = root.find_parent_of_mut(first_id) else {
-                return;
-            };
-
-            // Collect indices of selected nodes that share this parent
-            let mut indices: Vec<usize> = Vec::new();
-            for (i, child) in parent_children.iter().enumerate() {
-                if ids.contains(&child.id.0) {
-                    indices.push(i);
-                }
-            }
-            indices.sort();
-
-            // Remove selected nodes (in reverse to preserve indices)
-            let mut removed: Vec<WidgetNode> = Vec::new();
-            for &i in indices.iter().rev() {
-                removed.push(parent_children.remove(i));
-            }
-            removed.reverse();
-
-            // Create wrapper container with removed nodes as children
-            let wrapper = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_children(removed);
-
-            // Insert wrapper at the position of the first selected node
-            let insert_at = first_idx.min(parent_children.len());
-            parent_children.insert(insert_at, wrapper);
-        });
-
-        self.selection.update(|s| s.clear());
+        self.wrap_selected_in(Widget::VStack { gap: Some(8.0) });
     }
 
     /// Unwrap selected container — replace it with its children.
@@ -1349,8 +1312,7 @@ impl CanvasState {
         let id = sel.iter().next().cloned();
         let Some(id) = id else { return };
 
-        self.snapshot_for_undo();
-        self.update_active_root(|root| {
+        self.edit_active_root(|root| {
             // Check if the node is a container with children
             let is_container_with_children = root
                 .find_node(&id)
@@ -1376,59 +1338,48 @@ impl CanvasState {
     }
 
     /// Renders a WidgetNode with selection, drag, and drop wrappers.
+    ///
+    /// This and [`render_children`](Self::render_children) are the two
+    /// functions on the stack once per level of the tree, so neither builds a
+    /// view itself: a view built here would hold its frame's worth of stack
+    /// at every level above the one being drawn.
     fn render_node(&self, node: &WidgetNode, app_theme: &dyn Theme) -> View {
         #[cfg(feature = "profiler")]
         RENDER_NODE_COUNT.set(RENDER_NODE_COUNT.get() + 1);
 
-        // Skip hidden nodes
         if node.hidden {
-            return View::new().style(Style::new().size(0.0, 0.0));
+            return hidden_node_view();
         }
+        let child_views = self.render_children(node, app_theme);
+        self.node_view(node, child_views, app_theme)
+    }
 
-        // Recursively render children first (needed for containers)
-        let child_views: Vec<View> = node
+    /// Renders a node's children, followed for a repeater by the faded copies
+    /// of them it previews.
+    fn render_children(&self, node: &WidgetNode, app_theme: &dyn Theme) -> Vec<View> {
+        let mut views: Vec<View> = node
             .children
             .iter()
             .map(|c| self.render_node(c, app_theme))
             .collect();
 
-        // Repeater preview: stamp out faded copies of the template children
+        let Some(repeater) = &node.repeater else {
+            return views;
+        };
+
         #[cfg(feature = "profiler")]
         let repeater_start = Instant::now();
 
-        let child_views = if let Some(repeater) = &node.repeater {
-            let extra = repeater.sample_count.saturating_sub(1);
-            if extra > 0 && !node.children.is_empty() {
-                let mut all = child_views;
-                for i in 0..extra {
-                    for child in &node.children {
-                        let preview = render_widget(
-                            &child.widget,
-                            &child.style,
-                            {
-                                child
-                                    .children
-                                    .iter()
-                                    .map(|c| self.render_node(c, app_theme))
-                                    .collect()
-                            },
-                            app_theme,
-                        )
-                        .with_style(|s| s.opacity(0.4));
-                        all.push(
-                            View::new()
-                                .key(format!("rep-{i}-{}", child.id.0))
-                                .child(preview),
-                        );
-                    }
-                }
-                all
-            } else {
-                child_views
+        for i in 1..repeater.sample_count {
+            for child in &node.children {
+                let grandchildren = child
+                    .children
+                    .iter()
+                    .map(|c| self.render_node(c, app_theme))
+                    .collect();
+                views.push(preview_copy_view(child, grandchildren, i, app_theme));
             }
-        } else {
-            child_views
-        };
+        }
 
         #[cfg(feature = "profiler")]
         {
@@ -1439,6 +1390,14 @@ impl CanvasState {
             }
         }
 
+        views
+    }
+
+    /// Builds a node's own view around its rendered children: the widget,
+    /// and the wrapper that selects, drags, and takes drops for it.
+    // Kept out of line so its frame is not folded into `render_node`'s.
+    #[inline(never)]
+    fn node_view(&self, node: &WidgetNode, child_views: Vec<View>, app_theme: &dyn Theme) -> View {
         // Render the widget visual (pointer-events disabled), themed with the app theme.
         // Empty containers get a placeholder instead of the invisible zero-sized widget.
         let widget_view = if node.widget.is_container() && node.children.is_empty() {
@@ -1500,6 +1459,7 @@ impl CanvasState {
                     let active_screen = self.active_screen.clone();
                     let selection = self.selection.clone();
                     let undo = self.undo.clone();
+                    let toasts = self.toasts.clone();
                     let container_id = id.clone();
                     move |data, _x, _y| {
                         if let Some(payload) = data.get::<CanvasDragPayload>() {
@@ -1510,8 +1470,7 @@ impl CanvasState {
                             let idx = active_screen.get_untracked();
                             let target_id = container_id.clone();
                             let sel_id = dragged_id.clone();
-                            undo.borrow_mut().push(project.get_untracked());
-                            project.update(move |proj| {
+                            let moved = edit::commit(&project, &undo, &toasts, move |proj| {
                                 let Some(screen) = proj.screens.get_mut(idx) else {
                                     return;
                                 };
@@ -1529,16 +1488,17 @@ impl CanvasState {
                                     target.children.push(removed);
                                 }
                             });
-                            selection.update(|s| {
-                                s.clear();
-                                s.insert(sel_id);
-                            });
+                            if moved {
+                                selection.update(|s| {
+                                    s.clear();
+                                    s.insert(sel_id);
+                                });
+                            }
                         } else if let Some(payload) = data.get::<PaletteDragPayload>() {
                             let widget = payload.widget.clone();
                             let idx = active_screen.get_untracked();
                             let target_id = container_id.clone();
-                            undo.borrow_mut().push(project.get_untracked());
-                            project.update(move |proj| {
+                            edit::commit(&project, &undo, &toasts, move |proj| {
                                 if let Some(screen) = proj.screens.get_mut(idx)
                                     && let Some(target) = screen.root.find_node_mut(&target_id)
                                 {
@@ -1595,6 +1555,28 @@ impl CanvasState {
 // =============================================================================
 // Widget Rendering
 // =============================================================================
+
+/// What a hidden node draws: nothing, in no space.
+#[inline(never)]
+fn hidden_node_view() -> View {
+    View::new().style(Style::new().size(0.0, 0.0))
+}
+
+/// One faded copy of a repeater's template child, the `copy`th after the
+/// template itself.
+#[inline(never)]
+fn preview_copy_view(
+    child: &WidgetNode,
+    grandchildren: Vec<View>,
+    copy: usize,
+    app_theme: &dyn Theme,
+) -> View {
+    let preview = render_widget(&child.widget, &child.style, grandchildren, app_theme)
+        .with_style(|s| s.opacity(0.4));
+    View::new()
+        .key(format!("rep-{}-{}", copy - 1, child.id.0))
+        .child(preview)
+}
 
 /// Renders a Widget to a View, with children provided for containers.
 ///
@@ -2278,7 +2260,7 @@ mod tests {
         let project = Signal::new(Project::new("Test"));
         let active_screen = Signal::new(0);
         let undo = Rc::new(RefCell::new(UndoStack::new()));
-        CanvasState::new(project, active_screen, undo)
+        CanvasState::new(project, active_screen, undo, ToastHost::new())
     }
 
     fn test_theme() -> lumina_ui::theme::FrostedTheme {
@@ -2556,6 +2538,111 @@ mod tests {
         let ts = resolved_text(&style, &theme).expect("override resolves");
         assert_eq!(ts.size, 40.0);
         assert!((ts.line_height / ts.size - title.line_height / title.size).abs() < 1e-4);
+    }
+
+    /// A chain of `depth` widgets, each the only child of the one above.
+    fn nested(depth: usize) -> WidgetNode {
+        let mut node = WidgetNode::new(Widget::Label {
+            text: "leaf".to_string(),
+        });
+        for _ in 1..depth {
+            node = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(node);
+        }
+        node
+    }
+
+    /// Builds and lays out a screen nested `depth` deep on a thread with
+    /// `stack_kib` of stack.
+    fn draws_within(depth: usize, stack_kib: usize) -> bool {
+        std::thread::Builder::new()
+            .stack_size(stack_kib * 1024)
+            .spawn(move || {
+                let canvas = test_canvas();
+                canvas.project.update(|p| p.screens[0].root = nested(depth));
+                let mut tree = lumina::ViewTree::new(canvas.build_active()).expect("canvas view");
+                tree.compute_layout(1200.0, 800.0).expect("layout");
+            })
+            .expect("the thread starts")
+            .join()
+            .is_ok()
+    }
+
+    /// The deepest tree a project holds draws on a stack a quarter the size
+    /// of the main thread's on macOS and Linux (8 MiB), in this unoptimized
+    /// build, where frames are at their largest: it took 1166 KiB, and
+    /// 519 KiB optimized, half of the 1 MiB a main thread has on Windows and
+    /// on the web (Apple M4, 2026-11-14). Failing, the thread overflows its
+    /// stack and the test process aborts.
+    #[test]
+    fn the_deepest_tree_a_project_holds_draws_on_a_two_mebibyte_stack() {
+        assert!(draws_within(crate::validation::MAX_TREE_DEPTH, 2048));
+    }
+
+    #[test]
+    fn a_repeater_previews_one_copy_of_its_children_per_count() {
+        let canvas = test_canvas();
+        let theme = test_theme();
+        let label = || WidgetNode::new(Widget::Label { text: "row".into() });
+        let mut node = WidgetNode::new(Widget::VStack { gap: None })
+            .with_child(label())
+            .with_child(label());
+        assert_eq!(canvas.render_children(&node, &theme).len(), 2);
+
+        for (sample_count, views) in [(0, 2), (1, 2), (3, 6)] {
+            node.repeater = Some(crate::description::RepeaterBinding {
+                sample_count,
+                ..Default::default()
+            });
+            assert_eq!(
+                canvas.render_children(&node, &theme).len(),
+                views,
+                "sample_count {sample_count}"
+            );
+        }
+    }
+
+    #[test]
+    fn wrapping_a_widget_nests_it_one_level_deeper() {
+        let canvas = test_canvas();
+        let root = nested(3);
+        let leaf = root.children[0].children[0].id.0.clone();
+        canvas.project.update(|p| p.screens[0].root = root);
+        canvas.selection.update(|s| {
+            s.insert(leaf.clone());
+        });
+
+        canvas.wrap_selected();
+
+        let root = canvas.project.get_untracked().screens[0].root.clone();
+        let wrapper = &root.children[0].children[0];
+        assert!(matches!(wrapper.widget, Widget::VStack { .. }));
+        assert_eq!(wrapper.children[0].id.0, leaf);
+        assert!(canvas.selection.get_untracked().is_empty());
+        assert_eq!(canvas.undo.borrow().undo_depth(), 1);
+    }
+
+    #[test]
+    fn wrapping_at_the_deepest_level_is_refused_and_says_why() {
+        use crate::validation::MAX_TREE_DEPTH;
+
+        let canvas = test_canvas();
+        let root = nested(MAX_TREE_DEPTH);
+        let mut leaf = &root;
+        while let Some(child) = leaf.children.first() {
+            leaf = child;
+        }
+        let leaf = leaf.id.0.clone();
+        canvas.project.update(|p| p.screens[0].root = root.clone());
+        canvas.selection.update(|s| {
+            s.insert(leaf.clone());
+        });
+
+        canvas.wrap_selected();
+
+        assert_eq!(canvas.project.get_untracked().screens[0].root, root);
+        assert!(canvas.selection.get_untracked().contains(&leaf));
+        assert_eq!(canvas.undo.borrow().undo_depth(), 0);
+        assert_eq!(canvas.toasts.visible_count(), 1);
     }
 
     #[test]

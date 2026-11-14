@@ -13,12 +13,13 @@ use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::widgets::{
-    IconSource, TextFieldState, draggable, icon, panel, scroll_view, text_input,
+    IconSource, TextFieldState, ToastHost, draggable, icon, panel, scroll_view, text_input,
 };
 use lumina_ui::{Radius, ScrollController};
 
 use crate::canvas::PaletteDragPayload;
 use crate::description::{Project, Widget, WidgetNode};
+use crate::edit;
 use crate::undo::UndoStack;
 
 // =============================================================================
@@ -225,6 +226,14 @@ const CATEGORIES: &[WidgetCategory] = &[
     },
 ];
 
+/// Every widget type the palette offers.
+#[cfg(test)]
+pub(crate) fn widget_type_names() -> impl Iterator<Item = &'static str> {
+    CATEGORIES
+        .iter()
+        .flat_map(|category| category.widgets.iter().map(|widget| widget.name))
+}
+
 // =============================================================================
 // Palette State
 // =============================================================================
@@ -236,6 +245,7 @@ pub struct PaletteState {
     active_screen: Signal<usize>,
     selection: Signal<HashSet<String>>,
     undo: Rc<RefCell<UndoStack>>,
+    toasts: ToastHost,
     search: TextFieldState,
     /// Which categories are expanded (by name). All expanded by default.
     expanded: Signal<HashSet<&'static str>>,
@@ -249,6 +259,7 @@ impl PaletteState {
         active_screen: Signal<usize>,
         selection: Signal<HashSet<String>>,
         undo: Rc<RefCell<UndoStack>>,
+        toasts: ToastHost,
     ) -> Self {
         let all_expanded: HashSet<&'static str> = CATEGORIES.iter().map(|c| c.name).collect();
         Self {
@@ -256,6 +267,7 @@ impl PaletteState {
             active_screen,
             selection,
             undo,
+            toasts,
             search: TextFieldState::new(""),
             expanded: Signal::new(all_expanded),
             scroll: ScrollController::new(0.0, 0.0).key_prefix("palette"),
@@ -375,6 +387,7 @@ impl PaletteState {
         let active_screen = self.active_screen.clone();
         let sel = self.selection.clone();
         let undo = self.undo.clone();
+        let toasts = self.toasts.clone();
         let name = widget_name.to_string();
 
         // Tooltip anchors on the text itself so the arrow points at the label,
@@ -405,7 +418,7 @@ impl PaletteState {
             .role(Role::ListItem)
             .label(widget_name)
             .on_click(move || {
-                add_widget_to_project(&project, &active_screen, &sel, &undo, &name);
+                add_widget_to_project(&project, &active_screen, &sel, &undo, &toasts, &name);
             });
 
         // Draggable wraps the row
@@ -433,6 +446,7 @@ fn add_widget_to_project(
     active_screen: &Signal<usize>,
     sel: &Signal<HashSet<String>>,
     undo: &Rc<RefCell<UndoStack>>,
+    toasts: &ToastHost,
     type_name: &str,
 ) {
     let type_name = type_name.to_string();
@@ -441,8 +455,7 @@ fn add_widget_to_project(
 
     let new_id: std::cell::Cell<Option<String>> = std::cell::Cell::new(None);
 
-    undo.borrow_mut().push(project.get_untracked());
-    project.update(|proj| {
+    edit::commit(project, undo, toasts, |proj| {
         let Some(screen) = proj.screens.get_mut(idx) else {
             return;
         };
@@ -510,6 +523,7 @@ mod tests {
             Signal::new(0),
             Signal::new(HashSet::new()),
             Rc::new(RefCell::new(UndoStack::new())),
+            ToastHost::new(),
         );
         let root = View::new()
             .style(Style::new().width(320.0).height(8000.0))

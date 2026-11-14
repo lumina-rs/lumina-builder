@@ -6,6 +6,7 @@
 
 mod canvas;
 mod description;
+mod edit;
 mod export;
 mod icons;
 mod inspector;
@@ -18,6 +19,7 @@ mod shortcuts;
 mod theme;
 mod tree_panel;
 mod undo;
+mod validation;
 #[cfg(not(target_arch = "wasm32"))]
 mod version_history;
 #[cfg(not(target_arch = "wasm32"))]

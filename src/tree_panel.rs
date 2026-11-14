@@ -791,7 +791,12 @@ mod tests {
         let project = Signal::new(Project::new("Test"));
         let active_screen = Signal::new(0);
         let undo = Rc::new(RefCell::new(crate::undo::UndoStack::new()));
-        let canvas = CanvasState::new(project, active_screen, undo);
+        let canvas = CanvasState::new(
+            project,
+            active_screen,
+            undo,
+            lumina_ui::widgets::ToastHost::new(),
+        );
         TreePanelState::new(canvas)
     }
 

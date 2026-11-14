@@ -19,13 +19,14 @@ use lumina_ui::component;
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::{divider, label, vstack};
 use lumina_ui::overlay::{
-    Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration, Tooltip,
+    Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration, ToastLayerExt,
+    Tooltip,
 };
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::widgets::{
-    self, IconSource, MenuEntry, TextFieldState, ToolbarItem, drop_zone, icon, menu, menu_bar,
-    menu_bar_item, menu_item, menu_separator, panel, scroll_view, split_view, status_bar,
+    self, IconSource, MenuEntry, TextFieldState, ToastHost, ToolbarItem, drop_zone, icon, menu,
+    menu_bar, menu_bar_item, menu_item, menu_separator, panel, scroll_view, split_view, status_bar,
     text_input, toolbar,
 };
 
@@ -34,6 +35,7 @@ use crate::description::{
     AlignItems, AppTheme, BadgeVariant, ButtonVariant, NodeStyle, Project, Screen, Widget,
     WidgetNode,
 };
+use crate::edit;
 use crate::icons::ToolbarIcons;
 use crate::inspector::InspectorState;
 use crate::keyboard_directory::KeyboardDirectoryState;
@@ -671,6 +673,9 @@ pub struct Workspace {
     /// Undo/redo history stack (not reactive — internal bookkeeping).
     pub undo: Rc<RefCell<UndoStack>>,
 
+    /// The window's toasts. A refused edit says why here.
+    toasts: ToastHost,
+
     /// On-disk identity (path) and dirty-tracking baseline for the project.
     ///
     /// Lives in a `RefCell` because it's mutated from menu/shortcut callbacks
@@ -738,18 +743,26 @@ impl Workspace {
         let project = Signal::new(project);
         let active_screen = Signal::new(0);
         let undo = Rc::new(RefCell::new(UndoStack::new()));
-        let canvas = CanvasState::new(project.clone(), active_screen.clone(), undo.clone());
+        let toasts = ToastHost::new();
+        let canvas = CanvasState::new(
+            project.clone(),
+            active_screen.clone(),
+            undo.clone(),
+            toasts.clone(),
+        );
         let palette = PaletteState::new(
             project.clone(),
             active_screen.clone(),
             canvas.selection.clone(),
             undo.clone(),
+            toasts.clone(),
         );
         let inspector = InspectorState::new(
             project.clone(),
             active_screen.clone(),
             canvas.selection.clone(),
             undo.clone(),
+            toasts.clone(),
         );
         let tree_panel = TreePanelState::new(canvas.clone());
         let app_theme_idx = Signal::new(Some(project.get_untracked().app_theme.index()));
@@ -767,6 +780,7 @@ impl Workspace {
             prefs,
             keyboard_directory,
             undo,
+            toasts,
             file,
             file_revision: Signal::new(0),
             settings,
@@ -791,10 +805,10 @@ impl Workspace {
     /// screen management, inspector edits) to ensure they're captured in the
     /// undo history.
     pub fn do_action(&self, f: impl FnOnce(&mut Project)) {
-        let current = self.project.get_untracked();
-        let was_clean = !self.file.borrow().is_dirty(&current);
-        self.undo.borrow_mut().push(current);
-        self.project.update(f);
+        let was_clean = !self.file.borrow().is_dirty(&self.project.get_untracked());
+        if !edit::commit(&self.project, &self.undo, &self.toasts, f) {
+            return;
+        }
         // First edit after save: bump file_revision so the window title
         // picks up the dirty indicator without a full parent rebuild.
         if was_clean {
@@ -1721,6 +1735,7 @@ impl Workspace {
                 history_modal,
                 kbd_modal,
             ])
+            .toasts(&self.toasts)
     }
 
     /// Builds the toolbar: tool-mode toggles + zoom controls.
@@ -1984,10 +1999,12 @@ impl Workspace {
                 let project = self.project.clone();
                 let idx_sig = self.app_theme_idx.clone();
                 let undo = self.undo.clone();
+                let toasts = self.toasts.clone();
                 move |idx: usize, _label: &str| {
                     idx_sig.set(Some(idx));
-                    undo.borrow_mut().push(project.get_untracked());
-                    project.update(|p| p.app_theme = AppTheme::from_index(idx));
+                    edit::commit(&project, &undo, &toasts, |p| {
+                        p.app_theme = AppTheme::from_index(idx);
+                    });
                 }
             })
             .build();
