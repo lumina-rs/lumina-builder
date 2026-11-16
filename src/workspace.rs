@@ -1316,6 +1316,13 @@ impl Workspace {
         !self.is_dirty()
     }
 
+    /// Whether the app may quit: asks first when quitting would lose unsaved
+    /// changes.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn confirm_quit(&self) -> bool {
+        self.confirm_discard_unsaved("Quit Lumina Builder")
+    }
+
     /// Restores a project state previously loaded from a version-history
     /// snapshot. Confirms discard of unsaved changes first.
     ///
@@ -2640,6 +2647,17 @@ mod tests {
             .iter()
             .map(|s| s.name.clone())
             .collect()
+    }
+
+    /// Quitting asks only when there is something to lose. Asking here would
+    /// open a native dialog and the test would never return.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn quitting_with_nothing_unsaved_does_not_ask() {
+        let ws = test_workspace();
+
+        assert!(!ws.is_dirty());
+        assert!(ws.confirm_quit());
     }
 
     /// The left sidebar is a shrink contest between the screen list, the

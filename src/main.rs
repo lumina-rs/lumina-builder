@@ -93,7 +93,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     // ── App ─────────────────────────────────────────────────────────────
-    lumina_ui::app("Lumina Builder")
+    let app = lumina_ui::app("Lumina Builder")
         .maximized(true)
         .min_size(800, 500)
         .scroll(false)
@@ -175,7 +175,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .shortcut(shortcuts::quit(), "Quit", || {
             #[cfg(not(target_arch = "wasm32"))]
-            std::process::exit(0);
+            lumina_ui::request_close();
         })
         // ── File shortcuts ───────────────────────────────────────────────
         .shortcut(shortcuts::new_project(), "New project", {
@@ -356,8 +356,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                 ws.build()
             }
-        })
-        .run()?;
+        });
+
+    // Quit asks for the same close the window's close button does, so this
+    // one handler stands between either of them and unsaved work.
+    #[cfg(not(target_arch = "wasm32"))]
+    let app = app.on_close(move || ws.confirm_quit());
+
+    app.run()?;
 
     Ok(())
 }
