@@ -726,18 +726,18 @@ Overlays compile down to lumina-ui's presentation primitives (`../lumina-ui/docs
 
 ### 1.15 Material Editor
 
-Lumina's engine has a full composable material system — backdrop blur with configurable algorithm/vibrancy/tint, specular highlights, fresnel, liquid glass displacement, surface effects, inset shadows, gradients, corner smoothing, and 15+ presets. But none of this is surfaceable to builder users today. The Panel widget's `glass: Option<f32>` is a single blur radius. A designer building a custom OS-level UI — frosted sidebars, vibrant title bars, liquid glass cards, tinted overlays — needs to tune these parameters visually.
+Lumina's engine has a full composable material system — backdrop blur with configurable algorithm/vibrancy/tint, specular highlights, fresnel, bevel shading, liquid glass displacement, surface effects, gradients, corner smoothing, and 15+ presets. None of this is surfaceable to builder users today (`Panel`'s `glass: Option<f32>` is a single blur radius).
 
-The material editor makes lumina's material system a first-class part of the builder, so designers can create, preview, and reuse custom glass and surface materials without writing code.
+The material editor lives **inside `lumina-builder`** — not as a separate app — so named materials live in the project file, update live across every screen, and export straight into `ui.rs` with zero handoff gap. A **"Copy Rust"** action in the Materials view gives hand-coders (including WASM users on `lumina-website`) the standalone material-playground workflow without maintaining a second tool. `lumina-ui/examples/glass_workshop.rs` stays an interactive engine/widget diagnostic example, not a competing product.
 
 #### What a Material Captures
 
-A `MaterialDef` in the description format is a named, serializable subset of lumina's `Material` + `BackdropConfig`. Not every engine parameter needs a knob — the editor exposes what's visually meaningful for UI design:
+Rather than maintaining a second hand-synced copy of `lumina::Material` in `lumina-builder`, prefer a canonical serializable material definition in `lumina` (behind its existing `serde` feature) wrapped by `MaterialRef` in `lumina-builder`. The editor exposes what is visually meaningful for UI design:
 
 **Backdrop Blur** — the foundation of glass effects:
 - `blur_radius: f32` (0–50) — blur strength
 - `algorithm: BlurAlgorithm` (Gaussian / Kawase / DualFilter) — quality vs. performance
-- `vibrancy: f32` (0–2.0) — selective saturation boost (muted colors get boosted more, like macOS vibrancy)
+- `vibrancy: f32` (0–2.0) — selective saturation boost
 - `brightness: f32` (-1.0–1.0) — lighten or darken the blurred backdrop
 - `tint: Color` — overlay color blended with the blurred backdrop
 - `noise_intensity: f32` (0–0.15) — film grain for anti-banding on gradients
@@ -749,86 +749,76 @@ A `MaterialDef` in the description format is a named, serializable subset of lum
 - `glass_fill: Color` — semi-opaque base blended over the blurred backdrop
 - `glass_tint: Color` — tint applied after all processing
 
-**Surface & Lighting** — specular highlights and animated overlays:
+**Surface & Lighting** — specular highlights, bevel shading, and animated overlays:
 - `specular_intensity: f32` (0–1.0) — highlight brightness
 - `specular_power: f32` (1–64) — highlight sharpness (tight vs. diffuse)
 - `fresnel_intensity: f32` (0–2.0) — edge glow vs. center highlight balance
 - `light_position: [f32; 2]` — light source direction
-- `surface_effect: SurfaceEffect` (None / Shimmer / Pulse / Ripple) — animated overlay
-- `surface_effect_intensity: f32` (0–1.0)
+- `bevel_intensity: f32` (0–1.0), `bevel_spread: f32` (0–32px), `bevel_color: Color` — directional light-driven edge shading
+- `surface_effect: SurfaceEffect` (None / Shimmer / Pulse / Ripple) and `surface_effect_intensity: f32` (0–1.0)
 
 **Shape** — corner treatment:
-- `corner_smoothing: f32` (0–1.0) — standard rounded rect (0) to iOS squircle (0.6) to superellipse (1.0)
-
-**Inset Shadow** — inner edge darkening for depth:
-- `inset_intensity: f32` (0–1.0)
-- `inset_spread: f32` (0–32px)
-- `inset_color: Color`
+- `corner_smoothing: f32` (0–1.0) — standard rounded rect (0) to squircle (0.6) to superellipse (1.0)
 
 #### Description Format
 
-- [ ] `MaterialDef` struct: serializable material definition with the fields above. Each field is `Option` — unset fields inherit from the base theme or engine defaults. Stored as JSON, round-trips cleanly.
-- [ ] `NodeStyle` gains `material: Option<MaterialDef>` — any widget can have a material applied as a style override. This replaces the Panel-specific `glass: Option<f32>` with a general mechanism. (Panel's `glass` field becomes sugar that desugars to a MaterialDef with just `blur_radius` set.)
-- [ ] **Named materials**: `Project` holds `materials: BTreeMap<String, MaterialDef>` — reusable named materials ("Frosted Sidebar", "Vibrant Title Bar", "Card Glass"). Widgets reference materials by name or define inline overrides.
-- [ ] **Material references**: `MaterialRef` enum — `Named(String)` (references project material by name) | `Inline(MaterialDef)` (one-off definition) | `Preset(String)` (references a built-in engine preset). `NodeStyle::material` stores `Option<MaterialRef>`.
+- [ ] Canonical serializable material config (in `lumina` behind `serde`, or thin `MaterialDef` wrapper if builder needs sparse `Option` overrides). Stored as JSON, round-trips cleanly.
+- [ ] **Named materials**: `Project` holds `materials: BTreeMap<String, MaterialDef>` — reusable named materials ("Frosted Sidebar", "Vibrant Title Bar", "Card Glass").
+- [ ] **Material references**: `MaterialRef` enum — `Named(String)` | `Preset(String)` | `Inline(MaterialDef)`. `NodeStyle::material` stores `Option<MaterialRef>` so any widget can bind to a material, replacing the Panel-specific `glass: Option<f32>` (which stays backward-compatible sugar).
 
 #### Material Presets
 
-The engine ships 15+ presets. These are available as starting points — pick one, then customize:
+The engine ships 15+ presets as starting points — pick one, then customize:
 
 - [ ] **Glass family**: Frosted Glass, Frosted Glass Dark, Clear Glass, Liquid Glass, Liquid Glass Lens, Liquid Glass Subtle
 - [ ] **Specialty**: Holographic, Machined Metal, Chrome Bar, Energy Field, Recessed Display
 - [ ] **Functional**: Modal Panel, Touch Surface, Live Data Indicator
-- [ ] Presets are read-only — selecting one copies it into the project as a named material for customization. The inspector shows which preset it was derived from.
+- [ ] Presets are read-only — customizing a preset copies it into the project as a named material and records which preset it started from.
 
-#### Inspector — Material Editor
+#### Workspace UI — Dedicated Materials View + Lightweight Inspector
 
-- [ ] **Material section**: when a widget is selected, a collapsible "Material" section in the inspector. If no material is set, shows an "Add Material" button with a preset picker dropdown. If a material is set, shows the full editor.
-- [ ] **Preset picker**: `select` dropdown at the top of the material section — choose a preset to start from, or "Custom" for a blank material. Changing the preset resets all fields to the preset's values.
-- [ ] **Backdrop blur controls**: `slider` for blur radius, `select` for algorithm, `slider` for vibrancy with live preview, `slider` for brightness, `color_picker` for tint, `slider` for noise intensity. Grouped under a "Backdrop" disclosure.
-- [ ] **Liquid glass controls**: `select` for displacement shape, `slider` for strength, `slider` for IOR, `color_picker` for glass fill and tint. Grouped under a "Liquid Glass" disclosure. Only visible when displacement shape is not None.
-- [ ] **Lighting controls**: `slider` for specular intensity and power, `slider` for fresnel, drag-to-position control for light direction, `select` for surface effect type and `slider` for intensity. Grouped under a "Lighting" disclosure.
-- [ ] **Shape controls**: `slider` for corner smoothing with labeled stops (Standard / Rounded / Squircle / Superellipse).
-- [ ] **Inset shadow controls**: `slider` for intensity and spread, `color_picker` for color. Grouped under an "Inner Shadow" disclosure.
-- [ ] **Named material binding**: if the widget uses a named material, the section header shows the material name. Edits create an inline override — a "Detach" button copies to inline, an "Update Source" button writes changes back to the named material (with confirmation, since it affects all users of that material).
-- [ ] **Live preview**: every slider/picker change applies immediately on the canvas. No apply button — materials are reactive.
+Optical materials (blur, refraction, fresnel, vibrancy) cannot be judged cleanly on a tiny swatch or flat canvas, and 20+ material sliders do not belong in every widget's layout inspector. Split the UX into two surfaces:
 
-#### Project Materials Panel
+**1. Widget Inspector (stays minimal):**
+- [ ] Single `Material` row when a widget is selected: pick None, a built-in Preset, or a Named Project Material.
+- [ ] Quick actions: **"Edit in Materials"** (jumps to the Materials view with that material selected) and **"Detach"** (copies to an inline one-off if needed).
 
-- [ ] **Materials panel**: accessible from the sidebar or a menu item. Lists all named materials in the project with a small swatch preview (rendered as a small rectangle with the material applied over a checkerboard pattern).
-- [ ] **Create / duplicate / delete**: add new materials from presets or blank, duplicate existing ones, delete with unused-reference check.
-- [ ] **Rename**: inline rename in the materials list.
-- [ ] **Usage indicators**: each material shows how many widgets reference it. Click to see the list / navigate to them.
+**2. Dedicated Materials View (top-level workspace mode alongside Screens):**
+- [ ] **Left pane (Materials & Presets):** list of named project materials (create from preset/blank, duplicate, inline rename, delete with unused-reference check, usage count with jump-to-widget) plus built-in preset browser.
+- [ ] **Center stage (`glass_workshop`-style interactive preview):** live draggable/rotatable preview card (reusing `lumina-ui`'s `draggable` and `rotatable` primitives) over a switchable test backdrop — the user's **current app screen**, photo, high-contrast text/stripes, or light/dark surface — rendered through lumina's real compositor pipeline.
+- [ ] **Right pane (Grouped Controls + Copy Rust):** grouped disclosures for Backdrop Blur, Liquid Glass (when displacement != None), Surface & Lighting, Bevel, and Shape, updating live on both the preview stage and every widget using that material across the project.
+- [ ] **"Copy Rust" action:** copies a standalone `Material::new()...build()` snippet for the active material directly to the clipboard.
 
 #### Canvas
 
-- [ ] **Live material rendering**: materials render on the canvas using lumina's full compositor pipeline. What the designer sees is exactly what the exported app produces — no proxy rendering.
-- [ ] **Material on any widget**: because materials are in `NodeStyle`, they work on Panels, ZStacks, ScrollViews, or any container. The canvas applies `Style::with_material()` when building the View for a node that has a material set.
+- [ ] **Live material rendering**: materials render on the canvas using lumina's full compositor pipeline — what the designer sees is exactly what the exported app produces.
+- [ ] **Material on any widget**: because materials live in `NodeStyle`, they work on Panels, ZStacks, ScrollViews, and other containers.
 
 #### Export
 
-- [ ] **Named materials export as functions**: each named material generates a `fn material_name() -> Material { Material::new().backdrop_blur(...).specular(...).build() }` function in `ui.rs`.
-- [ ] **Widget material application**: widgets with materials export with `.material(material_name())` or inline `.material(Material::new()...build())` in their builder chain.
-- [ ] **Panel glass backward compatibility**: `Widget::Panel { glass: Some(20.0) }` without a full material still exports as `.glass(20.0)` for simplicity. Full materials only appear when the designer uses the material editor.
+- [ ] **Named materials export as functions**: each named material generates a `fn material_name() -> Material { ... }` function in `ui.rs`.
+- [ ] **Widget material application**: widgets export with `.material(material_name())` or inline `.material(...)` in their builder chain.
+- [ ] **Panel glass backward compatibility**: `Widget::Panel { glass: Some(20.0) }` without a full material still exports as `.glass(20.0)`.
 
-#### Upstream Prerequisites (lumina-ui)
+#### Upstream Prerequisites
 
-- [ ] **Panel accepts MaterialDef / BackdropConfig**: `Panel::material(config)` method that applies a full `BackdropConfig` + `Material` instead of just `backdrop(blur_radius)`. This is the primary upstream change needed — without it, the builder can't pass configured materials through to the rendering layer for Panels.
-- [ ] **Style::with_material() on any widget**: verify that lumina's `Style::with_material()` works correctly on non-Panel views (ZStack, ScrollView containers). The engine supports it, but lumina-ui widgets may need to forward the material to their root View.
+- [ ] **Engine Milestones 1–2 (lumina):** clipped backdrops inside scroll containers and `compositor.rs` consolidation must land before building this so glass renders accurately inside real builder screens and scroll viewports.
+- [ ] **Canonical `serde` material config (lumina):** serialize `Material` / `BackdropConfig` (or a canonical config struct) from `lumina` so the builder does not maintain a duplicate hand-synced schema.
+- [ ] **`Panel::material(...)` and container forwarding (lumina-ui):** `Panel` and containers accept a full `Material` / `BackdropConfig` instead of only `backdrop(blur_radius)`.
 
 #### Interactions with Other Sections
 
-- **§1.3 Inspector**: the material editor is a new inspector section, following the same pattern as style overrides (collapsible, per-selection).
-- **§3.1 Design Tokens**: named materials are conceptually similar to design tokens — a named, reusable value that propagates changes. Phase 3 could unify them, but materials work standalone in Phase 1.
-- **§1.5 Export**: material export follows the same pattern as widget export — named materials become functions, inline materials become expressions.
-- **§1.8 Design Linting**: lint could warn about performance-heavy material stacks (e.g., multiple overlapping backdrop blurs), or materials with settings that require features the target platform doesn't support.
-- **§1.10 Artboards**: materials render identically across artboard sizes — they're resolution-independent (SDF rendering).
+- **§1.3 Inspector**: keeps only the lightweight `MaterialRef` picker and jump-to-Materials action; full tuning lives in the dedicated Materials view.
+- **§3.1 Design Tokens**: named materials behave like reusable design tokens and can unify with Phase 3 token propagation later.
+- **§1.5 Export**: named materials become functions in `ui.rs` and also back the Materials view's "Copy Rust" button.
+- **§1.8 Design Linting**: can warn about expensive material stacks (multiple overlapping backdrop blurs) or unsupported target features.
+- **§1.10 Artboards**: materials render identically across artboard sizes (SDF rendering).
 
 #### Prerequisites
 
-- §1.3 Inspector must be functional (material editor lives in the inspector)
-- §1.1 Description Format NodeStyle must support the `material` field
-- lumina-ui Panel must accept richer material configuration (upstream)
+- Engine Milestones 1–2 (scroll-container backdrop fix, `compositor.rs` consolidation)
+- §1.1 Description Format `NodeStyle::material` and `Project::materials`
+- Upstream `lumina` `serde` material config and `lumina-ui` `Panel::material(...)`
 
 ### 1.16 Node States
 
