@@ -1077,6 +1077,7 @@ impl StudioTheme {
                 border_left: None,
                 indicator_radius: 1.0,
                 active_gloss: None,
+                active_border: None,
                 tab_corner_radii: [0.0; 4],
                 text: TextTier::Control,
             },
