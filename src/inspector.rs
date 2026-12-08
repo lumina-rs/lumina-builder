@@ -306,6 +306,27 @@ impl InspectorState {
             );
         }
 
+        // Repeater section (containers only) — placed directly below widget
+        // properties so container repeaters are discoverable without scrolling
+        // past all style overrides.
+        if node.widget.is_container() {
+            items.push(divider().build());
+            items.push(
+                label("Repeater")
+                    .typography(small)
+                    .color(tc.text)
+                    .weight(FontWeight::Medium)
+                    .build(),
+            );
+            items.extend(build_repeater_editors(
+                &edits,
+                &self.cache,
+                id,
+                node.repeater.as_ref(),
+                &*theme,
+            ));
+        }
+
         // Style overrides section
         #[cfg(feature = "profiler")]
         let style_start = Instant::now();
@@ -328,25 +349,6 @@ impl InspectorState {
 
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("inspector:style_editors", style_start.elapsed());
-
-        // Repeater section (containers only)
-        if node.widget.is_container() {
-            items.push(divider().build());
-            items.push(
-                label("Repeater")
-                    .typography(small)
-                    .color(tc.text)
-                    .weight(FontWeight::Medium)
-                    .build(),
-            );
-            items.extend(build_repeater_editors(
-                &edits,
-                &self.cache,
-                id,
-                node.repeater.as_ref(),
-                &*theme,
-            ));
-        }
 
         // Events section
         items.push(divider().build());

@@ -27,7 +27,7 @@ use lumina_ui::widgets::{
 
 use crate::description::{
     AppTheme, BadgeVariant, ButtonVariant, FontWeight as DescFontWeight, NodeStyle, Project,
-    Widget, WidgetNode,
+    RepeaterBinding, Widget, WidgetNode,
 };
 use crate::edit;
 use crate::shortcuts;
@@ -301,6 +301,27 @@ pub struct CanvasDragPayload {
 pub struct PaletteDragPayload {
     /// The widget to instantiate on drop.
     pub widget: Widget,
+    /// Optional preset name for compound palette entries (e.g., `"Repeater"`).
+    pub name: Option<String>,
+    /// Optional repeater binding attached when dropped.
+    pub repeater: Option<RepeaterBinding>,
+}
+
+impl PaletteDragPayload {
+    /// Instantiates a fresh [`WidgetNode`] from this palette entry.
+    pub fn to_node(&self) -> WidgetNode {
+        let mut node = WidgetNode::new(self.widget.clone());
+        if let Some(ref name) = self.name {
+            node = node.with_name(name);
+        }
+        if let Some(ref repeater) = self.repeater {
+            node = node.with_repeater(repeater.clone()).with_style(NodeStyle {
+                width: Some(crate::description::Dimension::Percent(100.0)),
+                ..Default::default()
+            });
+        }
+        node
+    }
 }
 
 /// Clipboard contents for copy/paste within the builder.
@@ -571,12 +592,24 @@ impl CanvasState {
                     // Right-clicked on a node — full context menu
                     let proj = canvas.project.get_untracked();
                     let idx = canvas.active_screen.get_untracked();
-                    let (is_container, is_locked, is_hidden) = proj
+                    let (is_container, is_repeater, is_locked, is_hidden) = proj
                         .screens
                         .get(idx)
                         .and_then(|s| s.root.find_node(nid))
-                        .map(|n| (n.widget.is_container(), n.locked, n.hidden))
-                        .unwrap_or((false, false, false));
+                        .map(|n| {
+                            (
+                                n.widget.is_container(),
+                                n.repeater.is_some(),
+                                n.locked,
+                                n.hidden,
+                            )
+                        })
+                        .unwrap_or((false, false, false, false));
+                    let repeater_label = if is_repeater {
+                        "Disable Repeater"
+                    } else {
+                        "Enable Repeater"
+                    };
                     let lock_label = if is_locked { "Unlock" } else { "Lock" };
                     let hide_label = if is_hidden { "Show" } else { "Hide" };
                     let nid = nid.clone();
@@ -650,6 +683,14 @@ impl CanvasState {
                             .action({
                                 let c = c.clone();
                                 move || c.unwrap_selected()
+                            })
+                            .into(),
+                        menu_item(repeater_label)
+                            .disabled(!is_container)
+                            .action({
+                                let c = c.clone();
+                                let nid = nid.clone();
+                                move || c.toggle_repeater(&nid)
                             })
                             .into(),
                         menu_separator(),
@@ -1177,6 +1218,31 @@ impl CanvasState {
         });
     }
 
+    /// Toggle repeater binding on a container node (no-op on non-containers).
+    pub fn toggle_repeater(&self, node_id: &str) {
+        let is_container = {
+            let proj = self.project.get_untracked();
+            let idx = self.active_screen.get_untracked();
+            proj.screens
+                .get(idx)
+                .and_then(|s| s.root.find_node(node_id))
+                .is_some_and(|n| n.widget.is_container())
+        };
+        if !is_container {
+            return;
+        }
+        let id = node_id.to_string();
+        self.edit_active_root(|root| {
+            if let Some(node) = root.find_node_mut(&id) {
+                node.repeater = if node.repeater.is_some() {
+                    None
+                } else {
+                    Some(RepeaterBinding::default())
+                };
+            }
+        });
+    }
+
     /// Rename a node. Empty or whitespace-only names clear the custom name
     /// (the node falls back to its widget type name in the layers tree and
     /// inspector). Trims surrounding whitespace.
@@ -1385,12 +1451,10 @@ impl CanvasState {
 
         for i in 1..repeater.sample_count {
             for child in &node.children {
-                let grandchildren = child
-                    .children
-                    .iter()
-                    .map(|c| self.render_node(c, app_theme))
-                    .collect();
-                views.push(preview_copy_view(child, grandchildren, i, app_theme));
+                if child.hidden {
+                    continue;
+                }
+                views.push(preview_copy_view(child, i, app_theme));
             }
         }
 
@@ -1462,9 +1526,11 @@ impl CanvasState {
                 }
             });
 
-        // Apply selection highlight and resize handles
+        // Apply selection highlight and resize handles as inset overlays inside
+        // the wrapper bounds so `Overflow::Hidden` parents (ScrollView, artboard)
+        // never clip the left/top border or corner handles.
         if is_selected {
-            wrapper = wrapper.with_style(|s| s.outline(2.0, SELECTION_COLOR));
+            wrapper = wrapper.child(build_selection_frame());
 
             // Corner handles showing the selection boundary (single selection only)
             if self.selection.get_untracked().len() == 1 {
@@ -1526,14 +1592,14 @@ impl CanvasState {
                                 });
                             }
                         } else if let Some(payload) = data.get::<PaletteDragPayload>() {
-                            let widget = payload.widget.clone();
+                            let new_node = payload.to_node();
                             let idx = active_screen.get_untracked();
                             let target_id = container_id.clone();
                             edit::commit(&project, &undo, &toasts, move |proj| {
                                 if let Some(screen) = proj.screens.get_mut(idx)
                                     && let Some(target) = screen.root.find_node_mut(&target_id)
                                 {
-                                    target.children.push(WidgetNode::new(widget));
+                                    target.children.push(new_node);
                                 }
                             });
                         }
@@ -1593,26 +1659,38 @@ fn hidden_node_view() -> View {
     View::new().style(Style::new().size(0.0, 0.0))
 }
 
+/// Renders a non-interactive preview subtree for repeater copies without
+/// selection wrappers, outlines, handles, or pointer handlers.
+fn render_preview_subtree(node: &WidgetNode, app_theme: &dyn Theme) -> View {
+    if node.hidden {
+        return hidden_node_view();
+    }
+    let child_views: Vec<View> = node
+        .children
+        .iter()
+        .map(|c| render_preview_subtree(c, app_theme))
+        .collect();
+    let mut widget_view = if node.widget.is_container() && node.children.is_empty() {
+        build_empty_container_placeholder(node.widget.type_name(), app_theme)
+    } else {
+        render_widget(&node.widget, &node.style, child_views, app_theme)
+    };
+    if node.style.height.is_some() || (node.style.flex_grow.is_some() && node.widget.is_container())
+    {
+        widget_view = widget_view.with_style(|s| s.flex_grow(1.0));
+    }
+    View::new()
+        .style(wrapper_layout_style(&node.widget, &node.style, false).pointer_events_none())
+        .child(widget_view)
+}
+
 /// One faded copy of a repeater's template child, the `copy`th after the
 /// template itself.
 #[inline(never)]
-fn preview_copy_view(
-    child: &WidgetNode,
-    grandchildren: Vec<View>,
-    copy: usize,
-    app_theme: &dyn Theme,
-) -> View {
-    let mut preview = render_widget(&child.widget, &child.style, grandchildren, app_theme)
-        .with_style(|s| s.opacity(0.4));
-    if child.style.height.is_some()
-        || (child.style.flex_grow.is_some() && child.widget.is_container())
-    {
-        preview = preview.with_style(|s| s.flex_grow(1.0));
-    }
-    View::new()
+fn preview_copy_view(child: &WidgetNode, copy: usize, app_theme: &dyn Theme) -> View {
+    render_preview_subtree(child, app_theme)
         .key(format!("rep-{}-{}", copy - 1, child.id.0))
-        .style(wrapper_layout_style(&child.widget, &child.style, false))
-        .child(preview)
+        .with_style(|s| s.opacity(0.4))
 }
 
 /// Computes the outer layout/flex style for a canvas selection wrapper so the
@@ -2274,11 +2352,24 @@ fn collect_selectable_ids(node: &WidgetNode, ids: &mut Vec<String>) {
 /// Size of a selection handle in logical pixels.
 const HANDLE_SIZE: f32 = 6.0;
 
-/// Half the handle size (for centering on corners).
-const HANDLE_HALF: f32 = HANDLE_SIZE / 2.0;
+/// Inset selection border overlay rendered inside the node's own bounding box
+/// so clipping containers (`ScrollView`, artboard) never slice off an edge.
+fn build_selection_frame() -> View {
+    View::new().key("selection-frame").style(
+        Style::new()
+            .absolute()
+            .left(0.0)
+            .top(0.0)
+            .right(0.0)
+            .bottom(0.0)
+            .border(2.0, SELECTION_COLOR)
+            .pointer_events_none(),
+    )
+}
 
 /// Builds visual selection handles at the four corners of a selected widget.
-/// These indicate the selection boundary — constraint editing is done in the inspector.
+/// Inset flush to the selection frame corners so clipping ancestors never cut
+/// off the outer half of a handle.
 fn build_selection_handles() -> Vec<View> {
     let handle = |key: &'static str,
                   left: Option<f32>,
@@ -2306,34 +2397,10 @@ fn build_selection_handles() -> Vec<View> {
     };
 
     vec![
-        handle(
-            "handle-nw",
-            Some(-HANDLE_HALF),
-            Some(-HANDLE_HALF),
-            None,
-            None,
-        ),
-        handle(
-            "handle-ne",
-            None,
-            Some(-HANDLE_HALF),
-            Some(-HANDLE_HALF),
-            None,
-        ),
-        handle(
-            "handle-sw",
-            Some(-HANDLE_HALF),
-            None,
-            None,
-            Some(-HANDLE_HALF),
-        ),
-        handle(
-            "handle-se",
-            None,
-            None,
-            Some(-HANDLE_HALF),
-            Some(-HANDLE_HALF),
-        ),
+        handle("handle-nw", Some(0.0), Some(0.0), None, None),
+        handle("handle-ne", None, Some(0.0), Some(0.0), None),
+        handle("handle-sw", Some(0.0), None, None, Some(0.0)),
+        handle("handle-se", None, None, Some(0.0), Some(0.0)),
     ]
 }
 
@@ -2787,6 +2854,8 @@ mod tests {
                 text: "OK".to_string(),
                 variant: ButtonVariant::Primary,
             },
+            name: None,
+            repeater: None,
         };
         let data = DragData::new(payload);
         assert!(data.get::<PaletteDragPayload>().is_some());
@@ -3430,6 +3499,110 @@ mod tests {
             sld.width > 700.0,
             "Slider should span artboard inner width, got width={}",
             sld.width
+        );
+    }
+
+    #[test]
+    fn repeater_preview_copies_do_not_duplicate_selection_frame() {
+        use lumina::ViewTree;
+        use lumina_ui::theme::ObsidianTheme;
+
+        let checkbox = WidgetNode::new(Widget::Checkbox {
+            label: "Item".into(),
+            checked: false,
+        });
+        let checkbox_id = checkbox.id.0.clone();
+        let row = WidgetNode::new(Widget::HStack { gap: Some(8.0) }).with_child(checkbox);
+        let repeater = WidgetNode::new(Widget::VStack { gap: Some(8.0) })
+            .with_repeater(RepeaterBinding {
+                collection: "state.items".into(),
+                sample_count: 4,
+                ..Default::default()
+            })
+            .with_child(row);
+        let root = WidgetNode::new(Widget::ScrollView).with_child(repeater);
+
+        let canvas = test_canvas();
+        canvas.selection.update(|s| {
+            s.insert(checkbox_id);
+        });
+        let theme = ObsidianTheme::new();
+        let view = canvas.build(&root, 400.0, 300.0, &theme);
+        let mut tree = ViewTree::new(view).expect("canvas tree");
+        tree.compute_layout(600.0, 400.0).expect("layout");
+
+        let mut frame_count = 0usize;
+        let mut handle_count = 0usize;
+        tree.for_each_view(|v| {
+            if let Some(k) = v.get_key() {
+                if k == "selection-frame" {
+                    frame_count += 1;
+                } else if k.starts_with("handle-") {
+                    handle_count += 1;
+                }
+            }
+        });
+        assert_eq!(
+            frame_count, 1,
+            "only the editable template row should render a selection frame, not preview copies"
+        );
+        assert_eq!(
+            handle_count, 4,
+            "only the editable template row should render corner handles"
+        );
+
+        let artboard_id = tree.find_view_by_key("artboard").expect("artboard");
+        let ab = tree.get_bounds(artboard_id).expect("artboard bounds");
+        let frame_id = tree
+            .find_view_by_key("selection-frame")
+            .expect("selection-frame");
+        let fb = tree.get_bounds(frame_id).expect("frame bounds");
+        assert!(
+            fb.x >= ab.x && fb.y >= ab.y,
+            "inset selection frame must not extend outside left/top clip bounds: frame={fb:?}, artboard={ab:?}"
+        );
+    }
+
+    #[test]
+    fn toggle_repeater_enables_and_disables_on_containers_only() {
+        let canvas = test_canvas();
+        let leaf = WidgetNode::new(Widget::Label { text: "Hi".into() });
+        let leaf_id = leaf.id.0.clone();
+        let stack = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(leaf);
+        let stack_id = stack.id.0.clone();
+        canvas.project.update(|p| {
+            p.screens[0].root = WidgetNode::new(Widget::VStack { gap: None }).with_child(stack);
+        });
+
+        // Non-container is a no-op
+        canvas.toggle_repeater(&leaf_id);
+        assert!(
+            canvas.project.get_untracked().screens[0]
+                .root
+                .find_node(&leaf_id)
+                .unwrap()
+                .repeater
+                .is_none()
+        );
+
+        // Container toggles on then off
+        canvas.toggle_repeater(&stack_id);
+        assert!(
+            canvas.project.get_untracked().screens[0]
+                .root
+                .find_node(&stack_id)
+                .unwrap()
+                .repeater
+                .is_some()
+        );
+        canvas.toggle_repeater(&stack_id);
+        assert!(
+            canvas.project.get_untracked().screens[0]
+                .root
+                .find_node(&stack_id)
+                .unwrap()
+                .repeater
+                .is_none()
         );
     }
 }

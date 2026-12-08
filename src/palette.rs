@@ -18,7 +18,7 @@ use lumina_ui::widgets::{
 use lumina_ui::{Radius, ScrollController};
 
 use crate::canvas::PaletteDragPayload;
-use crate::description::{Project, Widget, WidgetNode};
+use crate::description::{Dimension, NodeStyle, Project, RepeaterBinding, Widget, WidgetNode};
 use crate::edit;
 use crate::undo::UndoStack;
 
@@ -161,6 +161,10 @@ const CATEGORIES: &[WidgetCategory] = &[
         name: "Data",
         widgets: &[
             WidgetEntry {
+                name: "Repeater",
+                description: "Stack container that repeats its children once per collection item",
+            },
+            WidgetEntry {
                 name: "Table",
                 description: "Data grid with typed columns and sortable headers",
             },
@@ -226,12 +230,51 @@ const CATEGORIES: &[WidgetCategory] = &[
     },
 ];
 
-/// Every widget type the palette offers.
+/// Every raw widget type name the palette offers (excludes compound presets
+/// like `"Repeater"` which instantiate a configured container).
 #[cfg(test)]
 pub(crate) fn widget_type_names() -> impl Iterator<Item = &'static str> {
-    CATEGORIES
-        .iter()
-        .flat_map(|category| category.widgets.iter().map(|widget| widget.name))
+    CATEGORIES.iter().flat_map(|category| {
+        category
+            .widgets
+            .iter()
+            .filter(|entry| entry.name != "Repeater")
+            .map(|widget| widget.name)
+    })
+}
+
+/// Builds the drag payload for a palette entry.
+fn palette_drag_payload(entry_name: &str) -> PaletteDragPayload {
+    if entry_name == "Repeater" {
+        return PaletteDragPayload {
+            widget: Widget::VStack { gap: Some(8.0) },
+            name: Some("Repeater".into()),
+            repeater: Some(RepeaterBinding::default()),
+        };
+    }
+    PaletteDragPayload {
+        widget: Widget::default_for_type(entry_name).unwrap_or(Widget::Label {
+            text: entry_name.to_string(),
+        }),
+        name: None,
+        repeater: None,
+    }
+}
+
+/// Builds a fresh `WidgetNode` for a palette entry (click-to-add).
+fn build_palette_node(entry_name: &str) -> Option<WidgetNode> {
+    if entry_name == "Repeater" {
+        return Some(
+            WidgetNode::new(Widget::VStack { gap: Some(8.0) })
+                .with_name("Repeater")
+                .with_repeater(RepeaterBinding::default())
+                .with_style(NodeStyle {
+                    width: Some(Dimension::Percent(100.0)),
+                    ..Default::default()
+                }),
+        );
+    }
+    Widget::default_for_type(entry_name).map(WidgetNode::new)
 }
 
 // =============================================================================
@@ -427,12 +470,7 @@ impl PaletteState {
             });
 
         // Draggable wraps the row
-        let drag_widget = Widget::default_for_type(widget_name).unwrap_or(Widget::Label {
-            text: widget_name.to_string(),
-        });
-        let drag_data = DragData::new(PaletteDragPayload {
-            widget: drag_widget,
-        });
+        let drag_data = DragData::new(palette_drag_payload(widget_name));
         draggable(item_row, drag_data).build()
     }
 }
@@ -465,10 +503,9 @@ fn add_widget_to_project(
             return;
         };
         let root = &mut screen.root;
-        let Some(widget) = Widget::default_for_type(&type_name) else {
+        let Some(node) = build_palette_node(&type_name) else {
             return;
         };
-        let node = WidgetNode::new(widget);
         new_id.set(Some(node.id.0.clone()));
 
         // Insert into the sole selected container, if unambiguous
@@ -636,5 +673,33 @@ mod tests {
             search_before.y + search_before.height,
             viewport_rect.y
         );
+    }
+
+    #[test]
+    fn palette_repeater_entry_inserts_configured_repeater_container() {
+        let project = Signal::new(Project::new("Test"));
+        let active_screen = Signal::new(0);
+        let selection = Signal::new(HashSet::new());
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let toasts = ToastHost::new();
+
+        add_widget_to_project(
+            &project,
+            &active_screen,
+            &selection,
+            &undo,
+            &toasts,
+            "Repeater",
+        );
+
+        let proj = project.get_untracked();
+        let added = proj.screens[0]
+            .root
+            .children
+            .last()
+            .expect("repeater added");
+        assert!(matches!(added.widget, Widget::VStack { .. }));
+        assert_eq!(added.name.as_deref(), Some("Repeater"));
+        assert!(added.repeater.is_some());
     }
 }

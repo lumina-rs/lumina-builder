@@ -12,15 +12,17 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use lumina::{Color, CursorStyle, EventResult, Key, KeyEvent, Role, Signal, Style, View};
+use lumina::{
+    AlignItems, Color, CursorStyle, EventResult, Key, KeyEvent, Role, Signal, Style, View,
+};
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::label;
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::ThemeContext;
-use lumina_ui::theme::{StyledText, TextTier};
+use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{
-    MenuEntry, TextFieldState, TreeNode, icon, menu, menu_item, menu_separator, panel, scroll_view,
-    text_input, tree_view,
+    MenuEntry, ScrollAxis, TextFieldState, TreeNode, icon, menu, menu_item, menu_separator, panel,
+    scroll_view, text_input, tree_view,
 };
 use lumina_ui::{Radius, ScrollController};
 
@@ -54,6 +56,8 @@ struct NodeData {
     hidden: bool,
     /// Whether this node is locked.
     locked: bool,
+    /// If this container is a repeater, its preview copy count (shown as `×N`).
+    repeater_count: Option<usize>,
 }
 
 // =============================================================================
@@ -105,7 +109,7 @@ impl TreePanelState {
         Self {
             canvas,
             expanded: Signal::new(HashSet::new()),
-            scroll: ScrollController::new(0.0, 0.0).key_prefix("layers"),
+            scroll: ScrollController::both(0.0, 0.0, 0.0, 0.0).key_prefix("layers"),
             last_revealed: Signal::new(None),
             ctx_visible: Signal::new(false),
             ctx_position: Signal::new((0.0, 0.0)),
@@ -298,12 +302,52 @@ impl TreePanelState {
             } else {
                 tc.text
             };
-            label(&data.display_name)
+            let name_view = label(&data.display_name)
                 .typography(small)
                 .color(color)
-                .truncate()
-                .build()
+                .build();
+            if let Some(count) = data.repeater_count {
+                let badge_bg = if is_selected {
+                    Color::WHITE.with_alpha(0.18)
+                } else {
+                    tc.primary.with_alpha(0.18)
+                };
+                let badge_fg = if is_selected {
+                    Color::WHITE
+                } else {
+                    tc.primary
+                };
+                let badge = View::new()
+                    .style(
+                        Style::new()
+                            .padding_left(Space::Px(5.0))
+                            .padding_right(Space::Px(5.0))
+                            .padding_top(Space::Px(1.0))
+                            .padding_bottom(Space::Px(1.0))
+                            .corner_radius(Radius::Px(4.0))
+                            .background(badge_bg)
+                            .flex_shrink(0.0),
+                    )
+                    .child(
+                        label(format!("\u{00D7}{count}"))
+                            .font_size((small.size - 1.0).max(9.0))
+                            .color(badge_fg)
+                            .build(),
+                    );
+                View::new()
+                    .style(
+                        Style::new()
+                            .row()
+                            .align(AlignItems::Center)
+                            .gap(Space::Px(6.0)),
+                    )
+                    .children(vec![name_view, badge])
+            } else {
+                name_view
+            }
         })
+        .indent_width(12.0)
+        .horizontal_overflow(true)
         .expanded_signal(self.expanded.clone())
         .on_select({
             let selection = self.canvas.selection.clone();
@@ -418,7 +462,11 @@ impl TreePanelState {
 
         let tree = tv.build();
 
-        let scrollable = scroll_view(tree).controller(&self.scroll).fill().build();
+        let scrollable = scroll_view(tree)
+            .axis(ScrollAxis::Both)
+            .controller(&self.scroll)
+            .fill()
+            .build();
 
         // ── Shared context menu (single registration for the whole panel) ──
         let ctx_registration = self.build_context_menu_registration();
@@ -464,12 +512,24 @@ impl TreePanelState {
         let items: Vec<MenuEntry> = if let Some(ref nid) = target {
             let proj = canvas.project.get_untracked();
             let idx = canvas.active_screen.get_untracked();
-            let (is_container, is_locked, is_hidden) = proj
+            let (is_container, is_repeater, is_locked, is_hidden) = proj
                 .screens
                 .get(idx)
                 .and_then(|s| s.root.find_node(nid))
-                .map(|n| (n.widget.is_container(), n.locked, n.hidden))
-                .unwrap_or((false, false, false));
+                .map(|n| {
+                    (
+                        n.widget.is_container(),
+                        n.repeater.is_some(),
+                        n.locked,
+                        n.hidden,
+                    )
+                })
+                .unwrap_or((false, false, false, false));
+            let repeater_label = if is_repeater {
+                "Disable Repeater"
+            } else {
+                "Enable Repeater"
+            };
             let lock_label = if is_locked { "Unlock" } else { "Lock" };
             let hide_label = if is_hidden { "Show" } else { "Hide" };
 
@@ -586,6 +646,14 @@ impl TreePanelState {
                         move || c.unwrap_selected()
                     })
                     .into(),
+                menu_item(repeater_label)
+                    .disabled(!is_container)
+                    .action({
+                        let c = canvas.clone();
+                        let id = nid_owned.clone();
+                        move || c.toggle_repeater(&id)
+                    })
+                    .into(),
                 menu_separator(),
                 menu_item(lock_label)
                     .action({
@@ -643,6 +711,7 @@ fn convert_node(node: &WidgetNode, id_map: &mut HashMap<u64, String>) -> TreeNod
         type_name: node.widget.type_name(),
         hidden: node.hidden,
         locked: node.locked,
+        repeater_count: node.repeater.as_ref().map(|r| r.sample_count),
     };
 
     let children: Vec<TreeNode<NodeData>> = node
@@ -1125,8 +1194,8 @@ mod tests {
     }
 
     #[test]
-    fn long_layer_names_truncate_without_overlapping_rows() {
-        use lumina::{Role, TextMeasurer, TextOverflow, ViewTree};
+    fn long_layer_names_scroll_horizontally_without_overlapping_rows() {
+        use lumina::{Role, TextMeasurer, ViewTree};
 
         struct FixedCharMeasurer;
         impl TextMeasurer for FixedCharMeasurer {
@@ -1177,12 +1246,6 @@ mod tests {
             if let Some(tc) = v.text_content()
                 && (tc.text == "Design system tokens" || tc.text == "API authentication flow")
             {
-                assert_eq!(
-                    tc.overflow,
-                    TextOverflow::Ellipsis,
-                    "layer label '{}' should truncate with ellipsis",
-                    tc.text
-                );
                 let bounds = tree.get_bounds(v.id()).expect("label bounds");
                 assert!(
                     bounds.height <= 28.0,
@@ -1190,10 +1253,26 @@ mod tests {
                     tc.text,
                     bounds.height
                 );
+                let expected_w = tc.text.chars().count() as f32 * 8.0;
+                assert!(
+                    bounds.width >= expected_w - 1.0,
+                    "layer label '{}' should keep its full readable width (~{}px) inside horizontal scroll, got {}px",
+                    tc.text,
+                    expected_w,
+                    bounds.width
+                );
                 checked += 1;
             }
         });
         assert_eq!(checked, 2);
+
+        let (content_w, _) = tree
+            .content_size_by_key("layers-scroll-viewport")
+            .expect("layers scroll viewport content size");
+        assert!(
+            content_w > 200.0,
+            "wide layer names must expand horizontal scroll extent beyond 200px, got {content_w}"
+        );
 
         // Tree items must stay strictly stacked without vertical overlap.
         let mut row_tops: Vec<(f32, f32)> = Vec::new();
