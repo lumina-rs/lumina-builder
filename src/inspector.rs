@@ -23,8 +23,8 @@ use lumina_ui::{Radius, ScrollController, ScrollState};
 
 use crate::description::{
     AlignItems, BadgeVariant, ButtonVariant, ColorValue, Dimension, Edges, EventAction,
-    FontWeight as DescFontWeight, JustifyContent, NavMode, NodeStyle, Project, RepeaterBinding,
-    Screen, TextTier as DescTextTier, Widget, WidgetNode,
+    FontWeight as DescFontWeight, ImageFit, JustifyContent, NavMode, NodeStyle, Project,
+    RepeaterBinding, Screen, TableColumnDef, TextTier as DescTextTier, Widget, WidgetNode,
 };
 use crate::edit;
 use crate::undo::UndoStack;
@@ -216,18 +216,20 @@ impl InspectorState {
             return build_panel(header, screen_items, &self.scroll);
         }
 
-        // Multi-selection
+        // Multi-selection — bulk wrap, visibility/lock, clear styles, delete
         if sel.len() > 1 {
-            return build_panel(
-                header,
-                vec![
-                    label(format!("{} widgets selected", sel.len()))
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build(),
-                ],
-                &self.scroll,
-            );
+            let multi_key = format!("__multi_{}__", sel.len());
+            {
+                let mut cache = self.cache.borrow_mut();
+                let changed = cache.node_id.as_deref() != Some(multi_key.as_str());
+                cache.ensure_for(&multi_key);
+                if changed {
+                    self.scroll.scroll_signal().set(ScrollState::new());
+                }
+            }
+            let multi_items =
+                build_multi_selection_inspector(&edits, &self.selection, doc, &sel, &*theme);
+            return build_panel(header, multi_items, &self.scroll);
         }
 
         // Single selection
@@ -653,6 +655,239 @@ fn build_screen_inspector(
 }
 
 // =============================================================================
+// Multi-Selection Inspector (shown when 2+ widgets are selected)
+// =============================================================================
+
+fn build_multi_selection_inspector(
+    doc: &DocRef,
+    selection: &Signal<HashSet<String>>,
+    root: &WidgetNode,
+    selected_ids: &HashSet<String>,
+    theme: &dyn lumina_ui::theme::Theme,
+) -> Vec<View> {
+    let tc = theme.colors();
+    let small = theme.text_style(TextTier::Caption);
+
+    let mut type_counts: std::collections::BTreeMap<&'static str, usize> =
+        std::collections::BTreeMap::new();
+    let mut all_hidden = true;
+    let mut all_locked = true;
+    let mut any_styled = false;
+    let mut deletable_count = 0usize;
+    let mut found_count = 0usize;
+
+    for id in selected_ids {
+        if let Some(node) = root.find_node(id) {
+            found_count += 1;
+            *type_counts.entry(node.widget.type_name()).or_insert(0) += 1;
+            if !node.hidden {
+                all_hidden = false;
+            }
+            if !node.locked {
+                all_locked = false;
+            }
+            if !node.style.is_empty() {
+                any_styled = true;
+            }
+            if node.id.0 != root.id.0 {
+                deletable_count += 1;
+            }
+        }
+    }
+
+    let breakdown: String = type_counts
+        .into_iter()
+        .map(|(ty, n)| {
+            if n == 1 {
+                format!("1 {ty}")
+            } else {
+                format!("{n} {ty}s")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let identity = vstack(vec![
+        label(format!("{found_count} widgets selected"))
+            .typography(theme.text_style(TextTier::Subheading))
+            .color(tc.text)
+            .weight(FontWeight::Bold)
+            .build(),
+        label(breakdown)
+            .typography(small)
+            .color(tc.text_secondary)
+            .build(),
+    ])
+    .gap(Space::Xs)
+    .build()
+    .with_style(|s| s.width_percent(100.0));
+
+    let ids_vec: Vec<String> = selected_ids.iter().cloned().collect();
+
+    // Wrap buttons (VStack / HStack / Panel)
+    let make_wrap_btn = |btn_label: &str, make_container: fn() -> Widget| {
+        let doc = doc.clone();
+        let selection = selection.clone();
+        let ids = ids_vec.clone();
+        widgets::button(btn_label)
+            .variant(widgets::ButtonVariant::Secondary)
+            .build()
+            .on_click_event(move |_| {
+                let ids_for_edit = ids.clone();
+                let new_wrapper_id: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+                let cap = new_wrapper_id.clone();
+                doc.update_active_root(move |root| {
+                    let Some(first_id) = ids_for_edit.first() else {
+                        return;
+                    };
+                    let Some((parent_children, first_idx)) = root.find_parent_of_mut(first_id)
+                    else {
+                        return;
+                    };
+                    let mut indices: Vec<usize> = parent_children
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| ids_for_edit.contains(&c.id.0))
+                        .map(|(i, _)| i)
+                        .collect();
+                    if indices.is_empty() {
+                        return;
+                    }
+                    indices.sort_unstable();
+                    let mut removed: Vec<WidgetNode> = Vec::with_capacity(indices.len());
+                    for &i in indices.iter().rev() {
+                        removed.push(parent_children.remove(i));
+                    }
+                    removed.reverse();
+                    let wrapper = WidgetNode::new(make_container()).with_children(removed);
+                    *cap.borrow_mut() = Some(wrapper.id.0.clone());
+                    let insert_pos = first_idx.min(parent_children.len());
+                    parent_children.insert(insert_pos, wrapper);
+                });
+                if let Some(wid) = new_wrapper_id.borrow_mut().take() {
+                    selection.set(HashSet::from([wid]));
+                }
+                EventResult::Consume
+            })
+    };
+
+    let wrap_row = hstack(vec![
+        make_wrap_btn("VStack", || Widget::VStack { gap: Some(8.0) }),
+        make_wrap_btn("HStack", || Widget::HStack { gap: Some(8.0) }),
+        make_wrap_btn("Panel", || Widget::Panel { glass: None }),
+    ])
+    .gap(Space::Xs)
+    .build()
+    .with_style(|s| s.width_percent(100.0));
+
+    // Bulk state actions: Hide/Show, Lock/Unlock, Clear Styles, Delete
+    let hide_btn = widgets::button(if all_hidden { "Show All" } else { "Hide All" })
+        .variant(widgets::ButtonVariant::Ghost)
+        .build()
+        .on_click_event({
+            let doc = doc.clone();
+            let ids = ids_vec.clone();
+            let target_hidden = !all_hidden;
+            move |_| {
+                let ids = ids.clone();
+                doc.update_active_root(move |root| {
+                    for id in &ids {
+                        if let Some(node) = root.find_node_mut(id) {
+                            node.hidden = target_hidden;
+                        }
+                    }
+                });
+                EventResult::Consume
+            }
+        });
+
+    let lock_btn = widgets::button(if all_locked { "Unlock All" } else { "Lock All" })
+        .variant(widgets::ButtonVariant::Ghost)
+        .build()
+        .on_click_event({
+            let doc = doc.clone();
+            let ids = ids_vec.clone();
+            let target_locked = !all_locked;
+            move |_| {
+                let ids = ids.clone();
+                doc.update_active_root(move |root| {
+                    for id in &ids {
+                        if let Some(node) = root.find_node_mut(id) {
+                            node.locked = target_locked;
+                        }
+                    }
+                });
+                EventResult::Consume
+            }
+        });
+
+    let visibility_row = hstack(vec![hide_btn, lock_btn])
+        .gap(Space::Xs)
+        .build()
+        .with_style(|s| s.width_percent(100.0));
+
+    let clear_styles_btn = widgets::button("Clear Style Overrides")
+        .variant(widgets::ButtonVariant::Ghost)
+        .disabled(!any_styled)
+        .build()
+        .on_click_event({
+            let doc = doc.clone();
+            let ids = ids_vec.clone();
+            move |_| {
+                if !any_styled {
+                    return EventResult::Consume;
+                }
+                let ids = ids.clone();
+                doc.update_active_root(move |root| {
+                    for id in &ids {
+                        if let Some(node) = root.find_node_mut(id) {
+                            node.style = NodeStyle::default();
+                        }
+                    }
+                });
+                EventResult::Consume
+            }
+        });
+
+    let delete_btn = widgets::button("Delete Selected")
+        .variant(widgets::ButtonVariant::Danger)
+        .disabled(deletable_count == 0)
+        .build()
+        .on_click_event({
+            let doc = doc.clone();
+            let selection = selection.clone();
+            let ids = ids_vec;
+            move |_| {
+                if deletable_count == 0 {
+                    return EventResult::Consume;
+                }
+                let ids = ids.clone();
+                doc.update_active_root(move |root| {
+                    for id in &ids {
+                        if root.id.0 != *id {
+                            root.remove_node(id);
+                        }
+                    }
+                });
+                selection.update(|s| s.clear());
+                EventResult::Consume
+            }
+        });
+
+    vec![
+        identity,
+        divider().build(),
+        section_group("Wrap In", vec![wrap_row], theme),
+        divider().build(),
+        section_group(
+            "Bulk Actions",
+            vec![visibility_row, clear_styles_btn, delete_btn],
+            theme,
+        ),
+    ]
+}
+
+// =============================================================================
 // Property Editors per Widget Type
 // =============================================================================
 
@@ -666,57 +901,85 @@ fn build_property_editors(
     match widget {
         // ── Layout ──────────────────────────────────────────────────────
         Widget::VStack { gap } | Widget::HStack { gap } => {
-            let mut v = Vec::new();
-            if let Some(g) = gap {
-                v.push(number_editor(
-                    doc,
-                    cache,
-                    node_id,
-                    "Gap",
-                    *g,
-                    NUMBER,
-                    theme,
-                    |w, val| match w {
-                        Widget::VStack { gap } | Widget::HStack { gap } => *gap = Some(val),
-                        _ => {}
-                    },
-                ));
-            }
-            v
+            vec![optional_number_editor(
+                doc,
+                cache,
+                node_id,
+                "Gap",
+                *gap,
+                8.0,
+                NUMBER,
+                1,
+                1.0,
+                theme,
+                |w, val| match w {
+                    Widget::VStack { gap } | Widget::HStack { gap } => *gap = val,
+                    _ => {}
+                },
+            )]
         }
         Widget::Spacer { min_size } => {
-            let mut v = Vec::new();
-            if let Some(ms) = min_size {
-                v.push(number_editor(
-                    doc,
-                    cache,
-                    node_id,
-                    "Min Size",
-                    *ms,
-                    NUMBER,
-                    theme,
-                    |w, val| {
-                        if let Widget::Spacer { min_size } = w {
-                            *min_size = Some(val);
-                        }
-                    },
-                ));
-            }
-            v
-        }
-        Widget::Divider { vertical, .. } => {
-            vec![bool_editor(
+            vec![optional_number_editor(
                 doc,
+                cache,
                 node_id,
-                "Vertical",
-                *vertical,
+                "Min Size",
+                *min_size,
+                16.0,
+                NON_NEGATIVE,
+                1,
+                1.0,
                 theme,
                 |w, val| {
-                    if let Widget::Divider { vertical, .. } = w {
-                        *vertical = val;
+                    if let Widget::Spacer { min_size } = w {
+                        *min_size = val;
                     }
                 },
             )]
+        }
+        Widget::Divider {
+            vertical,
+            thickness,
+            color,
+        } => {
+            vec![
+                bool_editor(doc, node_id, "Vertical", *vertical, theme, |w, val| {
+                    if let Widget::Divider { vertical, .. } = w {
+                        *vertical = val;
+                    }
+                }),
+                optional_number_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Thickness",
+                    *thickness,
+                    1.0,
+                    NON_NEGATIVE.at_least(0.5),
+                    1,
+                    0.5,
+                    theme,
+                    |w, val| {
+                        if let Widget::Divider { thickness, .. } = w {
+                            *thickness = val;
+                        }
+                    },
+                ),
+                widget_color_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Color",
+                    color,
+                    theme.colors().border,
+                    theme,
+                    |w, val| {
+                        if let Widget::Divider { color, .. } = w {
+                            *color = val;
+                        }
+                    },
+                ),
+            ]
         }
 
         // ── Containers ──────────────────────────────────────────────────
@@ -744,24 +1007,23 @@ fn build_property_editors(
             ]
         }
         Widget::Panel { glass } => {
-            let mut v = Vec::new();
-            if let Some(g) = glass {
-                v.push(number_editor(
-                    doc,
-                    cache,
-                    node_id,
-                    "Glass",
-                    *g,
-                    NUMBER,
-                    theme,
-                    |w, val| {
-                        if let Widget::Panel { glass } = w {
-                            *glass = Some(val);
-                        }
-                    },
-                ));
-            }
-            v
+            vec![optional_number_editor(
+                doc,
+                cache,
+                node_id,
+                "Glass Blur",
+                *glass,
+                12.0,
+                NON_NEGATIVE,
+                1,
+                1.0,
+                theme,
+                |w, val| {
+                    if let Widget::Panel { glass } = w {
+                        *glass = val;
+                    }
+                },
+            )]
         }
 
         // ── Input ───────────────────────────────────────────────────────
@@ -831,25 +1093,40 @@ fn build_property_editors(
             ]
         }
         Widget::RadioGroup { options, selected } => {
-            let items_text = options.join(", ");
-            let tc = theme.colors();
-            let small = theme.text_style(TextTier::Caption);
             vec![
-                label(format!("Options: {items_text}"))
-                    .typography(small)
-                    .color(tc.text)
-                    .build(),
-                integer_editor(
+                option_index_editor(
                     doc,
                     cache,
                     node_id,
                     "Selected",
-                    *selected as f32,
-                    NON_NEGATIVE,
+                    options,
+                    Some(*selected),
+                    false,
                     theme,
-                    |w, val| {
-                        if let Widget::RadioGroup { selected, .. } = w {
-                            *selected = val as usize;
+                    |w, idx| {
+                        if let Widget::RadioGroup { selected, .. } = w
+                            && let Some(i) = idx
+                        {
+                            *selected = i;
+                        }
+                    },
+                ),
+                string_list_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Options",
+                    "radio_opt",
+                    options,
+                    1,
+                    "Option",
+                    theme,
+                    |w, list| {
+                        if let Widget::RadioGroup { options, selected } = w {
+                            *options = list;
+                            if !options.is_empty() && *selected >= options.len() {
+                                *selected = options.len() - 1;
+                            }
                         }
                     },
                 ),
@@ -861,7 +1138,7 @@ fn build_property_editors(
             value,
             step,
         } => {
-            let mut v = vec![
+            vec![
                 number_editor(
                     doc,
                     cache,
@@ -886,24 +1163,24 @@ fn build_property_editors(
                         *max = val;
                     }
                 }),
-            ];
-            if let Some(s) = step {
-                v.push(number_editor(
+                optional_number_editor(
                     doc,
                     cache,
                     node_id,
                     "Step",
-                    *s,
-                    NUMBER,
+                    *step,
+                    1.0,
+                    NON_NEGATIVE,
+                    1,
+                    1.0,
                     theme,
                     |w, val| {
                         if let Widget::Slider { step, .. } = w {
-                            *step = Some(val);
+                            *step = val;
                         }
                     },
-                ));
-            }
-            v
+                ),
+            ]
         }
         Widget::TextInput { placeholder, value } => {
             vec![
@@ -932,7 +1209,7 @@ fn build_property_editors(
             value,
             rows,
         } => {
-            let mut v = vec![
+            vec![
                 text_editor(doc, cache, node_id, "Value", value, theme, |w, val| {
                     if let Widget::TextArea { value, .. } = w {
                         *value = val;
@@ -951,93 +1228,180 @@ fn build_property_editors(
                         }
                     },
                 ),
-            ];
-            if let Some(r) = rows {
-                v.push(integer_editor(
+                optional_number_editor(
                     doc,
                     cache,
                     node_id,
                     "Rows",
-                    *r as f32,
-                    TEXT_AREA_ROWS,
+                    rows.map(|r| r as f32),
+                    3.0,
+                    TEXT_AREA_ROWS.at_least(1.0),
+                    0,
+                    1.0,
                     theme,
                     |w, val| {
                         if let Widget::TextArea { rows, .. } = w {
-                            *rows = Some(val as usize);
+                            *rows = val.map(|v| v as usize);
                         }
                     },
-                ));
-            }
-            v
+                ),
+            ]
         }
         Widget::NumberInput {
             value,
+            min,
+            max,
             step,
             precision,
-            ..
         } => {
-            let mut v = vec![number_editor(
-                doc,
-                cache,
-                node_id,
-                "Value",
-                *value,
-                NUMBER,
-                theme,
-                |w, val| {
-                    if let Widget::NumberInput { value, .. } = w {
-                        *value = val;
-                    }
-                },
-            )];
-            if let Some(s) = step {
-                v.push(number_editor(
+            vec![
+                number_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Value",
+                    *value,
+                    NUMBER,
+                    theme,
+                    |w, val| {
+                        if let Widget::NumberInput { value, .. } = w {
+                            *value = val;
+                        }
+                    },
+                ),
+                optional_number_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Min",
+                    *min,
+                    0.0,
+                    NUMBER,
+                    1,
+                    1.0,
+                    theme,
+                    |w, val| {
+                        if let Widget::NumberInput { min, .. } = w {
+                            *min = val;
+                        }
+                    },
+                ),
+                optional_number_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Max",
+                    *max,
+                    100.0,
+                    NUMBER,
+                    1,
+                    1.0,
+                    theme,
+                    |w, val| {
+                        if let Widget::NumberInput { max, .. } = w {
+                            *max = val;
+                        }
+                    },
+                ),
+                optional_number_editor(
                     doc,
                     cache,
                     node_id,
                     "Step",
-                    *s,
-                    NUMBER,
+                    *step,
+                    1.0,
+                    NON_NEGATIVE,
+                    1,
+                    1.0,
                     theme,
                     |w, val| {
                         if let Widget::NumberInput { step, .. } = w {
-                            *step = Some(val);
+                            *step = val;
                         }
                     },
-                ));
-            }
-            if let Some(p) = precision {
-                v.push(integer_editor(
+                ),
+                optional_number_editor(
                     doc,
                     cache,
                     node_id,
                     "Precision",
-                    *p as f32,
+                    precision.map(|p| p as f32),
+                    0.0,
                     PRECISION,
+                    0,
+                    1.0,
                     theme,
                     |w, val| {
                         if let Widget::NumberInput { precision, .. } = w {
-                            *precision = Some(val as usize);
+                            *precision = val.map(|v| v as usize);
                         }
                     },
-                ));
-            }
-            v
+                ),
+            ]
         }
-        Widget::Select { placeholder, .. } => {
-            vec![text_editor(
-                doc,
-                cache,
-                node_id,
-                "Placeholder",
-                placeholder,
-                theme,
-                |w, val| {
-                    if let Widget::Select { placeholder, .. } = w {
-                        *placeholder = val;
-                    }
-                },
-            )]
+        Widget::Select {
+            options,
+            selected,
+            placeholder,
+        } => {
+            vec![
+                text_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Placeholder",
+                    placeholder,
+                    theme,
+                    |w, val| {
+                        if let Widget::Select { placeholder, .. } = w {
+                            *placeholder = val;
+                        }
+                    },
+                ),
+                option_index_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Selected",
+                    options,
+                    *selected,
+                    true,
+                    theme,
+                    |w, idx| {
+                        if let Widget::Select { selected, .. } = w {
+                            *selected = idx;
+                        }
+                    },
+                ),
+                string_list_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Options",
+                    "select_opt",
+                    options,
+                    1,
+                    "Option",
+                    theme,
+                    |w, list| {
+                        if let Widget::Select {
+                            options, selected, ..
+                        } = w
+                        {
+                            *options = list;
+                            if let Some(idx) = *selected
+                                && idx >= options.len()
+                            {
+                                *selected = if options.is_empty() {
+                                    None
+                                } else {
+                                    Some(options.len() - 1)
+                                };
+                            }
+                        }
+                    },
+                ),
+            ]
         }
 
         // ── Display ─────────────────────────────────────────────────────
@@ -1056,7 +1420,14 @@ fn build_property_editors(
                 },
             )]
         }
-        Widget::Image { source, alt, .. } => {
+        Widget::Image { source, alt, fit } => {
+            let fit_idx = match fit {
+                None => 0usize,
+                Some(ImageFit::Contain) => 1,
+                Some(ImageFit::Cover) => 2,
+                Some(ImageFit::Fill) => 3,
+                Some(ImageFit::ScaleDown) => 4,
+            };
             vec![
                 text_editor(doc, cache, node_id, "Source", source, theme, |w, val| {
                     if let Widget::Image { source, .. } = w {
@@ -1068,96 +1439,139 @@ fn build_property_editors(
                         *alt = val;
                     }
                 }),
+                enum_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Fit",
+                    &["Default", "Contain", "Cover", "Fill", "Scale Down"],
+                    fit_idx,
+                    theme,
+                    |w, idx| {
+                        if let Widget::Image { fit, .. } = w {
+                            *fit = match idx {
+                                0 => None,
+                                1 => Some(ImageFit::Contain),
+                                2 => Some(ImageFit::Cover),
+                                3 => Some(ImageFit::Fill),
+                                _ => Some(ImageFit::ScaleDown),
+                            };
+                        }
+                    },
+                ),
             ]
         }
-        Widget::Icon { name, size, .. } => {
-            let mut v = vec![text_editor(
-                doc,
-                cache,
-                node_id,
-                "Name",
-                name,
-                theme,
-                |w, val| {
+        Widget::Icon { name, size, color } => {
+            vec![
+                text_editor(doc, cache, node_id, "Name", name, theme, |w, val| {
                     if let Widget::Icon { name, .. } = w {
                         *name = val;
                     }
-                },
-            )];
-            if let Some(s) = size {
-                v.push(number_editor(
+                }),
+                optional_number_editor(
                     doc,
                     cache,
                     node_id,
                     "Size",
-                    *s,
-                    NUMBER,
+                    *size,
+                    16.0,
+                    FONT_SIZE,
+                    0,
+                    1.0,
                     theme,
                     |w, val| {
                         if let Widget::Icon { size, .. } = w {
-                            *size = Some(val);
+                            *size = val;
                         }
                     },
-                ));
-            }
-            v
-        }
-        Widget::Tabs { labels, active } => {
-            let items_text = labels.join(", ");
-            let tc = theme.colors();
-            let small = theme.text_style(TextTier::Caption);
-            vec![
-                label(format!("Tabs: {items_text}"))
-                    .typography(small)
-                    .color(tc.text)
-                    .build(),
-                integer_editor(
+                ),
+                widget_color_editor(
                     doc,
                     cache,
                     node_id,
-                    "Active",
-                    *active as f32,
-                    NON_NEGATIVE,
+                    "Color",
+                    color,
+                    theme.colors().text,
                     theme,
                     |w, val| {
-                        if let Widget::Tabs { active, .. } = w {
-                            *active = val as usize;
+                        if let Widget::Icon { color, .. } = w {
+                            *color = val;
+                        }
+                    },
+                ),
+            ]
+        }
+        Widget::Tabs { labels, active } => {
+            vec![
+                option_index_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Active Tab",
+                    labels,
+                    Some(*active),
+                    false,
+                    theme,
+                    |w, idx| {
+                        if let Widget::Tabs { active, .. } = w
+                            && let Some(i) = idx
+                        {
+                            *active = i;
+                        }
+                    },
+                ),
+                string_list_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Tabs",
+                    "tab",
+                    labels,
+                    1,
+                    "Tab",
+                    theme,
+                    |w, list| {
+                        if let Widget::Tabs { labels, active } = w {
+                            *labels = list;
+                            if !labels.is_empty() && *active >= labels.len() {
+                                *active = labels.len() - 1;
+                            }
                         }
                     },
                 ),
             ]
         }
         Widget::ProgressBar { value, label: lbl } => {
-            let mut v = vec![number_editor(
-                doc,
-                cache,
-                node_id,
-                "Value",
-                *value,
-                UNIT,
-                theme,
-                |w, val| {
-                    if let Widget::ProgressBar { value, .. } = w {
-                        *value = val;
-                    }
-                },
-            )];
-            if let Some(l) = lbl {
-                v.push(text_editor(
+            vec![
+                number_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Value",
+                    *value,
+                    UNIT,
+                    theme,
+                    |w, val| {
+                        if let Widget::ProgressBar { value, .. } = w {
+                            *value = val;
+                        }
+                    },
+                ),
+                optional_text_editor(
                     doc,
                     cache,
                     node_id,
                     "Label",
-                    l,
+                    lbl.as_deref(),
+                    "(none)",
                     theme,
                     |w, val| {
                         if let Widget::ProgressBar { label, .. } = w {
-                            *label = Some(val);
+                            *label = val;
                         }
                     },
-                ));
-            }
-            v
+                ),
+            ]
         }
         Widget::Badge { text, variant } => {
             let vi = match variant {
@@ -1235,18 +1649,7 @@ fn build_property_editors(
 
         // ── Data ────────────────────────────────────────────────────────
         Widget::Table { columns, row_count } => {
-            let tc = theme.colors();
-            let small = theme.text_style(TextTier::Caption);
-            let headers: String = columns
-                .iter()
-                .map(|c| c.header.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
             vec![
-                label(format!("Columns: {headers}"))
-                    .typography(small)
-                    .color(tc.text)
-                    .build(),
                 integer_editor(
                     doc,
                     cache,
@@ -1261,70 +1664,138 @@ fn build_property_editors(
                         }
                     },
                 ),
+                table_columns_editor(doc, cache, node_id, columns, theme),
             ]
         }
         Widget::TreeView { items } => {
-            let tc = theme.colors();
-            let small = theme.text_style(TextTier::Caption);
-            vec![
-                label(format!("Items: {}", items.len()))
-                    .typography(small)
-                    .color(tc.text)
-                    .build(),
-            ]
+            vec![string_list_editor(
+                doc,
+                cache,
+                node_id,
+                "Items",
+                "tree_item",
+                items,
+                0,
+                "Item",
+                theme,
+                |w, list| {
+                    if let Widget::TreeView { items } = w {
+                        *items = list;
+                    }
+                },
+            )]
         }
         Widget::ListView { items } => {
-            let tc = theme.colors();
-            let small = theme.text_style(TextTier::Caption);
-            vec![
-                label(format!("Items: {}", items.len()))
-                    .typography(small)
-                    .color(tc.text)
-                    .build(),
-            ]
+            vec![string_list_editor(
+                doc,
+                cache,
+                node_id,
+                "Items",
+                "list_item",
+                items,
+                0,
+                "Item",
+                theme,
+                |w, list| {
+                    if let Widget::ListView { items } = w {
+                        *items = list;
+                    }
+                },
+            )]
         }
 
         // ── Navigation ─────────────────────────────────────────────────────
-        Widget::Breadcrumb { segments, .. } => {
-            let tc = theme.colors();
-            let small = theme.text_style(TextTier::Caption);
+        Widget::Breadcrumb {
+            segments,
+            separator,
+        } => {
             vec![
-                label(format!("Segments: {}", segments.join(" / ")))
-                    .typography(small)
-                    .color(tc.text)
-                    .build(),
+                string_list_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Segments",
+                    "crumb",
+                    segments,
+                    1,
+                    "Page",
+                    theme,
+                    |w, list| {
+                        if let Widget::Breadcrumb { segments, .. } = w {
+                            *segments = list;
+                        }
+                    },
+                ),
+                optional_text_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Separator",
+                    separator.as_deref(),
+                    "/",
+                    theme,
+                    |w, val| {
+                        if let Widget::Breadcrumb { separator, .. } = w {
+                            *separator = val;
+                        }
+                    },
+                ),
             ]
         }
         Widget::MenuBar { labels } => {
-            let tc = theme.colors();
-            let small = theme.text_style(TextTier::Caption);
-            vec![
-                label(format!("Menus: {}", labels.join(", ")))
-                    .typography(small)
-                    .color(tc.text)
-                    .build(),
-            ]
+            vec![string_list_editor(
+                doc,
+                cache,
+                node_id,
+                "Menus",
+                "menubar",
+                labels,
+                1,
+                "Menu",
+                theme,
+                |w, list| {
+                    if let Widget::MenuBar { labels } = w {
+                        *labels = list;
+                    }
+                },
+            )]
         }
 
         // ── Feedback ───────────────────────────────────────────────────────
-        Widget::Spinner { label: lbl, .. } => {
-            let mut v = Vec::new();
-            if let Some(l) = lbl {
-                v.push(text_editor(
+        Widget::Spinner { size, label: lbl } => {
+            vec![
+                optional_text_editor(
                     doc,
                     cache,
                     node_id,
                     "Label",
-                    l,
+                    lbl.as_deref(),
+                    "(none)",
                     theme,
                     |w, val| {
                         if let Widget::Spinner { label, .. } = w {
-                            *label = Some(val);
+                            *label = val;
                         }
                     },
-                ));
-            }
-            v
+                ),
+                optional_number_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Size",
+                    *size,
+                    20.0,
+                    FONT_SIZE,
+                    0,
+                    1.0,
+                    theme,
+                    |w, val| {
+                        if let Widget::Spinner { size, .. } = w {
+                            *size = val;
+                        }
+                    },
+                ),
+            ]
         }
         // ── Compound ───────────────────────────────────────────────────────
         Widget::RichLabel { text } => {
@@ -1345,7 +1816,7 @@ fn build_property_editors(
         Widget::IconButton {
             icon: icon_name,
             label: lbl,
-            ..
+            size,
         } => {
             vec![
                 text_editor(doc, cache, node_id, "Icon", icon_name, theme, |w, val| {
@@ -1358,17 +1829,42 @@ fn build_property_editors(
                         *label = val;
                     }
                 }),
+                optional_number_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Size",
+                    *size,
+                    16.0,
+                    FONT_SIZE,
+                    0,
+                    1.0,
+                    theme,
+                    |w, val| {
+                        if let Widget::IconButton { size, .. } = w {
+                            *size = val;
+                        }
+                    },
+                ),
             ]
         }
         Widget::Menu { items } => {
-            let tc = theme.colors();
-            let small = theme.text_style(TextTier::Caption);
-            vec![
-                label(format!("Items: {}", items.join(", ")))
-                    .typography(small)
-                    .color(tc.text)
-                    .build(),
-            ]
+            vec![string_list_editor(
+                doc,
+                cache,
+                node_id,
+                "Items",
+                "menu_item",
+                items,
+                1,
+                "Item",
+                theme,
+                |w, list| {
+                    if let Widget::Menu { items } = w {
+                        *items = list;
+                    }
+                },
+            )]
         }
 
         // ── No editable properties ──────────────────────────────────────
@@ -1413,11 +1909,540 @@ impl DocRef {
     fn update_project(&self, f: impl FnOnce(&mut Project) + 'static) {
         edit::commit(&self.project, &self.undo, &self.toasts, f);
     }
+
+    /// Edits the active screen's root tree as one undoable step (used for
+    /// multi-selection bulk operations).
+    fn update_active_root(&self, f: impl FnOnce(&mut WidgetNode) + 'static) {
+        let idx = self.active_screen.get_untracked();
+        edit::commit(&self.project, &self.undo, &self.toasts, move |proj| {
+            if let Some(screen) = proj.screens.get_mut(idx) {
+                f(&mut screen.root);
+            }
+        });
+    }
 }
 
 // =============================================================================
 // Editor Helpers
 // =============================================================================
+
+/// Optional numeric property editor: shows `NumberInput` + reset (`×`) when
+/// `Some`, or a muted `"Default"` + `"+ Set"` button when `None` so optional
+/// properties are never hidden from the user.
+#[allow(clippy::too_many_arguments)]
+fn optional_number_editor(
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    node_id: &str,
+    label_text: &str,
+    value: Option<f32>,
+    default_seed: f32,
+    bounds: Bounds,
+    precision: usize,
+    step: f32,
+    theme: &dyn lumina_ui::theme::Theme,
+    updater: fn(&mut Widget, Option<f32>),
+) -> View {
+    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
+    let tc = theme.colors();
+
+    let lbl = label(label_text)
+        .typography(body)
+        .color(tc.text_secondary)
+        .build();
+
+    if let Some(val) = value {
+        let state = cache.borrow_mut().number_state(label_text, val);
+        let input = widgets::number_input(&state)
+            .range(bounds.min, bounds.max)
+            .precision(precision)
+            .step(step)
+            .on_change({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                move |new_val: f32| {
+                    doc.update_node(&id, move |node| {
+                        updater(&mut node.widget, Some(new_val));
+                    });
+                }
+            })
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+        let reset = widgets::button("\u{00D7}")
+            .variant(widgets::ButtonVariant::Ghost)
+            .build()
+            .on_click_event({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                move |_| {
+                    doc.update_node(&id, move |node| {
+                        updater(&mut node.widget, None);
+                    });
+                    EventResult::Consume
+                }
+            });
+        let row = hstack(vec![input, reset])
+            .gap(Space::Xs)
+            .build()
+            .with_style(|s| s.width_percent(100.0).align(AlignItems::Center));
+        vstack(vec![lbl, row]).gap(Space::Xs).build()
+    } else {
+        let set_btn = widgets::button("+ Set")
+            .variant(widgets::ButtonVariant::Ghost)
+            .build()
+            .on_click_event({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                move |_| {
+                    doc.update_node(&id, move |node| {
+                        updater(&mut node.widget, Some(default_seed));
+                    });
+                    EventResult::Consume
+                }
+            });
+        hstack(vec![
+            lbl,
+            spacer().into(),
+            label("Default")
+                .typography(small)
+                .color(tc.text_secondary)
+                .build(),
+            set_btn,
+        ])
+        .gap(Space::Xs)
+        .build()
+        .with_style(|s| s.width_percent(100.0).align(AlignItems::Center))
+    }
+}
+
+/// Optional text property editor — empty string stores `None`, non-empty stores `Some`.
+#[allow(clippy::too_many_arguments)]
+fn optional_text_editor(
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    node_id: &str,
+    label_text: &str,
+    value: Option<&str>,
+    placeholder: &str,
+    theme: &dyn lumina_ui::theme::Theme,
+    updater: fn(&mut Widget, Option<String>),
+) -> View {
+    let body = theme.text_style(TextTier::Body);
+    let tc = theme.colors();
+    let state = cache
+        .borrow_mut()
+        .text_state(&format!("__opt_text_{label_text}__"), value.unwrap_or(""));
+
+    let lbl = label(label_text)
+        .typography(body)
+        .color(tc.text_secondary)
+        .build();
+    let input = text_input(&state)
+        .placeholder(placeholder)
+        .on_change({
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            move |new_text: &str| {
+                let opt = if new_text.is_empty() {
+                    None
+                } else {
+                    Some(new_text.to_string())
+                };
+                doc.update_node(&id, move |node| {
+                    updater(&mut node.widget, opt);
+                });
+            }
+        })
+        .build();
+
+    vstack(vec![lbl, input]).gap(Space::Xs).build()
+}
+
+/// Optional color property editor for widget-specific color fields (e.g., Divider, Icon).
+#[allow(clippy::too_many_arguments)]
+fn widget_color_editor(
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    node_id: &str,
+    label_text: &str,
+    value: &Option<ColorValue>,
+    default: Color,
+    theme: &dyn lumina_ui::theme::Theme,
+    updater: fn(&mut Widget, Option<ColorValue>),
+) -> View {
+    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
+    let tc = theme.colors();
+
+    let color = value.as_ref().and_then(|c| c.to_color()).unwrap_or(default);
+    let key = format!("__widget_color_{label_text}__");
+    let swatch_state = cache.borrow_mut().swatch_state(&key, color);
+
+    let lbl = label(label_text)
+        .typography(body)
+        .color(tc.text_secondary)
+        .build();
+    let picker = widgets::color_swatch(&swatch_state)
+        .label(label_text)
+        .key(key)
+        .on_change({
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            move |c: Color| {
+                let cv = ColorValue::from_color(c);
+                doc.update_node(&id, move |node| {
+                    updater(&mut node.widget, Some(cv.clone()));
+                });
+            }
+        })
+        .build();
+
+    let value_label = match value {
+        Some(cv) => label(&cv.0).typography(small).color(tc.text).build(),
+        None => label("Default")
+            .typography(small)
+            .color(tc.text_secondary)
+            .build(),
+    };
+
+    let mut row_children = vec![picker, value_label, spacer().into()];
+    if value.is_some() {
+        let clear = widgets::button("Clear")
+            .variant(widgets::ButtonVariant::Ghost)
+            .theme(theme)
+            .build()
+            .on_click_event({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                move |_| {
+                    doc.update_node(&id, move |node| updater(&mut node.widget, None));
+                    EventResult::Consume
+                }
+            });
+        row_children.push(clear);
+    }
+
+    let row = hstack(row_children)
+        .gap(Space::Sm)
+        .build()
+        .with_style(|s| s.width_percent(100.0).align(AlignItems::Center));
+    vstack(vec![lbl, row]).gap(Space::Xs).build()
+}
+
+/// Dropdown selecting an index from a widget's dynamic string options list
+/// (used by `Select::selected`, `RadioGroup::selected`, and `Tabs::active`).
+#[allow(clippy::too_many_arguments)]
+fn option_index_editor(
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    node_id: &str,
+    label_text: &str,
+    items: &[String],
+    current: Option<usize>,
+    allow_none: bool,
+    theme: &dyn lumina_ui::theme::Theme,
+    updater: fn(&mut Widget, Option<usize>),
+) -> View {
+    let body = theme.text_style(TextTier::Body);
+    let tc = theme.colors();
+
+    let selected_slot = if allow_none {
+        match current {
+            None => 0usize,
+            Some(i) if i < items.len() => i + 1,
+            Some(_) => 0,
+        }
+    } else {
+        current
+            .map(|i| i.min(items.len().saturating_sub(1)))
+            .unwrap_or(0)
+    };
+
+    let sig = cache
+        .borrow_mut()
+        .enum_signal(&format!("__opt_idx_{label_text}__"), selected_slot);
+    let open = cache
+        .borrow_mut()
+        .bool_signal(&format!("__opt_idx_open_{label_text}__"), false);
+
+    let mut select_opts: Vec<SelectOption> = Vec::new();
+    if allow_none {
+        select_opts.push(select_option("None").on_select({
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            move || {
+                let id = id.clone();
+                doc.update_node(&id, move |node| updater(&mut node.widget, None));
+            }
+        }));
+    }
+    for (i, text) in items.iter().enumerate() {
+        let display = if text.is_empty() {
+            format!("Item {}", i + 1)
+        } else {
+            text.clone()
+        };
+        select_opts.push(select_option(&display).on_select({
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            move || {
+                let id = id.clone();
+                doc.update_node(&id, move |node| updater(&mut node.widget, Some(i)));
+            }
+        }));
+    }
+
+    let lbl = label(label_text)
+        .typography(body)
+        .color(tc.text_secondary)
+        .build();
+    let sel = select_items(&select_opts, &sig, &open)
+        .theme(theme)
+        .build()
+        .with_style(|s| s.width_percent(100.0));
+
+    vstack(vec![lbl, sel]).gap(Space::Xs).build()
+}
+
+/// Editable list of string items (add, edit in place, remove) for Select,
+/// RadioGroup, Tabs, Breadcrumb, MenuBar, Menu, TreeView, and ListView.
+#[allow(clippy::too_many_arguments)]
+fn string_list_editor(
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    node_id: &str,
+    label_text: &str,
+    cache_prefix: &str,
+    items: &[String],
+    min_items: usize,
+    new_item_prefix: &str,
+    theme: &dyn lumina_ui::theme::Theme,
+    updater: fn(&mut Widget, Vec<String>),
+) -> View {
+    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
+    let tc = theme.colors();
+
+    let header = hstack(vec![
+        label(label_text)
+            .typography(body)
+            .color(tc.text_secondary)
+            .build(),
+        spacer().into(),
+        label(format!("{}", items.len()))
+            .typography(small)
+            .color(tc.text_secondary)
+            .build(),
+    ])
+    .gap(Space::Xs)
+    .build()
+    .with_style(|s| s.width_percent(100.0).align(AlignItems::Center));
+
+    let mut rows: Vec<View> = vec![header];
+    let can_remove = items.len() > min_items;
+    let items_owned: Vec<String> = items.to_vec();
+
+    for (i, item) in items.iter().enumerate() {
+        let state = cache
+            .borrow_mut()
+            .text_state(&format!("__list_{cache_prefix}_{i}__"), item);
+        let input = text_input(&state)
+            .on_change({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                let snapshot = items_owned.clone();
+                move |new_text: &str| {
+                    let mut next = snapshot.clone();
+                    if let Some(slot) = next.get_mut(i) {
+                        *slot = new_text.to_string();
+                    }
+                    doc.update_node(&id, move |node| updater(&mut node.widget, next));
+                }
+            })
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+
+        let mut row_children = vec![input];
+        if can_remove {
+            let remove = widgets::button("\u{00D7}")
+                .variant(widgets::ButtonVariant::Ghost)
+                .build()
+                .on_click_event({
+                    let doc = doc.clone();
+                    let id = node_id.to_string();
+                    let snapshot = items_owned.clone();
+                    move |_| {
+                        let mut next = snapshot.clone();
+                        if i < next.len() {
+                            next.remove(i);
+                        }
+                        doc.update_node(&id, move |node| updater(&mut node.widget, next));
+                        EventResult::Consume
+                    }
+                });
+            row_children.push(remove);
+        }
+
+        rows.push(
+            hstack(row_children)
+                .gap(Space::Xs)
+                .build()
+                .with_style(|s| s.width_percent(100.0).align(AlignItems::Center)),
+        );
+    }
+
+    let add_label = format!("+ Add {new_item_prefix}");
+    let add_btn = widgets::button(add_label)
+        .variant(widgets::ButtonVariant::Ghost)
+        .build()
+        .on_click_event({
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            let snapshot = items_owned;
+            let prefix = new_item_prefix.to_string();
+            move |_| {
+                let mut next = snapshot.clone();
+                let n = next.len() + 1;
+                next.push(format!("{prefix} {n}"));
+                doc.update_node(&id, move |node| updater(&mut node.widget, next));
+                EventResult::Consume
+            }
+        });
+    rows.push(add_btn);
+
+    vstack(rows)
+        .gap(Space::Xs)
+        .build()
+        .with_style(|s| s.width_percent(100.0))
+}
+
+/// Editable Table columns list (header text + pixel width + add/remove).
+fn table_columns_editor(
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    node_id: &str,
+    columns: &[TableColumnDef],
+    theme: &dyn lumina_ui::theme::Theme,
+) -> View {
+    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
+    let tc = theme.colors();
+
+    let header = hstack(vec![
+        label("Columns")
+            .typography(body)
+            .color(tc.text_secondary)
+            .build(),
+        spacer().into(),
+        label(format!("{}", columns.len()))
+            .typography(small)
+            .color(tc.text_secondary)
+            .build(),
+    ])
+    .gap(Space::Xs)
+    .build()
+    .with_style(|s| s.width_percent(100.0).align(AlignItems::Center));
+
+    let mut rows: Vec<View> = vec![header];
+    let cols_owned: Vec<TableColumnDef> = columns.to_vec();
+
+    for (i, col) in columns.iter().enumerate() {
+        let h_state = cache
+            .borrow_mut()
+            .text_state(&format!("__tbl_col_h_{i}__"), &col.header);
+        let w_state = cache
+            .borrow_mut()
+            .number_state(&format!("__tbl_col_w_{i}__"), col.width);
+
+        let h_input = text_input(&h_state)
+            .placeholder("Header")
+            .on_change({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                move |new_text: &str| {
+                    let text = new_text.to_string();
+                    doc.update_node(&id, move |node| {
+                        if let Widget::Table { columns, .. } = &mut node.widget
+                            && let Some(c) = columns.get_mut(i)
+                        {
+                            c.header = text;
+                        }
+                    });
+                }
+            })
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+
+        let w_input = widgets::number_input(&w_state)
+            .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
+            .precision(0)
+            .step(10.0)
+            .on_change({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                move |val: f32| {
+                    doc.update_node(&id, move |node| {
+                        if let Widget::Table { columns, .. } = &mut node.widget
+                            && let Some(c) = columns.get_mut(i)
+                        {
+                            c.width = val;
+                        }
+                    });
+                }
+            })
+            .build()
+            .with_style(|s| s.width(68.0).flex_shrink(0.0));
+
+        let remove = widgets::button("\u{00D7}")
+            .variant(widgets::ButtonVariant::Ghost)
+            .build()
+            .on_click_event({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                move |_| {
+                    doc.update_node(&id, move |node| {
+                        if let Widget::Table { columns, .. } = &mut node.widget
+                            && i < columns.len()
+                        {
+                            columns.remove(i);
+                        }
+                    });
+                    EventResult::Consume
+                }
+            });
+
+        rows.push(
+            hstack(vec![h_input, w_input, remove])
+                .gap(Space::Xs)
+                .build()
+                .with_style(|s| s.width_percent(100.0).align(AlignItems::Center)),
+        );
+    }
+
+    let next_n = cols_owned.len() + 1;
+    let add_btn = widgets::button("+ Add Column")
+        .variant(widgets::ButtonVariant::Ghost)
+        .build()
+        .on_click_event({
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            move |_| {
+                doc.update_node(&id, move |node| {
+                    if let Widget::Table { columns, .. } = &mut node.widget {
+                        columns.push(TableColumnDef::new(&format!("Column {next_n}"), 120.0));
+                    }
+                });
+                EventResult::Consume
+            }
+        });
+    rows.push(add_btn);
+
+    vstack(rows)
+        .gap(Space::Xs)
+        .build()
+        .with_style(|s| s.width_percent(100.0))
+}
 
 /// Text property editor — uses cached TextFieldState so focus persists.
 fn text_editor(
@@ -3650,5 +4675,176 @@ mod tests {
             p.screens[0].root.children[0].style.width = Some(Dimension::Px(240.0));
         });
         assert_eq!(count_text_fields(), 3);
+    }
+
+    #[test]
+    fn optional_properties_starting_as_none_can_be_set_and_cleared() {
+        let inspecting = Inspecting::new(Widget::Panel { glass: None });
+        let root = View::new()
+            .style(Style::new().width(300.0).height(800.0))
+            .child(inspecting.inspector.build());
+        let mut tree = ViewTree::new(root).expect("panel view");
+        tree.compute_layout_with_text(300.0, 800.0, &mut FlatMeasurer)
+            .expect("layout");
+
+        let mut set_btn = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("+ Set") {
+                set_btn = tree.get_bounds(v.id());
+            }
+        });
+        let b = set_btn.expect("+ Set button for Panel.glass");
+        let mut ctx = InteractionContext::new();
+        let click = PointerEvent::new(b.x + b.width / 2.0, b.y + b.height / 2.0);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+        assert_eq!(inspecting.widget(), Widget::Panel { glass: Some(12.0) });
+
+        // Rebuild and click × to clear back to None
+        let root = View::new()
+            .style(Style::new().width(300.0).height(800.0))
+            .child(inspecting.inspector.build());
+        let mut tree = ViewTree::new(root).expect("panel set view");
+        tree.compute_layout_with_text(300.0, 800.0, &mut FlatMeasurer)
+            .expect("layout");
+        let mut clear_btn = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("\u{00D7}") {
+                clear_btn = tree.get_bounds(v.id());
+            }
+        });
+        let cb = clear_btn.expect("× reset button for Panel.glass");
+        let click = PointerEvent::new(cb.x + cb.width / 2.0, cb.y + cb.height / 2.0);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+        assert_eq!(inspecting.widget(), Widget::Panel { glass: None });
+    }
+
+    #[test]
+    fn select_options_and_table_columns_can_be_added_in_inspector() {
+        // Select: click "+ Add Option"
+        let sel = Inspecting::new(Widget::Select {
+            options: vec!["Admin".into()],
+            selected: Some(0),
+            placeholder: String::new(),
+        });
+        let root = View::new()
+            .style(Style::new().width(300.0).height(1200.0))
+            .child(sel.inspector.build());
+        let mut tree = ViewTree::new(root).expect("select view");
+        tree.compute_layout_with_text(300.0, 1200.0, &mut FlatMeasurer)
+            .expect("layout");
+        let mut add_opt = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("+ Add Option") {
+                add_opt = tree.get_bounds(v.id());
+            }
+        });
+        let b = add_opt.expect("+ Add Option button");
+        let mut ctx = InteractionContext::new();
+        let click = PointerEvent::new(b.x + b.width / 2.0, b.y + b.height / 2.0);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+        assert_eq!(
+            sel.widget(),
+            Widget::Select {
+                options: vec!["Admin".into(), "Option 2".into()],
+                selected: Some(0),
+                placeholder: String::new(),
+            }
+        );
+
+        // Table: click "+ Add Column"
+        let tbl = Inspecting::new(table(4));
+        let root = View::new()
+            .style(Style::new().width(300.0).height(1200.0))
+            .child(tbl.inspector.build());
+        let mut tree = ViewTree::new(root).expect("table view");
+        tree.compute_layout_with_text(300.0, 1200.0, &mut FlatMeasurer)
+            .expect("layout");
+        let mut add_col = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("+ Add Column") {
+                add_col = tree.get_bounds(v.id());
+            }
+        });
+        let cb = add_col.expect("+ Add Column button");
+        let click = PointerEvent::new(cb.x + cb.width / 2.0, cb.y + cb.height / 2.0);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+        assert_eq!(
+            tbl.widget(),
+            Widget::Table {
+                columns: vec![TableColumnDef::new("Column 1", 120.0)],
+                row_count: 4,
+            }
+        );
+    }
+
+    #[test]
+    fn multi_selection_inspector_supports_hide_lock_wrap_and_delete() {
+        lumina_ui::reset_build_ids();
+        let a = WidgetNode::new(Widget::Label { text: "A".into() });
+        let b = WidgetNode::new(Widget::Label { text: "B".into() });
+        let id_a = a.id.0.clone();
+        let id_b = b.id.0.clone();
+        let mut project = Project::new("Test");
+        project.screens[0].root.children.push(a);
+        project.screens[0].root.children.push(b);
+
+        let project = Signal::new(project);
+        let selection = Signal::new(HashSet::from([id_a.clone(), id_b.clone()]));
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let toasts = ToastHost::new();
+        let inspector = InspectorState::new(
+            project.clone(),
+            Signal::new(0),
+            selection.clone(),
+            undo,
+            toasts,
+        );
+
+        let click_button = |label_name: &str| {
+            let root = View::new()
+                .style(Style::new().width(300.0).height(1000.0))
+                .child(inspector.build());
+            let mut tree = ViewTree::new(root).expect("multi view");
+            tree.compute_layout_with_text(300.0, 1000.0, &mut FlatMeasurer)
+                .expect("layout");
+            let mut rect = None;
+            tree.for_each_view(|v| {
+                if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some(label_name) {
+                    rect = tree.get_bounds(v.id());
+                }
+            });
+            let r = rect.unwrap_or_else(|| panic!("missing button '{label_name}'"));
+            let mut ctx = InteractionContext::new();
+            let p = PointerEvent::new(r.x + r.width / 2.0, r.y + r.height / 2.0);
+            tree.handle_pointer_event(&mut ctx, p, PointerEventKind::Down);
+            tree.handle_pointer_event(&mut ctx, p, PointerEventKind::Up);
+        };
+
+        // Hide All -> both hidden; button flips to Show All
+        click_button("Hide All");
+        let root_after = project.get_untracked().screens[0].root.clone();
+        assert!(root_after.find_node(&id_a).unwrap().hidden);
+        assert!(root_after.find_node(&id_b).unwrap().hidden);
+
+        // Lock All -> both locked
+        click_button("Lock All");
+        let root_after = project.get_untracked().screens[0].root.clone();
+        assert!(root_after.find_node(&id_a).unwrap().locked);
+        assert!(root_after.find_node(&id_b).unwrap().locked);
+
+        // Wrap in HStack -> both wrapped in one HStack and wrapper becomes selection
+        click_button("HStack");
+        let root_after = project.get_untracked().screens[0].root.clone();
+        assert_eq!(root_after.children.len(), 1);
+        assert!(matches!(
+            root_after.children[0].widget,
+            Widget::HStack { .. }
+        ));
+        assert_eq!(root_after.children[0].children.len(), 2);
+        assert_eq!(selection.get_untracked().len(), 1);
     }
 }
