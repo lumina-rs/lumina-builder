@@ -290,6 +290,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             move || canvas.unwrap_selected()
         })
         // ── Canvas zoom shortcuts ─────────────────────────────────────
+        .shortcut(shortcuts::zoom_in(), "Zoom in", {
+            let canvas = ws.canvas.clone();
+            move || canvas.zoom_in()
+        })
+        .shortcut(shortcuts::zoom_in_alt(), "Zoom in", {
+            let canvas = ws.canvas.clone();
+            move || canvas.zoom_in()
+        })
+        .shortcut(shortcuts::zoom_out(), "Zoom out", {
+            let canvas = ws.canvas.clone();
+            move || canvas.zoom_out()
+        })
         .shortcut(shortcuts::zoom_to_fit(), "Zoom to fit", {
             let canvas = ws.canvas.clone();
             move || canvas.zoom_to_fit()

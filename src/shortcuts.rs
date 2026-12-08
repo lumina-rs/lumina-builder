@@ -115,6 +115,11 @@ pub fn zoom_in() -> Shortcut {
     primary(Key::Plus)
 }
 
+/// Alternate Zoom In binding (`Cmd+=` / `Ctrl+=`) for unshifted keyboards.
+pub fn zoom_in_alt() -> Shortcut {
+    primary(Key::Equal)
+}
+
 pub fn zoom_out() -> Shortcut {
     primary(Key::Minus)
 }

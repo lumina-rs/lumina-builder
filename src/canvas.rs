@@ -998,30 +998,74 @@ impl CanvasState {
 
     // ── Zoom Operations ────────────────────────────────────────────────
 
-    /// Zoom to fit: reset zoom to the user's configured default zoom (100% by
-    /// default) and center the artboard in the viewport.
+    /// Zoom in one discrete step around the center of the canvas viewport.
+    pub fn zoom_in(&self) {
+        let [vw, vh] = self.viewport_size.get_untracked();
+        apply_zoom_at(
+            &self.zoom,
+            &self.pan_x,
+            &self.pan_y,
+            vw / 2.0,
+            vh / 2.0,
+            1.15,
+            true,
+        );
+    }
+
+    /// Zoom out one discrete step around the center of the canvas viewport.
+    pub fn zoom_out(&self) {
+        let [vw, vh] = self.viewport_size.get_untracked();
+        apply_zoom_at(
+            &self.zoom,
+            &self.pan_x,
+            &self.pan_y,
+            vw / 2.0,
+            vh / 2.0,
+            1.0 / 1.15,
+            true,
+        );
+    }
+
+    /// Zoom to fit: fits the active screen artboard inside the viewport (capped
+    /// at the user's configured default zoom, 100% by default) and centers it.
     pub fn zoom_to_fit(&self) {
-        let target_zoom = self.default_zoom.get_untracked().clamp(MIN_ZOOM, MAX_ZOOM);
-        self.zoom.set(target_zoom);
+        let default_zoom = self.default_zoom.get_untracked().clamp(MIN_ZOOM, MAX_ZOOM);
         let [vw, vh] = self.viewport_size.get_untracked();
         if vw > 0.0 && vh > 0.0 {
+            let proj = self.project.get_untracked();
+            let idx = self.active_screen.get_untracked();
+            let target_zoom = if let Some(screen) = proj.screens.get(idx)
+                && screen.width > 0.0
+                && screen.height > 0.0
+            {
+                let pad = 64.0;
+                let fit_w = (vw - pad).max(1.0) / screen.width;
+                let fit_h = (vh - pad).max(1.0) / screen.height;
+                fit_w.min(fit_h).min(default_zoom).clamp(MIN_ZOOM, MAX_ZOOM)
+            } else {
+                default_zoom
+            };
+            self.zoom.set(target_zoom);
             self.center_in_viewport(vw, vh);
         } else {
-            // No viewport dimensions known yet — reset to origin
+            // No viewport dimensions known yet — reset to default zoom at origin
+            self.zoom.set(default_zoom);
             self.pan_x.set(0.0);
             self.pan_y.set(0.0);
         }
     }
 
-    /// Zoom to selection: reset zoom to 100% and center on the first selected node.
-    ///
-    /// In the absence of runtime layout bounds, this resets zoom and preserves
-    /// pan position so the user stays near the selected content.
+    /// Zoom to selection: resets zoom to 100% and centers the artboard in the
+    /// viewport so the selected widget's screen is in view.
     pub fn zoom_to_selection(&self) {
         if self.selection.get_untracked().is_empty() {
             return;
         }
         self.zoom.set(1.0);
+        let [vw, vh] = self.viewport_size.get_untracked();
+        if vw > 0.0 && vh > 0.0 {
+            self.center_in_viewport(vw, vh);
+        }
     }
 
     // ── Alignment Operations ──────────────────────────────────────────

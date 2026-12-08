@@ -9,8 +9,8 @@ use lumina::{AlignItems, FontWeight, Overflow, Role, Shortcut, Signal, Style, Vi
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
-use lumina_ui::widgets::{self, ButtonVariant};
-use lumina_ui::{Modal, ModalBackdrop, Radius};
+use lumina_ui::widgets::{self, ButtonVariant, scroll_view};
+use lumina_ui::{Modal, ModalBackdrop, Radius, ScrollState};
 
 use crate::shortcuts;
 
@@ -23,17 +23,21 @@ use crate::shortcuts;
 pub struct KeyboardDirectoryState {
     /// Whether the directory modal is currently shown.
     pub visible: Signal<bool>,
+    /// Scroll state for the shortcuts body on compact viewports / large UI scales.
+    pub scroll: Signal<ScrollState>,
 }
 
 impl KeyboardDirectoryState {
     pub fn new() -> Self {
         Self {
             visible: Signal::new(false),
+            scroll: Signal::new(ScrollState::new()),
         }
     }
 
-    /// Opens the keyboard directory modal.
+    /// Opens the keyboard directory modal and resets scroll to the top.
     pub fn open(&self) {
+        self.scroll.set(ScrollState::new());
         self.visible.set(true);
     }
 }
@@ -108,6 +112,8 @@ fn shortcut_categories() -> Vec<ShortcutCategory> {
         ShortcutCategory {
             name: "View",
             entries: vec![
+                entry(shortcuts::zoom_in(), "Zoom in"),
+                entry(shortcuts::zoom_out(), "Zoom out"),
                 entry(shortcuts::zoom_to_fit(), "Zoom to fit"),
                 entry(shortcuts::zoom_to_selection(), "Zoom to selection"),
                 entry(shortcuts::increase_ui_size(), "Increase UI size"),
@@ -211,7 +217,12 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
         View::new().with_style(|s| s.flex_grow(1.0)),
     ])
     .build()
-    .with_style(|s| s.width_percent(100.0).padding(Space::Px(20.0)));
+    .with_style(|s| {
+        s.width_percent(100.0)
+            .padding(Space::Px(20.0))
+            .flex_shrink(0.0)
+    })
+    .key("kbd-header");
 
     // ── Two-column shortcut grid ────────────────────────────────────────
     // Split categories across two columns for scanability; an odd count
@@ -232,6 +243,23 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
                 .padding_vh(Space::Px(12.0), Space::Px(24.0))
         });
 
+    let body_scroll = scroll_view(columns)
+        .fill()
+        .scroll(&state.scroll)
+        .key_prefix("kbd-shortcuts")
+        .build();
+
+    let body_pane = View::new()
+        .style(
+            Style::new()
+                .width_percent(100.0)
+                .flex_grow(1.0)
+                .min_height(0.0)
+                .column()
+                .overflow(Overflow::Hidden),
+        )
+        .child(body_scroll);
+
     // ── Footer ──────────────────────────────────────────────────────────
     let close_btn = widgets::button("Close")
         .variant(ButtonVariant::Ghost)
@@ -247,11 +275,16 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
     ])
     .gap(Space::Md)
     .build()
-    .with_style(|s| s.width_percent(100.0).padding(Space::Px(16.0)));
+    .with_style(|s| {
+        s.width_percent(100.0)
+            .padding(Space::Px(16.0))
+            .flex_shrink(0.0)
+    })
+    .key("kbd-footer");
 
     // ── Container ───────────────────────────────────────────────────────
-    // Size the dialog to fit all content. The width is fixed; the height
-    // is computed from the tallest column so nothing is clipped.
+    // Size the dialog to fit content up to a sensible max height; if the
+    // UI density is Large/XL or the window is compact, the body scrolls.
     let left_h = estimate_column_height(left_cats, body, small);
     let right_h = estimate_column_height(right_cats, body, small);
     let content_h = left_h.max(right_h);
@@ -259,9 +292,9 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
     let header_h = 20.0 + title_style.line_height + 2.0 + small.line_height + 20.0;
     let footer_h = 16.0 + 32.0 + 16.0; // padding + button + padding
     let chrome_h = header_h + footer_h + 2.0 + 24.0; // separators + body padding
-    let dialog_h = ((content_h + chrome_h) * density).round();
+    let dialog_h = ((content_h + chrome_h) * density).round().min(620.0);
 
-    let dialog_w = (760.0 * density).round();
+    let dialog_w = (760.0 * density).round().min(860.0);
 
     View::new()
         .style(
@@ -275,7 +308,13 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
                 .column()
                 .gap(Space::Px(0.0)),
         )
-        .children(vec![header, separator(tc), columns, separator(tc), footer])
+        .children(vec![
+            header,
+            separator(tc).key("kbd-top-sep"),
+            body_pane,
+            separator(tc).key("kbd-bottom-sep"),
+            footer,
+        ])
         .role(Role::Dialog)
         .label("Keyboard Shortcuts")
 }
@@ -306,6 +345,7 @@ fn separator(tc: &ThemeColors) -> View {
         Style::new()
             .width_percent(100.0)
             .height(1.0)
+            .flex_shrink(0.0)
             .background(tc.border),
     )
 }
@@ -433,5 +473,30 @@ mod tests {
         // Taller column shouldn't exceed a reasonable max
         let max_h = left_h.max(right_h);
         assert!(max_h < 800.0, "content too tall for a dialog: {max_h}");
+    }
+
+    #[test]
+    fn keyboard_directory_separators_and_scroller_are_bounded() {
+        use lumina::ViewTree;
+        let state = KeyboardDirectoryState::new();
+        let mut tree = ViewTree::new(build_dialog(&state)).expect("dialog");
+        tree.compute_layout(1400.0, 900.0).expect("layout");
+
+        let (_, top_sep) = tree.view_by_key("kbd-top-sep").expect("top sep");
+        let (_, bottom_sep) = tree.view_by_key("kbd-bottom-sep").expect("bottom sep");
+        let (_, scroller) = tree
+            .view_by_key("kbd-shortcuts-scroll-viewport")
+            .expect("scroller");
+
+        assert!(top_sep.height >= 1.0, "top sep collapsed: {top_sep:?}");
+        assert!(
+            bottom_sep.height >= 1.0,
+            "bottom sep collapsed: {bottom_sep:?}"
+        );
+        assert!(
+            scroller.height > 200.0,
+            "shortcuts scroller collapsed to {} px",
+            scroller.height
+        );
     }
 }

@@ -30,7 +30,7 @@ use lumina_ui::widgets::{
     text_input, toolbar,
 };
 
-use crate::canvas::{AlignAction, CanvasState, ToolMode, apply_zoom_at};
+use crate::canvas::{AlignAction, CanvasState, ToolMode};
 use crate::description::{
     AlignItems, AppTheme, BadgeVariant, ButtonVariant, Dimension, Edges, EventAction, FontWeight,
     NavMode, NodeStyle, Project, RepeaterBinding, Screen, TextTier as DescTextTier, Widget,
@@ -1194,6 +1194,8 @@ pub struct Workspace {
     /// Editable buffer for the search query. Changes trigger a rebuild and
     /// refilter of the results list.
     pub search_query: TextFieldState,
+    /// Highlighted result index for keyboard (Up/Down/Enter) navigation.
+    search_selected_idx: Signal<usize>,
     /// Scroll state for the search results list.
     search_results_scroll: ScrollController,
 }
@@ -1270,6 +1272,7 @@ impl Workspace {
             screen_rename_buffer: TextFieldState::new(""),
             search_visible: Signal::new(false),
             search_query: TextFieldState::new(""),
+            search_selected_idx: Signal::new(0),
             search_results_scroll: ScrollController::new(0.0, 0.0).key_prefix("search-results"),
         }
     }
@@ -1299,7 +1302,9 @@ impl Workspace {
         let restored = self.undo.borrow_mut().undo(current);
         if let Some(restored) = restored {
             let now_dirty = self.file.borrow().is_dirty(&restored);
+            let theme_idx = restored.app_theme.index();
             self.project.set(restored);
+            self.app_theme_idx.set(Some(theme_idx));
             self.validate_selection();
             // Dirty-state changed (e.g. undid back to saved baseline, or
             // re-dirtied after a save): bump file_revision for the title bar.
@@ -1316,7 +1321,9 @@ impl Workspace {
         let restored = self.undo.borrow_mut().redo(current);
         if let Some(restored) = restored {
             let now_dirty = self.file.borrow().is_dirty(&restored);
+            let theme_idx = restored.app_theme.index();
             self.project.set(restored);
+            self.app_theme_idx.set(Some(theme_idx));
             self.validate_selection();
             if was_dirty != now_dirty {
                 self.file_revision.update(|r| *r += 1);
@@ -1503,18 +1510,22 @@ impl Workspace {
 
     /// Removes selected node IDs that no longer exist in the project.
     fn validate_selection(&self) {
-        let proj = self.project.get();
-        let idx = self.active_screen.get_untracked();
-        let Some(screen) = proj.screens.get(idx) else {
+        let proj = self.project.get_untracked();
+        if proj.screens.is_empty() {
             self.canvas.selection.update(|s| s.clear());
             return;
-        };
-        self.canvas.selection.update(|sel| {
-            sel.retain(|id| screen.root.find_node(id).is_some());
-        });
-        // Clamp active screen index if screens were removed.
-        if idx >= proj.screens.len() && !proj.screens.is_empty() {
-            self.active_screen.set(proj.screens.len() - 1);
+        }
+        let mut idx = self.active_screen.get_untracked();
+        // Clamp active screen index FIRST if screens were removed (e.g., undo
+        // of Add Screen while viewing the added screen).
+        if idx >= proj.screens.len() {
+            idx = proj.screens.len() - 1;
+            self.active_screen.set(idx);
+        }
+        if let Some(screen) = proj.screens.get(idx) {
+            self.canvas.selection.update(|sel| {
+                sel.retain(|id| screen.root.find_node(id).is_some());
+            });
         }
     }
 
@@ -1845,20 +1856,17 @@ impl Workspace {
     /// Restores a project state previously loaded from a version-history
     /// snapshot. Confirms discard of unsaved changes first.
     ///
-    /// Keeps the current file path so the restored state writes back to
-    /// the same on-disk project — restoring is "go back to this version of
-    /// THIS file", not "open a new file".
+    /// Keeps the current file path AND its on-disk clean baseline so the
+    /// restored older snapshot registers as dirty until the user explicitly
+    /// saves it over the newer file on disk. Returns `true` if restored.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn restore_snapshot(&self, project: Project) {
+    pub fn restore_snapshot(&self, project: Project) -> bool {
         if !self.confirm_discard_unsaved("Restore Snapshot") {
-            return;
+            return false;
         }
-        let current_path = self.file.borrow().path.clone();
-        let file = match current_path {
-            Some(p) => ProjectFile::loaded(p, &project),
-            None => ProjectFile::untitled(&project),
-        };
+        let file = self.file.borrow().clone();
         self.replace_project(project, file);
+        true
     }
 
     /// Opens the version history dialog. No-op if the project hasn't been
@@ -1875,26 +1883,23 @@ impl Workspace {
         self.version_history.open();
     }
 
-    /// Builds the version history modal, reading the current snapshot list
-    /// from disk based on the project's saved path. If the project hasn't
-    /// been saved, the modal still builds but shows an empty state.
+    /// Builds the version history modal, reading snapshots dynamically on open
+    /// from the workspace's active project file path.
     #[cfg(not(target_arch = "wasm32"))]
     fn build_version_history_modal(&self) -> View {
         use crate::version_history_dialog::{VersionHistoryActions, build_version_history};
 
-        let snapshots = match self.file.borrow().path.as_ref() {
-            Some(p) => crate::version_history::list_snapshots(p),
-            None => Vec::new(),
-        };
-
         let restore_ws = self.clone();
+        let list_file = self.file.clone();
         let actions = VersionHistoryActions {
-            restore: Rc::new(move |project: Project| {
-                restore_ws.restore_snapshot(project);
+            restore: Rc::new(move |project: Project| restore_ws.restore_snapshot(project)),
+            list_snapshots: Rc::new(move || match list_file.borrow().path.as_ref() {
+                Some(p) => crate::version_history::list_snapshots(p),
+                None => Vec::new(),
             }),
         };
 
-        build_version_history(&self.version_history, &actions, &snapshots)
+        build_version_history(&self.version_history, &actions)
     }
 
     /// Builds the welcome screen modal. Pulls the current recent-projects
@@ -1945,11 +1950,19 @@ impl Workspace {
         crate::keyboard_directory::build_keyboard_directory(&self.keyboard_directory)
     }
 
-    /// Builds the full workspace view.
-    pub fn build(&self) -> View {
-        // ── Menu bar ─────────────────────────────────────────────────────
+    /// Builds the reactive menu bar (File, Edit, View, Help).
+    fn build_menu_bar(&self) -> View {
         #[cfg(feature = "profiler")]
         let menu_start = Instant::now();
+
+        // Subscribe to project, selection, clipboard, file, and settings
+        // revisions so Edit > Undo/Redo/Cut/Copy/Paste/Delete and Open Recent
+        // stay live-updated.
+        let _ = self.project.get();
+        let has_selection = !self.canvas.selection.get().is_empty();
+        let has_clipboard = !self.canvas.clipboard.get().nodes.is_empty();
+        let _ = self.file_revision.get();
+        let _ = self.settings_revision.get();
 
         let mb = menu_bar(vec![
             menu_bar_item("File", {
@@ -1959,9 +1972,6 @@ impl Workspace {
                 let ws_save_as = self.clone();
                 let welcome_visible = self.welcome.visible.clone();
 
-                // Build the Open Recent submenu from settings (subscribing to
-                // settings_revision so removals/clears refresh the menu).
-                let _ = self.settings_revision.get();
                 let recent_entries: Vec<MenuEntry> = {
                     let recent = self.settings.borrow().project.recent_projects.clone();
                     if recent.is_empty() {
@@ -2045,52 +2055,55 @@ impl Workspace {
             menu_bar_item("Edit", {
                 let can_undo = self.undo.borrow().can_undo();
                 let can_redo = self.undo.borrow().can_redo();
+                let ws_undo = self.clone();
+                let ws_redo = self.clone();
+                let ws_find = self.clone();
+                let canvas_cut = self.canvas.clone();
+                let canvas_copy = self.canvas.clone();
+                let canvas_paste = self.canvas.clone();
+                let canvas_dup = self.canvas.clone();
+                let canvas_del = self.canvas.clone();
                 vec![
                     menu_item("Undo")
                         .shortcut(shortcuts::undo())
                         .disabled(!can_undo)
-                        .action({
-                            let undo = self.undo.clone();
-                            let project = self.project.clone();
-                            let selection = self.canvas.selection.clone();
-                            let active_screen = self.active_screen.clone();
-                            move || {
-                                let current = project.get_untracked();
-                                let restored = undo.borrow_mut().undo(current);
-                                if let Some(restored) = restored {
-                                    project.set(restored.clone());
-                                    let idx = active_screen.get_untracked();
-                                    if let Some(screen) = restored.screens.get(idx) {
-                                        selection.update(|sel| {
-                                            sel.retain(|id| screen.root.find_node(id).is_some());
-                                        });
-                                    }
-                                }
-                            }
-                        })
+                        .action(move || ws_undo.undo())
                         .into(),
                     menu_item("Redo")
                         .shortcut(shortcuts::redo())
                         .disabled(!can_redo)
-                        .action({
-                            let undo = self.undo.clone();
-                            let project = self.project.clone();
-                            let selection = self.canvas.selection.clone();
-                            let active_screen = self.active_screen.clone();
-                            move || {
-                                let current = project.get_untracked();
-                                let restored = undo.borrow_mut().redo(current);
-                                if let Some(restored) = restored {
-                                    project.set(restored.clone());
-                                    let idx = active_screen.get_untracked();
-                                    if let Some(screen) = restored.screens.get(idx) {
-                                        selection.update(|sel| {
-                                            sel.retain(|id| screen.root.find_node(id).is_some());
-                                        });
-                                    }
-                                }
-                            }
-                        })
+                        .action(move || ws_redo.redo())
+                        .into(),
+                    menu_separator(),
+                    menu_item("Cut")
+                        .shortcut(shortcuts::cut())
+                        .disabled(!has_selection)
+                        .action(move || canvas_cut.cut_selected())
+                        .into(),
+                    menu_item("Copy")
+                        .shortcut(shortcuts::copy())
+                        .disabled(!has_selection)
+                        .action(move || canvas_copy.copy_selected())
+                        .into(),
+                    menu_item("Paste")
+                        .shortcut(shortcuts::paste())
+                        .disabled(!has_clipboard)
+                        .action(move || canvas_paste.paste())
+                        .into(),
+                    menu_item("Duplicate")
+                        .shortcut(shortcuts::duplicate())
+                        .disabled(!has_selection)
+                        .action(move || canvas_dup.duplicate_selected())
+                        .into(),
+                    menu_item("Delete")
+                        .shortcut(shortcuts::delete_selected())
+                        .disabled(!has_selection)
+                        .action(move || canvas_del.delete_selected())
+                        .into(),
+                    menu_separator(),
+                    menu_item("Find\u{2026}")
+                        .shortcut(shortcuts::search_project())
+                        .action(move || ws_find.open_search())
                         .into(),
                     menu_separator(),
                     menu_item("Preferences\u{2026}")
@@ -2102,31 +2115,38 @@ impl Workspace {
                         .into(),
                 ]
             }),
-            menu_bar_item(
-                "View",
+            menu_bar_item("View", {
+                let c_in = self.canvas.clone();
+                let c_out = self.canvas.clone();
+                let c_fit = self.canvas.clone();
+                let c_sel = self.canvas.clone();
                 vec![
                     menu_item("Zoom In")
                         .shortcut(shortcuts::zoom_in())
-                        .disabled(true)
+                        .action(move || c_in.zoom_in())
                         .into(),
                     menu_item("Zoom Out")
                         .shortcut(shortcuts::zoom_out())
-                        .disabled(true)
+                        .action(move || c_out.zoom_out())
                         .into(),
+                    menu_separator(),
                     menu_item("Zoom to Fit")
                         .shortcut(shortcuts::zoom_to_fit())
+                        .action(move || c_fit.zoom_to_fit())
                         .into(),
                     menu_item("Zoom to Selection")
                         .shortcut(shortcuts::zoom_to_selection())
+                        .disabled(!has_selection)
+                        .action(move || c_sel.zoom_to_selection())
                         .into(),
-                ],
-            ),
+                ]
+            }),
             menu_bar_item("Help", {
-                let kbd_visible = self.keyboard_directory.visible.clone();
+                let kbd = self.keyboard_directory.clone();
                 vec![
                     menu_item("Keyboard Shortcuts\u{2026}")
                         .shortcut(shortcuts::keyboard_directory())
-                        .action(move || kbd_visible.set(true))
+                        .action(move || kbd.open())
                         .into(),
                 ]
             }),
@@ -2135,6 +2155,17 @@ impl Workspace {
 
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("workspace:menu_bar", menu_start.elapsed());
+
+        mb
+    }
+
+    /// Builds the full workspace view.
+    pub fn build(&self) -> View {
+        // ── Menu bar (reactive component so Edit/View enabled states stay live)
+        let mb = component("menu_bar", {
+            let ws = self.clone();
+            move || ws.build_menu_bar()
+        });
 
         // ── Toolbar ──────────────────────────────────────────────────────
         let tb = component("toolbar", {
@@ -2369,33 +2400,17 @@ impl Workspace {
         if let Some(wi) = widget_icons {
             items.push(
                 ToolbarItem::icon(wi.zoom_in, "Zoom in", {
-                    let zoom = self.canvas.zoom.clone();
-                    let pan_x = self.canvas.pan_x.clone();
-                    let pan_y = self.canvas.pan_y.clone();
-                    let viewport = self.canvas.viewport_size.clone();
-                    move || {
-                        let [vw, vh] = viewport.get_untracked();
-                        let cx = vw / 2.0;
-                        let cy = vh / 2.0;
-                        apply_zoom_at(&zoom, &pan_x, &pan_y, cx, cy, 1.15, true);
-                    }
+                    let canvas = self.canvas.clone();
+                    move || canvas.zoom_in()
                 })
-                .with_tooltip("Zoom in"),
+                .with_tooltip(format!("Zoom in ({})", shortcuts::zoom_in().display())),
             );
             items.push(
                 ToolbarItem::icon(wi.zoom_out, "Zoom out", {
-                    let zoom = self.canvas.zoom.clone();
-                    let pan_x = self.canvas.pan_x.clone();
-                    let pan_y = self.canvas.pan_y.clone();
-                    let viewport = self.canvas.viewport_size.clone();
-                    move || {
-                        let [vw, vh] = viewport.get_untracked();
-                        let cx = vw / 2.0;
-                        let cy = vh / 2.0;
-                        apply_zoom_at(&zoom, &pan_x, &pan_y, cx, cy, 1.0 / 1.15, true);
-                    }
+                    let canvas = self.canvas.clone();
+                    move || canvas.zoom_out()
                 })
-                .with_tooltip("Zoom out"),
+                .with_tooltip(format!("Zoom out ({})", shortcuts::zoom_out().display())),
             );
             items.push(
                 ToolbarItem::icon(wi.fullscreen, "Zoom to fit", {
@@ -2555,6 +2570,23 @@ impl Workspace {
             })
             .build();
 
+        let zoom_readout = label(format!("{zoom_pct}%"))
+            .typography(small)
+            .color(tc.text_secondary)
+            .build()
+            .with_style(|s| {
+                s.padding_vh(Space::Px(1.0), Space::Px(4.0))
+                    .corner_radius(Radius::Px(3.0))
+                    .cursor(CursorStyle::Pointer)
+            })
+            .hover_style(StyleOverride::new().background(tc.hover_overlay))
+            .role(Role::Button)
+            .label(format!("Zoom {zoom_pct}% — click to fit"))
+            .on_click({
+                let canvas = self.canvas.clone();
+                move || canvas.zoom_to_fit()
+            });
+
         // File label uses primary color when dirty so the bullet glyph reads
         // as a state indicator, not just punctuation.
         let file_color = if dirty { tc.primary } else { tc.text_secondary };
@@ -2567,10 +2599,7 @@ impl Workspace {
                 label(&sel_text).typography(small).build(),
             ])
             .center(vec![label(screen_name).typography(small).build()])
-            .right(vec![
-                theme_select,
-                label(format!("{zoom_pct}%")).typography(small).build(),
-            ])
+            .right(vec![theme_select, zoom_readout])
             .build()
     }
 
@@ -2658,12 +2687,14 @@ impl Workspace {
 
         let ctx_registration = self.build_screen_context_menu_registration();
 
+        let screen_panel_h = (48.0 + (screen_count.clamp(1, 4) as f32) * 28.0 + 36.0).min(180.0)
+            * theme.density().scale;
         panel()
             .corner_radius(Radius::None)
             .build(vec![header, scrollable])
-            .with_style(|s| {
+            .with_style(move |s| {
                 s.width_percent(100.0)
-                    .height(200.0 * theme.density().scale)
+                    .height(screen_panel_h)
                     .flex_shrink(0.0)
             })
             .user_data(ctx_registration)
@@ -2957,9 +2988,10 @@ impl Workspace {
         }
     }
 
-    /// Opens the search palette and resets the query.
+    /// Opens the search palette and resets the query and highlight index.
     pub fn open_search(&self) {
         self.search_query.set("");
+        self.search_selected_idx.set(0);
         self.search_visible.set(true);
     }
 
@@ -2986,8 +3018,7 @@ impl Workspace {
 
     /// Builds the search palette — a floating card positioned near the top
     /// of the main area that shows the query input plus a scrollable result
-    /// list. Renders as an empty stub when `search_visible` is false so the
-    /// parent layout doesn't have to conditionally swap children.
+    /// list with Up/Down/Enter keyboard navigation and click-outside dismiss.
     fn build_search_palette(&self) -> View {
         if !self.search_visible.get() {
             return View::new().style(Style::new().absolute().width(0.0).height(0.0));
@@ -2998,34 +3029,6 @@ impl Workspace {
         let body = theme.text_style(TextTier::Body);
         let small = theme.text_style(TextTier::Caption);
 
-        // Query input — autofocuses on open so the user can start typing
-        // immediately. Pressing Enter picks the first hit; Escape closes.
-        let ws_submit = self.clone();
-        let input = text_input(&self.search_query)
-            .placeholder("Search widgets by name, type, or text\u{2026}")
-            .request_focus()
-            .on_submit(move |_| {
-                let proj = ws_submit.project.get_untracked();
-                let hits = proj.search(&ws_submit.search_query.get());
-                if let Some(first) = hits.first() {
-                    ws_submit.pick_search_hit(first);
-                }
-            })
-            .build()
-            .with_style(|s| s.width_percent(100.0));
-
-        // Header row: icon + input + close hint.
-        let header = View::new()
-            .style(
-                Style::new()
-                    .row()
-                    .gap(Space::Px(8.0))
-                    .align(lumina::AlignItems::Center)
-                    .padding(Space::Px(12.0))
-                    .width_percent(100.0),
-            )
-            .child(input);
-
         // Results list. Live-filtered against the query. We cap the visible
         // set to something reasonable so a 1-char query on a huge project
         // can't bog the build down.
@@ -3034,9 +3037,50 @@ impl Workspace {
         let hits = proj.search(&query);
         let result_count = hits.len();
         const MAX_VISIBLE_RESULTS: usize = 50;
+        let visible_count = result_count.min(MAX_VISIBLE_RESULTS);
+        let selected_idx = if visible_count == 0 {
+            0
+        } else {
+            self.search_selected_idx.get().min(visible_count - 1)
+        };
+
+        // Query input — autofocuses on open so the user can start typing
+        // immediately. Up/Down moves selection; Enter picks the highlighted hit.
+        let ws_submit = self.clone();
+        let input = text_input(&self.search_query)
+            .placeholder("Search widgets by name, type, or text\u{2026}")
+            .request_focus()
+            .on_change({
+                let sel = self.search_selected_idx.clone();
+                move |_| sel.set(0)
+            })
+            .on_submit(move |_| {
+                let proj = ws_submit.project.get_untracked();
+                let hits = proj.search(&ws_submit.search_query.get());
+                let idx = ws_submit
+                    .search_selected_idx
+                    .get_untracked()
+                    .min(hits.len().saturating_sub(1));
+                if let Some(hit) = hits.get(idx) {
+                    ws_submit.pick_search_hit(hit);
+                }
+            })
+            .build()
+            .with_style(|s| s.width_percent(100.0));
+
+        let header = View::new()
+            .style(
+                Style::new()
+                    .row()
+                    .gap(Space::Px(8.0))
+                    .align(lumina::AlignItems::Center)
+                    .padding(Space::Px(12.0))
+                    .width_percent(100.0)
+                    .flex_shrink(0.0),
+            )
+            .child(input);
 
         let results_view: View = if query.trim().is_empty() {
-            // Idle state: tell the user what they can search for.
             label("Start typing to search widgets across all screens.")
                 .typography(small)
                 .color(tc.text_secondary)
@@ -3050,8 +3094,8 @@ impl Workspace {
                 .with_style(|s| s.padding(Space::Px(12.0)))
         } else {
             let mut rows: Vec<View> = Vec::new();
-            for hit in hits.iter().take(MAX_VISIBLE_RESULTS) {
-                rows.push(self.build_search_result_row(hit, tc, body, small));
+            for (i, hit) in hits.iter().take(MAX_VISIBLE_RESULTS).enumerate() {
+                rows.push(self.build_search_result_row(hit, i == selected_idx, tc, body, small));
             }
             if result_count > MAX_VISIBLE_RESULTS {
                 rows.push(
@@ -3077,42 +3121,76 @@ impl Workspace {
             .with_style(|s| s.width_percent(100.0).max_height(360.0))
         };
 
-        // Card — floating panel, limited width, anchored near the top.
-        // The shadow and elevated surface read as "above the canvas."
-        let card = panel()
-            .corner_radius(Radius::Px(10.0))
-            .build(vec![header, divider().build(), results_view])
-            .with_style(|s| {
-                s.width(520.0)
+        // Card — clean elevated container (no double panel padding).
+        let card = View::new()
+            .style(
+                Style::new()
+                    .column()
+                    .gap(Space::Px(0.0))
+                    .width(520.0)
                     .background(tc.surface_elevated)
                     .border(1.0, tc.border)
-                    .shadow(32.0, lumina::Color::BLACK.with_alpha(0.25), [0.0, 12.0])
-            })
+                    .corner_radius(Radius::Px(10.0))
+                    .overflow(lumina::Overflow::Hidden)
+                    .shadow(32.0, lumina::Color::BLACK.with_alpha(0.25), [0.0, 12.0]),
+            )
+            .children(vec![header, divider().build(), results_view])
             .role(Role::Dialog)
-            .label("Search project");
+            .label("Search project")
+            .on_click_event(|_| EventResult::Consume)
+            .on_key_down({
+                let sel = self.search_selected_idx.clone();
+                move |e: &KeyEvent| {
+                    let Some(key) = e.key() else {
+                        return EventResult::Propagate;
+                    };
+                    if visible_count == 0 {
+                        return EventResult::Propagate;
+                    }
+                    let current = sel.get_untracked().min(visible_count - 1);
+                    match key {
+                        Key::Down => {
+                            sel.set((current + 1).min(visible_count - 1));
+                            EventResult::Consume
+                        }
+                        Key::Up => {
+                            sel.set(current.saturating_sub(1));
+                            EventResult::Consume
+                        }
+                        _ => EventResult::Propagate,
+                    }
+                }
+            });
 
-        // Positioning wrapper: absolute, stretches the full width of the
-        // main area so we can center the card with flex justify. The outer
-        // view disables hit-testing so canvas clicks pass through except
-        // where the card itself sits.
+        // Full-window transparent click-outside backdrop hosting the card.
         View::new()
             .style(
                 Style::new()
                     .absolute()
                     .left(0.0)
                     .right(0.0)
-                    .top(80.0)
+                    .top(0.0)
+                    .bottom(0.0)
+                    .padding_top(Space::Px(80.0))
                     .row()
                     .justify(lumina::JustifyContent::Center)
-                    .pointer_events_none(),
+                    .align(lumina::AlignItems::Start),
             )
-            .child(card.with_style(|s| s.pointer_events(true)))
+            .on_click_event({
+                let ws = self.clone();
+                move |_| {
+                    ws.close_search();
+                    EventResult::Consume
+                }
+            })
+            .child(card)
     }
 
     /// Builds one clickable row in the search results list.
     fn build_search_result_row(
         &self,
         hit: &crate::description::SearchHit,
+        is_selected: bool,
         tc: &lumina_ui::theme::ThemeColors,
         body: TextMetrics,
         small: TextMetrics,
@@ -3137,6 +3215,17 @@ impl Workspace {
             .build()
             .with_style(|s| s.width_percent(100.0));
 
+        let bg = if is_selected {
+            tc.primary.with_alpha(0.14)
+        } else {
+            lumina::Color::TRANSPARENT
+        };
+        let hover_bg = if is_selected {
+            tc.primary.with_alpha(0.18)
+        } else {
+            tc.text.with_alpha(0.06)
+        };
+
         View::new()
             .style(
                 Style::new()
@@ -3144,10 +3233,11 @@ impl Workspace {
                     .align(lumina::AlignItems::Center)
                     .width_percent(100.0)
                     .padding_vh(Space::Px(8.0), Space::Px(12.0))
+                    .background(bg)
                     .cursor(CursorStyle::Pointer),
             )
             .child(content)
-            .hover_style(StyleOverride::new().background(tc.text.with_alpha(0.06)))
+            .hover_style(StyleOverride::new().background(hover_bg))
             .on_click_event({
                 let ws = self.clone();
                 let hit = hit.clone();
@@ -3721,5 +3811,53 @@ mod tests {
                 }
             });
         }
+    }
+
+    #[test]
+    fn undo_after_add_screen_clamps_active_screen() {
+        let ws = test_workspace();
+        let initial_screens = ws.project.get_untracked().screens.len();
+        ws.add_screen();
+        assert_eq!(
+            ws.project.get_untracked().screens.len(),
+            initial_screens + 1
+        );
+        assert_eq!(ws.active_screen.get_untracked(), initial_screens);
+
+        ws.undo();
+        assert_eq!(ws.project.get_untracked().screens.len(), initial_screens);
+        assert_eq!(
+            ws.active_screen.get_untracked(),
+            initial_screens - 1,
+            "active_screen must clamp back into range after undoing Add Screen"
+        );
+    }
+
+    #[test]
+    fn undo_resyncs_app_theme_dropdown_index() {
+        let ws = test_workspace();
+        let original = ws.project.get_untracked().app_theme.index();
+        let next = (original + 1) % AppTheme::ALL.len();
+        ws.do_action(|p| {
+            p.app_theme = AppTheme::from_index(next);
+        });
+        ws.app_theme_idx.set(Some(next));
+
+        ws.undo();
+        assert_eq!(ws.app_theme_idx.get_untracked(), Some(original));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn restore_snapshot_keeps_disk_baseline_dirty() {
+        let ws = test_workspace();
+        assert!(!ws.is_dirty());
+
+        let older = Project::new("Older Snapshot");
+        assert!(ws.restore_snapshot(older));
+        assert!(
+            ws.is_dirty(),
+            "restoring an older snapshot must register as dirty until saved"
+        );
     }
 }

@@ -69,28 +69,28 @@ impl Default for VersionHistoryState {
 #[derive(Clone)]
 pub struct VersionHistoryActions {
     /// Restore the given project state, replacing the current workspace
-    /// project. The dialog passes the loaded snapshot — the workspace
-    /// decides how to merge it (typically via `replace_project`).
-    pub restore: Rc<dyn Fn(Project)>,
+    /// project. Returns `true` if the restore succeeded, `false` if cancelled
+    /// (so the dialog stays open when the user declines the discard prompt).
+    pub restore: Rc<dyn Fn(Project) -> bool>,
+    /// Reads the latest snapshot list from disk whenever the dialog builds.
+    pub list_snapshots: Rc<dyn Fn() -> Vec<SnapshotEntry>>,
 }
 
 // =============================================================================
 // Build
 // =============================================================================
 
-/// Builds the version history modal. Pass the current snapshot list (read
-/// from the workspace's project file).
-pub fn build_version_history(
-    state: &VersionHistoryState,
-    actions: &VersionHistoryActions,
-    snapshots: &[SnapshotEntry],
-) -> View {
+/// Builds the version history modal. Reads the current snapshot list
+/// dynamically on open via `actions.list_snapshots`.
+pub fn build_version_history(state: &VersionHistoryState, actions: &VersionHistoryActions) -> View {
     let state = state.clone();
     let actions = actions.clone();
-    let snapshots: Vec<SnapshotEntry> = snapshots.to_vec();
     Modal::new(&state.visible)
         .key("version-history-modal")
-        .content(move || build_dialog(&state, &actions, &snapshots))
+        .content(move || {
+            let snapshots = (actions.list_snapshots)();
+            build_dialog(&state, &actions, &snapshots)
+        })
         .backdrop(ModalBackdrop::Blur {
             radius: 4.0,
             tint: Some(Color::BLACK.with_alpha(0.45)),
@@ -138,7 +138,12 @@ fn build_dialog(
         View::new().with_style(|s| s.flex_grow(1.0)),
     ])
     .build()
-    .with_style(|s| s.width_percent(100.0).padding(Space::Px(20.0)));
+    .with_style(|s| {
+        s.width_percent(100.0)
+            .padding(Space::Px(20.0))
+            .flex_shrink(0.0)
+    })
+    .key("vh-header");
 
     // ── Snapshot list ───────────────────────────────────────────────────
     let selected_idx = state.selected.get();
@@ -168,17 +173,28 @@ fn build_dialog(
             .with_style(|s| s.width_percent(100.0));
 
         let scrollable = scroll_view(list)
+            .fill()
             .scroll(&state.scroll)
             .key_prefix("version-history-list")
-            .build()
-            .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0));
+            .build();
+
+        let list_pane = View::new()
+            .style(
+                Style::new()
+                    .flex_grow(1.0)
+                    .min_width(0.0)
+                    .min_height(0.0)
+                    .column()
+                    .overflow(Overflow::Hidden),
+            )
+            .child(scrollable);
 
         let details = build_details(snapshots, selected_idx, tc, body, small);
 
         // Stretch both columns vertically — `hstack` defaults to centering
         // its children on the cross axis, which would leave the details
         // panel floating in the middle of the dialog body.
-        hstack(vec![scrollable, details])
+        hstack(vec![list_pane, details])
             .gap(Space::Lg)
             .align(AlignItems::Stretch)
             .build()
@@ -186,6 +202,7 @@ fn build_dialog(
                 s.width_percent(100.0)
                     .flex_grow(1.0)
                     .min_height(0.0)
+                    .overflow(Overflow::Hidden)
                     .padding_vh(Space::Px(12.0), Space::Px(16.0))
             })
     };
@@ -225,8 +242,9 @@ fn build_dialog(
                     };
                     match snap.load() {
                         Ok(project) => {
-                            restore(project);
-                            visible.set(false);
+                            if restore(project) {
+                                visible.set(false);
+                            }
                         }
                         Err(e) => {
                             lumina::FileDialog::error("Failed to Restore Snapshot", &e.to_string());
@@ -248,7 +266,12 @@ fn build_dialog(
     ])
     .gap(Space::Md)
     .build()
-    .with_style(|s| s.width_percent(100.0).padding(Space::Px(16.0)));
+    .with_style(|s| {
+        s.width_percent(100.0)
+            .padding(Space::Px(16.0))
+            .flex_shrink(0.0)
+    })
+    .key("vh-footer");
 
     // ── Container ───────────────────────────────────────────────────────
     let dialog_w = (640.0 * density).round();
@@ -268,9 +291,9 @@ fn build_dialog(
         )
         .children(vec![
             header,
-            separator(tc),
+            separator(tc).key("vh-top-sep"),
             body_view,
-            separator(tc),
+            separator(tc).key("vh-bottom-sep"),
             footer,
         ])
         .role(Role::Dialog)
@@ -286,6 +309,7 @@ fn separator(tc: &ThemeColors) -> View {
         Style::new()
             .width_percent(100.0)
             .height(1.0)
+            .flex_shrink(0.0)
             .background(tc.border),
     )
 }
@@ -352,9 +376,12 @@ fn build_details(
 ) -> View {
     let panel_style = |s: Style| {
         s.width(220.0)
+            .min_width(220.0)
+            .flex_shrink(0.0)
             .padding(Space::Px(16.0))
             .background(tc.surface)
             .border(1.0, tc.border)
+            .corner_radius(Radius::Px(6.0))
             .min_height(0.0)
     };
 
@@ -537,5 +564,48 @@ mod tests {
         assert_eq!(format_bytes(2048), "2.0 KB");
         assert_eq!(format_bytes(1024 * 1024), "1.0 MB");
         assert_eq!(format_bytes(1024 * 1024 * 3 / 2), "1.5 MB");
+    }
+
+    #[test]
+    fn version_history_layout_keeps_separators_and_bounds_scroller() {
+        use lumina::ViewTree;
+        let state = VersionHistoryState::new();
+        let actions = VersionHistoryActions {
+            restore: Rc::new(|_| true),
+            list_snapshots: Rc::new(Vec::new),
+        };
+        let snapshots = vec![SnapshotEntry {
+            path: std::path::PathBuf::from("/tmp/nonexistent-snap.lumina"),
+            timestamp: "2026-01-01T12-00-00".to_string(),
+            size_bytes: 1024,
+        }];
+        let mut tree = ViewTree::new(build_dialog(&state, &actions, &snapshots)).expect("dialog");
+        tree.compute_layout(1400.0, 900.0).expect("layout");
+
+        let (_, top_sep) = tree.view_by_key("vh-top-sep").expect("top sep");
+        let (_, bottom_sep) = tree.view_by_key("vh-bottom-sep").expect("bottom sep");
+        let (_, header) = tree.view_by_key("vh-header").expect("header");
+        let (_, footer) = tree.view_by_key("vh-footer").expect("footer");
+        let (_, scroller) = tree
+            .view_by_key("version-history-list-scroll-viewport")
+            .expect("scroller");
+
+        assert!(top_sep.height >= 1.0, "top sep collapsed: {top_sep:?}");
+        assert!(
+            bottom_sep.height >= 1.0,
+            "bottom sep collapsed: {bottom_sep:?}"
+        );
+        assert!(
+            scroller.y >= header.y + header.height,
+            "scroller ({}) overlapped header ({})",
+            scroller.y,
+            header.y + header.height
+        );
+        assert!(
+            scroller.y + scroller.height <= footer.y + 0.5,
+            "scroller bottom ({}) overlapped footer ({})",
+            scroller.y + scroller.height,
+            footer.y
+        );
     }
 }

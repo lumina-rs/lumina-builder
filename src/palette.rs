@@ -7,8 +7,11 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use lumina::{AlignItems, CursorStyle, DragData, FontWeight, Role, Signal, Style, View};
-use lumina_ui::layout::{label, vstack};
+use lumina::{
+    AlignItems, CursorStyle, DragData, EventResult, FontWeight, Role, Signal, Style, StyleOverride,
+    View,
+};
+use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
@@ -330,16 +333,47 @@ impl PaletteState {
             .build()
             .role(Role::Heading { level: 2 });
 
-        let search_bar = text_input(&self.search)
+        let search_text = self.search.get();
+        let search_input = text_input(&self.search)
             .placeholder("Search widgets\u{2026}")
-            .build();
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+        let search_bar = if search_text.is_empty() {
+            search_input.with_style(|s| s.width_percent(100.0))
+        } else {
+            let clear_btn = label("\u{00D7}")
+                .typography(body)
+                .color(tc.text_secondary)
+                .build()
+                .with_style(|s| {
+                    s.padding_vh(Space::Px(2.0), Space::Px(6.0))
+                        .corner_radius(Radius::Px(4.0))
+                        .cursor(CursorStyle::Pointer)
+                        .flex_shrink(0.0)
+                })
+                .hover_style(StyleOverride::new().background(tc.hover_overlay))
+                .role(Role::Button)
+                .label("Clear widget search")
+                .on_click_event({
+                    let search = self.search.clone();
+                    move |_| {
+                        search.set("");
+                        EventResult::Consume
+                    }
+                });
+            hstack(vec![search_input, clear_btn])
+                .gap(Space::Xs)
+                .align(AlignItems::Center)
+                .build()
+                .with_style(|s| s.width_percent(100.0))
+        };
 
         let header_block = vstack(vec![header, search_bar])
             .gap(Space::Sm)
             .build()
             .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
 
-        let filter = self.search.get().to_lowercase();
+        let filter = search_text.trim().to_lowercase();
         let is_searching = !filter.is_empty();
         let expanded = self.expanded.get();
 
@@ -349,7 +383,11 @@ impl PaletteState {
             let matching: Vec<&WidgetEntry> = category
                 .widgets
                 .iter()
-                .filter(|w| filter.is_empty() || w.name.to_lowercase().contains(&filter))
+                .filter(|w| {
+                    filter.is_empty()
+                        || w.name.to_lowercase().contains(&filter)
+                        || w.description.to_lowercase().contains(&filter)
+                })
                 .collect();
 
             if matching.is_empty() {
@@ -406,6 +444,16 @@ impl PaletteState {
                     items.push(self.build_widget_item(entry, body, tc.text));
                 }
             }
+        }
+
+        if items.is_empty() && is_searching {
+            items.push(
+                label("No matching widgets.")
+                    .typography(small)
+                    .color(tc.text_tertiary)
+                    .build()
+                    .with_style(|s| s.padding_vh(Space::Px(12.0), Space::Px(4.0))),
+            );
         }
 
         let content = vstack(items).gap(Space::Xs).build();
@@ -701,5 +749,43 @@ mod tests {
         assert!(matches!(added.widget, Widget::VStack { .. }));
         assert_eq!(added.name.as_deref(), Some("Repeater"));
         assert!(added.repeater.is_some());
+    }
+
+    #[test]
+    fn palette_search_matches_widget_descriptions_and_shows_empty_state() {
+        let project = Signal::new(Project::new("Test"));
+        let active_screen = Signal::new(0);
+        let selection = Signal::new(HashSet::new());
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let toasts = ToastHost::new();
+        let palette = PaletteState::new(project, active_screen, selection, undo, toasts);
+
+        // Searching "dropdown" should match Select via its description.
+        palette.search.set("dropdown");
+        let tree = ViewTree::new(palette.build()).expect("palette view");
+        let mut labels = Vec::new();
+        tree.for_each_view(|v| {
+            if let Some(lbl) = &v.a11y().label {
+                labels.push(lbl.clone());
+            }
+        });
+        assert!(
+            labels.iter().any(|l| l == "Select"),
+            "expected Select when searching 'dropdown', got: {labels:?}"
+        );
+
+        // Unmatched query should show empty-state message instead of blank space.
+        palette.search.set("zzzz-no-such-widget");
+        let tree = ViewTree::new(palette.build()).expect("empty palette view");
+        let mut texts = Vec::new();
+        tree.for_each_view(|v| {
+            if let Some(tc) = v.text_content() {
+                texts.push(tc.text.clone());
+            }
+        });
+        assert!(
+            texts.iter().any(|t| t.contains("No matching widgets")),
+            "expected empty-state message, got: {texts:?}"
+        );
     }
 }
