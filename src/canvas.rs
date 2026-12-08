@@ -483,7 +483,7 @@ impl CanvasState {
         #[cfg(feature = "profiler")]
         let tree_start = Instant::now();
 
-        let content = self.render_node(root, app_theme);
+        let content = self.render_root(root, app_theme);
 
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("canvas:render_tree", tree_start.elapsed());
@@ -492,7 +492,9 @@ impl CanvasState {
         #[cfg(feature = "profiler")]
         let compose_start = Instant::now();
 
-        // Artboard — the bounded app viewport showing screen dimensions
+        // Artboard — the bounded app viewport showing screen dimensions.
+        // No extra padding here: the screen's own root node owns its insets so
+        // the canvas matches the exported window 1:1.
         let artboard = View::new()
             .key("artboard")
             .style(
@@ -504,7 +506,7 @@ impl CanvasState {
                     .border(1.0, Color::hex(0x808080).with_alpha(0.2))
                     .overflow(Overflow::Hidden)
                     .column()
-                    .padding(Space::Px(24.0)),
+                    .gap(Space::Px(0.0)),
             )
             .child(content);
 
@@ -1343,6 +1345,17 @@ impl CanvasState {
     /// functions on the stack once per level of the tree, so neither builds a
     /// view itself: a view built here would hold its frame's worth of stack
     /// at every level above the one being drawn.
+    fn render_root(&self, node: &WidgetNode, app_theme: &dyn Theme) -> View {
+        #[cfg(feature = "profiler")]
+        RENDER_NODE_COUNT.set(RENDER_NODE_COUNT.get() + 1);
+
+        if node.hidden {
+            return hidden_node_view();
+        }
+        let child_views = self.render_children(node, app_theme);
+        self.node_view(node, child_views, app_theme, true)
+    }
+
     fn render_node(&self, node: &WidgetNode, app_theme: &dyn Theme) -> View {
         #[cfg(feature = "profiler")]
         RENDER_NODE_COUNT.set(RENDER_NODE_COUNT.get() + 1);
@@ -1351,7 +1364,7 @@ impl CanvasState {
             return hidden_node_view();
         }
         let child_views = self.render_children(node, app_theme);
-        self.node_view(node, child_views, app_theme)
+        self.node_view(node, child_views, app_theme, false)
     }
 
     /// Renders a node's children, followed for a repeater by the faded copies
@@ -1397,39 +1410,57 @@ impl CanvasState {
     /// and the wrapper that selects, drags, and takes drops for it.
     // Kept out of line so its frame is not folded into `render_node`'s.
     #[inline(never)]
-    fn node_view(&self, node: &WidgetNode, child_views: Vec<View>, app_theme: &dyn Theme) -> View {
+    fn node_view(
+        &self,
+        node: &WidgetNode,
+        child_views: Vec<View>,
+        app_theme: &dyn Theme,
+        is_root: bool,
+    ) -> View {
         // Render the widget visual (pointer-events disabled), themed with the app theme.
         // Empty containers get a placeholder instead of the invisible zero-sized widget.
-        let widget_view = if node.widget.is_container() && node.children.is_empty() {
+        let mut widget_view = if node.widget.is_container() && node.children.is_empty() {
             build_empty_container_placeholder(node.widget.type_name(), app_theme)
         } else {
             render_widget(&node.widget, &node.style, child_views, app_theme)
         };
+
+        // Containers stretch to fill their wrapper's height when the wrapper is
+        // height-constrained (root artboard, explicit height, or vertical grow).
+        if is_root
+            || node.style.height.is_some()
+            || (node.style.flex_grow.is_some() && node.widget.is_container())
+        {
+            widget_view = widget_view.with_style(|s| s.flex_grow(1.0));
+        }
 
         let id = node.id.0.clone();
         let is_container = node.widget.is_container();
         let is_locked = node.locked;
         let is_selected = self.selection.get_untracked().contains(&id);
 
-        let mut wrapper = View::new().child(widget_view).on_pointer_down({
-            let selection = self.selection.clone();
-            let id = id.clone();
-            move |event| {
-                selection.update(|s| {
-                    if event.modifiers.shift {
-                        if s.contains(&id) {
-                            s.remove(&id);
+        let mut wrapper = View::new()
+            .style(wrapper_layout_style(&node.widget, &node.style, is_root))
+            .child(widget_view)
+            .on_pointer_down({
+                let selection = self.selection.clone();
+                let id = id.clone();
+                move |event| {
+                    selection.update(|s| {
+                        if event.modifiers.shift {
+                            if s.contains(&id) {
+                                s.remove(&id);
+                            } else {
+                                s.insert(id.clone());
+                            }
                         } else {
+                            s.clear();
                             s.insert(id.clone());
                         }
-                    } else {
-                        s.clear();
-                        s.insert(id.clone());
-                    }
-                });
-                EventResult::Consume
-            }
-        });
+                    });
+                    EventResult::Consume
+                }
+            });
 
         // Apply selection highlight and resize handles
         if is_selected {
@@ -1571,11 +1602,87 @@ fn preview_copy_view(
     copy: usize,
     app_theme: &dyn Theme,
 ) -> View {
-    let preview = render_widget(&child.widget, &child.style, grandchildren, app_theme)
+    let mut preview = render_widget(&child.widget, &child.style, grandchildren, app_theme)
         .with_style(|s| s.opacity(0.4));
+    if child.style.height.is_some()
+        || (child.style.flex_grow.is_some() && child.widget.is_container())
+    {
+        preview = preview.with_style(|s| s.flex_grow(1.0));
+    }
     View::new()
         .key(format!("rep-{}-{}", copy - 1, child.id.0))
+        .style(wrapper_layout_style(&child.widget, &child.style, false))
         .child(preview)
+}
+
+/// Computes the outer layout/flex style for a canvas selection wrapper so the
+/// node participates in its parent container identically to the exported app.
+///
+/// Without forwarding outer sizing (`width`, `height`, `flex_grow`, `margin`,
+/// and intrinsic fill rules for `Spacer`/`Divider`/`Slider`/`ProgressBar`),
+/// a bare `View::new()` wrapper breaks `Spacer`, `width: 100%`, and `flex_grow`.
+fn wrapper_layout_style(widget: &Widget, style: &NodeStyle, is_root: bool) -> Style {
+    let mut s = Style::new()
+        .column()
+        .gap(Space::Px(0.0))
+        .align(lumina::AlignItems::Stretch);
+
+    if is_root {
+        s = s.width_percent(100.0).height_percent(100.0);
+    }
+
+    match widget {
+        Widget::Spacer { min_size } => {
+            s = s.flex_grow(1.0);
+            if let Some(min) = min_size {
+                s = s.min_width(*min).min_height(*min);
+            }
+        }
+        Widget::Divider { vertical, .. } => {
+            s = if *vertical {
+                s.height_percent(100.0).flex_shrink(0.0)
+            } else {
+                s.width_percent(100.0).flex_shrink(0.0)
+            };
+        }
+        Widget::ProgressBar { .. } | Widget::Slider { .. } | Widget::Table { .. } => {
+            s = s.width_percent(100.0);
+        }
+        Widget::ScrollView => {
+            s = s.min_height(0.0);
+        }
+        _ => {}
+    }
+
+    if let Some(w) = style.width {
+        s.width = w;
+    }
+    if let Some(h) = style.height {
+        s.height = h;
+    }
+    if let Some(mw) = style.min_width {
+        s.min_width = mw;
+    }
+    if let Some(mh) = style.min_height {
+        s.min_height = mh;
+    }
+    if let Some(mw) = style.max_width {
+        s.max_width = mw;
+    }
+    if let Some(mh) = style.max_height {
+        s.max_height = mh;
+    }
+    if let Some(ref m) = style.margin {
+        s.margin = m.to_array();
+    }
+    if let Some(fg) = style.flex_grow {
+        s = s.flex_grow(fg);
+    }
+    if let Some(fs) = style.flex_shrink {
+        s = s.flex_shrink(fs);
+    }
+
+    s
 }
 
 /// Renders a Widget to a View, with children provided for containers.
@@ -1611,15 +1718,30 @@ fn render_widget(
             None => spacer().into(),
         },
         Widget::Divider {
-            vertical: _,
-            thickness: _,
-            color: _,
-        } => divider().build(),
+            vertical,
+            thickness,
+            color,
+        } => {
+            let mut d = if *vertical {
+                lumina_ui::layout::Divider::vertical()
+            } else {
+                divider()
+            };
+            if let Some(t) = thickness {
+                d = d.thickness(*t);
+            }
+            if let Some(c) = color.as_ref().and_then(|cv| cv.to_color()) {
+                d = d.color(c);
+            }
+            d.build()
+        }
 
         // ── Containers ──────────────────────────────────────────────────
         Widget::ScrollView => {
             // Render as a clipped vstack (full scroll_view needs runtime state)
-            vstack(children).build()
+            vstack(children)
+                .build()
+                .with_style(|s| s.overflow(Overflow::Hidden).min_height(0.0))
         }
         Widget::SplitView { ratio: _, vertical } => {
             // Simplified: layout children side-by-side or stacked
@@ -2057,6 +2179,11 @@ fn build_empty_container_placeholder(type_name: &str, theme: &dyn Theme) -> View
 /// Covers dimensions, spacing, flex, visual, alignment, and text_color.
 /// Font size and font weight are text-level properties applied per-widget
 /// in `render_widget`, not here.
+/// Applies inner visual and content-box NodeStyle overrides to a rendered
+/// widget view. Outer layout/flex properties (`width`, `height`, `min_*`,
+/// `max_*`, `flex_grow`, `flex_shrink`, `margin`) live on the selection wrapper
+/// via [`wrapper_layout_style`] so widgets participate in flex containers
+/// identically to exported apps without double margins or nested percentages.
 fn apply_node_style(view: View, style: &NodeStyle) -> View {
     if style.is_empty() {
         return view;
@@ -2073,20 +2200,9 @@ fn apply_node_style(view: View, style: &NodeStyle) -> View {
         .unwrap_or(Color::hex(0x888888));
     let background = style.background.as_ref().and_then(|c| c.to_color());
     let text_color = style.text_color.as_ref().and_then(|c| c.to_color());
-    let flex_grow = style.flex_grow;
-    let flex_shrink = style.flex_shrink;
-
-    // Dimensions — lumina's types are used directly (no conversion needed).
-    let width = style.width;
-    let height = style.height;
-    let min_width = style.min_width;
-    let min_height = style.min_height;
-    let max_width = style.max_width;
-    let max_height = style.max_height;
 
     // Spacing: [top, right, bottom, left] or None.
     let padding = style.padding.as_ref().map(|e| e.to_array());
-    let margin = style.margin.as_ref().map(|e| e.to_array());
 
     // Alignment — lumina's types used directly.
     let align_items = style.align_items;
@@ -2095,25 +2211,6 @@ fn apply_node_style(view: View, style: &NodeStyle) -> View {
     let disabled = matches!(style.disabled, Some(true));
 
     view.with_style(move |mut s| {
-        // Dimensions
-        if let Some(w) = width {
-            s.width = w;
-        }
-        if let Some(h) = height {
-            s.height = h;
-        }
-        if let Some(mw) = min_width {
-            s.min_width = mw;
-        }
-        if let Some(mh) = min_height {
-            s.min_height = mh;
-        }
-        if let Some(mw) = max_width {
-            s.max_width = mw;
-        }
-        if let Some(mh) = max_height {
-            s.max_height = mh;
-        }
         // Spacing
         if let Some([top, right, bottom, left]) = padding {
             s = s.padding_edges(
@@ -2122,16 +2219,6 @@ fn apply_node_style(view: View, style: &NodeStyle) -> View {
                 Space::Px(bottom),
                 Space::Px(left),
             );
-        }
-        if let Some(m) = margin {
-            s.margin = m;
-        }
-        // Flex
-        if let Some(fg) = flex_grow {
-            s = s.flex_grow(fg);
-        }
-        if let Some(fs) = flex_shrink {
-            s = s.flex_shrink(fs);
         }
         // Visual
         if let Some(o) = opacity {
@@ -3230,6 +3317,119 @@ mod tests {
         assert!(
             restored.screens[1].root.find_node(&child_id).is_none(),
             "undo removes the node from screen 1"
+        );
+    }
+
+    #[test]
+    fn canvas_wrapper_forwards_spacer_percent_width_and_flex_grow() {
+        use crate::description::{Dimension, Edges};
+        use lumina::{Role, TextMeasurer, ViewTree};
+        use lumina_ui::theme::ObsidianTheme;
+
+        struct CharMeasurer;
+        impl TextMeasurer for CharMeasurer {
+            fn measure_text(
+                &mut self,
+                text: &str,
+                _font_size: f32,
+                line_height: f32,
+                _max_width: Option<f32>,
+                _font_weight: Option<u16>,
+                _font_family: Option<&str>,
+            ) -> (f32, f32) {
+                (text.chars().count() as f32 * 8.0, line_height)
+            }
+        }
+
+        let root = WidgetNode::new(Widget::VStack { gap: Some(12.0) })
+            .with_style(NodeStyle {
+                padding: Some(Edges::Uniform(16.0)),
+                ..Default::default()
+            })
+            .with_child(
+                WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+                    .with_style(NodeStyle {
+                        width: Some(Dimension::Percent(100.0)),
+                        ..Default::default()
+                    })
+                    .with_child(WidgetNode::new(Widget::Label {
+                        text: "Left".into(),
+                    }))
+                    .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
+                    .with_child(WidgetNode::new(Widget::Button {
+                        text: "Right".into(),
+                        variant: ButtonVariant::Primary,
+                    })),
+            )
+            .with_child(
+                WidgetNode::new(Widget::Panel { glass: None })
+                    .with_style(NodeStyle {
+                        width: Some(Dimension::Percent(100.0)),
+                        ..Default::default()
+                    })
+                    .with_child(
+                        WidgetNode::new(Widget::TextInput {
+                            placeholder: String::new(),
+                            value: "Hi".into(),
+                        })
+                        .with_style(NodeStyle {
+                            width: Some(Dimension::Percent(100.0)),
+                            ..Default::default()
+                        }),
+                    ),
+            )
+            .with_child(WidgetNode::new(Widget::Slider {
+                min: 0.0,
+                max: 100.0,
+                value: 50.0,
+                step: None,
+            }));
+
+        let canvas = test_canvas();
+        let theme = ObsidianTheme::new();
+        let view = canvas.build(&root, 800.0, 600.0, &theme);
+        let mut tree = ViewTree::new(view).expect("canvas tree");
+        tree.compute_layout_with_text(1000.0, 800.0, &mut CharMeasurer)
+            .expect("layout");
+
+        let artboard_id = tree.find_view_by_key("artboard").expect("artboard");
+        let ab = tree.get_bounds(artboard_id).expect("artboard bounds");
+        assert!((ab.width - 800.0).abs() < 1.0);
+
+        let mut right_btn = None;
+        let mut input_rect = None;
+        let mut slider_rect = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("Right") {
+                right_btn = tree.get_bounds(v.id());
+            } else if v.a11y().role == Role::TextField {
+                input_rect = tree.get_bounds(v.id());
+            } else if v.a11y().role == Role::Slider {
+                slider_rect = tree.get_bounds(v.id());
+            }
+        });
+
+        let btn = right_btn.expect("Right button");
+        assert!(
+            btn.x > ab.x + 600.0,
+            "Spacer must push Right button near artboard right edge, got x={} (artboard {}..{})",
+            btn.x,
+            ab.x,
+            ab.x + ab.width
+        );
+
+        let inp = input_rect.expect("TextInput");
+        assert!(
+            inp.width > 700.0,
+            "100% TextInput inside 100% Panel should span artboard, got width={}",
+            inp.width
+        );
+
+        let sld = slider_rect.expect("Slider");
+        assert!(
+            sld.width > 700.0,
+            "Slider should span artboard inner width, got width={}",
+            sld.width
         );
     }
 }
