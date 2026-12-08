@@ -1632,15 +1632,10 @@ impl Workspace {
         });
 
         // ── Left sidebar: screen list | layers | palette ─────────────────
-        let left_sidebar = vstack(vec![
-            screen_list,
-            divider().build(),
-            layers_panel,
-            divider().build(),
-            palette_panel,
-        ])
-        .build()
-        .with_style(|s| s.width_percent(100.0).height_percent(100.0));
+        let left_sidebar = vstack(vec![screen_list, layers_panel, palette_panel])
+            .gap(Space::Px(0.0))
+            .build()
+            .with_style(|s| s.width_percent(100.0).height_percent(100.0));
 
         // ── Canvas (center) ─────────────────────────────────────────────
         let canvas_view = component("canvas", {
@@ -1729,7 +1724,8 @@ impl Workspace {
                 Style::new()
                     .width_percent(100.0)
                     .height_percent(100.0)
-                    .column(),
+                    .column()
+                    .gap(Space::Px(0.0)),
             )
             .children(vec![
                 mb,
@@ -2002,6 +1998,7 @@ impl Workspace {
         // Signal lives on Workspace so the select's open/closed state survives rebuilds.
         let theme_names: Vec<&str> = AppTheme::ALL.iter().map(|t| t.name()).collect();
         let theme_select = widgets::select(&theme_names, &self.app_theme_idx, &self.app_theme_open)
+            .in_status_bar()
             .on_change({
                 let project = self.project.clone();
                 let idx_sig = self.app_theme_idx.clone();
@@ -2447,7 +2444,7 @@ impl Workspace {
     /// parent layout doesn't have to conditionally swap children.
     fn build_search_palette(&self) -> View {
         if !self.search_visible.get() {
-            return View::new();
+            return View::new().style(Style::new().absolute().width(0.0).height(0.0));
         }
 
         let theme = ThemeContext::current_theme();
@@ -2686,6 +2683,69 @@ mod tests {
         assert!(
             (layers - palette).abs() < layers.max(palette) * 0.5,
             "panels should share the sidebar, got layers {layers} px and palette {palette} px"
+        );
+    }
+
+    #[test]
+    fn chrome_bars_are_flush_and_status_bar_contains_theme_select() {
+        use lumina::{Role, ViewTree};
+
+        let ws = test_workspace();
+        let (w, h) = (1400.0, 900.0);
+        let mut tree = ViewTree::new(ws.build()).expect("workspace view");
+        tree.compute_layout(w, h).expect("layout");
+
+        let rect = |key: &str| {
+            let id = tree
+                .find_view_by_key(key)
+                .unwrap_or_else(|| panic!("{key} view"));
+            tree.get_bounds(id).expect("bounds")
+        };
+
+        let tb = rect("toolbar");
+        let sb = rect("status_bar");
+        let screens = rect("screen_list");
+        let layers = rect("layers");
+        let palette = rect("palette");
+
+        assert!(
+            (sb.y + sb.height - h).abs() < 1.0,
+            "status bar bottom ({}) should sit flush at window bottom ({h})",
+            sb.y + sb.height
+        );
+        assert!(
+            (layers.y - (screens.y + screens.height)).abs() < 1.0,
+            "layers top ({}) should sit flush below screens ({})",
+            layers.y,
+            screens.y + screens.height
+        );
+        assert!(
+            (palette.y - (layers.y + layers.height)).abs() < 1.0,
+            "palette top ({}) should sit flush below layers ({})",
+            palette.y,
+            layers.y + layers.height
+        );
+        assert!(
+            (screens.y - (tb.y + tb.height)).abs() < 1.0,
+            "main area top ({}) should sit flush below toolbar ({})",
+            screens.y,
+            tb.y + tb.height
+        );
+
+        let mut combo_rect = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::ComboBox {
+                combo_rect = tree.get_bounds(v.id());
+            }
+        });
+        let combo = combo_rect.expect("theme select combobox in status bar");
+        assert!(
+            combo.y >= sb.y && combo.y + combo.height <= sb.y + sb.height,
+            "theme select ({}, h={}) must fit inside status bar ({}, h={})",
+            combo.y,
+            combo.height,
+            sb.y,
+            sb.height
         );
     }
 

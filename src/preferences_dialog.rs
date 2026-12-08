@@ -300,6 +300,7 @@ impl PreferencesState {
         // row's full height for the content pane's fill scroller to have a
         // bounded height at all.
         let body_row = hstack(vec![sidebar, divider, content_panel])
+            .gap(Space::Px(0.0))
             .align(AlignItems::Stretch)
             .build()
             .with_style(|s| s.flex_grow(1.0).min_height(0.0).width_percent(100.0));
@@ -399,7 +400,8 @@ impl PreferencesState {
                     .corner_radius(Radius::Px(12.0))
                     .border(1.0, tc.border)
                     .overflow(Overflow::Hidden)
-                    .column(),
+                    .column()
+                    .gap(Space::Px(0.0)),
             )
             .children(vec![header, sep(), body_row, sep(), footer])
             .role(Role::Dialog)

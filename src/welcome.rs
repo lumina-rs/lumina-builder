@@ -269,7 +269,8 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
                 .corner_radius(Radius::Px(12.0))
                 .border(1.0, tc.border)
                 .overflow(Overflow::Hidden)
-                .column(),
+                .column()
+                .gap(Space::Px(0.0)),
         )
         .children(vec![header, separator(tc), body_row, separator(tc), footer])
         .role(Role::Dialog)
