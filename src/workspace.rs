@@ -3088,6 +3088,7 @@ impl Workspace {
         let input = text_input(&self.search_query)
             .placeholder("Search widgets by name, type, or text\u{2026}")
             .request_focus()
+            .consume_vertical_arrows(false)
             .on_change({
                 let sel = self.search_selected_idx.clone();
                 move |_| sel.set(0)
@@ -3159,20 +3160,16 @@ impl Workspace {
             .with_style(|s| s.width_percent(100.0).max_height(360.0))
         };
 
-        // Card — clean elevated container (no double panel padding).
-        let card = View::new()
-            .style(
-                Style::new()
-                    .column()
-                    .gap(Space::Px(0.0))
-                    .width(520.0)
-                    .background(tc.surface_elevated)
-                    .border(1.0, tc.border)
-                    .corner_radius(Radius::Px(10.0))
-                    .overflow(lumina::Overflow::Hidden)
-                    .shadow(32.0, lumina::Color::BLACK.with_alpha(0.25), [0.0, 12.0]),
-            )
-            .children(vec![header, divider().build(), results_view])
+        let card = panel()
+            .flush()
+            .elevation(lumina_ui::ShadowLevel::Lg)
+            .background(tc.surface_elevated)
+            .border(1.0, tc.border)
+            .corner_radius(Radius::Px(10.0))
+            .shadow(32.0)
+            .shadow_color(lumina::Color::BLACK.with_alpha(0.25))
+            .build(vec![header, divider().build(), results_view])
+            .with_style(|s| s.width(520.0).overflow(lumina::Overflow::Hidden))
             .role(Role::Dialog)
             .label("Search project")
             .on_click_event(|_| EventResult::Consume)

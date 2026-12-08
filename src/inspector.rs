@@ -113,20 +113,15 @@ impl EditorCache {
         sig.clone()
     }
 
-    /// Returns the persistent swatch state for a color property, reseeding it
-    /// only on a genuine external change (undo, a different value written
-    /// elsewhere). The guard compares in the stored hex domain: while the user
-    /// drags, the doc color round-trips to the same hex the swatch already
-    /// shows, so we skip the reseed — `ColorSwatchState::seed` would otherwise
-    /// snap the hue to zero as the drag passes through gray.
+    /// Returns the persistent swatch state for a color property, syncing it
+    /// with the document color. `ColorSwatchState::seed` preserves hue when the
+    /// 8-bit RGB/alpha matches, so calling it on rebuild won't snap hue on gray.
     fn swatch_state(&mut self, key: &str, color: Color) -> ColorSwatchState {
         let state = self
             .swatches
             .entry(key.to_string())
             .or_insert_with(|| ColorSwatchState::new(color));
-        if ColorValue::from_color(state.color()) != ColorValue::from_color(color) {
-            state.seed(color);
-        }
+        state.seed(color);
         state.clone()
     }
 }

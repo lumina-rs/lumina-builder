@@ -252,7 +252,7 @@ impl PreferencesState {
         let dismiss_state = self.clone();
         Modal::new(&self.visible)
             .key("preferences-modal")
-            .on_dismiss(move |_| {
+            .on_cancel(move || {
                 dismiss_state.cancel();
             })
             .content(move || {
