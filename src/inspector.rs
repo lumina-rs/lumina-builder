@@ -11,26 +11,26 @@ use std::rc::Rc;
 #[cfg(feature = "profiler")]
 use web_time::Instant;
 
-use lumina::{Color, EventResult, FontWeight, Role, Signal, View};
-use lumina_ui::layout::{divider, hstack, label, vstack};
+use lumina::{Color, CursorStyle, EventResult, FontWeight, Role, Signal, Style, View};
+use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{
-    self, ColorSwatchState, NumberInputState, SelectOption, TextFieldState, ToastHost, panel,
-    scroll_view, select_items, select_option, text_input,
+    self, ColorSwatchState, IconSource, NumberInputState, SelectOption, TextFieldState, ToastHost,
+    icon, panel, scroll_view, select_items, select_option, text_input,
 };
 use lumina_ui::{Radius, ScrollController, ScrollState};
 
 use crate::description::{
     AlignItems, BadgeVariant, ButtonVariant, ColorValue, Dimension, Edges, EventAction,
-    FontWeight as DescFontWeight, JustifyContent, NodeStyle, Project, RepeaterBinding,
-    TextTier as DescTextTier, Widget, WidgetNode,
+    FontWeight as DescFontWeight, JustifyContent, NavMode, NodeStyle, Project, RepeaterBinding,
+    Screen, TextTier as DescTextTier, Widget, WidgetNode,
 };
 use crate::edit;
 use crate::undo::UndoStack;
 use crate::validation::{
-    Bounds, FONT_SIZE, NON_NEGATIVE, NUMBER, PRECISION, PREVIEW_COUNT, TABLE_ROWS, TEXT_AREA_ROWS,
-    UNIT,
+    Bounds, FONT_SIZE, NON_NEGATIVE, NUMBER, PRECISION, PREVIEW_COUNT, SCREEN_SIZE, TABLE_ROWS,
+    TEXT_AREA_ROWS, UNIT,
 };
 
 // =============================================================================
@@ -146,6 +146,8 @@ pub struct InspectorState {
     undo: Rc<RefCell<UndoStack>>,
     toasts: ToastHost,
     cache: Rc<RefCell<EditorCache>>,
+    /// Which collapsible style subsections are currently expanded.
+    expanded_style_sections: Signal<HashSet<&'static str>>,
     /// Scroll state for the inspector panel.
     pub scroll: ScrollController,
 }
@@ -165,6 +167,7 @@ impl InspectorState {
             undo,
             toasts,
             cache: Rc::new(RefCell::new(EditorCache::default())),
+            expanded_style_sections: Signal::new(HashSet::new()),
             scroll: ScrollController::new(0.0, 0.0).key_prefix("inspector"),
         }
     }
@@ -198,18 +201,19 @@ impl InspectorState {
             toasts: self.toasts.clone(),
         };
 
-        // No selection
+        // No widget selected — inspect the active Screen (name, dimensions, presets, start flag).
         if sel.is_empty() {
-            return build_panel(
-                header,
-                vec![
-                    label("Select a widget to inspect its properties.")
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build(),
-                ],
-                &self.scroll,
-            );
+            let screen_key = format!("__screen_{idx}__");
+            {
+                let mut cache = self.cache.borrow_mut();
+                let changed = cache.node_id.as_deref() != Some(screen_key.as_str());
+                cache.ensure_for(&screen_key);
+                if changed {
+                    self.scroll.scroll_signal().set(ScrollState::new());
+                }
+            }
+            let screen_items = build_screen_inspector(&edits, &self.cache, idx, screen, &*theme);
+            return build_panel(header, screen_items, &self.scroll);
         }
 
         // Multi-selection
@@ -243,7 +247,8 @@ impl InspectorState {
             );
         };
 
-        // Ensure cache is for the current node; reset scroll if selection changed
+        // Ensure cache is for the current node; reset scroll and auto-expand
+        // style subsections that have overrides when selection changes.
         #[cfg(feature = "profiler")]
         let cache_start = Instant::now();
 
@@ -253,30 +258,35 @@ impl InspectorState {
             cache.ensure_for(id);
             if node_changed {
                 self.scroll.scroll_signal().set(ScrollState::new());
+                self.expanded_style_sections
+                    .set_quiet(initial_expanded_style_sections(&node.style));
             }
         }
 
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("inspector:cache_invalidation", cache_start.elapsed());
 
-        let mut items: Vec<View> = Vec::new();
+        let mut sections: Vec<View> = Vec::new();
 
-        // Widget type label
-        items.push(
+        // Identity section: widget type badge + name editor
+        let identity = vstack(vec![
             label(node.widget.type_name())
-                .typography(body)
+                .typography(theme.text_style(TextTier::Subheading))
                 .color(tc.text)
+                .weight(FontWeight::Bold)
                 .build(),
-        );
-
-        // Name editor
-        items.push(name_editor(
-            &edits,
-            &self.cache,
-            id,
-            node.name.as_deref().unwrap_or(""),
-            &*theme,
-        ));
+            name_editor(
+                &edits,
+                &self.cache,
+                id,
+                node.name.as_deref().unwrap_or(""),
+                &*theme,
+            ),
+        ])
+        .gap(Space::Sm)
+        .build()
+        .with_style(|s| s.width_percent(100.0));
+        sections.push(identity);
 
         // Properties section
         #[cfg(feature = "profiler")]
@@ -288,93 +298,89 @@ impl InspectorState {
         lumina_ui::record_build_phase("inspector:property_editors", props_start.elapsed());
 
         if !props.is_empty() {
-            items.push(divider().build());
-            items.push(
-                label("Properties")
-                    .typography(small)
-                    .color(tc.text)
-                    .weight(FontWeight::Medium)
-                    .build(),
-            );
-            items.extend(props);
-        } else {
-            items.push(
-                label("No editable properties.")
-                    .typography(small)
-                    .color(tc.text_secondary)
-                    .build(),
-            );
+            sections.push(divider().build());
+            sections.push(section_group("Properties", props, &*theme));
         }
 
-        // Repeater section (containers only) — placed directly below widget
-        // properties so container repeaters are discoverable without scrolling
-        // past all style overrides.
+        // Repeater section (containers only) — right under widget properties.
         if node.widget.is_container() {
-            items.push(divider().build());
-            items.push(
-                label("Repeater")
-                    .typography(small)
-                    .color(tc.text)
-                    .weight(FontWeight::Medium)
-                    .build(),
-            );
-            items.extend(build_repeater_editors(
+            sections.push(divider().build());
+            let rep_editors =
+                build_repeater_editors(&edits, &self.cache, id, node.repeater.as_ref(), &*theme);
+            sections.push(section_group("Repeater", rep_editors, &*theme));
+        }
+
+        // Events section — right above Style Overrides whenever this widget
+        // supports events or already has bindings.
+        let avail_events = available_events(&node.widget);
+        if !avail_events.is_empty() || !node.events.is_empty() {
+            let screen_names: Vec<String> = proj.screens.iter().map(|s| s.name.clone()).collect();
+            let ev_editors = build_event_editors(
                 &edits,
                 &self.cache,
                 id,
-                node.repeater.as_ref(),
+                &node.events,
+                &node.widget,
+                &screen_names,
+                idx,
                 &*theme,
-            ));
+            );
+            sections.push(divider().build());
+            sections.push(section_group("Events", ev_editors, &*theme));
         }
 
-        // Style overrides section
+        // Style overrides section (collapsible, context-aware subsections)
         #[cfg(feature = "profiler")]
         let style_start = Instant::now();
 
-        items.push(divider().build());
-        items.push(
-            label("Style Overrides")
-                .typography(small)
-                .color(tc.text)
-                .weight(FontWeight::Medium)
-                .build(),
-        );
-        items.extend(build_style_editors(
+        let expanded = self.expanded_style_sections.get();
+        let style_editors = build_style_editors(
             &edits,
             &self.cache,
             id,
+            &node.widget,
             &node.style,
+            &expanded,
+            &self.expanded_style_sections,
             &*theme,
-        ));
+        );
+        sections.push(divider().build());
+        sections.push(section_group("Style Overrides", style_editors, &*theme));
 
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("inspector:style_editors", style_start.elapsed());
 
-        // Events section
-        items.push(divider().build());
-        items.push(
-            label("Events")
-                .typography(small)
-                .color(tc.text)
-                .weight(FontWeight::Medium)
-                .build(),
-        );
-        items.extend(build_event_editors(
-            &edits,
-            &self.cache,
-            id,
-            &node.events,
-            &node.widget,
-            &*theme,
-        ));
-
-        let result = build_panel(header, items, &self.scroll);
+        let result = build_panel(header, sections, &self.scroll);
 
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("inspector:build", build_start.elapsed());
 
         result
     }
+}
+
+/// Groups a major Inspector section heading tightly with its controls.
+fn section_group(
+    title: &str,
+    mut body_items: Vec<View>,
+    theme: &dyn lumina_ui::theme::Theme,
+) -> View {
+    let tc = theme.colors();
+    let small = theme.text_style(TextTier::Caption);
+    let mut children = Vec::with_capacity(body_items.len() + 1);
+    children.push(
+        label(title)
+            .typography(small)
+            .color(tc.text)
+            .weight(FontWeight::Bold)
+            .build()
+            .role(Role::Heading { level: 3 }),
+    );
+    children.append(&mut body_items);
+    vstack(children)
+        .gap(Space::Sm)
+        .build()
+        .with_style(|s| s.width_percent(100.0))
 }
 
 // =============================================================================
@@ -395,6 +401,255 @@ fn build_panel(header: View, items: Vec<View>, scroll: &ScrollController) -> Vie
         .with_style(|s| s.width_percent(100.0).height_percent(100.0))
         .role(Role::Group)
         .label("Inspector")
+}
+
+// =============================================================================
+// Screen Inspector (shown when no widget is selected)
+// =============================================================================
+
+/// Screen size presets offered in the empty-selection Screen inspector.
+const SCREEN_PRESETS: &[(&str, f32, f32)] = &[
+    ("Desktop", 880.0, 620.0),
+    ("Wide", 1280.0, 800.0),
+    ("Mobile", 390.0, 844.0),
+];
+
+fn build_screen_inspector(
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    screen_idx: usize,
+    screen: &Screen,
+    theme: &dyn lumina_ui::theme::Theme,
+) -> Vec<View> {
+    let tc = theme.colors();
+    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
+
+    // Header row: "Screen" + optional Start badge
+    let mut header_children = vec![
+        label("Screen")
+            .typography(theme.text_style(TextTier::Subheading))
+            .color(tc.text)
+            .weight(FontWeight::Bold)
+            .build(),
+    ];
+    if screen.is_start {
+        header_children.push(
+            View::new()
+                .style(
+                    Style::new()
+                        .padding_left(Space::Px(6.0))
+                        .padding_right(Space::Px(6.0))
+                        .padding_top(Space::Px(1.0))
+                        .padding_bottom(Space::Px(1.0))
+                        .corner_radius(Radius::Px(4.0))
+                        .background(tc.primary.with_alpha(0.18)),
+                )
+                .child(
+                    label("Start")
+                        .font_size((small.size - 1.0).max(9.0))
+                        .color(tc.primary)
+                        .build(),
+                ),
+        );
+    }
+    let title_row = hstack(header_children)
+        .gap(Space::Sm)
+        .build()
+        .with_style(|s| s.align(AlignItems::Center));
+
+    // Screen Name (commits on Enter or blur so navigation references update atomically)
+    let name_state = cache
+        .borrow_mut()
+        .text_state("__screen_name__", &screen.name);
+    let commit_name = {
+        let doc = doc.clone();
+        let state = name_state.clone();
+        move || {
+            let trimmed = state.get_untracked().trim().to_string();
+            if trimmed.is_empty() {
+                return;
+            }
+            let (old_name, taken) = {
+                let proj = doc.project.get_untracked();
+                let old = proj.screens.get(screen_idx).map(|s| s.name.clone());
+                let dup = proj
+                    .screens
+                    .iter()
+                    .enumerate()
+                    .any(|(i, s)| i != screen_idx && s.name == trimmed);
+                (old, dup)
+            };
+            let Some(old_name) = old_name else { return };
+            if old_name == trimmed || taken {
+                return;
+            }
+            doc.update_project(move |proj| {
+                proj.rename_screen(&old_name, &trimmed);
+            });
+        }
+    };
+    let name_field = vstack(vec![
+        label("Name")
+            .typography(body)
+            .color(tc.text_secondary)
+            .build(),
+        text_input(&name_state)
+            .placeholder("Screen name")
+            .on_submit({
+                let commit = commit_name.clone();
+                move |_: &str| commit()
+            })
+            .on_blur(commit_name)
+            .build(),
+    ])
+    .gap(Space::Xs)
+    .build();
+
+    // Side-by-side Width & Height inputs
+    let w_num = cache
+        .borrow_mut()
+        .number_state("__screen_width__", screen.width);
+    let h_num = cache
+        .borrow_mut()
+        .number_state("__screen_height__", screen.height);
+
+    let width_col = vstack(vec![
+        label("Width")
+            .typography(body)
+            .color(tc.text_secondary)
+            .build(),
+        widgets::number_input(&w_num)
+            .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
+            .step(10.0)
+            .precision(0)
+            .on_change({
+                let doc = doc.clone();
+                move |val: f32| {
+                    doc.update_project(move |proj| {
+                        if let Some(s) = proj.screens.get_mut(screen_idx) {
+                            s.width = val;
+                        }
+                    });
+                }
+            })
+            .build()
+            .with_style(|s| s.width_percent(100.0)),
+    ])
+    .gap(Space::Xs)
+    .build()
+    .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+
+    let height_col = vstack(vec![
+        label("Height")
+            .typography(body)
+            .color(tc.text_secondary)
+            .build(),
+        widgets::number_input(&h_num)
+            .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
+            .step(10.0)
+            .precision(0)
+            .on_change({
+                let doc = doc.clone();
+                move |val: f32| {
+                    doc.update_project(move |proj| {
+                        if let Some(s) = proj.screens.get_mut(screen_idx) {
+                            s.height = val;
+                        }
+                    });
+                }
+            })
+            .build()
+            .with_style(|s| s.width_percent(100.0)),
+    ])
+    .gap(Space::Xs)
+    .build()
+    .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+
+    let dims_row = hstack(vec![width_col, height_col])
+        .gap(Space::Sm)
+        .build()
+        .with_style(|s| s.width_percent(100.0));
+
+    // Size presets
+    let preset_buttons: Vec<View> = SCREEN_PRESETS
+        .iter()
+        .map(|&(preset_name, pw, ph)| {
+            let active = (screen.width - pw).abs() < 1.0 && (screen.height - ph).abs() < 1.0;
+            let variant = if active {
+                widgets::ButtonVariant::Secondary
+            } else {
+                widgets::ButtonVariant::Ghost
+            };
+            widgets::button(preset_name)
+                .variant(variant)
+                .build()
+                .on_click_event({
+                    let doc = doc.clone();
+                    move |_| {
+                        doc.update_project(move |proj| {
+                            if let Some(s) = proj.screens.get_mut(screen_idx) {
+                                s.width = pw;
+                                s.height = ph;
+                            }
+                        });
+                        EventResult::Consume
+                    }
+                })
+        })
+        .collect();
+    let presets_block = vstack(vec![
+        label("Presets")
+            .typography(small)
+            .color(tc.text_secondary)
+            .build(),
+        hstack(preset_buttons)
+            .gap(Space::Xs)
+            .build()
+            .with_style(|s| s.width_percent(100.0)),
+    ])
+    .gap(Space::Xs)
+    .build();
+
+    // Start screen toggle
+    let is_start = screen.is_start;
+    let start_toggle = widgets::checkbox(is_start, "Start screen")
+        .build()
+        .on_click_event({
+            let doc = doc.clone();
+            move |_| {
+                if !is_start {
+                    doc.update_project(move |proj| {
+                        for (i, s) in proj.screens.iter_mut().enumerate() {
+                            s.is_start = i == screen_idx;
+                        }
+                    });
+                }
+                EventResult::Consume
+            }
+        });
+
+    let identity = vstack(vec![title_row, name_field])
+        .gap(Space::Sm)
+        .build()
+        .with_style(|s| s.width_percent(100.0));
+
+    let hint = label("Select a widget on the canvas or Layers panel to edit its properties.")
+        .typography(small)
+        .color(tc.text_secondary)
+        .build();
+
+    vec![
+        identity,
+        divider().build(),
+        section_group(
+            "Artboard",
+            vec![dims_row, presets_block, start_toggle],
+            theme,
+        ),
+        divider().build(),
+        hint,
+    ]
 }
 
 // =============================================================================
@@ -584,7 +839,7 @@ fn build_property_editors(
                     .typography(small)
                     .color(tc.text)
                     .build(),
-                number_editor(
+                integer_editor(
                     doc,
                     cache,
                     node_id,
@@ -698,7 +953,7 @@ fn build_property_editors(
                 ),
             ];
             if let Some(r) = rows {
-                v.push(number_editor(
+                v.push(integer_editor(
                     doc,
                     cache,
                     node_id,
@@ -752,7 +1007,7 @@ fn build_property_editors(
                 ));
             }
             if let Some(p) = precision {
-                v.push(number_editor(
+                v.push(integer_editor(
                     doc,
                     cache,
                     node_id,
@@ -856,7 +1111,7 @@ fn build_property_editors(
                     .typography(small)
                     .color(tc.text)
                     .build(),
-                number_editor(
+                integer_editor(
                     doc,
                     cache,
                     node_id,
@@ -992,7 +1247,7 @@ fn build_property_editors(
                     .typography(small)
                     .color(tc.text)
                     .build(),
-                number_editor(
+                integer_editor(
                     doc,
                     cache,
                     node_id,
@@ -1153,6 +1408,11 @@ impl DocRef {
             }
         });
     }
+
+    /// Edits the project as one undoable step (used for screen-level properties).
+    fn update_project(&self, f: impl FnOnce(&mut Project) + 'static) {
+        edit::commit(&self.project, &self.undo, &self.toasts, f);
+    }
 }
 
 // =============================================================================
@@ -1209,6 +1469,41 @@ fn number_editor(
     theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut Widget, f32),
 ) -> View {
+    number_editor_with_precision(
+        doc, cache, node_id, label_text, value, bounds, 1, 1.0, theme, updater,
+    )
+}
+
+/// Integer property editor (`precision(0)`, `step(1.0)`).
+#[allow(clippy::too_many_arguments)]
+fn integer_editor(
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    node_id: &str,
+    label_text: &str,
+    value: f32,
+    bounds: Bounds,
+    theme: &dyn lumina_ui::theme::Theme,
+    updater: fn(&mut Widget, f32),
+) -> View {
+    number_editor_with_precision(
+        doc, cache, node_id, label_text, value, bounds, 0, 1.0, theme, updater,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn number_editor_with_precision(
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    node_id: &str,
+    label_text: &str,
+    value: f32,
+    bounds: Bounds,
+    precision: usize,
+    step: f32,
+    theme: &dyn lumina_ui::theme::Theme,
+    updater: fn(&mut Widget, f32),
+) -> View {
     let body = theme.text_style(TextTier::Body);
     let tc = theme.colors();
     let state = cache.borrow_mut().number_state(label_text, value);
@@ -1219,6 +1514,8 @@ fn number_editor(
         .build();
     let input = widgets::number_input(&state)
         .range(bounds.min, bounds.max)
+        .precision(precision)
+        .step(step)
         .on_change({
             let doc = doc.clone();
             let id = node_id.to_string();
@@ -1453,21 +1750,28 @@ fn dimension_editor(
         .color(tc.text_secondary)
         .build();
 
-    // Build per-item on_select actions — each captures the val_sig to read
-    // the current number when switching to Px or %.
-    let make_option = |name: &str, dim_fn: fn(f32) -> Option<Dimension>| -> SelectOption {
-        select_option(name).on_select({
-            let doc = doc.clone();
-            let id = node_id.to_string();
-            let vs = val_sig.clone();
-            move || {
-                let v = vs.get_untracked();
-                let dim = dim_fn(v);
-                let id = id.clone();
-                doc.update_node(&id, move |node| updater(&mut node.style, dim));
-            }
-        })
-    };
+    // Build per-item on_select actions — each captures val_sig so switching to
+    // Px or % carries the current value (seeding 100% if switching to % from 0
+    // so the widget doesn't collapse to 0% width/height).
+    let make_option =
+        |name: &str, seed_if_zero: f32, dim_fn: fn(f32) -> Option<Dimension>| -> SelectOption {
+            select_option(name).on_select({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                let vs = val_sig.clone();
+                move || {
+                    let raw = vs.get_untracked();
+                    let v = if raw.abs() < 0.001 && seed_if_zero > 0.0 {
+                        seed_if_zero
+                    } else {
+                        raw
+                    };
+                    let dim = dim_fn(v);
+                    let id = id.clone();
+                    doc.update_node(&id, move |node| updater(&mut node.style, dim));
+                }
+            })
+        };
 
     let options = vec![
         select_option("Default").on_select({
@@ -1488,40 +1792,45 @@ fn dimension_editor(
                 });
             }
         }),
-        make_option("Px", |v| Some(Dimension::Px(v))),
-        make_option("%", |v| Some(Dimension::Percent(v))),
+        make_option("Px", 0.0, |v| Some(Dimension::Px(v))),
+        make_option("%", 100.0, |v| Some(Dimension::Percent(v))),
     ];
+
+    let has_numeric_value = matches!(mode_idx, 2 | 3);
 
     let mode_select = select_items(&options, &mode_sig, &open_sig)
         .theme(theme)
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
-    let ni = widgets::number_input(&val_num)
-        .range(NUMBER.min, NUMBER.max)
-        .step(1.0)
-        .precision(0)
-        .on_change({
-            let doc = doc.clone();
-            let id = node_id.to_string();
-            let mode_sig = mode_sig.clone();
-            move |val: f32| {
-                let mode = mode_sig.get_untracked().unwrap_or(0);
-                let dim = match mode {
-                    2 => Some(Dimension::Px(val)),
-                    3 => Some(Dimension::Percent(val)),
-                    _ => return, // Default/Auto don't use the number
-                };
-                doc.update_node(&id, move |node| updater(&mut node.style, dim));
-            }
-        })
-        .build()
-        .with_style(|s| s.width(56.0).flex_shrink(0.0));
-
-    let row = hstack(vec![mode_select, ni])
-        .gap(Space::Sm)
-        .build()
-        .with_style(|s| s.width_percent(100.0));
+    let row = if has_numeric_value {
+        let ni = widgets::number_input(&val_num)
+            .range(NUMBER.min, NUMBER.max)
+            .step(1.0)
+            .precision(0)
+            .on_change({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                let mode_sig = mode_sig.clone();
+                move |val: f32| {
+                    let mode = mode_sig.get_untracked().unwrap_or(0);
+                    let dim = match mode {
+                        2 => Some(Dimension::Px(val)),
+                        3 => Some(Dimension::Percent(val)),
+                        _ => return,
+                    };
+                    doc.update_node(&id, move |node| updater(&mut node.style, dim));
+                }
+            })
+            .build()
+            .with_style(|s| s.width(72.0).flex_shrink(0.0));
+        hstack(vec![mode_select, ni])
+            .gap(Space::Sm)
+            .build()
+            .with_style(|s| s.width_percent(100.0))
+    } else {
+        mode_select.with_style(|s| s.width_percent(100.0))
+    };
     vstack(vec![lbl, row]).gap(Space::Xs).build()
 }
 
@@ -1550,10 +1859,11 @@ fn edges_editor(
         .build();
 
     if is_individual {
-        // Four individual inputs
-        let names = ["T", "R", "B", "L"];
+        // Four individual inputs in a spacious 2×2 grid (Top/Right, Bottom/Left).
+        let small = theme.text_style(TextTier::Caption);
+        let names = ["Top", "Right", "Bottom", "Left"];
         let vals = [top, right, bottom, left];
-        let mut row_items = Vec::new();
+        let mut cells = Vec::with_capacity(4);
         for (i, (name, &val)) in names.iter().zip(vals.iter()).enumerate() {
             let num = cache
                 .borrow_mut()
@@ -1590,35 +1900,45 @@ fn edges_editor(
                             .map(|s| s.get_untracked())
                             .unwrap_or(0.0);
                         drop(c);
-                        let all_zero = t.abs() < 0.001
-                            && r.abs() < 0.001
-                            && b.abs() < 0.001
-                            && l.abs() < 0.001;
                         doc.update_node(&id, move |node| {
                             updater(
                                 &mut node.style,
-                                if all_zero {
-                                    None
-                                } else {
-                                    Some(Edges::Individual {
-                                        top: t,
-                                        right: r,
-                                        bottom: b,
-                                        left: l,
-                                    })
-                                },
+                                Some(Edges::Individual {
+                                    top: t,
+                                    right: r,
+                                    bottom: b,
+                                    left: l,
+                                }),
                             );
                         });
                     }
                 })
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+                .with_style(|s| s.width_percent(100.0));
             let name_lbl = label(*name)
-                .typography(body)
+                .typography(small)
                 .color(tc.text_secondary)
                 .build();
-            row_items.push(vstack(vec![name_lbl, ni]).gap(Space::Px(1.0)).build());
+            cells.push(
+                vstack(vec![name_lbl, ni])
+                    .gap(Space::Px(2.0))
+                    .build()
+                    .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+            );
         }
+        let mut iter = cells.into_iter();
+        let top_cell = iter.next();
+        let right_cell = iter.next();
+        let bottom_cell = iter.next();
+        let left_cell = iter.next();
+        let row1 = hstack(top_cell.into_iter().chain(right_cell).collect::<Vec<_>>())
+            .gap(Space::Sm)
+            .build()
+            .with_style(|s| s.width_percent(100.0));
+        let row2 = hstack(bottom_cell.into_iter().chain(left_cell).collect::<Vec<_>>())
+            .gap(Space::Sm)
+            .build()
+            .with_style(|s| s.width_percent(100.0));
 
         // Toggle back to uniform (using the current top value from cache)
         let toggle = widgets::checkbox(true, "Individual")
@@ -1649,11 +1969,7 @@ fn edges_editor(
                 }
             });
 
-        let grid = hstack(row_items)
-            .gap(Space::Sm)
-            .build()
-            .with_style(|s| s.width_percent(100.0));
-        vstack(vec![lbl, toggle, grid]).gap(Space::Xs).build()
+        vstack(vec![lbl, toggle, row1, row2]).gap(Space::Xs).build()
     } else {
         // Uniform: single number input
         let num = cache
@@ -1682,7 +1998,7 @@ fn edges_editor(
             .build()
             .with_style(|s| s.width_percent(100.0));
 
-        // Toggle to individual (expanding uniform to all four sides)
+        // Toggle to individual (always opens the 4-side editor, even when starting from 0)
         let toggle = widgets::checkbox(false, "Individual")
             .build()
             .on_click_event({
@@ -1693,16 +2009,12 @@ fn edges_editor(
                     doc.update_node(&id, move |node| {
                         updater(
                             &mut node.style,
-                            if v.abs() < 0.001 {
-                                None
-                            } else {
-                                Some(Edges::Individual {
-                                    top: v,
-                                    right: v,
-                                    bottom: v,
-                                    left: v,
-                                })
-                            },
+                            Some(Edges::Individual {
+                                top: v,
+                                right: v,
+                                bottom: v,
+                                left: v,
+                            }),
                         );
                     });
                     EventResult::Consume
@@ -1755,23 +2067,36 @@ fn color_editor(
         })
         .build();
 
-    let clear = widgets::button("Clear")
-        .variant(lumina_ui::widgets::ButtonVariant::Ghost)
-        .theme(theme)
-        .build()
-        .on_click_event({
-            let doc = doc.clone();
-            let id = node_id.to_string();
-            move |_| {
-                doc.update_node(&id, move |node| updater(&mut node.style, None));
-                EventResult::Consume
-            }
-        });
+    let small = theme.text_style(TextTier::Caption);
+    let value_label = match value {
+        Some(cv) => label(&cv.0).typography(small).color(tc.text).build(),
+        None => label("Default")
+            .typography(small)
+            .color(tc.text_secondary)
+            .build(),
+    };
 
-    let row = hstack(vec![picker, clear])
+    let mut row_children = vec![picker, value_label, spacer().into()];
+    if value.is_some() {
+        let clear = widgets::button("Clear")
+            .variant(lumina_ui::widgets::ButtonVariant::Ghost)
+            .theme(theme)
+            .build()
+            .on_click_event({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                move |_| {
+                    doc.update_node(&id, move |node| updater(&mut node.style, None));
+                    EventResult::Consume
+                }
+            });
+        row_children.push(clear);
+    }
+
+    let row = hstack(row_children)
         .gap(Space::Sm)
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .with_style(|s| s.width_percent(100.0).align(AlignItems::Center));
 
     vstack(vec![lbl, row]).gap(Space::Xs).build()
 }
@@ -1807,16 +2132,181 @@ fn style_select_editor(
     vstack(vec![lbl, sel]).gap(Space::Xs).build()
 }
 
-/// Section label helper for subsection headers.
-fn section_label(text: &str, theme: &dyn lumina_ui::theme::Theme) -> View {
+/// Returns whether a widget renders text that responds to Text style overrides.
+fn widget_uses_text(widget: &Widget) -> bool {
+    !matches!(
+        widget,
+        Widget::VStack { .. }
+            | Widget::HStack { .. }
+            | Widget::ZStack
+            | Widget::Spacer { .. }
+            | Widget::Divider { .. }
+            | Widget::ScrollView
+            | Widget::SplitView { .. }
+            | Widget::Panel { .. }
+            | Widget::Image { .. }
+            | Widget::Icon { .. }
+            | Widget::ColorPicker
+            | Widget::ProgressBar { .. }
+            | Widget::Slider { .. }
+            | Widget::Toolbar
+            | Widget::StatusBar
+    )
+}
+
+/// Counts active (non-default) overrides in each style subsection.
+fn style_override_counts(style: &NodeStyle) -> [(&'static str, usize); 7] {
+    let dim_count = [
+        style.width.is_some(),
+        style.height.is_some(),
+        style.min_width.is_some(),
+        style.min_height.is_some(),
+        style.max_width.is_some(),
+        style.max_height.is_some(),
+    ]
+    .into_iter()
+    .filter(|&b| b)
+    .count();
+    let spacing_count = usize::from(style.padding.is_some()) + usize::from(style.margin.is_some());
+    let flex_count =
+        usize::from(style.flex_grow.is_some()) + usize::from(style.flex_shrink.is_some());
+    let visual_count = [
+        style.opacity.is_some(),
+        style.corner_radius.is_some(),
+        style.border_width.is_some(),
+        style.background.is_some(),
+        style.border_color.is_some(),
+    ]
+    .into_iter()
+    .filter(|&b| b)
+    .count();
+    let text_count = [
+        style.text_tier.is_some(),
+        style.font_size.is_some(),
+        style.text_color.is_some(),
+        style.font_weight.is_some(),
+    ]
+    .into_iter()
+    .filter(|&b| b)
+    .count();
+    let align_count =
+        usize::from(style.align_items.is_some()) + usize::from(style.justify_content.is_some());
+    let interaction_count = usize::from(style.disabled.is_some());
+
+    [
+        ("Dimensions", dim_count),
+        ("Spacing", spacing_count),
+        ("Flex", flex_count),
+        ("Visual", visual_count),
+        ("Text", text_count),
+        ("Alignment", align_count),
+        ("Interaction", interaction_count),
+    ]
+}
+
+/// Style subsections that start expanded when a node is first selected:
+/// any subsection that already carries a non-default override.
+fn initial_expanded_style_sections(style: &NodeStyle) -> HashSet<&'static str> {
+    style_override_counts(style)
+        .into_iter()
+        .filter(|&(_, count)| count > 0)
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// Collapsible subsection header with disclosure chevron and override count badge.
+fn collapsible_style_section(
+    name: &'static str,
+    override_count: usize,
+    is_expanded: bool,
+    expanded_signal: &Signal<HashSet<&'static str>>,
+    theme: &dyn lumina_ui::theme::Theme,
+    build_body: impl FnOnce() -> Vec<View>,
+) -> View {
     let tc = theme.colors();
     let small = theme.text_style(TextTier::Caption);
-    label(text)
-        .typography(small)
+
+    let chevron_source = match (is_expanded, theme.widget_icons()) {
+        (true, Some(icons)) => icons.disclosure_down,
+        (false, Some(icons)) => icons.disclosure_right,
+        (true, None) => IconSource::glyph('\u{25BE}'),
+        (false, None) => IconSource::glyph('\u{25B8}'),
+    };
+    let chevron = icon(chevron_source)
+        .size(small.size)
         .color(tc.text_secondary)
-        .build()
-        .with_style(|s| s.padding_top(Space::Px(4.0)))
-        .role(Role::Heading { level: 3 })
+        .build();
+    let title = label(name)
+        .typography(small)
+        .color(if override_count > 0 || is_expanded {
+            tc.text
+        } else {
+            tc.text_secondary
+        })
+        .weight(FontWeight::Medium)
+        .build();
+
+    let mut header_children = vec![chevron, title, spacer().into()];
+    if override_count > 0 {
+        header_children.push(
+            View::new()
+                .style(
+                    Style::new()
+                        .padding_left(Space::Px(5.0))
+                        .padding_right(Space::Px(5.0))
+                        .padding_top(Space::Px(1.0))
+                        .padding_bottom(Space::Px(1.0))
+                        .corner_radius(Radius::Px(4.0))
+                        .background(tc.primary.with_alpha(0.18)),
+                )
+                .child(
+                    label(override_count.to_string())
+                        .font_size((small.size - 1.0).max(9.0))
+                        .color(tc.primary)
+                        .build(),
+                ),
+        );
+    }
+
+    let header = View::new()
+        .style(
+            Style::new()
+                .row()
+                .width_percent(100.0)
+                .align(AlignItems::Center)
+                .gap(Space::Px(4.0))
+                .padding_top(Space::Px(4.0))
+                .padding_bottom(Space::Px(4.0))
+                .cursor(CursorStyle::Pointer),
+        )
+        .children(header_children)
+        .role(Role::Button)
+        .label(name)
+        .on_click({
+            let sig = expanded_signal.clone();
+            move || {
+                sig.update(|set| {
+                    if set.contains(name) {
+                        set.remove(name);
+                    } else {
+                        set.insert(name);
+                    }
+                });
+            }
+        });
+
+    if is_expanded {
+        let body = vstack(build_body())
+            .gap(Space::Sm)
+            .build()
+            .with_style(|s| s.width_percent(100.0).padding_left(Space::Px(8.0)));
+        vstack(vec![header, body])
+            .gap(Space::Xs)
+            .build()
+            .with_style(|s| s.width_percent(100.0))
+    } else {
+        header
+    }
 }
 
 /// Builds a Vec of SelectOption with on_select closures for an `Option<T>` NodeStyle field.
@@ -1850,323 +2340,404 @@ fn make_enum_options<T: Copy + 'static>(
     opts
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_style_editors(
     doc: &DocRef,
     cache: &Rc<RefCell<EditorCache>>,
     node_id: &str,
+    widget: &Widget,
     style: &NodeStyle,
+    expanded: &HashSet<&'static str>,
+    expanded_signal: &Signal<HashSet<&'static str>>,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
     let body = theme.text_style(TextTier::Body);
     let tc = theme.colors();
+    let counts = style_override_counts(style);
+    let count_of = |name: &str| {
+        counts
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map_or(0, |&(_, c)| c)
+    };
     let mut items = Vec::new();
 
     // ── Dimensions ──────────────────────────────────────────────────────
-    items.push(section_label("Dimensions", theme));
-    for (name, value, updater) in [
-        (
-            "Width",
-            &style.width,
-            NodeStyle::set_width as fn(&mut NodeStyle, Option<Dimension>),
-        ),
-        ("Height", &style.height, NodeStyle::set_height as _),
-        ("Min Width", &style.min_width, NodeStyle::set_min_width as _),
-        (
-            "Min Height",
-            &style.min_height,
-            NodeStyle::set_min_height as _,
-        ),
-        ("Max Width", &style.max_width, NodeStyle::set_max_width as _),
-        (
-            "Max Height",
-            &style.max_height,
-            NodeStyle::set_max_height as _,
-        ),
-    ] {
-        items.push(dimension_editor(
-            doc, cache, node_id, name, value, theme, updater,
-        ));
-    }
+    items.push(collapsible_style_section(
+        "Dimensions",
+        count_of("Dimensions"),
+        expanded.contains("Dimensions"),
+        expanded_signal,
+        theme,
+        || {
+            [
+                (
+                    "Width",
+                    &style.width,
+                    NodeStyle::set_width as fn(&mut NodeStyle, Option<Dimension>),
+                ),
+                ("Height", &style.height, NodeStyle::set_height as _),
+                ("Min Width", &style.min_width, NodeStyle::set_min_width as _),
+                (
+                    "Min Height",
+                    &style.min_height,
+                    NodeStyle::set_min_height as _,
+                ),
+                ("Max Width", &style.max_width, NodeStyle::set_max_width as _),
+                (
+                    "Max Height",
+                    &style.max_height,
+                    NodeStyle::set_max_height as _,
+                ),
+            ]
+            .into_iter()
+            .map(|(name, value, updater)| {
+                dimension_editor(doc, cache, node_id, name, value, theme, updater)
+            })
+            .collect()
+        },
+    ));
 
     // ── Spacing ─────────────────────────────────────────────────────────
-    items.push(section_label("Spacing", theme));
-    items.push(edges_editor(
-        doc,
-        cache,
-        node_id,
-        "Padding",
-        &style.padding,
+    items.push(collapsible_style_section(
+        "Spacing",
+        count_of("Spacing"),
+        expanded.contains("Spacing"),
+        expanded_signal,
         theme,
-        |s, v| s.padding = v,
-    ));
-    items.push(edges_editor(
-        doc,
-        cache,
-        node_id,
-        "Margin",
-        &style.margin,
-        theme,
-        |s, v| s.margin = v,
+        || {
+            vec![
+                edges_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Padding",
+                    &style.padding,
+                    theme,
+                    |s, v| s.padding = v,
+                ),
+                edges_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Margin",
+                    &style.margin,
+                    theme,
+                    |s, v| s.margin = v,
+                ),
+            ]
+        },
     ));
 
     // ── Flex ────────────────────────────────────────────────────────────
-    items.push(section_label("Flex", theme));
-    items.push(slider_row(
-        doc,
-        cache,
-        node_id,
-        "Flex Grow",
-        "__style_flex_grow__",
-        "style-flex-grow",
-        style.flex_grow.unwrap_or(0.0),
-        0.0,
-        10.0,
-        1,
+    items.push(collapsible_style_section(
+        "Flex",
+        count_of("Flex"),
+        expanded.contains("Flex"),
+        expanded_signal,
         theme,
-        |s, v| s.flex_grow = if v.abs() < 0.001 { None } else { Some(v) },
-    ));
-    items.push(slider_row(
-        doc,
-        cache,
-        node_id,
-        "Flex Shrink",
-        "__style_flex_shrink__",
-        "style-flex-shrink",
-        style.flex_shrink.unwrap_or(1.0),
-        0.0,
-        10.0,
-        1,
-        theme,
-        |s, v| {
-            s.flex_shrink = if (v - 1.0).abs() < 0.001 {
-                None
-            } else {
-                Some(v)
-            }
+        || {
+            vec![
+                slider_row(
+                    doc,
+                    cache,
+                    node_id,
+                    "Flex Grow",
+                    "__style_flex_grow__",
+                    "style-flex-grow",
+                    style.flex_grow.unwrap_or(0.0),
+                    0.0,
+                    10.0,
+                    1,
+                    theme,
+                    |s, v| s.flex_grow = if v.abs() < 0.001 { None } else { Some(v) },
+                ),
+                slider_row(
+                    doc,
+                    cache,
+                    node_id,
+                    "Flex Shrink",
+                    "__style_flex_shrink__",
+                    "style-flex-shrink",
+                    style.flex_shrink.unwrap_or(1.0),
+                    0.0,
+                    10.0,
+                    1,
+                    theme,
+                    |s, v| {
+                        s.flex_shrink = if (v - 1.0).abs() < 0.001 {
+                            None
+                        } else {
+                            Some(v)
+                        }
+                    },
+                ),
+            ]
         },
     ));
 
     // ── Visual ──────────────────────────────────────────────────────────
-    items.push(section_label("Visual", theme));
-    items.push(slider_row(
-        doc,
-        cache,
-        node_id,
-        "Opacity",
-        "__style_opacity__",
-        "style-opacity",
-        style.opacity.unwrap_or(1.0),
-        0.0,
-        1.0,
-        2,
+    items.push(collapsible_style_section(
+        "Visual",
+        count_of("Visual"),
+        expanded.contains("Visual"),
+        expanded_signal,
         theme,
-        |s, v| {
-            s.opacity = if (v - 1.0).abs() < 0.001 {
-                None
-            } else {
-                Some(v)
-            }
+        || {
+            vec![
+                slider_row(
+                    doc,
+                    cache,
+                    node_id,
+                    "Opacity",
+                    "__style_opacity__",
+                    "style-opacity",
+                    style.opacity.unwrap_or(1.0),
+                    0.0,
+                    1.0,
+                    2,
+                    theme,
+                    |s, v| {
+                        s.opacity = if (v - 1.0).abs() < 0.001 {
+                            None
+                        } else {
+                            Some(v)
+                        }
+                    },
+                ),
+                slider_row(
+                    doc,
+                    cache,
+                    node_id,
+                    "Corner Radius",
+                    "__style_corner_radius__",
+                    "style-corner-radius",
+                    style.corner_radius.unwrap_or(0.0),
+                    0.0,
+                    32.0,
+                    1,
+                    theme,
+                    |s, v| s.corner_radius = if v.abs() < 0.001 { None } else { Some(v) },
+                ),
+                slider_row(
+                    doc,
+                    cache,
+                    node_id,
+                    "Border Width",
+                    "__style_border_width__",
+                    "style-border-width",
+                    style.border_width.unwrap_or(0.0),
+                    0.0,
+                    10.0,
+                    1,
+                    theme,
+                    |s, v| s.border_width = if v.abs() < 0.001 { None } else { Some(v) },
+                ),
+                color_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Background",
+                    &style.background,
+                    tc.surface,
+                    theme,
+                    |s, v| s.background = v,
+                ),
+                color_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Border Color",
+                    &style.border_color,
+                    tc.border,
+                    theme,
+                    |s, v| s.border_color = v,
+                ),
+            ]
         },
-    ));
-    items.push(slider_row(
-        doc,
-        cache,
-        node_id,
-        "Corner Radius",
-        "__style_corner_radius__",
-        "style-corner-radius",
-        style.corner_radius.unwrap_or(0.0),
-        0.0,
-        32.0,
-        1,
-        theme,
-        |s, v| s.corner_radius = if v.abs() < 0.001 { None } else { Some(v) },
-    ));
-    items.push(slider_row(
-        doc,
-        cache,
-        node_id,
-        "Border Width",
-        "__style_border_width__",
-        "style-border-width",
-        style.border_width.unwrap_or(0.0),
-        0.0,
-        10.0,
-        1,
-        theme,
-        |s, v| s.border_width = if v.abs() < 0.001 { None } else { Some(v) },
-    ));
-    items.push(color_editor(
-        doc,
-        cache,
-        node_id,
-        "Background",
-        &style.background,
-        tc.surface,
-        theme,
-        |s, v| s.background = v,
-    ));
-    items.push(color_editor(
-        doc,
-        cache,
-        node_id,
-        "Border Color",
-        &style.border_color,
-        tc.border,
-        theme,
-        |s, v| s.border_color = v,
     ));
 
-    // ── Text ────────────────────────────────────────────────────────────
-    items.push(section_label("Text", theme));
-    let tier_variants: Vec<(&str, DescTextTier)> =
-        DescTextTier::ALL.iter().map(|&t| (t.label(), t)).collect();
-    items.push(style_select_editor(
-        cache,
-        "Text Tier",
-        make_enum_options(doc, node_id, &tier_variants, |s, v| s.text_tier = v),
-        style
-            .text_tier
-            .and_then(|t| DescTextTier::ALL.iter().position(|&c| c == t))
-            .map_or(0, |i| i + 1),
-        theme,
-    ));
-    // The size field shows the tier's size and clears back to it, so the
-    // override only survives while it differs from the ramp.
-    let tier_size = style
-        .text_tier
-        .map_or(14.0, |t| theme.text_style(t.into()).size);
-    let fs_val = style.font_size.unwrap_or(tier_size);
-    let fs_num = cache
-        .borrow_mut()
-        .number_state("__style_font_size__", fs_val);
-    items.push(
-        vstack(vec![
-            label("Font Size")
-                .typography(body)
-                .color(tc.text_secondary)
-                .build(),
-            widgets::number_input(&fs_num)
-                .range(FONT_SIZE.min, FONT_SIZE.max)
-                .on_change({
-                    let doc = doc.clone();
-                    let id = node_id.to_string();
-                    move |val: f32| {
-                        doc.update_node(&id, move |node| {
-                            node.style.font_size = if (val - tier_size).abs() < 0.001 {
-                                None
-                            } else {
-                                Some(val)
-                            };
-                        });
-                    }
-                })
-                .build(),
-        ])
-        .gap(Space::Xs)
-        .build(),
-    );
-    items.push(color_editor(
-        doc,
-        cache,
-        node_id,
-        "Text Color",
-        &style.text_color,
-        tc.text,
-        theme,
-        |s, v| s.text_color = v,
-    ));
-    items.push(style_select_editor(
-        cache,
-        "Font Weight",
-        make_enum_options(
-            doc,
-            node_id,
-            &[
-                ("Normal", DescFontWeight::Normal),
-                ("Bold", DescFontWeight::Bold),
-            ],
-            |s, v| s.font_weight = v,
-        ),
-        match &style.font_weight {
-            None => 0,
-            Some(DescFontWeight::Normal) => 1,
-            Some(DescFontWeight::Bold) => 2,
-        },
-        theme,
-    ));
+    // ── Text (only on text-bearing widgets, or if already overridden) ───
+    let text_count = count_of("Text");
+    if widget_uses_text(widget) || text_count > 0 {
+        items.push(collapsible_style_section(
+            "Text",
+            text_count,
+            expanded.contains("Text"),
+            expanded_signal,
+            theme,
+            || {
+                let tier_variants: Vec<(&str, DescTextTier)> =
+                    DescTextTier::ALL.iter().map(|&t| (t.label(), t)).collect();
+                let tier_select = style_select_editor(
+                    cache,
+                    "Text Tier",
+                    make_enum_options(doc, node_id, &tier_variants, |s, v| s.text_tier = v),
+                    style
+                        .text_tier
+                        .and_then(|t| DescTextTier::ALL.iter().position(|&c| c == t))
+                        .map_or(0, |i| i + 1),
+                    theme,
+                );
+                let tier_size = style
+                    .text_tier
+                    .map_or(14.0, |t| theme.text_style(t.into()).size);
+                let fs_val = style.font_size.unwrap_or(tier_size);
+                let fs_num = cache
+                    .borrow_mut()
+                    .number_state("__style_font_size__", fs_val);
+                let font_size = vstack(vec![
+                    label("Font Size")
+                        .typography(body)
+                        .color(tc.text_secondary)
+                        .build(),
+                    widgets::number_input(&fs_num)
+                        .range(FONT_SIZE.min, FONT_SIZE.max)
+                        .precision(1)
+                        .step(1.0)
+                        .on_change({
+                            let doc = doc.clone();
+                            let id = node_id.to_string();
+                            move |val: f32| {
+                                doc.update_node(&id, move |node| {
+                                    node.style.font_size = if (val - tier_size).abs() < 0.001 {
+                                        None
+                                    } else {
+                                        Some(val)
+                                    };
+                                });
+                            }
+                        })
+                        .build(),
+                ])
+                .gap(Space::Xs)
+                .build();
+                let text_color = color_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Text Color",
+                    &style.text_color,
+                    tc.text,
+                    theme,
+                    |s, v| s.text_color = v,
+                );
+                let font_weight = style_select_editor(
+                    cache,
+                    "Font Weight",
+                    make_enum_options(
+                        doc,
+                        node_id,
+                        &[
+                            ("Normal", DescFontWeight::Normal),
+                            ("Bold", DescFontWeight::Bold),
+                        ],
+                        |s, v| s.font_weight = v,
+                    ),
+                    match &style.font_weight {
+                        None => 0,
+                        Some(DescFontWeight::Normal) => 1,
+                        Some(DescFontWeight::Bold) => 2,
+                    },
+                    theme,
+                );
+                vec![tier_select, font_size, text_color, font_weight]
+            },
+        ));
+    }
 
-    // ── Alignment ───────────────────────────────────────────────────────
-    items.push(section_label("Alignment", theme));
-    items.push(style_select_editor(
-        cache,
-        "Align Items",
-        make_enum_options(
-            doc,
-            node_id,
-            &[
-                ("Start", AlignItems::Start),
-                ("Center", AlignItems::Center),
-                ("End", AlignItems::End),
-                ("Stretch", AlignItems::Stretch),
-            ],
-            |s, v| s.align_items = v,
-        ),
-        match &style.align_items {
-            None => 0,
-            Some(AlignItems::Start) => 1,
-            Some(AlignItems::Center) => 2,
-            Some(AlignItems::End) => 3,
-            Some(AlignItems::Stretch) => 4,
-        },
-        theme,
-    ));
-    items.push(style_select_editor(
-        cache,
-        "Justify Content",
-        make_enum_options(
-            doc,
-            node_id,
-            &[
-                ("Start", JustifyContent::Start),
-                ("Center", JustifyContent::Center),
-                ("End", JustifyContent::End),
-                ("Space Between", JustifyContent::SpaceBetween),
-                ("Space Around", JustifyContent::SpaceAround),
-                ("Space Evenly", JustifyContent::SpaceEvenly),
-            ],
-            |s, v| s.justify_content = v,
-        ),
-        match &style.justify_content {
-            None => 0,
-            Some(JustifyContent::Start) => 1,
-            Some(JustifyContent::Center) => 2,
-            Some(JustifyContent::End) => 3,
-            Some(JustifyContent::SpaceBetween) => 4,
-            Some(JustifyContent::SpaceAround) => 5,
-            Some(JustifyContent::SpaceEvenly) => 6,
-        },
-        theme,
-    ));
+    // ── Alignment (containers only, or if already overridden) ───────────
+    let align_count = count_of("Alignment");
+    if widget.is_container() || align_count > 0 {
+        items.push(collapsible_style_section(
+            "Alignment",
+            align_count,
+            expanded.contains("Alignment"),
+            expanded_signal,
+            theme,
+            || {
+                vec![
+                    style_select_editor(
+                        cache,
+                        "Align Items",
+                        make_enum_options(
+                            doc,
+                            node_id,
+                            &[
+                                ("Start", AlignItems::Start),
+                                ("Center", AlignItems::Center),
+                                ("End", AlignItems::End),
+                                ("Stretch", AlignItems::Stretch),
+                            ],
+                            |s, v| s.align_items = v,
+                        ),
+                        match &style.align_items {
+                            None => 0,
+                            Some(AlignItems::Start) => 1,
+                            Some(AlignItems::Center) => 2,
+                            Some(AlignItems::End) => 3,
+                            Some(AlignItems::Stretch) => 4,
+                        },
+                        theme,
+                    ),
+                    style_select_editor(
+                        cache,
+                        "Justify Content",
+                        make_enum_options(
+                            doc,
+                            node_id,
+                            &[
+                                ("Start", JustifyContent::Start),
+                                ("Center", JustifyContent::Center),
+                                ("End", JustifyContent::End),
+                                ("Space Between", JustifyContent::SpaceBetween),
+                                ("Space Around", JustifyContent::SpaceAround),
+                                ("Space Evenly", JustifyContent::SpaceEvenly),
+                            ],
+                            |s, v| s.justify_content = v,
+                        ),
+                        match &style.justify_content {
+                            None => 0,
+                            Some(JustifyContent::Start) => 1,
+                            Some(JustifyContent::Center) => 2,
+                            Some(JustifyContent::End) => 3,
+                            Some(JustifyContent::SpaceBetween) => 4,
+                            Some(JustifyContent::SpaceAround) => 5,
+                            Some(JustifyContent::SpaceEvenly) => 6,
+                        },
+                        theme,
+                    ),
+                ]
+            },
+        ));
+    }
 
     // ── Interaction ─────────────────────────────────────────────────────
-    items.push(section_label("Interaction", theme));
-    let disabled_val = style.disabled.unwrap_or(false);
-    items.push(
-        widgets::checkbox(disabled_val, "Disabled")
-            .build()
-            .on_click_event({
-                let doc = doc.clone();
-                let id = node_id.to_string();
-                let new_val = !disabled_val;
-                move |_| {
-                    doc.update_node(&id, move |node| {
-                        node.style.disabled = if new_val { Some(true) } else { None };
-                    });
-                    EventResult::Consume
-                }
-            }),
-    );
+    items.push(collapsible_style_section(
+        "Interaction",
+        count_of("Interaction"),
+        expanded.contains("Interaction"),
+        expanded_signal,
+        theme,
+        || {
+            let disabled_val = style.disabled.unwrap_or(false);
+            vec![
+                widgets::checkbox(disabled_val, "Disabled")
+                    .build()
+                    .on_click_event({
+                        let doc = doc.clone();
+                        let id = node_id.to_string();
+                        let new_val = !disabled_val;
+                        move |_| {
+                            doc.update_node(&id, move |node| {
+                                node.style.disabled = if new_val { Some(true) } else { None };
+                            });
+                            EventResult::Consume
+                        }
+                    }),
+            ]
+        },
+    ));
 
     items
 }
@@ -2281,6 +2852,8 @@ fn build_repeater_editors(
                     .build(),
                 widgets::number_input(&count_num)
                     .range(1.0, PREVIEW_COUNT.max)
+                    .step(1.0)
+                    .precision(0)
                     .on_change({
                         let doc = doc.clone();
                         let id = node_id.to_string();
@@ -2366,10 +2939,12 @@ fn available_events(widget: &Widget) -> &'static [&'static str] {
 #[allow(clippy::too_many_arguments)]
 fn build_event_editors(
     doc: &DocRef,
-    _cache: &Rc<RefCell<EditorCache>>,
+    cache: &Rc<RefCell<EditorCache>>,
     node_id: &str,
     events: &std::collections::BTreeMap<String, EventAction>,
     widget: &Widget,
+    screen_names: &[String],
+    active_screen_idx: usize,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
     let body = theme.text_style(TextTier::Body);
@@ -2378,22 +2953,29 @@ fn build_event_editors(
     let mut items = Vec::new();
     let avail = available_events(widget);
 
-    // Show existing event bindings
-    for (event_name, action) in events {
-        let action_text = match action {
-            EventAction::Handler { name } => format!("Handler: {name}"),
-            EventAction::NavigateTo { screen, .. } => format!("Navigate: {screen}"),
-        };
+    // Default navigation target when switching an event to NavigateTo:
+    // prefer the first screen other than the active one, else screen 0.
+    let default_target_screen = screen_names
+        .iter()
+        .enumerate()
+        .find(|&(i, _)| i != active_screen_idx)
+        .or_else(|| screen_names.first().map(|s| (0, s)))
+        .map(|(_, s)| s.clone())
+        .unwrap_or_else(|| "Main".to_string());
 
-        let row = lumina_ui::layout::hstack(vec![
-            label(event_name).typography(body).color(tc.text).build(),
-            lumina_ui::layout::spacer().into(),
-            label(&action_text)
+    // Show interactive editors for existing event bindings
+    for (event_name, action) in events {
+        let mut card_children: Vec<View> = Vec::new();
+
+        // Card header: event name + remove button
+        let header_row = hstack(vec![
+            label(event_name)
                 .typography(small)
-                .color(tc.text_secondary)
+                .color(tc.text)
+                .weight(FontWeight::Medium)
                 .build(),
-            // Remove button
-            widgets::button("x")
+            spacer().into(),
+            widgets::button("\u{00D7}")
                 .variant(widgets::ButtonVariant::Ghost)
                 .build()
                 .on_click_event({
@@ -2409,9 +2991,202 @@ fn build_event_editors(
                     }
                 }),
         ])
-        .gap(Space::Sm)
-        .build();
-        items.push(row);
+        .gap(Space::Xs)
+        .build()
+        .with_style(|s| s.width_percent(100.0).align(AlignItems::Center));
+        card_children.push(header_row);
+
+        // Action kind selector: Handler vs Navigate
+        let kind_idx = match action {
+            EventAction::Handler { .. } => 0usize,
+            EventAction::NavigateTo { .. } => 1,
+        };
+        let kind_sig = cache
+            .borrow_mut()
+            .enum_signal(&format!("__ev_kind_{event_name}__"), kind_idx);
+        let kind_open = cache
+            .borrow_mut()
+            .bool_signal(&format!("__ev_kind_open_{event_name}__"), false);
+        let kind_options = vec![
+            select_option("Handler").on_select({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                let ev = event_name.clone();
+                move || {
+                    let ev = ev.clone();
+                    doc.update_node(&id, move |node| {
+                        if !matches!(node.events.get(&ev), Some(EventAction::Handler { .. })) {
+                            node.events.insert(ev, EventAction::handler("Action"));
+                        }
+                    });
+                }
+            }),
+            select_option("Navigate to Screen").on_select({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                let ev = event_name.clone();
+                let target = default_target_screen.clone();
+                move || {
+                    let ev = ev.clone();
+                    let target = target.clone();
+                    doc.update_node(&id, move |node| {
+                        if !matches!(node.events.get(&ev), Some(EventAction::NavigateTo { .. })) {
+                            node.events.insert(ev, EventAction::navigate_to(&target));
+                        }
+                    });
+                }
+            }),
+        ];
+        card_children.push(
+            select_items(&kind_options, &kind_sig, &kind_open)
+                .theme(theme)
+                .build()
+                .with_style(|s| s.width_percent(100.0)),
+        );
+
+        // Kind-specific controls
+        match action {
+            EventAction::Handler { name } => {
+                let handler_state = cache
+                    .borrow_mut()
+                    .text_state(&format!("__ev_handler_{event_name}__"), name);
+                card_children.push(
+                    text_input(&handler_state)
+                        .placeholder("handler_name")
+                        .on_change({
+                            let doc = doc.clone();
+                            let id = node_id.to_string();
+                            let ev = event_name.clone();
+                            move |new_text: &str| {
+                                let ev = ev.clone();
+                                let text = new_text.to_string();
+                                doc.update_node(&id, move |node| {
+                                    node.events.insert(ev, EventAction::handler(&text));
+                                });
+                            }
+                        })
+                        .build(),
+                );
+            }
+            EventAction::NavigateTo { screen, mode } => {
+                let current_mode = *mode;
+                let screen_idx = screen_names.iter().position(|s| s == screen);
+                let screen_sig = {
+                    let mut c = cache.borrow_mut();
+                    let sig = c
+                        .enums
+                        .entry(format!("__ev_screen_{event_name}__"))
+                        .or_insert_with(|| Signal::new(screen_idx));
+                    if sig.get_untracked() != screen_idx {
+                        sig.set(screen_idx);
+                    }
+                    sig.clone()
+                };
+                let screen_open = cache
+                    .borrow_mut()
+                    .bool_signal(&format!("__ev_screen_open_{event_name}__"), false);
+                let screen_options: Vec<SelectOption> = screen_names
+                    .iter()
+                    .map(|name| {
+                        let target_name = name.clone();
+                        let doc = doc.clone();
+                        let id = node_id.to_string();
+                        let ev = event_name.clone();
+                        select_option(name).on_select(move || {
+                            let ev = ev.clone();
+                            let target = target_name.clone();
+                            doc.update_node(&id, move |node| {
+                                node.events.insert(
+                                    ev,
+                                    EventAction::navigate_to_with_mode(&target, current_mode),
+                                );
+                            });
+                        })
+                    })
+                    .collect();
+
+                let target_placeholder = if screen_idx.is_none() {
+                    format!("Missing: {screen}")
+                } else {
+                    "Select screen".to_string()
+                };
+                card_children.push(
+                    vstack(vec![
+                        label("Target Screen")
+                            .typography(small)
+                            .color(tc.text_secondary)
+                            .build(),
+                        select_items(&screen_options, &screen_sig, &screen_open)
+                            .placeholder(target_placeholder)
+                            .theme(theme)
+                            .build()
+                            .with_style(|s| s.width_percent(100.0)),
+                    ])
+                    .gap(Space::Px(2.0))
+                    .build(),
+                );
+
+                // Transition mode selector: Push / Replace / Reset
+                let mode_idx = match current_mode {
+                    NavMode::Push => 0usize,
+                    NavMode::Replace => 1,
+                    NavMode::Reset => 2,
+                };
+                let mode_sig = cache
+                    .borrow_mut()
+                    .enum_signal(&format!("__ev_mode_{event_name}__"), mode_idx);
+                let mode_open = cache
+                    .borrow_mut()
+                    .bool_signal(&format!("__ev_mode_open_{event_name}__"), false);
+                let make_mode_opt = |opt_label: &str, nav_mode: NavMode| -> SelectOption {
+                    let doc = doc.clone();
+                    let id = node_id.to_string();
+                    let ev = event_name.clone();
+                    let target = screen.clone();
+                    select_option(opt_label).on_select(move || {
+                        let ev = ev.clone();
+                        let target = target.clone();
+                        doc.update_node(&id, move |node| {
+                            node.events
+                                .insert(ev, EventAction::navigate_to_with_mode(&target, nav_mode));
+                        });
+                    })
+                };
+                let mode_options = vec![
+                    make_mode_opt("Push (keep back)", NavMode::Push),
+                    make_mode_opt("Replace (swap)", NavMode::Replace),
+                    make_mode_opt("Reset (clear history)", NavMode::Reset),
+                ];
+                card_children.push(
+                    vstack(vec![
+                        label("Mode")
+                            .typography(small)
+                            .color(tc.text_secondary)
+                            .build(),
+                        select_items(&mode_options, &mode_sig, &mode_open)
+                            .theme(theme)
+                            .build()
+                            .with_style(|s| s.width_percent(100.0)),
+                    ])
+                    .gap(Space::Px(2.0))
+                    .build(),
+                );
+            }
+        }
+
+        let card = View::new()
+            .style(
+                Style::new()
+                    .column()
+                    .width_percent(100.0)
+                    .gap(Space::Xs)
+                    .padding(Space::Px(8.0))
+                    .corner_radius(Radius::Px(6.0))
+                    .background(tc.surface)
+                    .border(1.0, tc.border),
+            )
+            .children(card_children);
+        items.push(card);
     }
 
     // Show available events that haven't been bound yet
@@ -2419,7 +3194,6 @@ fn build_event_editors(
         if events.contains_key(ev_name) {
             continue;
         }
-        // Add button for unbound event
         items.push(
             widgets::button(format!("+ {ev_name}"))
                 .variant(widgets::ButtonVariant::Ghost)
@@ -2443,7 +3217,7 @@ fn build_event_editors(
     if items.is_empty() {
         items.push(
             label("No events available")
-                .typography(small)
+                .typography(body)
                 .color(tc.text_secondary)
                 .build(),
         );
@@ -2636,5 +3410,245 @@ mod tests {
         });
         assert_eq!(validate(&inspecting.project.get_untracked()), Ok(()));
         assert_eq!(inspecting.undo.borrow().undo_depth(), 0);
+    }
+
+    #[test]
+    fn empty_selection_inspects_active_screen_and_presets_resize_artboard() {
+        lumina_ui::reset_build_ids();
+        let project = Signal::new(Project::new("Test"));
+        let active_screen = Signal::new(0);
+        let selection = Signal::new(HashSet::new());
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let toasts = ToastHost::new();
+        let inspector =
+            InspectorState::new(project.clone(), active_screen, selection, undo, toasts);
+
+        let root = View::new()
+            .style(Style::new().width(300.0).height(800.0))
+            .child(inspector.build());
+        let mut tree = ViewTree::new(root).expect("screen inspector view");
+        tree.compute_layout_with_text(300.0, 800.0, &mut FlatMeasurer)
+            .expect("layout");
+
+        // Click the "Mobile" preset button (390×844)
+        let mut mobile_bounds = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("Mobile") {
+                mobile_bounds = tree.get_bounds(v.id());
+            }
+        });
+        let btn = mobile_bounds.expect("Mobile preset button");
+        let mut ctx = InteractionContext::new();
+        let click = PointerEvent::new(btn.x + btn.width / 2.0, btn.y + btn.height / 2.0);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+
+        let screen = project.get_untracked().screens[0].clone();
+        assert_eq!(screen.width, 390.0);
+        assert_eq!(screen.height, 844.0);
+    }
+
+    #[test]
+    fn events_section_allows_editing_handler_name_and_removing_binding() {
+        let btn = WidgetNode::new(Widget::Button {
+            text: "Go".into(),
+            variant: ButtonVariant::Primary,
+        })
+        .with_event("on_click", "old_action");
+
+        let inspecting = Inspecting::new(btn.widget.clone());
+        inspecting.project.update(|p| {
+            p.screens[0].root.children[0].events = btn.events.clone();
+        });
+
+        let root = View::new()
+            .style(Style::new().width(320.0).height(4000.0))
+            .child(inspecting.inspector.build());
+        let mut tree = ViewTree::new(root).expect("view");
+        tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+            .expect("layout");
+        let mut fields = Vec::new();
+        let mut remove_btn = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::TextField
+                && let Some(bounds) = tree.get_bounds(v.id())
+            {
+                fields.push(bounds);
+            } else if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("\u{00D7}")
+            {
+                remove_btn = tree.get_bounds(v.id());
+            }
+        });
+        fields.sort_by(|a, b| a.y.total_cmp(&b.y));
+        assert_eq!(fields.len(), 3, "expected Name, Text, Handler fields");
+
+        // Focus Handler field (index 2) and replace "old_action" -> "save_item"
+        let field = fields[2];
+        let mut ctx = InteractionContext::new();
+        let press = PointerEvent::new(field.x + field.width / 2.0, field.y + field.height / 2.0);
+        tree.handle_pointer_event(&mut ctx, press, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, press, PointerEventKind::Up);
+        tree.handle_ime_event(
+            &ctx,
+            ImeEvent::ReplaceRange {
+                range: (0, "old_action".len()),
+                text: "save_item".to_string(),
+            },
+        );
+        let ev = inspecting.project.get_untracked().screens[0].root.children[0]
+            .events
+            .get("on_click")
+            .cloned();
+        assert_eq!(ev, Some(EventAction::handler("save_item")));
+
+        // Clicking × removes the binding
+        let rb = remove_btn.expect("remove button");
+        let click = PointerEvent::new(rb.x + rb.width / 2.0, rb.y + rb.height / 2.0);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+        assert!(
+            inspecting.project.get_untracked().screens[0].root.children[0]
+                .events
+                .is_empty(),
+            "clicking × should remove the event binding"
+        );
+    }
+
+    #[test]
+    fn style_sections_filter_by_widget_and_auto_expand_overrides() {
+        // VStack (non-text container) with padding override:
+        // - Alignment is present, Text is hidden, Spacing starts expanded.
+        let inspecting = Inspecting::new(Widget::VStack { gap: Some(8.0) });
+        inspecting.project.update(|p| {
+            p.screens[0].root.children[0].style.padding = Some(Edges::Uniform(12.0));
+        });
+        let root = View::new()
+            .style(Style::new().width(300.0).height(1600.0))
+            .child(inspecting.inspector.build());
+        let tree = ViewTree::new(root).expect("vstack inspector");
+
+        let mut button_labels = Vec::new();
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::Button
+                && let Some(lbl) = v.a11y().label.as_deref()
+            {
+                button_labels.push(lbl.to_string());
+            }
+        });
+        assert!(button_labels.iter().any(|l| l == "Alignment"));
+        assert!(!button_labels.iter().any(|l| l == "Text"));
+        assert!(
+            inspecting
+                .inspector
+                .expanded_style_sections
+                .get_untracked()
+                .contains("Spacing"),
+            "Spacing should auto-expand when padding is overridden"
+        );
+        assert!(
+            !inspecting
+                .inspector
+                .expanded_style_sections
+                .get_untracked()
+                .contains("Visual"),
+            "Visual should stay collapsed when unset"
+        );
+
+        // Leaf Label without overrides: Text is present, Alignment is hidden.
+        let leaf = Inspecting::new(Widget::Label { text: "Hi".into() });
+        let root = View::new()
+            .style(Style::new().width(300.0).height(1600.0))
+            .child(leaf.inspector.build());
+        let tree = ViewTree::new(root).expect("label inspector");
+        let mut leaf_buttons = Vec::new();
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::Button
+                && let Some(lbl) = v.a11y().label.as_deref()
+            {
+                leaf_buttons.push(lbl.to_string());
+            }
+        });
+        assert!(leaf_buttons.iter().any(|l| l == "Text"));
+        assert!(!leaf_buttons.iter().any(|l| l == "Alignment"));
+    }
+
+    #[test]
+    fn individual_edges_checkbox_works_from_zero() {
+        let inspecting = Inspecting::new(Widget::VStack { gap: Some(8.0) });
+        // Prime initial build (auto-expands overridden sections), then expand Spacing.
+        let _ = inspecting.inspector.build();
+        inspecting.inspector.expanded_style_sections.update(|s| {
+            s.insert("Spacing");
+        });
+        let root = View::new()
+            .style(Style::new().width(300.0).height(1600.0))
+            .child(inspecting.inspector.build());
+        let mut tree = ViewTree::new(root).expect("spacing view");
+        tree.compute_layout_with_text(300.0, 1600.0, &mut FlatMeasurer)
+            .expect("layout");
+
+        // First "Individual" checkbox belongs to Padding (currently None / 0).
+        let mut checkbox_bounds = None;
+        tree.for_each_view(|v| {
+            if checkbox_bounds.is_none()
+                && v.a11y().role == Role::Checkbox
+                && v.a11y().label.as_deref() == Some("Individual")
+            {
+                checkbox_bounds = tree.get_bounds(v.id());
+            }
+        });
+        let cb = checkbox_bounds.expect("Padding Individual checkbox");
+        let mut ctx = InteractionContext::new();
+        let click = PointerEvent::new(cb.x + cb.width / 2.0, cb.y + cb.height / 2.0);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+
+        let padding = inspecting.project.get_untracked().screens[0].root.children[0]
+            .style
+            .padding
+            .clone();
+        assert_eq!(
+            padding,
+            Some(Edges::Individual {
+                top: 0.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+            }),
+            "checking Individual at 0 must open Individual mode instead of snapping back to None"
+        );
+    }
+
+    #[test]
+    fn dimension_editor_hides_numeric_input_when_default_or_auto() {
+        let inspecting = Inspecting::new(Widget::VStack { gap: Some(8.0) });
+        // Prime cache and expand Dimensions (all 6 dimensions are Default = None)
+        let _ = inspecting.inspector.build();
+        inspecting.inspector.expanded_style_sections.update(|s| {
+            s.insert("Dimensions");
+        });
+
+        let count_text_fields = || {
+            let root = View::new()
+                .style(Style::new().width(300.0).height(1600.0))
+                .child(inspecting.inspector.build());
+            let tree = ViewTree::new(root).expect("dims view");
+            let mut n = 0usize;
+            tree.for_each_view(|v| {
+                if v.a11y().role == Role::TextField {
+                    n += 1;
+                }
+            });
+            n
+        };
+
+        // Name + Gap = 2 text fields (0 numeric dimension inputs while all are Default).
+        assert_eq!(count_text_fields(), 2);
+
+        // Setting Width to Px adds exactly 1 numeric input.
+        inspecting.project.update(|p| {
+            p.screens[0].root.children[0].style.width = Some(Dimension::Px(240.0));
+        });
+        assert_eq!(count_text_fields(), 3);
     }
 }
