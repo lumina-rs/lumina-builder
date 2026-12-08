@@ -78,6 +78,7 @@ fn shortcut_categories() -> Vec<ShortcutCategory> {
                 entry(shortcuts::open_project(), "Open project"),
                 entry(shortcuts::save(), "Save"),
                 entry(shortcuts::save_as(), "Save as\u{2026}"),
+                entry(shortcuts::export(), "Export to Rust\u{2026}"),
             ],
         },
         ShortcutCategory {

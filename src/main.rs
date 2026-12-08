@@ -8,6 +8,7 @@ mod canvas;
 mod description;
 mod edit;
 mod export;
+mod export_dialog;
 mod icons;
 mod inspector;
 mod keyboard_directory;
@@ -234,6 +235,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             move || {
                 ws.save_as();
             }
+        })
+        .shortcut(shortcuts::export(), "Export to Rust", {
+            let ws = ws.clone();
+            move || ws.open_export()
         })
         // ── Preferences shortcut ─────────────────────────────────────
         .shortcut(shortcuts::preferences(), "Preferences", {

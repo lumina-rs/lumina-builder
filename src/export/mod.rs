@@ -33,9 +33,84 @@ mod tree;
 #[allow(unused_imports)] // Public re-exports for callers; not yet used within this bin crate.
 pub use manifest::{ExportChange, ExportEvent, ExportManifest, diff};
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::{Path, PathBuf};
+
 use idents::IdentMap;
 
 use crate::description::Project;
+
+/// Filename for the export manifest stored alongside exported Rust sources so
+/// subsequent re-exports can diff screens and event handlers.
+#[cfg(not(target_arch = "wasm32"))]
+pub const MANIFEST_FILENAME: &str = ".lumina-export-manifest.json";
+
+/// Summary returned after writing generated Rust files to disk.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportWriteReport {
+    /// Directory where `ui.rs`, `main.rs`, and `app.rs` were written.
+    pub output_dir: PathBuf,
+    /// `true` when `app.rs` was created (first export); `false` when an
+    /// existing user-owned `app.rs` was preserved untouched.
+    pub wrote_app: bool,
+    /// `true` if a prior export manifest or `app.rs` already existed.
+    pub is_reexport: bool,
+    /// Structural changes relative to the previous export manifest, if any.
+    pub changes: Vec<ExportChange>,
+}
+
+/// Reads an existing export manifest from `dir`, returning `None` if this
+/// directory has not been exported to before (or the file cannot be parsed).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_manifest(dir: &Path) -> Option<ExportManifest> {
+    let bytes = std::fs::read(dir.join(MANIFEST_FILENAME)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Writes generated Rust files into `dir`, creating it if necessary.
+///
+/// Always overwrites `ui.rs` and `main.rs`. Writes `app.rs` **only** if it does
+/// not already exist so user-written handler logic is never clobbered. Persists
+/// [`MANIFEST_FILENAME`] and returns the diff against any prior manifest.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_to_dir(
+    dir: &Path,
+    generated: &GeneratedProject,
+) -> std::io::Result<ExportWriteReport> {
+    std::fs::create_dir_all(dir)?;
+
+    let prev_manifest = read_manifest(dir);
+    let app_path = dir.join("app.rs");
+    let app_existed = app_path.exists();
+    let is_reexport = prev_manifest.is_some() || app_existed;
+
+    std::fs::write(dir.join("ui.rs"), &generated.ui_rs)?;
+    std::fs::write(dir.join("main.rs"), &generated.main_rs)?;
+
+    let wrote_app = if app_existed {
+        false
+    } else {
+        std::fs::write(&app_path, &generated.app_rs)?;
+        true
+    };
+
+    let manifest_json =
+        serde_json::to_string_pretty(&generated.manifest).map_err(std::io::Error::other)?;
+    std::fs::write(dir.join(MANIFEST_FILENAME), manifest_json)?;
+
+    let changes = prev_manifest
+        .as_ref()
+        .map(|prev| diff(prev, &generated.manifest))
+        .unwrap_or_default();
+
+    Ok(ExportWriteReport {
+        output_dir: dir.to_path_buf(),
+        wrote_app,
+        is_reexport,
+        changes,
+    })
+}
 
 /// The generated source files for one export, plus the manifest describing what
 /// was generated (persist it to drive re-export diffing via [`diff`]).
@@ -764,5 +839,57 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn write_to_dir_creates_files_and_preserves_app_rs_on_reexport() {
+        let dir =
+            std::env::temp_dir().join(format!("lumina-builder-export-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // First export: writes ui.rs, main.rs, app.rs, and manifest.
+        let mut project = minimal_project();
+        let first_gen = generate(&project).unwrap();
+        let first_report = write_to_dir(&dir, &first_gen).unwrap();
+        assert!(first_report.wrote_app);
+        assert!(!first_report.is_reexport);
+        assert!(first_report.changes.is_empty());
+        assert!(dir.join("ui.rs").exists());
+        assert!(dir.join("main.rs").exists());
+        assert!(dir.join("app.rs").exists());
+        assert!(dir.join(MANIFEST_FILENAME).exists());
+
+        // Simulate user edits to app.rs.
+        let custom_app = "// user-owned handler code\n";
+        std::fs::write(dir.join("app.rs"), custom_app).unwrap();
+
+        // Add a new screen and named event, then re-export.
+        let mut second_screen = Screen::new("Settings");
+        second_screen
+            .root
+            .children
+            .push(button("on_click", EventAction::handler("save_prefs")));
+        project.screens.push(second_screen);
+
+        let second_gen = generate(&project).unwrap();
+        let second_report = write_to_dir(&dir, &second_gen).unwrap();
+        assert!(!second_report.wrote_app, "app.rs must not be overwritten");
+        assert!(second_report.is_reexport);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("app.rs")).unwrap(),
+            custom_app
+        );
+        assert!(
+            second_report
+                .changes
+                .contains(&ExportChange::ScreenAdded("Settings".to_string()))
+        );
+        assert!(second_report.changes.iter().any(|c| matches!(
+            c,
+            ExportChange::EventAdded { name, .. } if name == "save_prefs"
+        )));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

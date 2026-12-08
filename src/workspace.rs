@@ -1135,6 +1135,9 @@ pub struct Workspace {
     /// Keyboard shortcut directory modal state.
     pub keyboard_directory: KeyboardDirectoryState,
 
+    /// Export to Rust modal state.
+    pub export_dialog: crate::export_dialog::ExportDialogState,
+
     /// Undo/redo history stack (not reactive — internal bookkeeping).
     pub undo: Rc<RefCell<UndoStack>>,
 
@@ -1255,6 +1258,7 @@ impl Workspace {
             app_theme_open: Signal::new(false),
             prefs,
             keyboard_directory,
+            export_dialog: crate::export_dialog::ExportDialogState::new(),
             undo,
             toasts,
             file,
@@ -1950,6 +1954,35 @@ impl Workspace {
         crate::keyboard_directory::build_keyboard_directory(&self.keyboard_directory)
     }
 
+    /// Opens the Export to Rust dialog, seeding a default output folder from
+    /// the current project's directory (or the user's configured default save
+    /// directory) when none has been chosen yet this session.
+    pub fn open_export(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let default_dir = {
+            let proj_name = sanitize_filename(&self.project.get_untracked().metadata.name);
+            self.last_used_directory().map(|base| {
+                base.join(&proj_name)
+                    .join("src")
+                    .to_string_lossy()
+                    .into_owned()
+            })
+        };
+        #[cfg(target_arch = "wasm32")]
+        let default_dir: Option<String> = None;
+
+        self.export_dialog.open(default_dir.as_deref());
+    }
+
+    /// Builds the Export to Rust modal overlay.
+    fn build_export_modal(&self) -> View {
+        let proj = self.project.clone();
+        crate::export_dialog::build_export_dialog(
+            &self.export_dialog,
+            Rc::new(move || proj.get_untracked()),
+        )
+    }
+
     /// Builds the reactive menu bar (File, Edit, View, Help).
     fn build_menu_bar(&self) -> View {
         #[cfg(feature = "profiler")]
@@ -1970,6 +2003,7 @@ impl Workspace {
                 let ws_open = self.clone();
                 let ws_save = self.clone();
                 let ws_save_as = self.clone();
+                let ws_export = self.clone();
                 let welcome_visible = self.welcome.visible.clone();
 
                 let recent_entries: Vec<MenuEntry> = {
@@ -2048,7 +2082,7 @@ impl Workspace {
                     menu_separator(),
                     menu_item("Export\u{2026}")
                         .shortcut(shortcuts::export())
-                        .disabled(true)
+                        .action(move || ws_export.open_export())
                         .into(),
                 ]
             }),
@@ -2291,6 +2325,9 @@ impl Workspace {
         // Keyboard shortcut directory modal
         let kbd_modal = self.build_keyboard_directory_modal();
 
+        // Export to Rust modal
+        let export_modal = self.build_export_modal();
+
         // Root container fills the entire window
         View::new()
             .style(
@@ -2310,6 +2347,7 @@ impl Workspace {
                 welcome_modal,
                 history_modal,
                 kbd_modal,
+                export_modal,
             ])
             .toasts(&self.toasts)
     }
