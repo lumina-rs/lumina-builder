@@ -2194,15 +2194,22 @@ impl Workspace {
     }
 
     /// Builds the full workspace view.
+    ///
+    /// Sub-panels are assembled in out-of-line helpers and pushed straight into
+    /// the root `Vec<View>` so unoptimized debug builds do not hold every
+    /// top-level panel's `View` local on the stack at once while building the
+    /// canvas.
     pub fn build(&self) -> View {
+        let mut children = Vec::with_capacity(10);
+
         // ── Menu bar (reactive component so Edit/View enabled states stay live)
-        let mb = component("menu_bar", {
+        children.push(component("menu_bar", {
             let ws = self.clone();
             move || ws.build_menu_bar()
-        });
+        }));
 
         // ── Toolbar ──────────────────────────────────────────────────────
-        let tb = component("toolbar", {
+        children.push(component("toolbar", {
             let ws = self.clone();
             move || {
                 // Track selection and project so alignment buttons reflect
@@ -2211,10 +2218,64 @@ impl Workspace {
                 let _ = ws.project.get();
                 ws.build_toolbar()
             }
-        });
+        }));
 
-        // ── Screen list (above palette) ────────────────────────��────────
-        let screen_list = component("screen_list", {
+        children.push(self.build_main_area());
+
+        // ── Status bar ──────────────────────────────────────────────────
+        children.push(component("status_bar", {
+            let ws = self.clone();
+            move || {
+                #[cfg(feature = "profiler")]
+                let start = Instant::now();
+                let v = ws.build_status_bar();
+                #[cfg(feature = "profiler")]
+                lumina_ui::record_build_phase("workspace:status_bar", start.elapsed());
+                v
+            }
+        }));
+
+        // Search palette floats above the canvas when Cmd+F is active.
+        children.push(component("search", {
+            let ws = self.clone();
+            move || ws.build_search_palette()
+        }));
+
+        // Preferences modal (headless — controlled by signal)
+        children.push(self.prefs.build());
+
+        // Welcome modal (visible on launch, dismissed on action)
+        children.push(self.build_welcome_modal());
+
+        // Version history modal (hidden until opened from File menu)
+        #[cfg(not(target_arch = "wasm32"))]
+        children.push(self.build_version_history_modal());
+        #[cfg(target_arch = "wasm32")]
+        children.push(View::new());
+
+        // Keyboard shortcut directory modal
+        children.push(self.build_keyboard_directory_modal());
+
+        // Export to Rust modal
+        children.push(self.build_export_modal());
+
+        // Root container fills the entire window
+        View::new()
+            .style(
+                Style::new()
+                    .width_percent(100.0)
+                    .height_percent(100.0)
+                    .column()
+                    .gap(Space::Px(0.0)),
+            )
+            .children(children)
+            .toasts(&self.toasts)
+    }
+
+    #[inline(never)]
+    fn build_left_sidebar(&self) -> View {
+        let mut sidebar_children = Vec::with_capacity(3);
+        sidebar_children.push(component("screen_list", {
             let ws = self.clone();
             move || {
                 #[cfg(feature = "profiler")]
@@ -2224,27 +2285,28 @@ impl Workspace {
                 lumina_ui::record_build_phase("workspace:screen_list", start.elapsed());
                 v
             }
-        });
-
-        // ── Layers tree panel ───────────────────────────────────────────
-        let layers_panel = component("layers", {
+        }));
+        sidebar_children.push(component("layers", {
             let tree_panel = self.tree_panel.clone();
             move || tree_panel.build()
-        });
-
-        // ── Palette (left sidebar) ──────────────────────────────────────
-        let palette_panel = component("palette", {
+        }));
+        sidebar_children.push(component("palette", {
             let palette = self.palette.clone();
             move || palette.build()
-        });
-
-        // ── Left sidebar: screen list | layers | palette ─────────────────
-        let left_sidebar = vstack(vec![screen_list, layers_panel, palette_panel])
+        }));
+        vstack(sidebar_children)
             .gap(Space::Px(0.0))
             .build()
-            .with_style(|s| s.width_percent(100.0).height_percent(100.0));
+            .with_style(|mut s| {
+                s.width = lumina::Dimension::Percent(100.0);
+                s.height = lumina::Dimension::Percent(100.0);
+                s
+            })
+    }
 
-        // ── Canvas (center) ─────────────────────────────────────────────
+    #[inline(never)]
+    fn build_main_area(&self) -> View {
+        let left_sidebar = self.build_left_sidebar();
         let canvas_view = component("canvas", {
             let canvas = self.canvas.clone();
             move || {
@@ -2256,27 +2318,11 @@ impl Workspace {
                 canvas.build_active()
             }
         });
-
-        // ── Inspector (right sidebar) ───────────────────────────────────
         let inspector_panel = component("inspector", {
             let inspector = self.inspector.clone();
             move || inspector.build()
         });
 
-        // ── Status bar ──────────────────────────────────────────────────
-        let sb = component("status_bar", {
-            let ws = self.clone();
-            move || {
-                #[cfg(feature = "profiler")]
-                let start = Instant::now();
-                let v = ws.build_status_bar();
-                #[cfg(feature = "profiler")]
-                lumina_ui::record_build_phase("workspace:status_bar", start.elapsed());
-                v
-            }
-        });
-
-        // ── Layout: [palette | canvas | inspector] | status ─────────���───
         let inner_split = split_view(canvas_view, inspector_panel)
             .ratio(&self.inner_ratio)
             .min_first(200.0)
@@ -2291,65 +2337,15 @@ impl Workspace {
             .min_second(400.0)
             .build();
 
-        // Search palette floats above the canvas when Cmd+F is active.
-        // It lives *inside* main_area so it anchors to the workspace rather
-        // than the whole window (the menu bar / toolbar shouldn't intrude
-        // under the search card).
-        let search_palette = component("search", {
-            let ws = self.clone();
-            move || ws.build_search_palette()
-        });
-
         // Main area fills all remaining vertical space
-        let main_area = View::new()
+        View::new()
             .style(
                 Style::new()
                     .width_percent(100.0)
                     .flex_grow(1.0)
                     .min_height(0.0),
             )
-            .child(outer_split);
-
-        // Preferences modal (headless — controlled by signal)
-        let prefs_modal = self.prefs.build();
-
-        // Welcome modal (visible on launch, dismissed on action)
-        let welcome_modal = self.build_welcome_modal();
-
-        // Version history modal (hidden until opened from File menu)
-        #[cfg(not(target_arch = "wasm32"))]
-        let history_modal = self.build_version_history_modal();
-        #[cfg(target_arch = "wasm32")]
-        let history_modal = View::new();
-
-        // Keyboard shortcut directory modal
-        let kbd_modal = self.build_keyboard_directory_modal();
-
-        // Export to Rust modal
-        let export_modal = self.build_export_modal();
-
-        // Root container fills the entire window
-        View::new()
-            .style(
-                Style::new()
-                    .width_percent(100.0)
-                    .height_percent(100.0)
-                    .column()
-                    .gap(Space::Px(0.0)),
-            )
-            .children(vec![
-                mb,
-                tb,
-                main_area,
-                sb,
-                search_palette,
-                prefs_modal,
-                welcome_modal,
-                history_modal,
-                kbd_modal,
-                export_modal,
-            ])
-            .toasts(&self.toasts)
+            .child(outer_split)
     }
 
     /// Builds the toolbar: tool-mode toggles + zoom controls.

@@ -13,8 +13,8 @@ use std::rc::Rc;
 use web_time::Instant;
 
 use lumina::{
-    Color, CursorStyle, DragData, EventResult, FontWeight, GesturePhase, Overflow, Signal,
-    StrokePattern, Style, StyleOverride, View,
+    Color, CursorStyle, Dimension, DragData, EventResult, FontWeight, GesturePhase, Overflow,
+    Signal, StrokePattern, Style, StyleOverride, View,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
@@ -503,10 +503,6 @@ impl CanvasState {
         screen_height: f32,
         app_theme: &dyn Theme,
     ) -> View {
-        let zoom = self.zoom.get();
-        let pan_x = self.pan_x.get();
-        let pan_y = self.pan_y.get();
-
         let artboard_bg = app_theme.colors().background;
 
         // Pasteboard: follows the user's Canvas Background preference, falling back
@@ -522,7 +518,9 @@ impl CanvasState {
             CanvasBackground::Custom(hex) => parse_hex_color(&hex).unwrap_or(default_pasteboard),
         };
 
-        // Render the design tree with selection wrappers, using the app theme
+        // Render the design tree with selection wrappers, using the app theme.
+        // Kept out of `compose_viewport` so the viewport/context-menu frame is
+        // not live on the stack while widgets are built.
         #[cfg(feature = "profiler")]
         RENDER_NODE_COUNT.set(0);
         #[cfg(feature = "profiler")]
@@ -533,31 +531,79 @@ impl CanvasState {
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("canvas:render_tree", tree_start.elapsed());
 
+        self.compose_viewport(
+            content,
+            screen_width,
+            screen_height,
+            artboard_bg,
+            pasteboard,
+        )
+    }
+
+    #[inline(never)]
+    fn compose_viewport(
+        &self,
+        content: View,
+        screen_width: f32,
+        screen_height: f32,
+        artboard_bg: Color,
+        pasteboard: Color,
+    ) -> View {
+        let zoom = self.zoom.get();
+        let pan_x = self.pan_x.get();
+        let pan_y = self.pan_y.get();
+
         // Compose: artboard, marquee, zoom transform, scroll/pan, context menu
         #[cfg(feature = "profiler")]
         let compose_start = Instant::now();
 
-        // Artboard — the bounded app viewport showing screen dimensions.
-        // No extra padding here: the screen's own root node owns its insets so
-        // the canvas matches the exported window 1:1.
-        let artboard = View::new()
-            .key("artboard")
+        let artboard = build_artboard(content, screen_width, screen_height, artboard_bg);
+        let marquee_overlay = self.build_marquee_overlay();
+
+        // Canvas surface (panned + zoomed)
+        // Use absolute positioning for pan so hit testing moves with the content.
+        // When panning (Space held or Pan tool active), disable hit testing on the
+        // entire surface so pointer events fall through to the viewport handler
+        // instead of being consumed by individual widget click handlers.
+        let space_held = self.space_held.get();
+        let pan_tool = self.tool_mode.get() == ToolMode::Pan;
+        let panning = space_held || pan_tool;
+        let surface = build_canvas_surface(artboard, pan_x, pan_y, zoom, panning);
+        let ctx_registration = self.build_context_menu_registration();
+
+        // Canvas viewport (clips to bounds, handles pan/zoom + marquee events)
+        let viewport_cursor = if self.pan_dragging.get() {
+            CursorStyle::Grabbing
+        } else if panning {
+            CursorStyle::Grab
+        } else {
+            CursorStyle::Default
+        };
+
+        let composed = View::new()
+            .key("canvas-viewport")
+            .user_data(ctx_registration)
             .style(
                 Style::new()
-                    .width(screen_width)
-                    .height(screen_height)
-                    .background(artboard_bg)
-                    .corner_radius(Radius::Px(12.0))
-                    .border(1.0, Color::hex(0x808080).with_alpha(0.2))
+                    .width_fill()
+                    .flex_grow(1.0)
                     .overflow(Overflow::Hidden)
-                    .column()
-                    .gap(Space::Px(0.0)),
+                    .background(pasteboard)
+                    .cursor(viewport_cursor),
             )
-            .child(content);
+            .children(vec![surface, marquee_overlay]);
+        let composed = self.attach_viewport_handlers(composed, screen_width, screen_height);
 
-        // Marquee selection overlay (rendered above the surface)
+        #[cfg(feature = "profiler")]
+        lumina_ui::record_build_phase("canvas:compose", compose_start.elapsed());
+
+        composed
+    }
+
+    #[inline(never)]
+    fn build_marquee_overlay(&self) -> View {
         let marquee_state = self.marquee.get();
-        let marquee_overlay = if marquee_state.active {
+        if marquee_state.active {
             let [mx, my, mw, mh] = marquee_state.rect();
             View::new().key("marquee-rect").style(
                 Style::new()
@@ -573,29 +619,11 @@ impl CanvasState {
             View::new()
                 .key("marquee-rect")
                 .style(Style::new().size(0.0, 0.0))
-        };
-
-        // Canvas surface (panned + zoomed)
-        // Use absolute positioning for pan so hit testing moves with the content.
-        // When panning (Space held or Pan tool active), disable hit testing on the
-        // entire surface so pointer events fall through to the viewport handler
-        // instead of being consumed by individual widget click handlers.
-        let space_held = self.space_held.get();
-        let pan_tool = self.tool_mode.get() == ToolMode::Pan;
-        let panning = space_held || pan_tool;
-        let mut surface_style = Style::new()
-            .absolute()
-            .left(pan_x)
-            .top(pan_y)
-            .subtree_scale(zoom);
-        if panning {
-            surface_style = surface_style.inert();
         }
-        let surface = View::new()
-            .key("canvas-surface")
-            .style(surface_style)
-            .child(artboard);
+    }
 
+    #[inline(never)]
+    fn build_context_menu_registration(&self) -> OverlayRegistration {
         // ── Shared context menu (single registration for entire canvas) ──
         // Stable IDs created once per build — survive overlay content rebuilds
         // so hover_style keys and keyboard navigation state persist each frame.
@@ -755,7 +783,7 @@ impl CanvasState {
             })
         };
 
-        let ctx_registration = OverlayRegistration::ContextMenu(ContextMenuRegistration {
+        OverlayRegistration::ContextMenu(ContextMenuRegistration {
             visible: self.ctx_visible.clone(),
             position: self.ctx_position.clone(),
             content: ctx_content,
@@ -763,29 +791,17 @@ impl CanvasState {
             offset: 0.0,
             flip: true,
             dismiss_on_outside: true,
-        });
+        })
+    }
 
-        // Canvas viewport (clips to bounds, handles pan/zoom + marquee events)
-        let viewport_cursor = if self.pan_dragging.get() {
-            CursorStyle::Grabbing
-        } else if panning {
-            CursorStyle::Grab
-        } else {
-            CursorStyle::Default
-        };
-
-        let composed = View::new()
-            .key("canvas-viewport")
-            .user_data(ctx_registration)
-            .style(
-                Style::new()
-                    .width_fill()
-                    .flex_grow(1.0)
-                    .overflow(Overflow::Hidden)
-                    .background(pasteboard)
-                    .cursor(viewport_cursor),
-            )
-            .children(vec![surface, marquee_overlay])
+    #[inline(never)]
+    fn attach_viewport_handlers(
+        &self,
+        viewport: View,
+        screen_width: f32,
+        screen_height: f32,
+    ) -> View {
+        viewport
             .on_scroll({
                 let zoom_sig = self.zoom.clone();
                 let pan_x = self.pan_x.clone();
@@ -988,12 +1004,7 @@ impl CanvasState {
                     ctx_visible.set(true);
                     EventResult::Consume
                 }
-            });
-
-        #[cfg(feature = "profiler")]
-        lumina_ui::record_build_phase("canvas:compose", compose_start.elapsed());
-
-        composed
+            })
     }
 
     // ── Zoom Operations ────────────────────────────────────────────────
@@ -1477,72 +1488,101 @@ impl CanvasState {
 
     /// Renders a WidgetNode with selection, drag, and drop wrappers.
     ///
-    /// This and [`render_children`](Self::render_children) are the two
-    /// functions on the stack once per level of the tree, so neither builds a
-    /// view itself: a view built here would hold its frame's worth of stack
-    /// at every level above the one being drawn.
+    /// Renders the design tree root iteratively (post-order) so stack depth
+    /// stays O(1) regardless of tree nesting up to `validation::MAX_TREE_DEPTH`.
     fn render_root(&self, node: &WidgetNode, app_theme: &dyn Theme) -> View {
-        #[cfg(feature = "profiler")]
-        RENDER_NODE_COUNT.set(RENDER_NODE_COUNT.get() + 1);
-
-        if node.hidden {
-            return hidden_node_view();
-        }
-        let child_views = self.render_children(node, app_theme);
-        self.node_view(node, child_views, app_theme, true)
+        self.render_subtree(node, app_theme, true)
     }
 
     fn render_node(&self, node: &WidgetNode, app_theme: &dyn Theme) -> View {
-        #[cfg(feature = "profiler")]
-        RENDER_NODE_COUNT.set(RENDER_NODE_COUNT.get() + 1);
+        self.render_subtree(node, app_theme, false)
+    }
 
-        if node.hidden {
-            return hidden_node_view();
+    /// Iterative post-order render of `root` and its descendants.
+    fn render_subtree(&self, root: &WidgetNode, app_theme: &dyn Theme, root_is_root: bool) -> View {
+        struct Frame<'a> {
+            node: &'a WidgetNode,
+            is_root: bool,
+            next_child: usize,
+            child_views: Vec<View>,
         }
-        let child_views = self.render_children(node, app_theme);
-        self.node_view(node, child_views, app_theme, false)
+
+        let mut current = Frame {
+            node: root,
+            is_root: root_is_root,
+            next_child: 0,
+            child_views: Vec::with_capacity(root.children.len()),
+        };
+        let mut parents: Vec<Frame<'_>> = Vec::new();
+
+        loop {
+            if current.next_child == 0 {
+                #[cfg(feature = "profiler")]
+                RENDER_NODE_COUNT.set(RENDER_NODE_COUNT.get() + 1);
+
+                if current.node.hidden {
+                    let view = hidden_node_view();
+                    if let Some(mut parent) = parents.pop() {
+                        parent.child_views.push(view);
+                        current = parent;
+                        continue;
+                    }
+                    return view;
+                }
+            }
+
+            if current.next_child < current.node.children.len() {
+                let child = &current.node.children[current.next_child];
+                current.next_child += 1;
+                let next = Frame {
+                    node: child,
+                    is_root: false,
+                    next_child: 0,
+                    child_views: Vec::with_capacity(child.children.len()),
+                };
+                parents.push(std::mem::replace(&mut current, next));
+                continue;
+            }
+
+            if current.node.repeater.is_some() {
+                append_repeater_previews(current.node, &mut current.child_views, app_theme);
+            }
+            let view = self.node_view(
+                current.node,
+                current.child_views,
+                app_theme,
+                current.is_root,
+            );
+            if let Some(mut parent) = parents.pop() {
+                parent.child_views.push(view);
+                current = parent;
+            } else {
+                return view;
+            }
+        }
     }
 
     /// Renders a node's children, followed for a repeater by the faded copies
     /// of them it previews.
+    #[cfg(test)]
     fn render_children(&self, node: &WidgetNode, app_theme: &dyn Theme) -> Vec<View> {
         let mut views: Vec<View> = node
             .children
             .iter()
             .map(|c| self.render_node(c, app_theme))
             .collect();
-
-        let Some(repeater) = &node.repeater else {
-            return views;
-        };
-
-        #[cfg(feature = "profiler")]
-        let repeater_start = Instant::now();
-
-        for i in 1..repeater.sample_count {
-            for child in &node.children {
-                if child.hidden {
-                    continue;
-                }
-                views.push(preview_copy_view(child, i, app_theme));
-            }
+        if node.repeater.is_some() {
+            append_repeater_previews(node, &mut views, app_theme);
         }
-
-        #[cfg(feature = "profiler")]
-        {
-            let dur = repeater_start.elapsed();
-            // Only record if the repeater actually expanded copies (avoid noise)
-            if dur.as_micros() > 5 {
-                lumina_ui::record_build_phase("canvas:repeater_expand", dur);
-            }
-        }
-
         views
     }
 
     /// Builds a node's own view around its rendered children: the widget,
     /// and the wrapper that selects, drags, and takes drops for it.
-    // Kept out of line so its frame is not folded into `render_node`'s.
+    ///
+    /// Building the widget view and wrapping it live in separate out-of-line
+    /// calls so the wrapper's stack frame is never live while `render_widget`
+    /// runs.
     #[inline(never)]
     fn node_view(
         &self,
@@ -1551,23 +1591,12 @@ impl CanvasState {
         app_theme: &dyn Theme,
         is_root: bool,
     ) -> View {
-        // Render the widget visual (pointer-events disabled), themed with the app theme.
-        // Empty containers get a placeholder instead of the invisible zero-sized widget.
-        let mut widget_view = if node.widget.is_container() && node.children.is_empty() {
-            build_empty_container_placeholder(node.widget.type_name(), app_theme)
-        } else {
-            render_widget(&node.widget, &node.style, child_views, app_theme)
-        };
+        let widget_view = build_node_widget(node, child_views, app_theme, is_root);
+        self.wrap_node_view(node, widget_view, is_root)
+    }
 
-        // Containers stretch to fill their wrapper's height when the wrapper is
-        // height-constrained (root artboard, explicit height, or vertical grow).
-        if is_root
-            || node.style.height.is_some()
-            || (node.style.flex_grow.is_some() && node.widget.is_container())
-        {
-            widget_view = widget_view.with_style(|s| s.flex_grow(1.0));
-        }
-
+    #[inline(never)]
+    fn wrap_node_view(&self, node: &WidgetNode, widget_view: View, is_root: bool) -> View {
         let id = node.id.0.clone();
         let is_container = node.widget.is_container();
         let is_locked = node.locked;
@@ -1610,74 +1639,8 @@ impl CanvasState {
             }
         }
 
-        // If this is a container, make it a drop zone for reorder/reparent
         if is_container {
-            let drop_highlight = StyleOverride::new()
-                .border(2.0, SELECTION_COLOR.with_alpha(0.6))
-                .background(SELECTION_COLOR.with_alpha(0.08));
-
-            wrapper = drop_zone(wrapper)
-                .accepts_fn(|data| {
-                    data.get::<CanvasDragPayload>().is_some()
-                        || data.get::<PaletteDragPayload>().is_some()
-                })
-                .on_drop({
-                    let project = self.project.clone();
-                    let active_screen = self.active_screen.clone();
-                    let selection = self.selection.clone();
-                    let undo = self.undo.clone();
-                    let toasts = self.toasts.clone();
-                    let container_id = id.clone();
-                    move |data, _x, _y| {
-                        if let Some(payload) = data.get::<CanvasDragPayload>() {
-                            let dragged_id = payload.node_id.clone();
-                            if dragged_id == container_id {
-                                return EventResult::Propagate;
-                            }
-                            let idx = active_screen.get_untracked();
-                            let target_id = container_id.clone();
-                            let sel_id = dragged_id.clone();
-                            let moved = edit::commit(&project, &undo, &toasts, move |proj| {
-                                let Some(screen) = proj.screens.get_mut(idx) else {
-                                    return;
-                                };
-                                if screen
-                                    .root
-                                    .find_node(&dragged_id)
-                                    .is_some_and(|d| d.is_ancestor_of(&target_id))
-                                {
-                                    return;
-                                };
-                                let Some(removed) = screen.root.remove_node(&dragged_id) else {
-                                    return;
-                                };
-                                if let Some(target) = screen.root.find_node_mut(&target_id) {
-                                    target.children.push(removed);
-                                }
-                            });
-                            if moved {
-                                selection.update(|s| {
-                                    s.clear();
-                                    s.insert(sel_id);
-                                });
-                            }
-                        } else if let Some(payload) = data.get::<PaletteDragPayload>() {
-                            let new_node = payload.to_node();
-                            let idx = active_screen.get_untracked();
-                            let target_id = container_id.clone();
-                            edit::commit(&project, &undo, &toasts, move |proj| {
-                                if let Some(screen) = proj.screens.get_mut(idx)
-                                    && let Some(target) = screen.root.find_node_mut(&target_id)
-                                {
-                                    target.children.push(new_node);
-                                }
-                            });
-                        }
-                        EventResult::Consume
-                    }
-                })
-                .highlight_style(drop_highlight)
-                .build();
+            wrapper = self.attach_drop_zone(wrapper, id.clone());
         }
 
         // Make non-locked nodes draggable for reorder/reparent.
@@ -1691,15 +1654,89 @@ impl CanvasState {
             wrapper = wrapper.draggable(drag_data);
         }
 
+        self.attach_context_menu(wrapper, id)
+    }
+
+    #[inline(never)]
+    fn attach_drop_zone(&self, wrapper: View, id: String) -> View {
+        let drop_highlight = StyleOverride::new()
+            .border(2.0, SELECTION_COLOR.with_alpha(0.6))
+            .background(SELECTION_COLOR.with_alpha(0.08));
+
+        drop_zone(wrapper)
+            .accepts_fn(|data| {
+                data.get::<CanvasDragPayload>().is_some()
+                    || data.get::<PaletteDragPayload>().is_some()
+            })
+            .on_drop({
+                let project = self.project.clone();
+                let active_screen = self.active_screen.clone();
+                let selection = self.selection.clone();
+                let undo = self.undo.clone();
+                let toasts = self.toasts.clone();
+                let container_id = id;
+                move |data, _x, _y| {
+                    if let Some(payload) = data.get::<CanvasDragPayload>() {
+                        let dragged_id = payload.node_id.clone();
+                        if dragged_id == container_id {
+                            return EventResult::Propagate;
+                        }
+                        let idx = active_screen.get_untracked();
+                        let target_id = container_id.clone();
+                        let sel_id = dragged_id.clone();
+                        let moved = edit::commit(&project, &undo, &toasts, move |proj| {
+                            let Some(screen) = proj.screens.get_mut(idx) else {
+                                return;
+                            };
+                            if screen
+                                .root
+                                .find_node(&dragged_id)
+                                .is_some_and(|d| d.is_ancestor_of(&target_id))
+                            {
+                                return;
+                            };
+                            let Some(removed) = screen.root.remove_node(&dragged_id) else {
+                                return;
+                            };
+                            if let Some(target) = screen.root.find_node_mut(&target_id) {
+                                target.children.push(removed);
+                            }
+                        });
+                        if moved {
+                            selection.update(|s| {
+                                s.clear();
+                                s.insert(sel_id);
+                            });
+                        }
+                    } else if let Some(payload) = data.get::<PaletteDragPayload>() {
+                        let new_node = payload.to_node();
+                        let idx = active_screen.get_untracked();
+                        let target_id = container_id.clone();
+                        edit::commit(&project, &undo, &toasts, move |proj| {
+                            if let Some(screen) = proj.screens.get_mut(idx)
+                                && let Some(target) = screen.root.find_node_mut(&target_id)
+                            {
+                                target.children.push(new_node);
+                            }
+                        });
+                    }
+                    EventResult::Consume
+                }
+            })
+            .highlight_style(drop_highlight)
+            .build()
+    }
+
+    #[inline(never)]
+    fn attach_context_menu(&self, wrapper: View, id: String) -> View {
         // ── Context menu (right-click) ──────────────────────────────────
         // Each node writes to the shared context menu signals. The single
         // ContextMenuRegistration on the viewport builds items dynamically.
-        wrapper = wrapper.on_context_menu({
+        wrapper.on_context_menu({
             let selection = self.selection.clone();
             let ctx_target = self.ctx_target.clone();
             let ctx_visible = self.ctx_visible.clone();
             let ctx_position = self.ctx_position.clone();
-            let id = id.clone();
             move |e| {
                 // Select this node if not already in the selection
                 selection.update(|s| {
@@ -1713,9 +1750,110 @@ impl CanvasState {
                 ctx_visible.set(true);
                 EventResult::Consume
             }
-        });
+        })
+    }
+}
 
-        wrapper
+// =============================================================================
+// Canvas Chrome Helpers
+// =============================================================================
+
+#[inline(never)]
+fn build_artboard(
+    content: View,
+    screen_width: f32,
+    screen_height: f32,
+    artboard_bg: Color,
+) -> View {
+    // Artboard — the bounded app viewport showing screen dimensions.
+    // No extra padding here: the screen's own root node owns its insets so
+    // the canvas matches the exported window 1:1.
+    View::new()
+        .key("artboard")
+        .style(
+            Style::new()
+                .width(screen_width)
+                .height(screen_height)
+                .background(artboard_bg)
+                .corner_radius(Radius::Px(12.0))
+                .border(1.0, Color::hex(0x808080).with_alpha(0.2))
+                .overflow(Overflow::Hidden)
+                .column()
+                .gap(Space::Px(0.0)),
+        )
+        .child(content)
+}
+
+#[inline(never)]
+fn build_canvas_surface(artboard: View, pan_x: f32, pan_y: f32, zoom: f32, panning: bool) -> View {
+    let mut surface_style = Style::new()
+        .absolute()
+        .left(pan_x)
+        .top(pan_y)
+        .subtree_scale(zoom);
+    if panning {
+        surface_style.inert = true;
+    }
+    View::new()
+        .key("canvas-surface")
+        .style(surface_style)
+        .child(artboard)
+}
+
+#[inline(never)]
+fn build_node_widget(
+    node: &WidgetNode,
+    child_views: Vec<View>,
+    app_theme: &dyn Theme,
+    is_root: bool,
+) -> View {
+    // Render the widget visual (pointer-events disabled), themed with the app theme.
+    // Empty containers get a placeholder instead of the invisible zero-sized widget.
+    let mut widget_view = if node.widget.is_container() && node.children.is_empty() {
+        build_empty_container_placeholder(node.widget.type_name(), app_theme)
+    } else {
+        render_widget(&node.widget, &node.style, child_views, app_theme)
+    };
+
+    // Containers stretch to fill their wrapper's height when the wrapper is
+    // height-constrained (root artboard, explicit height, or vertical grow).
+    if is_root
+        || node.style.height.is_some()
+        || (node.style.flex_grow.is_some() && node.widget.is_container())
+    {
+        widget_view = widget_view.with_style(|mut s| {
+            s.flex_grow = 1.0;
+            s
+        });
+    }
+    widget_view
+}
+
+#[inline(never)]
+fn append_repeater_previews(node: &WidgetNode, views: &mut Vec<View>, app_theme: &dyn Theme) {
+    let Some(repeater) = &node.repeater else {
+        return;
+    };
+
+    #[cfg(feature = "profiler")]
+    let repeater_start = Instant::now();
+
+    for i in 1..repeater.sample_count {
+        for child in &node.children {
+            if child.hidden {
+                continue;
+            }
+            views.push(preview_copy_view(child, i, app_theme));
+        }
+    }
+
+    #[cfg(feature = "profiler")]
+    {
+        let dur = repeater_start.elapsed();
+        // Only record if the repeater actually expanded copies (avoid noise)
+        if dur.as_micros() > 5 {
+            lumina_ui::record_build_phase("canvas:repeater_expand", dur);
+        }
     }
 }
 
@@ -1731,27 +1869,67 @@ fn hidden_node_view() -> View {
 
 /// Renders a non-interactive preview subtree for repeater copies without
 /// selection wrappers, outlines, handles, or pointer handlers.
-fn render_preview_subtree(node: &WidgetNode, app_theme: &dyn Theme) -> View {
-    if node.hidden {
-        return hidden_node_view();
+///
+/// Iterative post-order so a repeater wrapping a maximally deep subtree keeps
+/// O(1) stack usage.
+fn render_preview_subtree(root: &WidgetNode, app_theme: &dyn Theme) -> View {
+    struct Frame<'a> {
+        node: &'a WidgetNode,
+        next_child: usize,
+        child_views: Vec<View>,
     }
-    let child_views: Vec<View> = node
-        .children
-        .iter()
-        .map(|c| render_preview_subtree(c, app_theme))
-        .collect();
-    let mut widget_view = if node.widget.is_container() && node.children.is_empty() {
-        build_empty_container_placeholder(node.widget.type_name(), app_theme)
-    } else {
-        render_widget(&node.widget, &node.style, child_views, app_theme)
+
+    let mut current = Frame {
+        node: root,
+        next_child: 0,
+        child_views: Vec::with_capacity(root.children.len()),
     };
-    if node.style.height.is_some() || (node.style.flex_grow.is_some() && node.widget.is_container())
-    {
-        widget_view = widget_view.with_style(|s| s.flex_grow(1.0));
+    let mut parents: Vec<Frame<'_>> = Vec::new();
+
+    loop {
+        if current.next_child == 0 && current.node.hidden {
+            let view = hidden_node_view();
+            if let Some(mut parent) = parents.pop() {
+                parent.child_views.push(view);
+                current = parent;
+                continue;
+            }
+            return view;
+        }
+
+        if current.next_child < current.node.children.len() {
+            let child = &current.node.children[current.next_child];
+            current.next_child += 1;
+            let next = Frame {
+                node: child,
+                next_child: 0,
+                child_views: Vec::with_capacity(child.children.len()),
+            };
+            parents.push(std::mem::replace(&mut current, next));
+            continue;
+        }
+
+        let view = build_preview_node(current.node, current.child_views, app_theme);
+        if let Some(mut parent) = parents.pop() {
+            parent.child_views.push(view);
+            current = parent;
+        } else {
+            return view;
+        }
     }
-    View::new()
-        .style(wrapper_layout_style(&node.widget, &node.style, false).pointer_events_none())
-        .child(widget_view)
+}
+
+#[inline(never)]
+fn build_preview_node(node: &WidgetNode, child_views: Vec<View>, app_theme: &dyn Theme) -> View {
+    let widget_view = build_node_widget(node, child_views, app_theme, false);
+    wrap_preview_node(node, widget_view)
+}
+
+#[inline(never)]
+fn wrap_preview_node(node: &WidgetNode, widget_view: View) -> View {
+    let mut style = wrapper_layout_style(&node.widget, &node.style, false);
+    style.pointer_events = false;
+    View::new().style(style).child(widget_view)
 }
 
 /// One faded copy of a repeater's template child, the `copy`th after the
@@ -1769,35 +1947,38 @@ fn preview_copy_view(child: &WidgetNode, copy: usize, app_theme: &dyn Theme) -> 
 /// Without forwarding outer sizing (`width`, `height`, `flex_grow`, `margin`,
 /// and intrinsic fill rules for `Spacer`/`Divider`/`Slider`/`ProgressBar`),
 /// a bare `View::new()` wrapper breaks `Spacer`, `width: 100%`, and `flex_grow`.
+#[inline(never)]
 fn wrapper_layout_style(widget: &Widget, style: &NodeStyle, is_root: bool) -> Style {
-    let mut s = Style::new()
-        .column()
-        .gap(Space::Px(0.0))
-        .align(lumina::AlignItems::Stretch);
+    let mut s = Style::new().gap(Space::Px(0.0));
+    s.flex_direction = lumina::FlexDirection::Column;
+    s.align_items = lumina::AlignItems::Stretch;
 
     if is_root {
-        s = s.width_percent(100.0).height_percent(100.0);
+        s.width = Dimension::Percent(100.0);
+        s.height = Dimension::Percent(100.0);
     }
 
     match widget {
         Widget::Spacer { min_size } => {
-            s = s.flex_grow(1.0);
+            s.flex_grow = 1.0;
             if let Some(min) = min_size {
-                s = s.min_width(*min).min_height(*min);
+                s.min_width = Dimension::Px(*min);
+                s.min_height = Dimension::Px(*min);
             }
         }
         Widget::Divider { vertical, .. } => {
-            s = if *vertical {
-                s.height_percent(100.0).flex_shrink(0.0)
+            if *vertical {
+                s.height = Dimension::Percent(100.0);
             } else {
-                s.width_percent(100.0).flex_shrink(0.0)
-            };
+                s.width = Dimension::Percent(100.0);
+            }
+            s.flex_shrink = 0.0;
         }
         Widget::ProgressBar { .. } | Widget::Slider { .. } | Widget::Table { .. } => {
-            s = s.width_percent(100.0);
+            s.width = Dimension::Percent(100.0);
         }
         Widget::ScrollView => {
-            s = s.min_height(0.0);
+            s.min_height = Dimension::Px(0.0);
         }
         _ => {}
     }
@@ -1824,10 +2005,10 @@ fn wrapper_layout_style(widget: &Widget, style: &NodeStyle, is_root: bool) -> St
         s.margin = m.to_array();
     }
     if let Some(fg) = style.flex_grow {
-        s = s.flex_grow(fg);
+        s.flex_grow = fg;
     }
     if let Some(fs) = style.flex_shrink {
-        s = s.flex_shrink(fs);
+        s.flex_shrink = fs;
     }
 
     s
@@ -1838,6 +2019,10 @@ fn wrapper_layout_style(widget: &Widget, style: &NodeStyle, is_root: bool) -> St
 /// All rendered widgets have pointer events disabled so clicks pass through
 /// to the canvas selection layer. Widgets are themed with the project's app
 /// theme so they look as they will at runtime, not like Studio chrome.
+///
+/// Dispatches to small out-of-line helpers per widget category so an
+/// unoptimized build does not reserve stack slots for every widget arm at once.
+#[inline(never)]
 fn render_widget(
     widget: &Widget,
     style: &NodeStyle,
@@ -1845,7 +2030,67 @@ fn render_widget(
     theme: &dyn Theme,
 ) -> View {
     let view = match widget {
-        // ── Layout ──────────────────────────────────────────────────────
+        Widget::VStack { .. }
+        | Widget::HStack { .. }
+        | Widget::ZStack
+        | Widget::Spacer { .. }
+        | Widget::Divider { .. }
+        | Widget::ScrollView
+        | Widget::SplitView { .. }
+        | Widget::Panel { .. }
+        | Widget::Toolbar
+        | Widget::StatusBar => render_layout_widget(widget, children, theme),
+
+        Widget::Button { .. }
+        | Widget::Checkbox { .. }
+        | Widget::Toggle { .. }
+        | Widget::RadioGroup { .. }
+        | Widget::Slider { .. }
+        | Widget::TextInput { .. }
+        | Widget::TextArea { .. }
+        | Widget::NumberInput { .. }
+        | Widget::ColorPicker
+        | Widget::Select { .. } => render_input_widget(widget, style, theme),
+
+        Widget::Label { .. }
+        | Widget::Image { .. }
+        | Widget::Icon { .. }
+        | Widget::Tabs { .. }
+        | Widget::ProgressBar { .. }
+        | Widget::Badge { .. }
+        | Widget::Chip { .. }
+        | Widget::Spinner { .. }
+        | Widget::RichLabel { .. }
+        | Widget::IconButton { .. }
+        | Widget::Menu { .. }
+        | Widget::Breadcrumb { .. }
+        | Widget::MenuBar { .. }
+        | Widget::Custom { .. } => render_display_and_chrome_widget(widget, style, theme),
+
+        Widget::Table { columns, row_count } => render_table_widget(columns, *row_count, theme),
+        Widget::TreeView { items } => render_tree_view_widget(items, theme),
+        Widget::ListView { items } => render_list_view_widget(items, theme),
+    };
+
+    // Apply NodeStyle overrides
+    let view = apply_node_style(view, style);
+
+    // Disable pointer events on this widget's own chrome so clicks pass through
+    // to the canvas selection wrappers. Children (which are themselves selection
+    // wrappers) remain interactive.
+    //
+    // Widgets with internal interactive handlers (tree_view, list_view, menu_bar,
+    // breadcrumb, etc.) are wrapped with .inert() individually in their match arms
+    // above so their internal hover/click/scroll handlers don't interfere.
+    view.with_style(|mut s| {
+        s.pointer_events = false;
+        s
+    })
+}
+
+#[inline(never)]
+fn render_layout_widget(widget: &Widget, children: Vec<View>, theme: &dyn Theme) -> View {
+    match widget {
         Widget::VStack { gap } => {
             let mut s = vstack(children);
             if let Some(g) = gap {
@@ -1883,13 +2128,13 @@ fn render_widget(
             }
             d.build()
         }
-
-        // ── Containers ──────────────────────────────────────────────────
         Widget::ScrollView => {
             // Render as a clipped vstack (full scroll_view needs runtime state)
-            vstack(children)
-                .build()
-                .with_style(|s| s.overflow(Overflow::Hidden).min_height(0.0))
+            vstack(children).build().with_style(|mut s| {
+                s.overflow = Overflow::Hidden;
+                s.min_height = Dimension::Px(0.0);
+                s
+            })
         }
         Widget::SplitView { ratio: _, vertical } => {
             // Simplified: layout children side-by-side or stacked
@@ -1900,8 +2145,15 @@ fn render_widget(
             }
         }
         Widget::Panel { glass: _ } => widgets::panel().theme(theme).build(children),
+        Widget::Toolbar => hstack(children).gap(Space::Sm).build(),
+        Widget::StatusBar => hstack(children).gap(Space::Md).build(),
+        _ => unreachable!("dispatched by category"),
+    }
+}
 
-        // ── Input ───────────────────────────────────────────────────────
+#[inline(never)]
+fn render_input_widget(widget: &Widget, style: &NodeStyle, theme: &dyn Theme) -> View {
+    match widget {
         Widget::Button { text, variant } => {
             let ui_variant = match variant {
                 ButtonVariant::Primary => UiButtonVariant::Primary,
@@ -2007,8 +2259,13 @@ fn render_widget(
                 .theme(theme)
                 .build()
         }
+        _ => unreachable!("dispatched by category"),
+    }
+}
 
-        // ── Display ─────────────────────────────────────────────────────
+#[inline(never)]
+fn render_display_and_chrome_widget(widget: &Widget, style: &NodeStyle, theme: &dyn Theme) -> View {
+    match widget {
         Widget::Label { text } => {
             let mut l = label(text);
             if let Some(ts) = resolved_text(style, theme) {
@@ -2114,82 +2371,15 @@ fn render_widget(
             }
             c.build()
         }
-
-        // ── Data ────────────────────────────────────────────────────────
-        Widget::Table { columns, row_count } => {
-            let col_defs: Vec<widgets::TableColumn> = columns
-                .iter()
-                .map(|c| widgets::TableColumn::new(&c.header, c.width))
-                .collect();
-            let rows: Vec<usize> = (0..*row_count).collect();
-            let tc = theme.colors();
-            // Table, TreeView, ListView, Breadcrumb, MenuBar, Dialog, Toast,
-            // IconButton, and Menu all have internal event handlers (hover, click,
-            // scroll, selection). We wrap each with .inert() so those handlers
-            // don't interfere with the canvas selection layer. This is stronger
-            // than the pointer_events_none applied at the end of render_widget —
-            // inert cascades to all descendants.
-
-            widgets::table(&col_defs, &rows, move |_row, _col, _selected| {
-                label("\u{2014}")
-                    .font_size(11.0)
-                    .color(tc.text_secondary)
-                    .build()
-            })
-            .theme(theme)
-            .build()
-            .with_style(|s| s.inert())
-        }
-        Widget::TreeView { items } => {
-            let nodes: Vec<widgets::TreeNode<String>> = items
-                .iter()
-                .enumerate()
-                .map(|(i, item)| widgets::TreeNode::leaf(i as u64, item.clone()))
-                .collect();
-            let tc = theme.colors();
-            let body = theme.text_style(TextTier::Body);
-            widgets::tree_view(&nodes, move |data, _depth, _selected| {
-                label(data.as_str())
-                    .typography(body)
-                    .color(tc.text)
-                    .truncate()
-                    .build()
-            })
-            .theme(theme)
-            .build()
-            .with_style(|s| s.inert())
-        }
-        Widget::ListView { items } => {
-            let text_color = theme.colors().text;
-            let body = theme.text_style(TextTier::Body);
-            let list_items: Vec<widgets::ListItem<String>> = items
-                .iter()
-                .enumerate()
-                .map(|(i, item)| widgets::ListItem::new(i as u64, item.clone()))
-                .collect();
-            widgets::list_view(
-                &widgets::ListState::new(),
-                list_items,
-                move |data, _selected| {
-                    label(data.as_str())
-                        .typography(body)
-                        .color(text_color)
-                        .build()
-                },
-            )
-            .viewport_height(120.0)
-            .theme(theme)
-            .build()
-            .with_style(|s| s.inert())
-        }
-
-        // ── Navigation ─────────────────────────────────────────────────────
         Widget::Breadcrumb { segments, .. } => {
             let seg_refs: Vec<&str> = segments.iter().map(|s| s.as_str()).collect();
             widgets::breadcrumb(&seg_refs)
                 .theme(theme)
                 .build()
-                .with_style(|s| s.inert())
+                .with_style(|mut s| {
+                    s.inert = true;
+                    s
+                })
         }
         Widget::MenuBar { labels } => {
             let bar_items: Vec<widgets::MenuBarItem> = labels
@@ -2199,10 +2389,11 @@ fn render_widget(
             widgets::menu_bar(bar_items)
                 .theme(theme)
                 .build()
-                .with_style(|s| s.inert())
+                .with_style(|mut s| {
+                    s.inert = true;
+                    s
+                })
         }
-
-        // ── Feedback ───────────────────────────────────────────────────────
         Widget::Spinner { size, label: lbl } => {
             let mut s = widgets::spinner().theme(theme);
             if let Some(sz) = size {
@@ -2213,7 +2404,6 @@ fn render_widget(
             }
             s.build()
         }
-        // ── Compound ───────────────────────────────────────────────────────
         Widget::RichLabel { text } => {
             let rt = lumina::RichText::new().text(text);
             widgets::rich_label(rt).theme(theme).build()
@@ -2228,21 +2418,17 @@ fn render_widget(
             if let Some(sz) = size {
                 ib = ib.size(*sz);
             }
-            ib.build().with_style(|s| s.inert())
+            ib.build().with_style(|mut s| {
+                s.inert = true;
+                s
+            })
         }
         Widget::Menu { items } => {
             let entries: Vec<MenuEntry> = items.iter().map(|item| menu_item(item).into()).collect();
-            menu(entries).theme(theme).build().with_style(|s| s.inert())
-        }
-
-        // ── Chrome ──────────────────────────────────────────────────────
-        Widget::Toolbar => {
-            // Simplified: hstack container
-            hstack(children).gap(Space::Sm).build()
-        }
-        Widget::StatusBar => {
-            // Simplified: hstack container
-            hstack(children).gap(Space::Md).build()
+            menu(entries).theme(theme).build().with_style(|mut s| {
+                s.inert = true;
+                s
+            })
         }
         Widget::Custom { type_name, .. } => {
             // Placeholder for custom widgets
@@ -2261,19 +2447,86 @@ fn render_widget(
                         .build(),
                 )
         }
-    };
+        _ => unreachable!("dispatched by category"),
+    }
+}
 
-    // Apply NodeStyle overrides
-    let view = apply_node_style(view, style);
+#[inline(never)]
+fn render_table_widget(
+    columns: &[crate::description::TableColumnDef],
+    row_count: usize,
+    theme: &dyn Theme,
+) -> View {
+    let col_defs: Vec<widgets::TableColumn> = columns
+        .iter()
+        .map(|c| widgets::TableColumn::new(&c.header, c.width))
+        .collect();
+    let rows: Vec<usize> = (0..row_count).collect();
+    let tc = theme.colors();
+    widgets::table(&col_defs, &rows, move |_row, _col, _selected| {
+        label("\u{2014}")
+            .font_size(11.0)
+            .color(tc.text_secondary)
+            .build()
+    })
+    .theme(theme)
+    .build()
+    .with_style(|mut s| {
+        s.inert = true;
+        s
+    })
+}
 
-    // Disable pointer events on this widget's own chrome so clicks pass through
-    // to the canvas selection wrappers. Children (which are themselves selection
-    // wrappers) remain interactive.
-    //
-    // Widgets with internal interactive handlers (tree_view, list_view, menu_bar,
-    // breadcrumb, etc.) are wrapped with .inert() individually in their match arms
-    // above so their internal hover/click/scroll handlers don't interfere.
-    view.with_style(|s| s.pointer_events_none())
+#[inline(never)]
+fn render_tree_view_widget(items: &[String], theme: &dyn Theme) -> View {
+    let nodes: Vec<widgets::TreeNode<String>> = items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| widgets::TreeNode::leaf(i as u64, item.clone()))
+        .collect();
+    let tc = theme.colors();
+    let body = theme.text_style(TextTier::Body);
+    widgets::tree_view(&nodes, move |data, _depth, _selected| {
+        label(data.as_str())
+            .typography(body)
+            .color(tc.text)
+            .truncate()
+            .build()
+    })
+    .theme(theme)
+    .build()
+    .with_style(|mut s| {
+        s.inert = true;
+        s
+    })
+}
+
+#[inline(never)]
+fn render_list_view_widget(items: &[String], theme: &dyn Theme) -> View {
+    let text_color = theme.colors().text;
+    let body = theme.text_style(TextTier::Body);
+    let list_items: Vec<widgets::ListItem<String>> = items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| widgets::ListItem::new(i as u64, item.clone()))
+        .collect();
+    widgets::list_view(
+        &widgets::ListState::new(),
+        list_items,
+        move |data, _selected| {
+            label(data.as_str())
+                .typography(body)
+                .color(text_color)
+                .build()
+        },
+    )
+    .viewport_height(120.0)
+    .theme(theme)
+    .build()
+    .with_style(|mut s| {
+        s.inert = true;
+        s
+    })
 }
 
 /// Minimum editor size for empty container placeholders.
@@ -2296,6 +2549,7 @@ fn resolved_text(style: &NodeStyle, theme: &dyn Theme) -> Option<TextMetrics> {
     Some(style.font_size.map_or(ts, |size| ts.with_size(size)))
 }
 
+#[inline(never)]
 fn build_empty_container_placeholder(type_name: &str, theme: &dyn Theme) -> View {
     let text_color = theme.colors().text_secondary;
 
@@ -2332,6 +2586,7 @@ fn build_empty_container_placeholder(type_name: &str, theme: &dyn Theme) -> View
 /// `max_*`, `flex_grow`, `flex_shrink`, `margin`) live on the selection wrapper
 /// via [`wrapper_layout_style`] so widgets participate in flex containers
 /// identically to exported apps without double margins or nested percentages.
+#[inline(never)]
 fn apply_node_style(view: View, style: &NodeStyle) -> View {
     if style.is_empty() {
         return view;
@@ -2370,7 +2625,7 @@ fn apply_node_style(view: View, style: &NodeStyle) -> View {
         }
         // Visual
         if let Some(o) = opacity {
-            s = s.opacity(o);
+            s.opacity = o;
         }
         if let Some(r) = corner_radius {
             s = s.corner_radius(Radius::Px(r));
@@ -2379,22 +2634,21 @@ fn apply_node_style(view: View, style: &NodeStyle) -> View {
             s = s.border(bw, border_color);
         }
         if let Some(bg) = background {
-            s = s.background(bg);
+            s.background = bg;
         }
         if let Some(tc) = text_color {
-            s = s.text_color(tc);
+            s.text_color = Some(tc);
         }
         // Alignment
         if let Some(ai) = align_items {
-            s = s.align(ai);
+            s.align_items = ai;
         }
         if let Some(jc) = justify_content {
-            s = s.justify(jc);
+            s.justify_content = jc;
         }
         // Disabled
         if disabled {
-            let o = s.opacity;
-            s = s.opacity(o * 0.5);
+            s.opacity *= 0.5;
         }
         s
     })
@@ -2795,15 +3049,60 @@ mod tests {
             .is_ok()
     }
 
-    /// The deepest tree a project holds draws on a stack a quarter the size
-    /// of the main thread's on macOS and Linux (8 MiB), in this unoptimized
-    /// build, where frames are at their largest: it took 1166 KiB, and
-    /// 519 KiB optimized, half of the 1 MiB a main thread has on Windows and
-    /// on the web (Apple M4, 2026-11-14). Failing, the thread overflows its
-    /// stack and the test process aborts.
+    /// The deepest tree a project holds builds and lays out inside Windows'
+    /// 1 MiB main-thread stack even in an unoptimized build: tree rendering is
+    /// iterative (O(1) stack in tree depth) and the canvas viewport / widget
+    /// builders live in out-of-line frames (~222 KiB for canvas build alone,
+    /// Apple M4, 2026-12-08). Failing, the thread overflows its stack and the
+    /// test process aborts.
     #[test]
-    fn the_deepest_tree_a_project_holds_draws_on_a_two_mebibyte_stack() {
-        assert!(draws_within(crate::validation::MAX_TREE_DEPTH, 2048));
+    fn the_deepest_tree_a_project_holds_draws_on_a_one_mebibyte_stack() {
+        assert!(draws_within(crate::validation::MAX_TREE_DEPTH, 1024));
+    }
+
+    #[test]
+    fn a_repeater_wrapping_the_deepest_tree_builds_on_a_one_mebibyte_stack() {
+        let depth = crate::validation::MAX_TREE_DEPTH;
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(move || {
+                let mut root = nested(depth);
+                root.repeater = Some(crate::description::RepeaterBinding {
+                    sample_count: 2,
+                    ..Default::default()
+                });
+                let canvas = test_canvas();
+                canvas.project.update(|p| p.screens[0].root = root);
+                let _view = canvas.build_active();
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("repeater preview at max depth fits in 1 MiB stack");
+    }
+
+    #[test]
+    fn a_table_at_the_deepest_level_builds_on_a_one_mebibyte_stack() {
+        let depth = crate::validation::MAX_TREE_DEPTH;
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(move || {
+                let mut node = WidgetNode::new(Widget::Table {
+                    columns: vec![crate::description::TableColumnDef {
+                        header: "A".into(),
+                        width: 100.0,
+                    }],
+                    row_count: 3,
+                });
+                for _ in 1..depth {
+                    node = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(node);
+                }
+                let canvas = test_canvas();
+                canvas.project.update(|p| p.screens[0].root = node);
+                let _view = canvas.build_active();
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("table leaf at max depth fits in 1 MiB stack");
     }
 
     #[test]
