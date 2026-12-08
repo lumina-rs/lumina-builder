@@ -2050,13 +2050,14 @@ impl Workspace {
         let screen_count = proj.screens.len();
         let rename_target = self.screen_rename_target.get();
 
-        let mut items: Vec<View> = vec![
-            label("Screens")
-                .typography(body)
-                .color(tc.text)
-                .build()
-                .role(Role::Heading { level: 2 }),
-        ];
+        let header = label("Screens")
+            .typography(body)
+            .color(tc.text)
+            .build()
+            .with_style(|s| s.flex_shrink(0.0))
+            .role(Role::Heading { level: 2 });
+
+        let mut items: Vec<View> = Vec::new();
 
         for (i, screen) in proj.screens.iter().enumerate() {
             items.push(self.build_screen_row(i, screen, active_idx == i, rename_target == Some(i)));
@@ -2083,13 +2084,8 @@ impl Workspace {
             .label("Screens");
         let scrollable = scroll_view(content)
             .controller(&self.screen_list_scroll)
-            .external_bounds()
+            .fill()
             .build()
-            .with_style(|s| {
-                s.width_percent(100.0)
-                    .height(200.0 * theme.density().scale)
-                    .flex_shrink(0.0)
-            })
             .on_key_down({
                 let active = self.active_screen.clone();
                 let selection = self.canvas.selection.clone();
@@ -2122,8 +2118,12 @@ impl Workspace {
 
         panel()
             .corner_radius(Radius::None)
-            .build(vec![scrollable])
-            .with_style(|s| s.width_percent(100.0))
+            .build(vec![header, scrollable])
+            .with_style(|s| {
+                s.width_percent(100.0)
+                    .height(200.0 * theme.density().scale)
+                    .flex_shrink(0.0)
+            })
             .user_data(ctx_registration)
             .role(Role::Navigation)
             .label("Screen list")

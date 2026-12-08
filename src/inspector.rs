@@ -188,7 +188,7 @@ impl InspectorState {
         let proj = self.project.get();
         let idx = self.active_screen.get();
         let Some(screen) = proj.screens.get(idx) else {
-            return build_panel(vec![header], &self.scroll);
+            return build_panel(header, Vec::new(), &self.scroll);
         };
         let doc = &screen.root;
         let edits = DocRef {
@@ -201,8 +201,8 @@ impl InspectorState {
         // No selection
         if sel.is_empty() {
             return build_panel(
+                header,
                 vec![
-                    header,
                     label("Select a widget to inspect its properties.")
                         .typography(small)
                         .color(tc.text_secondary)
@@ -215,8 +215,8 @@ impl InspectorState {
         // Multi-selection
         if sel.len() > 1 {
             return build_panel(
+                header,
                 vec![
-                    header,
                     label(format!("{} widgets selected", sel.len()))
                         .typography(small)
                         .color(tc.text_secondary)
@@ -228,12 +228,12 @@ impl InspectorState {
 
         // Single selection
         let Some(id) = sel.iter().next() else {
-            return build_panel(vec![header], &self.scroll);
+            return build_panel(header, Vec::new(), &self.scroll);
         };
         let Some(node) = doc.find_node(id) else {
             return build_panel(
+                header,
                 vec![
-                    header,
                     label("Widget not found.")
                         .typography(small)
                         .color(tc.text_secondary)
@@ -259,7 +259,7 @@ impl InspectorState {
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("inspector:cache_invalidation", cache_start.elapsed());
 
-        let mut items = vec![header];
+        let mut items: Vec<View> = Vec::new();
 
         // Widget type label
         items.push(
@@ -366,7 +366,7 @@ impl InspectorState {
             &*theme,
         ));
 
-        let result = build_panel(items, &self.scroll);
+        let result = build_panel(header, items, &self.scroll);
 
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("inspector:build", build_start.elapsed());
@@ -379,7 +379,8 @@ impl InspectorState {
 // Panel Helper
 // =============================================================================
 
-fn build_panel(items: Vec<View>, scroll: &ScrollController) -> View {
+fn build_panel(header: View, items: Vec<View>, scroll: &ScrollController) -> View {
+    let header = header.with_style(|s| s.flex_shrink(0.0));
     let content = vstack(items).gap(Space::Md).build().with_style(|s| {
         s.width_percent(100.0)
             .padding_vh(Space::Px(4.0), Space::Px(8.0))
@@ -388,7 +389,7 @@ fn build_panel(items: Vec<View>, scroll: &ScrollController) -> View {
 
     panel()
         .corner_radius(Radius::None)
-        .build(vec![scrollable])
+        .build(vec![header, scrollable])
         .with_style(|s| s.width_percent(100.0).height_percent(100.0))
         .role(Role::Group)
         .label("Inspector")

@@ -291,11 +291,16 @@ impl PaletteState {
             .placeholder("Search widgets\u{2026}")
             .build();
 
+        let header_block = vstack(vec![header, search_bar])
+            .gap(Space::Sm)
+            .build()
+            .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
+
         let filter = self.search.get().to_lowercase();
         let is_searching = !filter.is_empty();
         let expanded = self.expanded.get();
 
-        let mut items: Vec<View> = vec![header, search_bar];
+        let mut items: Vec<View> = Vec::new();
 
         for category in CATEGORIES {
             let matching: Vec<&WidgetEntry> = category
@@ -367,7 +372,7 @@ impl PaletteState {
         // here would claim the whole column.
         panel()
             .corner_radius(Radius::None)
-            .build(vec![scrollable])
+            .build(vec![header_block, scrollable])
             .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0))
             .role(Role::Navigation)
             .label("Widget palette")
@@ -556,6 +561,80 @@ mod tests {
         assert_eq!(
             project.get_untracked().screens[0].root.children.len(),
             children_before + 1
+        );
+    }
+
+    #[test]
+    fn palette_header_and_search_stay_pinned_above_scroll_view() {
+        lumina_ui::reset_build_ids();
+        let project = Signal::new(Project::new("Test"));
+        let palette = PaletteState::new(
+            project,
+            Signal::new(0),
+            Signal::new(HashSet::new()),
+            Rc::new(RefCell::new(UndoStack::new())),
+            ToastHost::new(),
+        );
+
+        let root = View::new()
+            .style(Style::new().width(240.0).height(300.0))
+            .child(palette.build());
+        let mut tree = ViewTree::new(root).expect("palette");
+        tree.compute_layout_with_text(240.0, 300.0, &mut FlatMeasurer)
+            .expect("layout");
+
+        let mut heading_rect = None;
+        let mut search_rect = None;
+        let mut first_item_rect = None;
+        tree.for_each_view(|v| {
+            if matches!(v.a11y().role, Role::Heading { .. }) {
+                heading_rect = tree.get_bounds(v.id());
+            } else if v.a11y().role == Role::TextField {
+                search_rect = tree.get_bounds(v.id());
+            } else if first_item_rect.is_none() && v.a11y().role == Role::ListItem {
+                first_item_rect = tree.get_bounds(v.id());
+            }
+        });
+        let heading_before = heading_rect.expect("Palette heading");
+        let search_before = search_rect.expect("Palette search");
+        let _ = first_item_rect.expect("Palette item");
+
+        // Scroll the palette list down; heading and search must stay outside the
+        // scroll content (their laid-out positions don't shift with scroll offset).
+        let mut scroll = palette.scroll.scroll_signal().get_untracked();
+        scroll.set_vertical_bounds(800.0, 180.0);
+        scroll.set_offset(120.0);
+        palette.scroll.scroll_signal().set(scroll);
+
+        let root = View::new()
+            .style(Style::new().width(240.0).height(300.0))
+            .child(palette.build());
+        let mut tree = ViewTree::new(root).expect("palette scrolled");
+        tree.compute_layout_with_text(240.0, 300.0, &mut FlatMeasurer)
+            .expect("layout scrolled");
+
+        let mut heading_after = None;
+        let mut search_after = None;
+        tree.for_each_view(|v| {
+            if matches!(v.a11y().role, Role::Heading { .. }) {
+                heading_after = tree.get_bounds(v.id());
+            } else if v.a11y().role == Role::TextField {
+                search_after = tree.get_bounds(v.id());
+            }
+        });
+        assert_eq!(heading_after.expect("heading after").y, heading_before.y);
+        assert_eq!(search_after.expect("search after").y, search_before.y);
+        // Verify heading is a direct child of the panel's header block, not
+        // inside the scroll viewport.
+        let viewport_id = tree
+            .find_view_by_key("palette-scroll-viewport")
+            .expect("palette scroll viewport");
+        let viewport_rect = tree.get_bounds(viewport_id).expect("viewport bounds");
+        assert!(
+            search_before.y + search_before.height <= viewport_rect.y + 0.5,
+            "search bar bottom ({}) must sit above scroll viewport top ({})",
+            search_before.y + search_before.height,
+            viewport_rect.y
         );
     }
 }
