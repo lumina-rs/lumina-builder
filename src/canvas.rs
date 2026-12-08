@@ -1879,7 +1879,11 @@ fn render_widget(
             let tc = theme.colors();
             let body = theme.text_style(TextTier::Body);
             widgets::tree_view(&nodes, move |data, _depth, _selected| {
-                label(data.as_str()).typography(body).color(tc.text).build()
+                label(data.as_str())
+                    .typography(body)
+                    .color(tc.text)
+                    .truncate()
+                    .build()
             })
             .theme(theme)
             .build()

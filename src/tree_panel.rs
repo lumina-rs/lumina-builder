@@ -301,6 +301,7 @@ impl TreePanelState {
             label(&data.display_name)
                 .typography(small)
                 .color(color)
+                .truncate()
                 .build()
         })
         .expanded_signal(self.expanded.clone())
@@ -1121,5 +1122,96 @@ mod tests {
             "revealing an off-screen row must scroll it into view, got offset {}",
             scroll.offset()
         );
+    }
+
+    #[test]
+    fn long_layer_names_truncate_without_overlapping_rows() {
+        use lumina::{Role, TextMeasurer, TextOverflow, ViewTree};
+
+        struct FixedCharMeasurer;
+        impl TextMeasurer for FixedCharMeasurer {
+            fn measure_text(
+                &mut self,
+                text: &str,
+                _font_size: f32,
+                line_height: f32,
+                max_width: Option<f32>,
+                _font_weight: Option<u16>,
+                _font_family: Option<&str>,
+            ) -> (f32, f32) {
+                let w = text.chars().count() as f32 * 8.0;
+                match max_width {
+                    Some(max_w) if w > max_w => (max_w, line_height * (w / max_w).ceil()),
+                    _ => (w, line_height),
+                }
+            }
+        }
+
+        let state = test_panel();
+        let mut row_a = WidgetNode::new(Widget::HStack { gap: Some(8.0) });
+        row_a.name = Some("Design system tokens".into());
+        let mut row_b = WidgetNode::new(Widget::HStack { gap: Some(8.0) });
+        row_b.name = Some("API authentication flow".into());
+        let mut tasks = WidgetNode::new(Widget::VStack { gap: Some(8.0) })
+            .with_child(row_a)
+            .with_child(row_b);
+        tasks.name = Some("Tasks".into());
+        let tasks_hash = hash_id(&tasks.id.0);
+        let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(tasks);
+        let root_hash = hash_id(&root.id.0);
+
+        state.canvas.project.update(|p| p.screens[0].root = root);
+        state
+            .expanded
+            .set([root_hash, tasks_hash].into_iter().collect());
+
+        let view = View::new()
+            .style(Style::new().width(200.0).height(400.0))
+            .child(state.build());
+        let mut tree = ViewTree::new(view).expect("tree panel");
+        tree.compute_layout_with_text(200.0, 400.0, &mut FixedCharMeasurer)
+            .expect("layout");
+
+        let mut checked = 0usize;
+        tree.for_each_view(|v| {
+            if let Some(tc) = v.text_content()
+                && (tc.text == "Design system tokens" || tc.text == "API authentication flow")
+            {
+                assert_eq!(
+                    tc.overflow,
+                    TextOverflow::Ellipsis,
+                    "layer label '{}' should truncate with ellipsis",
+                    tc.text
+                );
+                let bounds = tree.get_bounds(v.id()).expect("label bounds");
+                assert!(
+                    bounds.height <= 28.0,
+                    "layer label '{}' wrapped to {}px tall",
+                    tc.text,
+                    bounds.height
+                );
+                checked += 1;
+            }
+        });
+        assert_eq!(checked, 2);
+
+        // Tree items must stay strictly stacked without vertical overlap.
+        let mut row_tops: Vec<(f32, f32)> = Vec::new();
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::TreeItem
+                && let Some(b) = tree.get_bounds(v.id())
+            {
+                row_tops.push((b.y, b.y + b.height));
+            }
+        });
+        assert!(row_tops.len() >= 4);
+        for pair in row_tops.windows(2) {
+            assert!(
+                pair[0].1 <= pair[1].0 + 0.5,
+                "tree rows overlapped: {:?} vs {:?}",
+                pair[0],
+                pair[1]
+            );
+        }
     }
 }

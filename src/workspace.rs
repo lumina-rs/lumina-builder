@@ -2176,12 +2176,14 @@ impl Workspace {
                 Style::new()
                     .width(6.0)
                     .height(6.0)
+                    .flex_shrink(0.0)
                     .corner_radius(Radius::Px(3.0))
                     .background(tc.primary),
             );
             let lbl = label(&screen.name)
                 .typography(body)
                 .color(text_color)
+                .truncate()
                 .build();
             // Narrow accessibility hint appended to the name so assistive
             // technology conveys the indicator's meaning without leaning
@@ -2189,7 +2191,8 @@ impl Workspace {
             let hint = label("start")
                 .typography(small)
                 .color(tc.text_secondary)
-                .build();
+                .build()
+                .with_style(|s| s.flex_shrink(0.0));
             View::new()
                 .style(
                     Style::new()
@@ -2203,6 +2206,7 @@ impl Workspace {
             label(&screen.name)
                 .typography(body)
                 .color(text_color)
+                .truncate()
                 .build()
                 .with_style(|s| s.flex_grow(1.0))
         };
