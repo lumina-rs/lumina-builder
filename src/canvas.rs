@@ -18,8 +18,7 @@ use lumina::{
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
-use lumina_ui::theme::Theme;
-use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
+use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier, Theme, ThemeContext};
 use lumina_ui::widgets::{
     self, ButtonVariant as UiButtonVariant, MenuEntry, NumberInputState, TextFieldState, ToastHost,
     drop_zone, menu, menu_item, menu_separator,
@@ -30,6 +29,7 @@ use crate::description::{
     RepeaterBinding, Widget, WidgetNode,
 };
 use crate::edit;
+use crate::preferences::{CanvasBackground, LiveAppearance, parse_hex_color};
 use crate::shortcuts;
 use crate::undo::UndoStack;
 
@@ -413,6 +413,12 @@ pub struct CanvasState {
 
     /// Where the reason for a refused edit is shown (shared with workspace).
     pub toasts: ToastHost,
+
+    /// Live canvas pasteboard background preference.
+    pub canvas_background: Signal<CanvasBackground>,
+
+    /// Default canvas zoom factor (applied on startup and Zoom to Fit).
+    pub default_zoom: Signal<f32>,
 }
 
 impl CanvasState {
@@ -442,7 +448,19 @@ impl CanvasState {
             ctx_position: Signal::new((0.0, 0.0)),
             undo,
             toasts,
+            canvas_background: Signal::new(CanvasBackground::ThemeDefault),
+            default_zoom: Signal::new(1.0),
         }
+    }
+
+    /// Connects the canvas to live appearance preferences (pasteboard background
+    /// and default zoom) and applies the initial default zoom.
+    pub fn with_live_appearance(mut self, live: &LiveAppearance) -> Self {
+        self.canvas_background = live.canvas_background.clone();
+        self.default_zoom = live.default_zoom.clone();
+        self.zoom
+            .set(live.default_zoom.get_untracked().clamp(MIN_ZOOM, MAX_ZOOM));
+        self
     }
 
     /// Centers the artboard in the given viewport dimensions at the current zoom.
@@ -491,12 +509,18 @@ impl CanvasState {
 
         let artboard_bg = app_theme.colors().background;
 
-        // Pasteboard: always darker than the artboard so the bounded screen stands out
-        let pasteboard = Color::srgb(
+        // Pasteboard: follows the user's Canvas Background preference, falling back
+        // to a darkened variant of the artboard background so the screen stands out.
+        let default_pasteboard = Color::srgb(
             artboard_bg.r * 0.65,
             artboard_bg.g * 0.65,
             artboard_bg.b * 0.65,
         );
+        let pasteboard = match self.canvas_background.get() {
+            CanvasBackground::ThemeDefault => default_pasteboard,
+            CanvasBackground::SystemWindow => ThemeContext::current_theme().colors().background,
+            CanvasBackground::Custom(hex) => parse_hex_color(&hex).unwrap_or(default_pasteboard),
+        };
 
         // Render the design tree with selection wrappers, using the app theme
         #[cfg(feature = "profiler")]
@@ -974,9 +998,11 @@ impl CanvasState {
 
     // ── Zoom Operations ────────────────────────────────────────────────
 
-    /// Zoom to fit: reset zoom to 100% and center the artboard in the viewport.
+    /// Zoom to fit: reset zoom to the user's configured default zoom (100% by
+    /// default) and center the artboard in the viewport.
     pub fn zoom_to_fit(&self) {
-        self.zoom.set(1.0);
+        let target_zoom = self.default_zoom.get_untracked().clamp(MIN_ZOOM, MAX_ZOOM);
+        self.zoom.set(target_zoom);
         let [vw, vh] = self.viewport_size.get_untracked();
         if vw > 0.0 && vh > 0.0 {
             self.center_in_viewport(vw, vh);

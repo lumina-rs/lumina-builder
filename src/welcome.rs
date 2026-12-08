@@ -1,8 +1,9 @@
 //! Welcome screen — first thing the user sees on launch.
 //!
-//! A modal dialog offering quick-start actions (New, Open, Sample) on the
-//! left and a list of recent projects on the right. Dismissed when the user
-//! picks any action; can be re-summoned via File > Welcome.
+//! A modal dialog offering quick-start action cards (New, Open, Sample) on the
+//! left and a live recent-projects list on the right. Dismissed only when an
+//! action succeeds (cancelling a file picker or unsaved-changes prompt keeps
+//! the dialog open) or via Close / Escape. Can be re-summoned via File > Welcome.
 //!
 //! State is intentionally minimal: a `visible` signal and a scroll position
 //! for the recent list. The actions themselves live on the [`Workspace`]
@@ -15,12 +16,14 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use lumina::{Color, FontWeight, Overflow, Role, Signal, Style, View};
 #[cfg(not(target_arch = "wasm32"))]
-use lumina::{CursorStyle, StyleOverride};
+use lumina::EventResult;
+use lumina::{
+    AlignItems, Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View,
+};
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
-use lumina_ui::theme::{ThemeColors, ThemeContext};
+use lumina_ui::theme::{Theme, ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, ButtonVariant, scroll_view};
 use lumina_ui::{Modal, ModalBackdrop, Radius, ScrollState};
 
@@ -44,8 +47,14 @@ impl WelcomeState {
     /// Creates the state, defaulting to `visible = true` so the welcome
     /// modal appears on first build.
     pub fn new() -> Self {
+        Self::with_visible(true)
+    }
+
+    /// Creates the state with an explicit initial visibility (honoring the
+    /// user's `show_welcome_on_startup` preference).
+    pub fn with_visible(visible: bool) -> Self {
         Self {
-            visible: Signal::new(true),
+            visible: Signal::new(visible),
             scroll: Signal::new(ScrollState::new()),
         }
     }
@@ -63,43 +72,48 @@ impl Default for WelcomeState {
 
 /// Callbacks the welcome screen invokes in response to user input.
 ///
-/// Wrapped in `Rc` so the welcome screen can clone them into multiple
-/// per-row click handlers without taking ownership of the underlying state.
+/// Project-opening callbacks return `bool` indicating whether a project was
+/// actually created/opened — the dialog only dismisses on `true`, so cancelling
+/// a native file picker or discard confirmation keeps Welcome open.
 #[derive(Clone)]
 pub struct WelcomeActions {
-    pub new_project: Rc<dyn Fn()>,
+    pub new_project: Rc<dyn Fn() -> bool>,
     #[cfg(not(target_arch = "wasm32"))]
-    pub open_project: Rc<dyn Fn()>,
+    pub open_project: Rc<dyn Fn() -> bool>,
     #[cfg(not(target_arch = "wasm32"))]
-    pub open_path: Rc<dyn Fn(PathBuf)>,
-    pub open_sample: Rc<dyn Fn()>,
+    pub open_path: Rc<dyn Fn(PathBuf) -> bool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub forget_recent: Rc<dyn Fn(PathBuf)>,
+    pub open_sample: Rc<dyn Fn() -> bool>,
+    pub recent_projects: Rc<dyn Fn() -> Vec<RecentProject>>,
+    pub show_on_startup: Rc<dyn Fn() -> bool>,
+    pub set_show_on_startup: Rc<dyn Fn(bool)>,
+    pub settings_revision: Signal<u64>,
 }
 
 // =============================================================================
 // Build
 // =============================================================================
 
-/// Builds the welcome screen as a modal overlay. Pass the workspace's
-/// recent-projects list so the right column can render entries.
-pub fn build_welcome(
-    state: &WelcomeState,
-    actions: &WelcomeActions,
-    recent: &[RecentProject],
-) -> View {
+/// Builds the welcome screen as a modal overlay.
+pub fn build_welcome(state: &WelcomeState, actions: &WelcomeActions) -> View {
     let state = state.clone();
     let actions = actions.clone();
-    let recent: Vec<RecentProject> = recent.to_vec();
     Modal::new(&state.visible)
         .key("welcome-modal")
-        .content(move || build_dialog(&state, &actions, &recent))
+        .content(move || {
+            // Subscribe to settings changes so removing a recent item or
+            // toggling "Show on startup" refreshes the dialog live.
+            let _ = actions.settings_revision.get();
+            let recent = (actions.recent_projects)();
+            build_dialog(&state, &actions, &recent)
+        })
         .backdrop(ModalBackdrop::Blur {
             radius: 4.0,
             tint: Some(Color::BLACK.with_alpha(0.45)),
         })
-        // Escape dismisses (reveals the blank Untitled project behind it).
-        // Outside-click does NOT dismiss — the welcome is the first thing
-        // the user sees, so an accidental click shouldn't close it before
-        // they've had a chance to read it.
+        // Escape dismisses; outside-click does not so an accidental click on
+        // launch doesn't dismiss before the user chooses a starting action.
         .dismiss_on_escape(true)
         .dismiss_on_outside(false)
         .build()
@@ -119,83 +133,116 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
         .weight(FontWeight::Bold)
         .build();
 
+    let version_pill = label(format!("v{}", env!("CARGO_PKG_VERSION")))
+        .typography(small)
+        .color(tc.text_secondary)
+        .build()
+        .with_style(move |s| {
+            s.padding_vh(Space::Px(2.0), Space::Px(8.0))
+                .background(tc.surface)
+                .border(1.0, tc.border)
+                .corner_radius(Radius::Full)
+                .flex_shrink(0.0)
+        });
+
+    let title_row = hstack(vec![title, version_pill])
+        .gap(Space::Sm)
+        .align(AlignItems::Center)
+        .build();
+
     let tagline = label("Design Lumina UIs visually. Export to idiomatic Rust.")
         .typography(theme.text_style(TextTier::Callout))
         .color(tc.text_secondary)
         .build();
 
-    let header = vstack(vec![title, tagline])
-        .gap(Space::Sm)
+    let header = vstack(vec![title_row, tagline])
+        .gap(Space::Xs)
         .build()
-        .with_style(|s| s.padding(Space::Px(24.0)).width_percent(100.0))
+        .with_style(|s| {
+            s.padding_vh(Space::Px(20.0), Space::Px(24.0))
+                .width_percent(100.0)
+                .flex_shrink(0.0)
+        })
+        .key("welcome-header")
         .role(Role::Heading { level: 1 })
         .label("Lumina Builder");
 
     // ── Quick Start column ──────────────────────────────────────────────
-    let quick_heading = section_label("Start", tc.text_secondary, small);
+    let quick_heading =
+        section_label("Start", tc.text_secondary, small).key("welcome-start-heading");
 
-    let new_btn = widgets::button("New Project")
-        .variant(ButtonVariant::Primary)
-        .build()
-        .with_style(|s| s.width_percent(100.0))
-        .on_click({
+    let new_card = action_card(
+        "New Project",
+        "Start with a blank multi-screen canvas",
+        true,
+        &*theme,
+        {
             let visible = state.visible.clone();
             let f = actions.new_project.clone();
             move || {
-                f();
-                visible.set(false);
+                if f() {
+                    visible.set(false);
+                }
             }
-        });
-    let new_hint = subtitle_label("Start with an empty design", tc, small);
+        },
+    );
 
     #[cfg(not(target_arch = "wasm32"))]
-    let open_btn = widgets::button("Open Project\u{2026}")
-        .variant(ButtonVariant::Secondary)
-        .build()
-        .with_style(|s| s.width_percent(100.0))
-        .on_click({
+    let open_card = action_card(
+        "Open Project\u{2026}",
+        "Browse for a .lumina file on disk",
+        false,
+        &*theme,
+        {
             let visible = state.visible.clone();
             let f = actions.open_project.clone();
             move || {
-                f();
-                visible.set(false);
+                if f() {
+                    visible.set(false);
+                }
             }
-        });
-    #[cfg(not(target_arch = "wasm32"))]
-    let open_hint = subtitle_label("Browse for a .lumina file", tc, small);
+        },
+    );
 
-    let sample_btn = widgets::button("Try the Sample")
-        .variant(ButtonVariant::Ghost)
-        .build()
-        .with_style(|s| s.width_percent(100.0))
-        .on_click({
+    let sample_card = action_card(
+        "Try Taskflow Sample",
+        "Explore a 3-screen interactive demo",
+        false,
+        &*theme,
+        {
             let visible = state.visible.clone();
             let f = actions.open_sample.clone();
             move || {
-                f();
-                visible.set(false);
+                if f() {
+                    visible.set(false);
+                }
             }
-        });
-    let sample_hint = subtitle_label("Open a demo design to explore", tc, small);
+        },
+    );
 
-    let mut quick_items = vec![quick_heading, new_btn, new_hint];
+    let mut quick_items = vec![quick_heading, new_card];
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        quick_items.push(spacer(8.0));
-        quick_items.push(open_btn);
-        quick_items.push(open_hint);
-    }
-    quick_items.push(spacer(8.0));
-    quick_items.push(sample_btn);
-    quick_items.push(sample_hint);
+    quick_items.push(open_card);
+    quick_items.push(sample_card);
 
+    let quick_col_w = (248.0 * density).round();
     let quick_column = vstack(quick_items)
         .gap(Space::Sm)
         .build()
-        .with_style(|s| s.width_percent(100.0).flex_grow(1.0));
+        .with_style(move |s| s.width(quick_col_w).min_width(quick_col_w).flex_shrink(0.0));
+
+    // ── Vertical divider ────────────────────────────────────────────────
+    let col_divider = View::new().style(
+        Style::new()
+            .width(1.0)
+            .height_percent(100.0)
+            .flex_shrink(0.0)
+            .background(tc.border),
+    );
 
     // ── Recent column ───────────────────────────────────────────────────
-    let recent_heading = section_label("Recent", tc.text_secondary, small);
+    let recent_heading =
+        section_label("Recent", tc.text_secondary, small).key("welcome-recent-heading");
 
     let recent_body: View = if recent.is_empty() {
         empty_recent_state(tc, body, small)
@@ -217,31 +264,59 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
             .gap(Space::Xs)
             .build()
             .with_style(|s| s.width_percent(100.0));
-        scroll_view(list)
+        let scroller = scroll_view(list)
+            .fill()
             .scroll(&state.scroll)
             .key_prefix("welcome-recent")
-            .build()
-            .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0))
+            .build();
+        View::new()
+            .style(
+                Style::new()
+                    .width_percent(100.0)
+                    .flex_grow(1.0)
+                    .min_width(0.0)
+                    .min_height(0.0)
+                    .column()
+                    .overflow(Overflow::Hidden),
+            )
+            .child(scroller)
     };
 
     let recent_column = vstack(vec![recent_heading, recent_body])
-        .gap(Space::Px(10.0))
+        .gap(Space::Sm)
         .build()
-        .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0));
+        .with_style(|s| {
+            s.flex_grow(1.0)
+                .min_width(0.0)
+                .min_height(0.0)
+                .overflow(Overflow::Hidden)
+        });
 
     // ── Two-column body ─────────────────────────────────────────────────
-    let body_row = hstack(vec![quick_column, recent_column])
-        .gap(Space::Xxl)
+    // Stretch (not hstack's default centering) so both columns align at the
+    // top and the recent scroller has a strictly bounded height.
+    let body_row = hstack(vec![quick_column, col_divider, recent_column])
+        .gap(Space::Px(20.0))
+        .align(AlignItems::Stretch)
         .build()
         .with_style(|s| {
             s.width_percent(100.0)
                 .flex_grow(1.0)
                 .min_height(0.0)
-                .padding_vh(Space::Px(0.0), Space::Px(24.0))
+                .overflow(Overflow::Hidden)
+                .padding_vh(Space::Px(20.0), Space::Px(24.0))
         });
 
     // ── Footer ──────────────────────────────────────────────────────────
-    let dismiss_btn = widgets::button("Continue without a project")
+    let show_startup = (actions.show_on_startup)();
+    let startup_checkbox = widgets::checkbox(show_startup, "Show on startup")
+        .build()
+        .on_click({
+            let set_show = actions.set_show_on_startup.clone();
+            move || set_show(!show_startup)
+        });
+
+    let close_btn = widgets::button("Close")
         .variant(ButtonVariant::Ghost)
         .build()
         .on_click({
@@ -250,15 +325,22 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
         });
 
     let footer = hstack(vec![
+        startup_checkbox,
         View::new().with_style(|s| s.flex_grow(1.0)),
-        dismiss_btn,
+        close_btn,
     ])
+    .align(AlignItems::Center)
     .build()
-    .with_style(|s| s.width_percent(100.0).padding(Space::Px(16.0)));
+    .with_style(|s| {
+        s.width_percent(100.0)
+            .padding_vh(Space::Px(12.0), Space::Px(24.0))
+            .flex_shrink(0.0)
+    })
+    .key("welcome-footer");
 
     // ── Container ───────────────────────────────────────────────────────
-    let dialog_w = (640.0 * density).round();
-    let dialog_h = (440.0 * density).round();
+    let dialog_w = (680.0 * density).round();
+    let dialog_h = (456.0 * density).round();
 
     View::new()
         .style(
@@ -272,7 +354,13 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
                 .column()
                 .gap(Space::Px(0.0)),
         )
-        .children(vec![header, separator(tc), body_row, separator(tc), footer])
+        .children(vec![
+            header,
+            separator(tc).key("welcome-top-sep"),
+            body_row,
+            separator(tc).key("welcome-bottom-sep"),
+            footer,
+        ])
         .role(Role::Dialog)
         .label("Welcome to Lumina Builder")
 }
@@ -286,12 +374,9 @@ fn separator(tc: &ThemeColors) -> View {
         Style::new()
             .width_percent(100.0)
             .height(1.0)
+            .flex_shrink(0.0)
             .background(tc.border),
     )
-}
-
-fn spacer(height: f32) -> View {
-    View::new().style(Style::new().height(height).width_percent(100.0))
 }
 
 fn section_label(text: &str, color: Color, style: TextMetrics) -> View {
@@ -300,15 +385,77 @@ fn section_label(text: &str, color: Color, style: TextMetrics) -> View {
         .color(color)
         .weight(FontWeight::SemiBold)
         .build()
-        .with_style(|s| s.padding_bottom(Space::Px(4.0)))
+        .with_style(|s| s.padding_bottom(Space::Px(2.0)).flex_shrink(0.0))
 }
 
-fn subtitle_label(text: &str, tc: &ThemeColors, small: TextMetrics) -> View {
-    label(text)
+/// Full-width clickable action card with title + subtitle inside one surface.
+fn action_card<F: Fn() + 'static>(
+    title: &str,
+    subtitle: &str,
+    primary: bool,
+    theme: &dyn Theme,
+    on_click: F,
+) -> View {
+    let tc = theme.colors();
+    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
+
+    let (bg, hover_bg, border_color, title_color, subtitle_color) = if primary {
+        let fg = theme.button().primary_text.unwrap_or(tc.text);
+        let hover = theme.button().primary_hover.unwrap_or(tc.primary);
+        (tc.primary, hover, tc.primary, fg, fg.with_alpha(0.78))
+    } else {
+        (
+            tc.surface,
+            tc.hover_overlay,
+            tc.border,
+            tc.text,
+            tc.text_secondary,
+        )
+    };
+
+    let title_view = label(title)
+        .typography(body)
+        .color(title_color)
+        .weight(FontWeight::SemiBold)
+        .build();
+    let subtitle_view = label(subtitle)
         .typography(small)
-        .color(tc.text_tertiary)
+        .color(subtitle_color)
+        .build();
+
+    vstack(vec![title_view, subtitle_view])
+        .gap(Space::Px(2.0))
         .build()
-        .with_style(|s| s.padding_left(Space::Px(2.0)))
+        .with_style(move |s| {
+            s.width_percent(100.0)
+                .padding_vh(Space::Px(10.0), Space::Px(12.0))
+                .background(bg)
+                .border(1.0, border_color)
+                .corner_radius(Radius::Px(8.0))
+                .cursor(CursorStyle::Pointer)
+        })
+        .hover_style(StyleOverride::new().background(hover_bg))
+        .role(Role::Button)
+        .label(title)
+        .on_click(on_click)
+}
+
+/// Replaces the user's home directory prefix with `~` so paths stay compact.
+#[cfg(not(target_arch = "wasm32"))]
+fn shorten_home_path(path: &str) -> String {
+    if let Some(home) = dirs::home_dir()
+        && let Some(home_str) = home.to_str()
+        && let Some(rest) = path.strip_prefix(home_str)
+    {
+        if rest.is_empty() {
+            return "~".to_string();
+        }
+        if rest.starts_with(std::path::MAIN_SEPARATOR) {
+            return format!("~{rest}");
+        }
+    }
+    path.to_string()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -329,8 +476,8 @@ fn recent_row(
     let parent = path
         .parent()
         .and_then(|p| p.to_str())
-        .unwrap_or("")
-        .to_string();
+        .map(shorten_home_path)
+        .unwrap_or_default();
     let exists = path.exists();
     let relative = format_relative_time(entry.last_opened);
 
@@ -342,7 +489,7 @@ fn recent_row(
         .build();
 
     let path_text = if exists {
-        parent.clone()
+        parent
     } else {
         format!("Missing  \u{00B7}  {parent}")
     };
@@ -354,19 +501,43 @@ fn recent_row(
     let time_view = label(&relative)
         .typography(small)
         .color(tc.text_tertiary)
-        .build();
+        .build()
+        .with_style(|s| s.flex_shrink(0.0));
+
+    let remove_btn = label("\u{00D7}")
+        .typography(body)
+        .color(tc.text_tertiary)
+        .build()
+        .with_style(|s| {
+            s.padding_vh(Space::Px(2.0), Space::Px(6.0))
+                .corner_radius(Radius::Px(4.0))
+                .cursor(CursorStyle::Pointer)
+                .flex_shrink(0.0)
+        })
+        .hover_style(StyleOverride::new().background(tc.hover_overlay))
+        .role(Role::Button)
+        .label(format!("Remove {name} from recent projects"))
+        .on_click_event({
+            let path = path.clone();
+            let forget = actions.forget_recent.clone();
+            move |_| {
+                forget(path.clone());
+                EventResult::Consume
+            }
+        });
 
     let left = vstack(vec![title_view, path_view])
-        .gap(Space::Xs)
+        .gap(Space::Px(2.0))
         .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+        .with_style(|s| s.flex_grow(1.0).min_width(0.0).overflow(Overflow::Hidden));
 
-    let row = hstack(vec![left, time_view])
-        .gap(Space::Px(12.0))
+    let row = hstack(vec![left, time_view, remove_btn])
+        .gap(Space::Px(8.0))
+        .align(AlignItems::Center)
         .build()
         .with_style(|s| {
             s.width_percent(100.0)
-                .padding_vh(Space::Px(8.0), Space::Px(10.0))
+                .padding_vh(Space::Px(8.0), Space::Px(8.0))
                 .corner_radius(Radius::Px(6.0))
                 .cursor(if exists {
                     CursorStyle::Pointer
@@ -383,8 +554,9 @@ fn recent_row(
                 let path = path.clone();
                 let f = actions.open_path.clone();
                 move || {
-                    f(path.clone());
-                    visible.set(false);
+                    if f(path.clone()) {
+                        visible.set(false);
+                    }
                 }
             })
     } else {
@@ -414,7 +586,7 @@ fn empty_recent_state(tc: &ThemeColors, body: TextMetrics, small: TextMetrics) -
         .typography(small)
         .color(tc.text_tertiary)
         .build();
-    let hint = label("New projects you save will appear here.")
+    let hint = label("Projects you open or save will appear here.")
         .typography(small)
         .color(tc.text_tertiary)
         .build();
@@ -504,11 +676,35 @@ fn format_relative_time(unix_seconds: u64) -> String {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use lumina::ViewTree;
+
+    fn stub_actions(succeed: bool) -> WelcomeActions {
+        WelcomeActions {
+            new_project: Rc::new(move || succeed),
+            #[cfg(not(target_arch = "wasm32"))]
+            open_project: Rc::new(move || succeed),
+            #[cfg(not(target_arch = "wasm32"))]
+            open_path: Rc::new(move |_| succeed),
+            #[cfg(not(target_arch = "wasm32"))]
+            forget_recent: Rc::new(|_| {}),
+            open_sample: Rc::new(move || succeed),
+            recent_projects: Rc::new(Vec::new),
+            show_on_startup: Rc::new(|| true),
+            set_show_on_startup: Rc::new(|_| {}),
+            settings_revision: Signal::new(0),
+        }
+    }
 
     #[test]
     fn welcome_state_starts_visible() {
         let s = WelcomeState::new();
         assert!(s.visible.get_untracked());
+    }
+
+    #[test]
+    fn welcome_state_honors_startup_preference() {
+        let s = WelcomeState::with_visible(false);
+        assert!(!s.visible.get_untracked());
     }
 
     #[test]
@@ -518,6 +714,73 @@ mod tests {
         assert!(!s.visible.get_untracked());
         s.visible.set(true);
         assert!(s.visible.get_untracked());
+    }
+
+    /// Regression test for the welcome layout overflow bug: the top separator
+    /// must keep its 1px height, the Start and Recent column headings must
+    /// top-align, and the recent scroll viewport must stay strictly inside
+    /// the body between header and footer.
+    #[test]
+    fn welcome_columns_align_and_separators_do_not_collapse() {
+        let state = WelcomeState::new();
+        let actions = stub_actions(true);
+        let recent = vec![
+            RecentProject {
+                path: "/tmp/one.lumina".to_string(),
+                last_opened: 1_700_000_000,
+            },
+            RecentProject {
+                path: "/tmp/two.lumina".to_string(),
+                last_opened: 1_700_000_000,
+            },
+        ];
+
+        let mut tree = ViewTree::new(build_dialog(&state, &actions, &recent)).expect("dialog");
+        tree.compute_layout(1400.0, 900.0).expect("layout");
+
+        let (_, top_sep) = tree.view_by_key("welcome-top-sep").expect("top separator");
+        let (_, bottom_sep) = tree
+            .view_by_key("welcome-bottom-sep")
+            .expect("bottom separator");
+        assert!(
+            top_sep.height >= 1.0,
+            "top separator collapsed: {top_sep:?}"
+        );
+        assert!(
+            bottom_sep.height >= 1.0,
+            "bottom separator collapsed: {bottom_sep:?}"
+        );
+
+        let (_, start_h) = tree
+            .view_by_key("welcome-start-heading")
+            .expect("start heading");
+        let (_, recent_h) = tree
+            .view_by_key("welcome-recent-heading")
+            .expect("recent heading");
+        assert!(
+            (start_h.y - recent_h.y).abs() < 1.0,
+            "Start ({}) and Recent ({}) headings misaligned",
+            start_h.y,
+            recent_h.y
+        );
+
+        let (_, header) = tree.view_by_key("welcome-header").expect("header");
+        let (_, footer) = tree.view_by_key("welcome-footer").expect("footer");
+        let (_, scroller) = tree
+            .view_by_key("welcome-recent-scroll-viewport")
+            .expect("recent scroller");
+        assert!(
+            scroller.y >= header.y + header.height,
+            "recent scroller ({}) overlapped header bottom ({})",
+            scroller.y,
+            header.y + header.height
+        );
+        assert!(
+            scroller.y + scroller.height <= footer.y + 0.5,
+            "recent scroller bottom ({}) overlapped footer ({})",
+            scroller.y + scroller.height,
+            footer.y
+        );
     }
 
     /// `format_relative_time` reads the wall clock through `std::time`, which

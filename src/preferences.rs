@@ -7,9 +7,10 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
-use lumina::{ColorScheme, Signal};
+use lumina::{Color, ColorScheme, Signal};
 use serde::{Deserialize, Serialize};
 
+use crate::description::ColorValue;
 use crate::theme::{Scheme, SizePreset};
 
 // =============================================================================
@@ -145,6 +146,12 @@ pub struct LiveAppearance {
     pub manual_override: Signal<bool>,
     /// The size preset currently applied.
     pub size_preset: Signal<SizePreset>,
+    /// Optional custom accent color override (`None` = theme default amber).
+    pub accent_color: Signal<Option<Color>>,
+    /// Live canvas pasteboard background preference.
+    pub canvas_background: Signal<CanvasBackground>,
+    /// Default canvas zoom factor (1.0 = 100%).
+    pub default_zoom: Signal<f32>,
 }
 
 impl LiveAppearance {
@@ -152,10 +159,18 @@ impl LiveAppearance {
     pub fn from_settings(settings: &Settings) -> Self {
         let system_dark = ColorScheme::detect().is_dark();
         let (scheme, manual) = settings.appearance.scheme.resolve(system_dark);
+        let accent = settings
+            .appearance
+            .accent_color
+            .as_deref()
+            .and_then(parse_hex_color);
         Self {
             scheme: Signal::new(scheme),
             manual_override: Signal::new(manual),
             size_preset: Signal::new(settings.appearance.size_preset),
+            accent_color: Signal::new(accent),
+            canvas_background: Signal::new(settings.appearance.canvas_background.clone()),
+            default_zoom: Signal::new(settings.editor.default_zoom.clamp(0.25, 4.0)),
         }
     }
 
@@ -172,6 +187,21 @@ impl LiveAppearance {
         self.size_preset.set(preset);
     }
 
+    /// Apply an optional custom accent color.
+    pub fn set_accent_color(&self, color: Option<Color>) {
+        self.accent_color.set(color);
+    }
+
+    /// Apply a canvas background preference.
+    pub fn set_canvas_background(&self, bg: CanvasBackground) {
+        self.canvas_background.set(bg);
+    }
+
+    /// Apply a default zoom factor (clamped to 25%..400%).
+    pub fn set_default_zoom(&self, zoom: f32) {
+        self.default_zoom.set(zoom.clamp(0.25, 4.0));
+    }
+
     /// The scheme preference this live state represents, for persisting.
     pub fn to_preference(&self) -> SchemePreference {
         if self.manual_override.get_untracked() {
@@ -180,6 +210,16 @@ impl LiveAppearance {
             SchemePreference::System
         }
     }
+}
+
+/// Parses a `#RRGGBB` or `#RRGGBBAA` hex string into a [`Color`].
+pub fn parse_hex_color(hex: &str) -> Option<Color> {
+    ColorValue::hex(hex.trim()).to_color()
+}
+
+/// Formats a [`Color`] as an uppercase `#RRGGBB` hex string.
+pub fn format_hex_color(color: Color) -> String {
+    ColorValue::from_color(color).0
 }
 
 /// Canvas background style.
@@ -219,6 +259,10 @@ pub struct ProjectSettings {
     /// Default directory for new projects.
     #[serde(default = "default_save_dir")]
     pub default_save_dir: String,
+
+    /// Whether to show the Welcome screen when the builder launches.
+    #[serde(default = "default_true")]
+    pub show_welcome_on_startup: bool,
 
     /// Recently opened projects, most-recent first. Capped at
     /// [`MAX_RECENT_PROJECTS`]; older entries are dropped on insert.
@@ -264,6 +308,12 @@ impl ProjectSettings {
     pub fn forget_recent(&mut self, path: &str) {
         self.recent_projects.retain(|r| r.path != path);
     }
+
+    /// Clears all recent project entries.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn clear_recent(&mut self) {
+        self.recent_projects.clear();
+    }
 }
 
 /// Returns the current Unix timestamp in seconds, or `0` on systems where
@@ -295,6 +345,7 @@ impl Default for ProjectSettings {
     fn default() -> Self {
         Self {
             default_save_dir: default_save_dir(),
+            show_welcome_on_startup: true,
             recent_projects: Vec::new(),
         }
     }
@@ -477,11 +528,10 @@ mod tests {
 
     #[test]
     fn live_appearance_to_preference() {
-        let live = LiveAppearance {
-            scheme: Signal::new(Scheme::TrueBlack),
-            manual_override: Signal::new(true),
-            size_preset: Signal::new(SizePreset::Default),
-        };
+        let mut settings = Settings::default();
+        settings.appearance.scheme = SchemePreference::Fixed(Scheme::TrueBlack);
+        settings.appearance.size_preset = SizePreset::Default;
+        let live = LiveAppearance::from_settings(&settings);
         assert_eq!(
             live.to_preference(),
             SchemePreference::Fixed(Scheme::TrueBlack)
@@ -493,17 +543,27 @@ mod tests {
 
     #[test]
     fn live_appearance_set_scheme_fixed() {
-        let live = LiveAppearance {
-            scheme: Signal::new(Scheme::Light),
-            manual_override: Signal::new(false),
-            size_preset: Signal::new(SizePreset::Compact),
-        };
+        let live = LiveAppearance::from_settings(&Settings::default());
         live.set_scheme(&SchemePreference::Fixed(Scheme::HighContrast));
         assert_eq!(live.scheme.get_untracked(), Scheme::HighContrast);
         assert!(live.manual_override.get_untracked());
 
         live.set_size(SizePreset::Large);
         assert_eq!(live.size_preset.get_untracked(), SizePreset::Large);
+
+        live.set_accent_color(parse_hex_color("#3B82F6"));
+        assert!(live.accent_color.get_untracked().is_some());
+        live.set_accent_color(None);
+        assert!(live.accent_color.get_untracked().is_none());
+
+        live.set_canvas_background(CanvasBackground::SystemWindow);
+        assert_eq!(
+            live.canvas_background.get_untracked(),
+            CanvasBackground::SystemWindow
+        );
+
+        live.set_default_zoom(1.5);
+        assert!((live.default_zoom.get_untracked() - 1.5).abs() < f32::EPSILON);
     }
 
     #[test]

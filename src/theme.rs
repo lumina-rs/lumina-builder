@@ -645,7 +645,7 @@ pub struct StudioTheme {
 impl StudioTheme {
     /// Creates Studio Light at Compact size.
     pub fn light() -> Self {
-        Self::build(SizePreset::Compact, Scheme::Light)
+        Self::build(SizePreset::Compact, Scheme::Light, None)
     }
 
     /// Sets loaded widget icons (disclosure arrows, chevrons, etc.).
@@ -655,42 +655,51 @@ impl StudioTheme {
 
     /// Creates Studio Dark at Compact size.
     pub fn dark() -> Self {
-        Self::build(SizePreset::Compact, Scheme::Dark)
+        Self::build(SizePreset::Compact, Scheme::Dark, None)
     }
 
     /// Creates Studio True Black (OLED) at Compact size.
     pub fn trueblack() -> Self {
-        Self::build(SizePreset::Compact, Scheme::TrueBlack)
+        Self::build(SizePreset::Compact, Scheme::TrueBlack, None)
     }
 
     /// Creates Studio Light at the given size preset.
     pub fn light_with_size(size: SizePreset) -> Self {
-        Self::build(size, Scheme::Light)
+        Self::build(size, Scheme::Light, None)
     }
 
     /// Creates Studio Dark at the given size preset.
     pub fn dark_with_size(size: SizePreset) -> Self {
-        Self::build(size, Scheme::Dark)
+        Self::build(size, Scheme::Dark, None)
     }
 
     /// Creates Studio True Black (OLED) at the given size preset.
     pub fn trueblack_with_size(size: SizePreset) -> Self {
-        Self::build(size, Scheme::TrueBlack)
+        Self::build(size, Scheme::TrueBlack, None)
     }
 
     /// Creates Studio High Contrast at Compact size.
     pub fn highcontrast() -> Self {
-        Self::build(SizePreset::Compact, Scheme::HighContrast)
+        Self::build(SizePreset::Compact, Scheme::HighContrast, None)
     }
 
     /// Creates Studio High Contrast at the given size preset.
     pub fn highcontrast_with_size(size: SizePreset) -> Self {
-        Self::build(size, Scheme::HighContrast)
+        Self::build(size, Scheme::HighContrast, None)
     }
 
     /// Creates a theme from a scheme and size preset.
     pub fn from_scheme(scheme: Scheme, size: SizePreset) -> Self {
-        Self::build(size, scheme)
+        Self::build(size, scheme, None)
+    }
+
+    /// Creates a theme from a scheme, size preset, and optional custom accent color.
+    pub fn from_scheme_with_accent(
+        scheme: Scheme,
+        size: SizePreset,
+        custom_accent: Option<Color>,
+    ) -> Self {
+        Self::build(size, scheme, custom_accent)
     }
 
     /// Returns the canvas background color for this theme variant.
@@ -725,7 +734,7 @@ impl StudioTheme {
 
     // ── Private builder ──────────────────────────────────────────────────
 
-    fn build(size: SizePreset, scheme: Scheme) -> Self {
+    fn build(size: SizePreset, scheme: Scheme, custom_accent: Option<Color>) -> Self {
         let m = SizeMetrics::from_preset(size);
         let is_dark = scheme.is_dark();
 
@@ -740,6 +749,71 @@ impl StudioTheme {
                 }
             };
         }
+
+        // Derive accent palette: theme defaults when None, or computed variants
+        // with contrast-safe foreground text when a custom accent is set.
+        let (
+            accent,
+            accent_hover,
+            accent_pressed,
+            accent_subtle,
+            accent_text,
+            focus_ring,
+            selection,
+        ) = if let Some(c) = custom_accent {
+            let mix = |a: Color, b: Color, t: f32| -> Color {
+                Color::linear(
+                    a.r + (b.r - a.r) * t,
+                    a.g + (b.g - a.g) * t,
+                    a.b + (b.b - a.b) * t,
+                    1.0,
+                )
+            };
+            let hover = if is_dark {
+                mix(c, Color::WHITE, 0.14)
+            } else {
+                mix(c, Color::BLACK, 0.10)
+            };
+            let pressed = mix(c, Color::BLACK, 0.16);
+            let surface = pal!(SURFACE_1);
+            let subtle = mix(surface, c, if is_dark { 0.22 } else { 0.14 });
+            // Relative luminance in linear RGB for accessible text contrast.
+            let lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+            let text = if lum > 0.35 {
+                Color::hex(0x171613)
+            } else {
+                Color::WHITE
+            };
+            let ring_alpha = if scheme == Scheme::HighContrast {
+                0.7
+            } else {
+                0.5
+            };
+            let sel_alpha = match scheme {
+                Scheme::HighContrast => 0.30,
+                Scheme::Dark => 0.25,
+                Scheme::Light | Scheme::TrueBlack => 0.20,
+            };
+            (
+                c,
+                hover,
+                pressed,
+                subtle,
+                text,
+                c.with_alpha(ring_alpha),
+                c.with_alpha(sel_alpha),
+            )
+        } else {
+            (
+                pal!(ACCENT),
+                pal!(ACCENT_HOVER),
+                pal!(ACCENT_PRESSED),
+                pal!(ACCENT_SUBTLE),
+                pal!(ACCENT_TEXT),
+                pal!(FOCUS_RING),
+                pal!(SELECTION),
+            )
+        };
 
         // Shadow presets are resolved through shadow_preset(level) so that
         // changing the ladder propagates everywhere. We snapshot the levels
@@ -795,7 +869,7 @@ impl StudioTheme {
             size,
 
             colors: ThemeColors {
-                primary: pal!(ACCENT),
+                primary: accent,
                 secondary: pal!(TEXT_SECONDARY),
                 background: pal!(SURFACE_0),
                 surface: pal!(SURFACE_1),
@@ -814,8 +888,8 @@ impl StudioTheme {
                 warning: pal!(WARNING),
                 border: pal!(BORDER),
                 divider: pal!(BORDER),
-                focus_ring: pal!(FOCUS_RING),
-                selection: pal!(SELECTION),
+                focus_ring,
+                selection,
                 hover_overlay: pal!(HOVER_OVERLAY),
                 press_overlay: pal!(PRESS_OVERLAY),
                 row_stripe: pal!(SURFACE_2),
@@ -850,7 +924,7 @@ impl StudioTheme {
                 style: FocusIndicatorStyle::Ring,
                 width: m.focus_width,
                 offset: m.focus_offset,
-                color: pal!(FOCUS_RING),
+                color: focus_ring,
                 danger_color: pal!(DANGER).with_alpha(if scheme == Scheme::HighContrast {
                     0.6
                 } else {
@@ -865,10 +939,10 @@ impl StudioTheme {
                 padding_vertical: m.control_padding_v,
                 corner_radius: 6.0,
                 border_width: 1.0,
-                primary_background: Some(pal!(ACCENT)),
-                primary_hover: Some(pal!(ACCENT_HOVER)),
-                primary_pressed: Some(pal!(ACCENT_PRESSED)),
-                primary_text: Some(pal!(ACCENT_TEXT)),
+                primary_background: Some(accent),
+                primary_hover: Some(accent_hover),
+                primary_pressed: Some(accent_pressed),
+                primary_text: Some(accent_text),
                 secondary_background: Some(Color::TRANSPARENT),
                 secondary_text: Some(pal!(TEXT_SECONDARY)),
                 ghost_text_color: None,
@@ -892,11 +966,11 @@ impl StudioTheme {
                 border_width: 1.0,
                 background: Some(pal!(SURFACE_2)),
                 border_color: Some(pal!(BORDER)),
-                focus_border_color: Some(pal!(ACCENT)),
+                focus_border_color: Some(accent),
                 text_color: Some(pal!(TEXT_PRIMARY)),
                 placeholder_color: Some(pal!(TEXT_TERTIARY)),
-                selection_color: Some(pal!(SELECTION)),
-                cursor_color: Some(pal!(ACCENT)),
+                selection_color: Some(selection),
+                cursor_color: Some(accent),
                 cursor_width: 1.5,
                 cursor_blink_ms: 530,
                 text: TextTier::Control,
@@ -913,8 +987,8 @@ impl StudioTheme {
                 label_gap: m.checkbox_gap,
                 unchecked_background: Some(pal!(SURFACE_2)),
                 unchecked_border: Some(pal!(BORDER)),
-                checked_background: Some(pal!(ACCENT)),
-                check_color: Some(pal!(ACCENT_TEXT)),
+                checked_background: Some(accent),
+                check_color: Some(accent_text),
                 hover_background: Some(pal!(HOVER_OVERLAY)),
                 unchecked_gloss: None,
                 checked_gloss: None,
@@ -925,7 +999,7 @@ impl StudioTheme {
                 track_height: m.track_height,
                 track_radius: m.track_height / 2.0,
                 track_background: Some(pal!(BORDER)),
-                track_fill: Some(pal!(ACCENT)),
+                track_fill: Some(accent),
                 thumb: InteractionStates {
                     idle: ThumbVisuals {
                         size: m.thumb_size,
@@ -965,14 +1039,14 @@ impl StudioTheme {
                     hover: None,
                     pressed: Some(ThumbVisuals {
                         size: m.thumb_pressed,
-                        color: pal!(ACCENT),
+                        color: accent,
                         border_width: 0.0,
                         border_color: Color::TRANSPARENT,
                         shadow_softness: if no_shadows { 0.0 } else { 4.0 },
                         shadow_color: if no_shadows {
                             Color::TRANSPARENT
                         } else {
-                            pal!(ACCENT).with_alpha(0.3)
+                            accent.with_alpha(0.3)
                         },
                         shadow_offset: [0.0, 1.0],
                         material: ThumbMaterial::Solid,
@@ -1025,7 +1099,7 @@ impl StudioTheme {
                 item_radius: 4.0,
                 highlight_inset: 4.0,
                 hover_background: Some(pal!(SURFACE_3)),
-                selected_background: Some(pal!(ACCENT_SUBTLE)),
+                selected_background: Some(accent_subtle),
                 selected_text: Some(pal!(TEXT_PRIMARY)),
                 selected_gloss: None,
                 striped: false,
@@ -1065,7 +1139,7 @@ impl StudioTheme {
                 padding_horizontal: m.tab_padding_h,
                 gap: 0.0,
                 indicator_height: m.tab_indicator,
-                indicator_color: Some(pal!(ACCENT)),
+                indicator_color: Some(accent),
                 active_text: Some(pal!(TEXT_PRIMARY)),
                 inactive_text: Some(pal!(TEXT_SECONDARY)),
                 hover_background: Some(pal!(SURFACE_3)),
@@ -1095,7 +1169,7 @@ impl StudioTheme {
                 max_width: m.toast_max_width,
                 dismiss_placement: ControlPlacement::Inline,
                 dismiss_inset: 6.0,
-                info_background: Some(pal!(ACCENT_SUBTLE)),
+                info_background: Some(accent_subtle),
                 success_background: Some(match scheme {
                     Scheme::Light => Color::hex(0xE0F2E0),        // #E0F2E0
                     Scheme::Dark => Color::hex(0x223522),         // #223522
@@ -1139,14 +1213,14 @@ impl StudioTheme {
                 item_radius: 4.0,
                 highlight_inset: 4.0,
                 hover_background: Some(pal!(SURFACE_3)),
-                selected_background: Some(pal!(ACCENT)),
-                selected_text: Some(pal!(ACCENT_TEXT)),
+                selected_background: Some(accent),
+                selected_text: Some(accent_text),
 
                 shortcut_color: Some(pal!(TEXT_TERTIARY)),
-                selected_shortcut_color: Some(pal!(ACCENT_TEXT).with_alpha(0.7)),
+                selected_shortcut_color: Some(accent_text.with_alpha(0.7)),
 
                 chevron_color: Some(pal!(TEXT_TERTIARY)),
-                selected_chevron_color: Some(pal!(ACCENT_TEXT)),
+                selected_chevron_color: Some(accent_text),
 
                 separator_height: 1.0,
                 separator_color: Some(pal!(BORDER)),
@@ -1177,8 +1251,8 @@ impl StudioTheme {
             },
 
             toggle: ToggleTheme {
-                on_color: Some(pal!(ACCENT)),
-                on_hover_color: Some(pal!(ACCENT_HOVER)),
+                on_color: Some(accent),
+                on_hover_color: Some(accent_hover),
                 off_color: Some(pal!(BORDER)),
                 knob_color: Some(Color::WHITE),
                 ..ToggleTheme::default()
@@ -1186,8 +1260,8 @@ impl StudioTheme {
 
             radio: RadioTheme {
                 unchecked_border: Some(pal!(BORDER)),
-                checked_border: Some(pal!(ACCENT)),
-                dot_color: Some(pal!(ACCENT)),
+                checked_border: Some(accent),
+                dot_color: Some(accent),
                 hover_color: Some(pal!(HOVER_OVERLAY)),
                 text: TextTier::Control,
                 ..RadioTheme::default()
@@ -1195,14 +1269,14 @@ impl StudioTheme {
 
             progress: ProgressTheme {
                 track_color: Some(pal!(SURFACE_3)),
-                fill_color: Some(pal!(ACCENT)),
-                spinner_color: Some(pal!(ACCENT)),
+                fill_color: Some(accent),
+                spinner_color: Some(accent),
                 ..ProgressTheme::default()
             },
 
             split_view: SplitViewTheme {
                 divider_color: Some(pal!(BORDER)),
-                divider_hover_color: Some(pal!(ACCENT)),
+                divider_hover_color: Some(accent),
                 handle_color: Some(pal!(TEXT_TERTIARY)),
                 ..SplitViewTheme::default()
             },
@@ -1305,7 +1379,7 @@ impl StudioTheme {
 
             drag: DragTheme {
                 preview_opacity: 0.75,
-                drop_highlight_color: Some(pal!(ACCENT)),
+                drop_highlight_color: Some(accent),
                 drop_highlight_border_width: 2.0,
                 drop_highlight_background_alpha: 0.12,
                 drop_highlight_glow: if matches!(scheme, Scheme::TrueBlack | Scheme::HighContrast) {

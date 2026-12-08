@@ -27,10 +27,10 @@ mod version_history_dialog;
 mod welcome;
 mod workspace;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use lumina::Key;
+use lumina::{Color, Key, Signal};
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::theme::ThemeContext;
 
@@ -44,17 +44,23 @@ use crate::workspace::Workspace;
 // Theme & Preferences Helpers
 // =============================================================================
 
-fn set_studio_theme(scheme: Scheme, size: SizePreset, icons: Option<WidgetIcons>) {
-    let mut theme = StudioTheme::from_scheme(scheme, size);
+fn set_studio_theme(
+    scheme: Scheme,
+    size: SizePreset,
+    accent: Option<Color>,
+    icons: Option<WidgetIcons>,
+) {
+    let mut theme = StudioTheme::from_scheme_with_accent(scheme, size, accent);
     if let Some(icons) = icons {
         theme.set_icons(icons);
     }
     ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));
 }
 
-fn save_preferences(appearance: &LiveAppearance) {
-    // Load existing settings so we don't clobber project/editor prefs.
-    let mut settings = Settings::load();
+fn save_preferences(appearance: &LiveAppearance, shared: &Rc<RefCell<Settings>>) {
+    // Update the shared settings in place so recent projects, canvas background,
+    // and workspace settings stay in sync and never clobber each other.
+    let mut settings = shared.borrow_mut();
     settings.appearance.scheme = appearance.to_preference();
     settings.appearance.size_preset = appearance.size_preset.get_untracked();
     if let Err(e) = settings.save() {
@@ -73,10 +79,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let appearance = LiveAppearance::from_settings(&settings);
     let scheme = appearance.scheme.clone();
     let size_preset = appearance.size_preset.clone();
+    let accent_color = appearance.accent_color.clone();
     let widget_icons: Rc<Cell<Option<WidgetIcons>>> = Rc::new(Cell::new(None));
 
-    // ── Preferences ────────────────────────────────────────────────────
-    let prefs_state = PreferencesState::new(&settings, appearance.clone());
+    // ── Shared Settings & Preferences ───────────────────────────────────
+    let shared_settings = Rc::new(RefCell::new(settings.clone()));
+    let settings_revision = Signal::new(0u64);
+    let prefs_state = PreferencesState::with_shared(
+        shared_settings.clone(),
+        settings_revision,
+        appearance.clone(),
+    );
 
     // ── Keyboard directory ─────────────────────────────────────────────
     let kbd_state = KeyboardDirectoryState::new();
@@ -113,12 +126,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .on_setup({
             let scheme = scheme.clone();
             let size_preset = size_preset.clone();
+            let accent_color = accent_color.clone();
             let widget_icons = widget_icons.clone();
             let canvas = ws.canvas.clone();
             move |cx| {
                 let icons = WidgetIcons::current();
                 widget_icons.set(icons);
-                set_studio_theme(scheme.get_untracked(), size_preset.get_untracked(), icons);
+                set_studio_theme(
+                    scheme.get_untracked(),
+                    size_preset.get_untracked(),
+                    accent_color.get_untracked(),
+                    icons,
+                );
 
                 // Center the artboard in the estimated canvas viewport area.
                 // The canvas occupies the center of a split layout:
@@ -135,6 +154,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // ── Theme shortcuts ────────────────────────────────────────────
         .shortcut(shortcuts::cycle_theme(), "Cycle theme", {
             let appearance = appearance.clone();
+            let shared_settings = shared_settings.clone();
             let widget_icons = widget_icons.clone();
             move || {
                 appearance.scheme.update(|s| *s = s.next());
@@ -142,34 +162,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 set_studio_theme(
                     appearance.scheme.get_untracked(),
                     appearance.size_preset.get_untracked(),
+                    appearance.accent_color.get_untracked(),
                     widget_icons.get(),
                 );
-                save_preferences(&appearance);
+                save_preferences(&appearance, &shared_settings);
             }
         })
         .shortcut(shortcuts::increase_ui_size(), "Increase UI size", {
             let appearance = appearance.clone();
+            let shared_settings = shared_settings.clone();
             let widget_icons = widget_icons.clone();
             move || {
                 let current = appearance.size_preset.get_untracked();
                 let next = current.next();
                 if next != current {
                     appearance.size_preset.set(next);
-                    set_studio_theme(appearance.scheme.get_untracked(), next, widget_icons.get());
-                    save_preferences(&appearance);
+                    set_studio_theme(
+                        appearance.scheme.get_untracked(),
+                        next,
+                        appearance.accent_color.get_untracked(),
+                        widget_icons.get(),
+                    );
+                    save_preferences(&appearance, &shared_settings);
                 }
             }
         })
         .shortcut(shortcuts::decrease_ui_size(), "Decrease UI size", {
             let appearance = appearance.clone();
+            let shared_settings = shared_settings.clone();
             let widget_icons = widget_icons.clone();
             move || {
                 let current = appearance.size_preset.get_untracked();
                 let prev = current.prev();
                 if prev != current {
                     appearance.size_preset.set(prev);
-                    set_studio_theme(appearance.scheme.get_untracked(), prev, widget_icons.get());
-                    save_preferences(&appearance);
+                    set_studio_theme(
+                        appearance.scheme.get_untracked(),
+                        prev,
+                        appearance.accent_color.get_untracked(),
+                        widget_icons.get(),
+                    );
+                    save_preferences(&appearance, &shared_settings);
                 }
             }
         })
@@ -180,11 +213,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // ── File shortcuts ───────────────────────────────────────────────
         .shortcut(shortcuts::new_project(), "New project", {
             let ws = ws.clone();
-            move || ws.new_project()
+            move || {
+                ws.new_project();
+            }
         })
         .shortcut(shortcuts::open_project(), "Open project", {
             let ws = ws.clone();
-            move || ws.open_project()
+            move || {
+                ws.open_project();
+            }
         })
         .shortcut(shortcuts::save(), "Save", {
             let ws = ws.clone();
@@ -202,14 +239,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .shortcut(shortcuts::preferences(), "Preferences", {
             let prefs = prefs_state.clone();
             move || {
-                let is_open = prefs.visible.get();
-                if is_open {
+                if prefs.visible.get() {
                     // Closing via shortcut acts like Cancel — revert to snapshot.
-                    if let Some(snapshot) = prefs.open_snapshot.get() {
-                        prefs.apply_settings(&snapshot);
-                    }
-                    prefs.open_snapshot.set(None);
-                    prefs.visible.set(false);
+                    prefs.cancel();
                 } else {
                     prefs.visible.set(true);
                 }
@@ -340,13 +372,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build({
             let scheme = scheme.clone();
             let size_preset = size_preset.clone();
+            let accent_color = accent_color.clone();
             let widget_icons = widget_icons.clone();
             let ws = ws.clone();
 
             move |cx| {
                 let s = scheme.get();
                 let sp = size_preset.get();
-                set_studio_theme(s, sp, widget_icons.get());
+                let accent = accent_color.get();
+                set_studio_theme(s, sp, accent, widget_icons.get());
 
                 // Subscribe to file_revision so the title updates on save, open,
                 // new, and dirty-state transitions. Project is read untracked —

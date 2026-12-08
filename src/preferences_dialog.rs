@@ -3,23 +3,38 @@
 //! A two-column dialog with category sidebar (Appearance, Projects, Editor)
 //! and per-category property panels. Opened via Cmd+, or Edit > Preferences.
 //!
-//! Save model: changes are applied to signals immediately (live preview) —
-//! appearance changes restyle the running UI via [`LiveAppearance`].
-//! "Save" persists to disk and closes. "Cancel" reverts all signals to
+//! Save model: appearance and zoom changes apply to live signals immediately
+//! (live preview) — appearance changes restyle the running UI via
+//! [`LiveAppearance`]. "Save" persists to disk and updates the shared in-memory
+//! [`Settings`]. "Cancel", Escape, or clicking outside reverts all signals to
 //! the snapshot taken when the dialog was opened.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use lumina::{
-    AlignItems, CursorStyle, EventResult, FontWeight, Key, KeyEvent, Overflow, Role, Signal, Style,
-    StyleOverride, View,
+    AlignItems, Color, CursorStyle, EventResult, FontWeight, Key, KeyEvent, Overflow, Role, Signal,
+    Style, StyleOverride, View,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use lumina::{FileDialog, FileDialogConfig};
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
-use lumina_ui::widgets::{self, NumberInputState, TextFieldState};
+use lumina_ui::widgets::{self, ColorSwatchState, NumberInputState, TextFieldState};
 use lumina_ui::{Modal, Radius, ScrollState, scroll_view};
 
-use crate::preferences::{CanvasBackground, LiveAppearance, SchemePreference, Settings};
+use crate::preferences::{
+    CanvasBackground, LiveAppearance, SchemePreference, Settings, format_hex_color, parse_hex_color,
+};
 use crate::theme::SizePreset;
+
+/// Default custom accent color seed (studio amber) when enabling a custom accent
+/// for the first time.
+const DEFAULT_CUSTOM_ACCENT: Color = Color::hex(0xE2BA5A);
+
+/// Default custom canvas background seed when selecting Custom for the first time.
+const DEFAULT_CUSTOM_CANVAS_BG: Color = Color::hex(0x1E1D1B);
 
 // =============================================================================
 // Preferences State
@@ -41,20 +56,16 @@ pub struct PreferencesState {
     size_open: Signal<bool>,
     canvas_bg_idx: Signal<Option<usize>>,
     canvas_bg_open: Signal<bool>,
-    canvas_bg_custom: TextFieldState,
-    accent_color: TextFieldState,
+    canvas_bg_swatch: ColorSwatchState,
+    accent_swatch: ColorSwatchState,
     accent_enabled: Signal<bool>,
 
     // ── Project signals ─────────────────────────────────────────────────
     save_dir: TextFieldState,
+    show_welcome_on_startup: Signal<bool>,
 
     // ── Editor signals ──────────────────────────────────────────────────
-    grid_visible: Signal<bool>,
-    grid_spacing: NumberInputState,
-    snap_to_grid: Signal<bool>,
-    rulers_visible: Signal<bool>,
     default_zoom: NumberInputState,
-    pan_inertia: Signal<bool>,
 
     /// Scroll state for the content panel.
     pub scroll: Signal<ScrollState>,
@@ -63,13 +74,50 @@ pub struct PreferencesState {
     pub open_snapshot: Signal<Option<Settings>>,
 
     /// Live appearance signals — written on every appearance edit so the
-    /// theme applies immediately, and on cancel/reset so it reverts.
+    /// theme and canvas update immediately, and on cancel/reset so they revert.
     live: LiveAppearance,
+
+    /// Shared in-memory settings cell — kept in sync with `Workspace` and
+    /// shortcuts so saving preferences never gets clobbered by recent-project
+    /// bookkeeping (and vice versa).
+    shared_settings: Rc<RefCell<Settings>>,
+
+    /// Monotonic revision bumped whenever settings or recent projects change,
+    /// so reactive views (Welcome screen, Projects recent count) refresh.
+    settings_revision: Signal<u64>,
 }
 
 impl PreferencesState {
-    /// Create preferences state from the current settings on disk.
+    /// Create standalone preferences state from a `Settings` value.
+    #[cfg(test)]
     pub fn new(settings: &Settings, live: LiveAppearance) -> Self {
+        Self::with_shared(
+            Rc::new(RefCell::new(settings.clone())),
+            Signal::new(0),
+            live,
+        )
+    }
+
+    /// Create preferences state backed by a shared `Settings` cell and revision
+    /// counter so the dialog, shortcuts, and workspace share one source of truth.
+    pub fn with_shared(
+        shared_settings: Rc<RefCell<Settings>>,
+        settings_revision: Signal<u64>,
+        live: LiveAppearance,
+    ) -> Self {
+        let settings = shared_settings.borrow().clone();
+        let initial_accent = settings
+            .appearance
+            .accent_color
+            .as_deref()
+            .and_then(parse_hex_color)
+            .unwrap_or(DEFAULT_CUSTOM_ACCENT);
+        let initial_canvas_bg = match &settings.appearance.canvas_background {
+            CanvasBackground::Custom(hex) => {
+                parse_hex_color(hex).unwrap_or(DEFAULT_CUSTOM_CANVAS_BG)
+            }
+            _ => DEFAULT_CUSTOM_CANVAS_BG,
+        };
         Self {
             visible: Signal::new(false),
             category: Signal::new(0),
@@ -79,34 +127,41 @@ impl PreferencesState {
             size_open: Signal::new(false),
             canvas_bg_idx: Signal::new(Some(settings.appearance.canvas_background.index())),
             canvas_bg_open: Signal::new(false),
-            canvas_bg_custom: TextFieldState::new(match &settings.appearance.canvas_background {
-                CanvasBackground::Custom(hex) => hex.as_str(),
-                _ => "",
-            }),
-            accent_color: TextFieldState::new(
-                settings.appearance.accent_color.as_deref().unwrap_or(""),
-            ),
+            canvas_bg_swatch: ColorSwatchState::new(initial_canvas_bg),
+            accent_swatch: ColorSwatchState::new(initial_accent),
             accent_enabled: Signal::new(settings.appearance.accent_color.is_some()),
             save_dir: TextFieldState::new(&settings.project.default_save_dir),
-            grid_visible: Signal::new(settings.editor.grid_visible),
-            grid_spacing: NumberInputState::new(settings.editor.grid_spacing),
-            snap_to_grid: Signal::new(settings.editor.snap_to_grid),
-            rulers_visible: Signal::new(settings.editor.rulers_visible),
+            show_welcome_on_startup: Signal::new(settings.project.show_welcome_on_startup),
             default_zoom: NumberInputState::new(settings.editor.default_zoom * 100.0),
-            pan_inertia: Signal::new(settings.editor.pan_inertia),
             scroll: Signal::new(ScrollState::new()),
             open_snapshot: Signal::new(None),
             live,
+            shared_settings,
+            settings_revision,
         }
+    }
+
+    /// Returns the shared settings cell backing this preferences dialog.
+    pub fn shared_settings(&self) -> Rc<RefCell<Settings>> {
+        self.shared_settings.clone()
+    }
+
+    /// Returns the revision signal bumped when shared settings change.
+    pub fn settings_revision(&self) -> Signal<u64> {
+        self.settings_revision.clone()
+    }
+
+    /// Returns the live appearance handle managed by this dialog.
+    pub fn live(&self) -> &LiveAppearance {
+        &self.live
     }
 
     /// Snapshot current signal values into a `Settings` struct.
     ///
     /// Used for the cancel/revert snapshot — only the dialog-managed fields
     /// need to round-trip back into the dialog's signals via [`apply_settings`].
-    /// Fields the dialog doesn't manage (e.g., `recent_projects`) are reset
-    /// to their defaults here, so callers writing to disk should use
-    /// [`apply_to`](Self::apply_to) instead to preserve those.
+    /// Fields the dialog doesn't manage (e.g., `recent_projects`) are preserved
+    /// when saving via [`apply_to`](Self::apply_to).
     ///
     /// [`apply_settings`]: Self::apply_settings
     pub fn to_settings(&self) -> Settings {
@@ -116,24 +171,18 @@ impl PreferencesState {
     }
 
     /// Mutates `target` in place with the dialog-managed fields, leaving
-    /// any other fields (e.g., `recent_projects`) untouched.
-    ///
-    /// This is the version to use when persisting changes — callers should
-    /// load the latest settings from disk, call `apply_to`, then save, so
-    /// state owned by other subsystems isn't clobbered.
+    /// any other fields (e.g., `recent_projects` or unexposed editor fields)
+    /// untouched.
     pub fn apply_to(&self, target: &mut Settings) {
-        use crate::preferences::*;
-
         let scheme = SchemePreference::from_index(self.scheme_idx.get_untracked().unwrap_or(0));
         let size_preset = SizePreset::from_index(self.size_idx.get_untracked().unwrap_or(0));
         let canvas_background = match self.canvas_bg_idx.get_untracked().unwrap_or(0) {
             1 => CanvasBackground::SystemWindow,
-            2 => CanvasBackground::Custom(self.canvas_bg_custom.get_untracked()),
+            2 => CanvasBackground::Custom(format_hex_color(self.canvas_bg_swatch.color())),
             _ => CanvasBackground::ThemeDefault,
         };
         let accent_color = if self.accent_enabled.get_untracked() {
-            let hex = self.accent_color.get_untracked();
-            if hex.is_empty() { None } else { Some(hex) }
+            Some(format_hex_color(self.accent_swatch.color()))
         } else {
             None
         };
@@ -144,13 +193,9 @@ impl PreferencesState {
         target.appearance.canvas_background = canvas_background;
 
         target.project.default_save_dir = self.save_dir.get_untracked();
+        target.project.show_welcome_on_startup = self.show_welcome_on_startup.get_untracked();
 
-        target.editor.grid_visible = self.grid_visible.get_untracked();
-        target.editor.grid_spacing = self.grid_spacing.get_untracked();
-        target.editor.snap_to_grid = self.snap_to_grid.get_untracked();
-        target.editor.rulers_visible = self.rulers_visible.get_untracked();
-        target.editor.default_zoom = self.default_zoom.get_untracked() / 100.0;
-        target.editor.pan_inertia = self.pan_inertia.get_untracked();
+        target.editor.default_zoom = (self.default_zoom.get_untracked() / 100.0).clamp(0.25, 4.0);
     }
 
     /// Take a snapshot of current state (call when dialog opens).
@@ -158,18 +203,66 @@ impl PreferencesState {
         self.open_snapshot.set(Some(self.to_settings()));
     }
 
+    /// Closes any open select dropdowns inside the dialog.
+    fn close_dropdowns(&self) {
+        self.scheme_open.set(false);
+        self.size_open.set(false);
+        self.canvas_bg_open.set(false);
+    }
+
+    /// Switches active category, closing dropdowns and resetting scroll.
+    fn select_category(&self, idx: usize) {
+        if self.category.get_untracked() != idx {
+            self.close_dropdowns();
+            self.scroll.set(ScrollState::new());
+            self.category.set(idx);
+        }
+    }
+
+    /// Cancels editing: reverts live appearance and buffer signals to the
+    /// open-time snapshot, clears the snapshot, and closes the dialog.
+    pub fn cancel(&self) {
+        self.close_dropdowns();
+        if let Some(snapshot) = self.open_snapshot.get_untracked() {
+            self.apply_settings(&snapshot);
+        }
+        self.open_snapshot.set(None);
+        self.visible.set(false);
+    }
+
+    /// Persists the current dialog values into the shared `Settings` and disk,
+    /// then closes the dialog.
+    pub fn save(&self) {
+        self.close_dropdowns();
+        {
+            let mut settings = self.shared_settings.borrow_mut();
+            self.apply_to(&mut settings);
+            if let Err(e) = settings.save() {
+                eprintln!("Failed to save preferences: {e}");
+            }
+        }
+        self.settings_revision.update(|r| *r += 1);
+        self.open_snapshot.set(None);
+        self.visible.set(false);
+    }
+
     /// Build the modal (headless — no trigger). Wire the signal externally.
     pub fn build(&self) -> View {
         let state = self.clone();
+        let dismiss_state = self.clone();
         Modal::new(&self.visible)
             .key("preferences-modal")
+            .on_dismiss(move |_| {
+                dismiss_state.cancel();
+            })
             .content(move || {
                 // On first build after becoming visible: re-seed the editing
-                // buffer from disk (theme shortcuts persist changes while the
-                // dialog is closed, so it may be stale), then snapshot for
-                // cancel/revert.
+                // buffer from the shared settings (shortcuts or the Welcome
+                // screen may have changed settings while the dialog was closed),
+                // then snapshot for cancel/revert.
                 if state.open_snapshot.get().is_none() {
-                    state.apply_settings(&Settings::load());
+                    let current = state.shared_settings.borrow().clone();
+                    state.apply_settings(&current);
                     state.snapshot();
                 }
                 state.build_dialog()
@@ -214,8 +307,8 @@ impl PreferencesState {
                     .role(Role::Tab)
                     .label(*name)
                     .on_click({
-                        let cat = self.category.clone();
-                        move || cat.set(i)
+                        let state = self.clone();
+                        move || state.select_category(i)
                     })
             })
             .collect();
@@ -232,22 +325,22 @@ impl PreferencesState {
             .role(Role::Navigation)
             .label("Settings categories")
             .on_key_down({
-                let cat = self.category.clone();
+                let state = self.clone();
                 move |e: &KeyEvent| {
                     let Some(key) = e.key() else {
                         return EventResult::Propagate;
                     };
-                    let current = cat.get();
+                    let current = state.category.get();
                     match key {
                         Key::Down | Key::Right => {
                             if current + 1 < cat_count {
-                                cat.set(current + 1);
+                                state.select_category(current + 1);
                             }
                             EventResult::Consume
                         }
                         Key::Up | Key::Left => {
                             if current > 0 {
-                                cat.set(current - 1);
+                                state.select_category(current - 1);
                             }
                             EventResult::Consume
                         }
@@ -292,6 +385,7 @@ impl PreferencesState {
             Style::new()
                 .width(1.0)
                 .height_percent(100.0)
+                .flex_shrink(0.0)
                 .background(tc.border),
         );
 
@@ -305,57 +399,19 @@ impl PreferencesState {
             .build()
             .with_style(|s| s.flex_grow(1.0).min_height(0.0).width_percent(100.0));
 
-        // ── Title + buttons ─────────────────────────────────────────────
+        // ── Header (title only — action buttons live in the footer) ─────
         let title = label("Preferences")
             .typography(theme.text_style(TextTier::Subtitle))
             .color(tc.text)
             .build();
 
-        let cancel_btn = widgets::button("Cancel")
-            .variant(widgets::ButtonVariant::Ghost)
-            .build()
-            .on_click({
-                let state = self.clone();
-                move || {
-                    // Revert to snapshot
-                    if let Some(snapshot) = state.open_snapshot.get() {
-                        state.apply_settings(&snapshot);
-                    }
-                    state.open_snapshot.set(None);
-                    state.visible.set(false);
-                }
-            });
+        let header = hstack(vec![title]).build().with_style(|s| {
+            s.width_percent(100.0)
+                .padding_vh(Space::Px(14.0), Space::Px(16.0))
+                .flex_shrink(0.0)
+        });
 
-        let save_btn = widgets::button("Save")
-            .variant(widgets::ButtonVariant::Primary)
-            .build()
-            .on_click({
-                let state = self.clone();
-                move || {
-                    // Load fresh from disk so fields the dialog doesn't
-                    // manage (recent_projects, etc.) aren't clobbered by
-                    // anything written since the dialog was opened.
-                    let mut settings = Settings::load();
-                    state.apply_to(&mut settings);
-                    if let Err(e) = settings.save() {
-                        eprintln!("Failed to save preferences: {e}");
-                    }
-                    state.open_snapshot.set(None);
-                    state.visible.set(false);
-                }
-            });
-
-        let header = hstack(vec![
-            title,
-            View::new().with_style(|s| s.flex_grow(1.0)),
-            cancel_btn,
-            save_btn,
-        ])
-        .gap(Space::Md)
-        .build()
-        .with_style(|s| s.width_percent(100.0).padding(Space::Px(16.0)));
-
-        // ── Footer: reset all ───────────────────────────────────────────
+        // ── Footer: Reset left, Cancel + Save right ─────────────────────
         let reset_btn = widgets::button("Reset All to Defaults")
             .variant(widgets::ButtonVariant::Ghost)
             .build()
@@ -367,14 +423,34 @@ impl PreferencesState {
                 }
             });
 
+        let cancel_btn = widgets::button("Cancel")
+            .variant(widgets::ButtonVariant::Ghost)
+            .build()
+            .on_click({
+                let state = self.clone();
+                move || state.cancel()
+            });
+
+        let save_btn = widgets::button("Save")
+            .variant(widgets::ButtonVariant::Primary)
+            .build()
+            .on_click({
+                let state = self.clone();
+                move || state.save()
+            });
+
         let footer = hstack(vec![
             reset_btn,
             View::new().with_style(|s| s.flex_grow(1.0)),
+            cancel_btn,
+            save_btn,
         ])
+        .gap(Space::Sm)
         .build()
         .with_style(|s| {
             s.width_percent(100.0)
-                .padding_vh(Space::Px(8.0), Space::Px(16.0))
+                .padding_vh(Space::Px(10.0), Space::Px(16.0))
+                .flex_shrink(0.0)
         });
 
         // ── Separator lines ─────────────────────────────────────────────
@@ -383,13 +459,14 @@ impl PreferencesState {
                 Style::new()
                     .width_percent(100.0)
                     .height(1.0)
+                    .flex_shrink(0.0)
                     .background(tc.border),
             )
         };
 
         // ── Dialog container ────────────────────────────────────────────
         let dialog_w = (600.0 * density).round();
-        let dialog_h = (480.0 * density).round();
+        let dialog_h = (460.0 * density).round();
 
         View::new()
             .style(
@@ -444,35 +521,96 @@ impl PreferencesState {
             small,
         ));
 
-        // Accent Color
-        items.push(widgets::toggle(&self.accent_enabled, "Custom accent color").build());
+        // Custom Accent Color (live-previewed via StudioTheme)
+        items.push(
+            widgets::toggle(&self.accent_enabled, "Custom accent color")
+                .on_change({
+                    let live = self.live.clone();
+                    let swatch = self.accent_swatch.clone();
+                    move |enabled| {
+                        if enabled {
+                            live.set_accent_color(Some(swatch.color()));
+                        } else {
+                            live.set_accent_color(None);
+                        }
+                    }
+                })
+                .build(),
+        );
         if self.accent_enabled.get() {
+            let current_hex = format_hex_color(self.accent_swatch.color());
+            let picker = widgets::color_swatch(&self.accent_swatch)
+                .label("Accent Color")
+                .key("prefs-accent-swatch")
+                .on_change({
+                    let live = self.live.clone();
+                    move |color: Color| {
+                        live.set_accent_color(Some(color));
+                    }
+                })
+                .build();
+            let hex_lbl = label(&current_hex)
+                .typography(small)
+                .color(tc.text_secondary)
+                .build();
+            let swatch_row = hstack(vec![picker, hex_lbl])
+                .gap(Space::Sm)
+                .align(AlignItems::Center)
+                .build();
             items.push(pref_row(
-                "Accent Hex",
-                widgets::text_input(&self.accent_color)
-                    .key("prefs-accent-hex")
-                    .placeholder("#E2BA5A")
-                    .build(),
+                "Accent Color",
+                swatch_row,
                 tc.text_secondary,
                 small,
             ));
         }
 
-        // Canvas Background
+        // Canvas Background (live-previewed on the canvas pasteboard)
         let bg_labels = ["Theme Default", "System Window", "Custom"];
         items.push(pref_row(
             "Canvas Background",
-            widgets::select(&bg_labels, &self.canvas_bg_idx, &self.canvas_bg_open).build(),
+            widgets::select(&bg_labels, &self.canvas_bg_idx, &self.canvas_bg_open)
+                .on_change({
+                    let live = self.live.clone();
+                    let swatch = self.canvas_bg_swatch.clone();
+                    move |idx, _| {
+                        let bg = match idx {
+                            1 => CanvasBackground::SystemWindow,
+                            2 => CanvasBackground::Custom(format_hex_color(swatch.color())),
+                            _ => CanvasBackground::ThemeDefault,
+                        };
+                        live.set_canvas_background(bg);
+                    }
+                })
+                .build(),
             tc.text_secondary,
             small,
         ));
         if self.canvas_bg_idx.get() == Some(2) {
+            let current_hex = format_hex_color(self.canvas_bg_swatch.color());
+            let picker = widgets::color_swatch(&self.canvas_bg_swatch)
+                .label("Canvas Background Color")
+                .key("prefs-canvas-bg-swatch")
+                .on_change({
+                    let live = self.live.clone();
+                    move |color: Color| {
+                        live.set_canvas_background(CanvasBackground::Custom(format_hex_color(
+                            color,
+                        )));
+                    }
+                })
+                .build();
+            let hex_lbl = label(&current_hex)
+                .typography(small)
+                .color(tc.text_secondary)
+                .build();
+            let swatch_row = hstack(vec![picker, hex_lbl])
+                .gap(Space::Sm)
+                .align(AlignItems::Center)
+                .build();
             items.push(pref_row(
-                "Background Hex",
-                widgets::text_input(&self.canvas_bg_custom)
-                    .key("prefs-canvas-bg-hex")
-                    .placeholder("#FFFFFF")
-                    .build(),
+                "Background Color",
+                swatch_row,
                 tc.text_secondary,
                 small,
             ));
@@ -487,15 +625,107 @@ impl PreferencesState {
     fn build_projects(&self, theme: &dyn lumina_ui::theme::Theme) -> View {
         let tc = theme.colors();
         let body = theme.text_style(TextTier::Body);
+        let small = theme.text_style(TextTier::Caption);
 
-        let items = vec![
-            section_heading("Default Save Directory", tc.text, body),
-            widgets::text_input(&self.save_dir)
-                .key("prefs-save-dir")
-                .placeholder("Documents/Lumina Projects")
+        // Subscribe to revision so clearing recent projects refreshes the count.
+        let _ = self.settings_revision.get();
+
+        let dir_input = widgets::text_input(&self.save_dir)
+            .key("prefs-save-dir")
+            .placeholder("Documents/Lumina Projects")
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+
+        #[cfg(not(target_arch = "wasm32"))]
+        let dir_row = {
+            let save_dir = self.save_dir.clone();
+            let browse_btn = widgets::button("Browse\u{2026}")
+                .variant(widgets::ButtonVariant::Secondary)
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .with_style(|s| s.flex_shrink(0.0))
+                .on_click(move || {
+                    let mut config = FileDialogConfig::new().title("Choose Default Save Directory");
+                    let current = save_dir.get_untracked();
+                    if !current.trim().is_empty() {
+                        let p = std::path::PathBuf::from(&current);
+                        if p.is_dir() {
+                            config = config.directory(p);
+                        }
+                    }
+                    if let Some(chosen) = FileDialog::open_directory(config) {
+                        save_dir.set(&chosen.to_string_lossy());
+                    }
+                });
+            hstack(vec![dir_input, browse_btn])
+                .gap(Space::Sm)
+                .align(AlignItems::Center)
+                .build()
+                .with_style(|s| s.width_percent(100.0))
+        };
+
+        #[cfg(target_arch = "wasm32")]
+        let dir_row = dir_input.with_style(|s| s.width_percent(100.0));
+
+        let dir_hint = label("Used as the starting folder when saving or opening projects.")
+            .typography(small)
+            .color(tc.text_tertiary)
+            .build();
+
+        let mut items = vec![
+            section_heading("Default Save Directory", tc.text, body),
+            dir_row,
+            dir_hint,
+            section_heading("Startup", tc.text, body),
+            widgets::toggle(
+                &self.show_welcome_on_startup,
+                "Show welcome screen on startup",
+            )
+            .build(),
         ];
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let recent_count = self.shared_settings.borrow().project.recent_projects.len();
+            let summary = match recent_count {
+                0 => "No recent projects stored.".to_string(),
+                1 => "1 recent project stored.".to_string(),
+                n => format!("{n} recent projects stored."),
+            };
+            let summary_lbl = label(&summary)
+                .typography(small)
+                .color(tc.text_secondary)
+                .build()
+                .with_style(|s| s.flex_grow(1.0));
+
+            let clear_btn = widgets::button("Clear Recent")
+                .variant(widgets::ButtonVariant::Secondary)
+                .disabled(recent_count == 0)
+                .build()
+                .with_style(|s| s.flex_shrink(0.0))
+                .on_click({
+                    let shared = self.shared_settings.clone();
+                    let rev = self.settings_revision.clone();
+                    move || {
+                        {
+                            let mut s = shared.borrow_mut();
+                            s.project.clear_recent();
+                            if let Err(e) = s.save() {
+                                eprintln!("Failed to save preferences: {e}");
+                            }
+                        }
+                        rev.update(|r| *r += 1);
+                    }
+                });
+
+            items.push(section_heading("Recent Projects", tc.text, body));
+            items.push(
+                hstack(vec![summary_lbl, clear_btn])
+                    .gap(Space::Sm)
+                    .align(AlignItems::Center)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0)),
+            );
+        }
 
         vstack(items)
             .gap(Space::Md)
@@ -508,45 +738,28 @@ impl PreferencesState {
         let body = theme.text_style(TextTier::Body);
         let small = theme.text_style(TextTier::Caption);
 
-        // Grid
-        let mut items = vec![
-            section_heading("Grid", tc.text, body),
-            widgets::toggle(&self.grid_visible, "Show grid").build(),
+        let items = vec![
+            section_heading("Canvas Zoom", tc.text, body),
+            pref_row(
+                "Default zoom (%)",
+                widgets::number_input(&self.default_zoom)
+                    .key("prefs-default-zoom")
+                    .range(25.0, 400.0)
+                    .step(25.0)
+                    .precision(0)
+                    .on_change({
+                        let live = self.live.clone();
+                        move |pct: f32| live.set_default_zoom(pct / 100.0)
+                    })
+                    .build(),
+                tc.text_secondary,
+                small,
+            ),
+            label("Applied when creating or opening a project, and on Zoom to Fit.")
+                .typography(small)
+                .color(tc.text_tertiary)
+                .build(),
         ];
-        items.push(pref_row(
-            "Spacing (px)",
-            widgets::number_input(&self.grid_spacing)
-                .key("prefs-grid-spacing")
-                .range(1.0, 64.0)
-                .step(1.0)
-                .precision(0)
-                .build(),
-            tc.text_secondary,
-            small,
-        ));
-        items.push(widgets::toggle(&self.snap_to_grid, "Snap to grid").build());
-
-        // Rulers
-        items.push(section_heading("Rulers", tc.text, body));
-        items.push(widgets::toggle(&self.rulers_visible, "Show rulers").build());
-
-        // Zoom
-        items.push(section_heading("Zoom", tc.text, body));
-        items.push(pref_row(
-            "Default zoom (%)",
-            widgets::number_input(&self.default_zoom)
-                .key("prefs-default-zoom")
-                .range(25.0, 400.0)
-                .step(25.0)
-                .precision(0)
-                .build(),
-            tc.text_secondary,
-            small,
-        ));
-
-        // Pan
-        items.push(section_heading("Pan", tc.text, body));
-        items.push(widgets::toggle(&self.pan_inertia, "Pan inertia (momentum)").build());
 
         vstack(items)
             .gap(Space::Md)
@@ -556,7 +769,7 @@ impl PreferencesState {
 
     /// Apply a `Settings` snapshot back to all signals (used by Reset All,
     /// Cancel, and open-time re-seeding). Also live-applies the appearance so
-    /// the visible theme matches the snapshot.
+    /// the visible theme and canvas match the snapshot.
     pub fn apply_settings(&self, s: &Settings) {
         self.scheme_idx.set(Some(s.appearance.scheme.to_index()));
         self.size_idx.set(Some(s.appearance.size_preset.to_index()));
@@ -565,31 +778,40 @@ impl PreferencesState {
 
         self.canvas_bg_idx
             .set(Some(s.appearance.canvas_background.index()));
-        if let CanvasBackground::Custom(hex) = &s.appearance.canvas_background {
-            self.canvas_bg_custom.set(hex);
+        if let CanvasBackground::Custom(hex) = &s.appearance.canvas_background
+            && let Some(c) = parse_hex_color(hex)
+        {
+            self.canvas_bg_swatch.seed(c);
         } else {
-            self.canvas_bg_custom.set("");
+            self.canvas_bg_swatch.seed(DEFAULT_CUSTOM_CANVAS_BG);
         }
+        self.live
+            .set_canvas_background(s.appearance.canvas_background.clone());
 
-        match &s.appearance.accent_color {
-            Some(hex) => {
+        match s
+            .appearance
+            .accent_color
+            .as_deref()
+            .and_then(parse_hex_color)
+        {
+            Some(c) => {
                 self.accent_enabled.set(true);
-                self.accent_color.set(hex);
+                self.accent_swatch.seed(c);
+                self.live.set_accent_color(Some(c));
             }
             None => {
                 self.accent_enabled.set(false);
-                self.accent_color.set("");
+                self.accent_swatch.seed(DEFAULT_CUSTOM_ACCENT);
+                self.live.set_accent_color(None);
             }
         }
 
         self.save_dir.set(&s.project.default_save_dir);
+        self.show_welcome_on_startup
+            .set(s.project.show_welcome_on_startup);
 
-        self.grid_visible.set(s.editor.grid_visible);
-        self.grid_spacing.set(s.editor.grid_spacing);
-        self.snap_to_grid.set(s.editor.snap_to_grid);
-        self.rulers_visible.set(s.editor.rulers_visible);
         self.default_zoom.set(s.editor.default_zoom * 100.0);
-        self.pan_inertia.set(s.editor.pan_inertia);
+        self.live.set_default_zoom(s.editor.default_zoom);
     }
 }
 
@@ -629,6 +851,7 @@ fn pref_row(
 mod tests {
     use super::*;
     use crate::preferences::{LiveAppearance, Settings};
+    use crate::theme::Scheme;
     use lumina::ViewTree;
 
     struct FlatMeasurer;
@@ -716,5 +939,57 @@ mod tests {
             "content pane collapsed to {} px",
             pane.height
         );
+    }
+
+    /// Cancelling (or dismissing via Escape / outside click) must revert live
+    /// appearance changes and clear the open snapshot so the next open re-seeds.
+    #[test]
+    fn cancel_reverts_live_appearance_and_clears_snapshot() {
+        let mut settings = Settings::default();
+        settings.appearance.scheme = SchemePreference::Fixed(Scheme::Dark);
+        let live = LiveAppearance::from_settings(&settings);
+        let state = PreferencesState::new(&settings, live.clone());
+
+        state.visible.set(true);
+        state.snapshot();
+
+        // Simulate live preview edits inside the dialog.
+        live.set_scheme(&SchemePreference::Fixed(Scheme::Light));
+        live.set_accent_color(Some(Color::hex(0x3B82F6)));
+        live.set_canvas_background(CanvasBackground::SystemWindow);
+        live.set_default_zoom(1.5);
+
+        state.cancel();
+
+        assert!(!state.visible.get_untracked());
+        assert!(state.open_snapshot.get_untracked().is_none());
+        assert_eq!(live.scheme.get_untracked(), Scheme::Dark);
+        assert!(live.accent_color.get_untracked().is_none());
+        assert_eq!(
+            live.canvas_background.get_untracked(),
+            CanvasBackground::ThemeDefault
+        );
+        assert!((live.default_zoom.get_untracked() - 1.0).abs() < f32::EPSILON);
+    }
+
+    /// Applying preferences preserves unmanaged fields like `recent_projects`
+    /// and unexposed editor settings.
+    #[test]
+    fn apply_to_preserves_recent_projects_and_unexposed_fields() {
+        let mut target = Settings::default();
+        #[cfg(not(target_arch = "wasm32"))]
+        target.project.touch_recent("/tmp/demo.lumina");
+        target.editor.grid_visible = false;
+
+        let state = PreferencesState::new(&target, LiveAppearance::from_settings(&target));
+        state.show_welcome_on_startup.set(false);
+        state.default_zoom.set(125.0);
+        state.apply_to(&mut target);
+
+        #[cfg(not(target_arch = "wasm32"))]
+        assert_eq!(target.project.recent_projects.len(), 1);
+        assert!(!target.project.show_welcome_on_startup);
+        assert!((target.editor.default_zoom - 1.25).abs() < f32::EPSILON);
+        assert!(!target.editor.grid_visible);
     }
 }

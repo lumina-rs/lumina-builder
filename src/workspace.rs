@@ -1160,8 +1160,12 @@ pub struct Workspace {
     /// projects bookkeeping) need to read and write the same on-disk file.
     pub settings: Rc<RefCell<crate::preferences::Settings>>,
 
-    /// Welcome screen state. Visible on launch; dismissed when the user
-    /// picks a starting action.
+    /// Revision signal shared with [`PreferencesState`], bumped when settings
+    /// or recent projects change so reactive views (Welcome, Open Recent) update.
+    pub settings_revision: Signal<u64>,
+
+    /// Welcome screen state. Initial visibility honors the user's
+    /// `show_welcome_on_startup` preference.
     pub welcome: crate::welcome::WelcomeState,
 
     /// Version history dialog state. Browsing snapshots stored alongside
@@ -1200,11 +1204,15 @@ impl Workspace {
         project: Project,
         prefs: PreferencesState,
         keyboard_directory: KeyboardDirectoryState,
-        settings: crate::preferences::Settings,
+        _settings: crate::preferences::Settings,
     ) -> Self {
         let file = Rc::new(RefCell::new(ProjectFile::untitled(&project)));
-        let settings = Rc::new(RefCell::new(settings));
-        let welcome = crate::welcome::WelcomeState::new();
+        // Share the exact Settings cell and revision counter with PreferencesState
+        // so recent-project bookkeeping and preferences saves never clobber each other.
+        let settings = prefs.shared_settings();
+        let settings_revision = prefs.settings_revision();
+        let show_welcome = settings.borrow().project.show_welcome_on_startup;
+        let welcome = crate::welcome::WelcomeState::with_visible(show_welcome);
         let project = Signal::new(project);
         let active_screen = Signal::new(0);
         let undo = Rc::new(RefCell::new(UndoStack::new()));
@@ -1214,7 +1222,8 @@ impl Workspace {
             active_screen.clone(),
             undo.clone(),
             toasts.clone(),
-        );
+        )
+        .with_live_appearance(prefs.live());
         let palette = PaletteState::new(
             project.clone(),
             active_screen.clone(),
@@ -1249,6 +1258,7 @@ impl Workspace {
             file,
             file_revision: Signal::new(0),
             settings,
+            settings_revision,
             welcome,
             #[cfg(not(target_arch = "wasm32"))]
             version_history: crate::version_history_dialog::VersionHistoryState::new(),
@@ -1556,22 +1566,25 @@ impl Workspace {
 
     /// Creates a new untitled project, replacing the current one.
     /// Prompts to discard unsaved changes if the current project is dirty.
-    pub fn new_project(&self) {
+    /// Returns `true` if a new project was created, `false` if cancelled.
+    pub fn new_project(&self) -> bool {
         if !self.confirm_discard_unsaved("New Project") {
-            return;
+            return false;
         }
         let project = Project::new("Untitled");
         let file = ProjectFile::untitled(&project);
         self.replace_project(project, file);
+        true
     }
 
     /// Opens a project from disk via a native file picker.
     /// Prompts to discard unsaved changes if the current project is dirty.
     /// On error, surfaces a message dialog and leaves the workspace untouched.
+    /// Returns `true` if a project was opened, `false` if cancelled or failed.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn open_project(&self) {
+    pub fn open_project(&self) -> bool {
         if !self.confirm_discard_unsaved("Open Project") {
-            return;
+            return false;
         }
         let mut config = FileDialogConfig::new()
             .title("Open Lumina Project")
@@ -1580,15 +1593,16 @@ impl Workspace {
             config = config.directory(dir);
         }
         let Some(path) = FileDialog::open_file(config) else {
-            return; // user cancelled
+            return false; // user cancelled
         };
-        self.open_path(&path);
+        self.open_path(&path)
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub fn open_project(&self) {
+    pub fn open_project(&self) -> bool {
         // No filesystem access on web — open is a no-op until we add a
         // file-input fallback in the welcome screen.
+        false
     }
 
     /// Opens a project at the given path. Used by both the open dialog and
@@ -1597,13 +1611,15 @@ impl Workspace {
     /// On read failure, surfaces an error dialog. If the file is missing,
     /// also forgets the entry from recent-projects so the welcome list
     /// self-heals after broken entries are clicked.
+    /// Returns `true` if the project loaded, `false` on error.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn open_path(&self, path: &std::path::Path) {
+    pub fn open_path(&self, path: &std::path::Path) -> bool {
         match project_file::read_project(path) {
             Ok(project) => {
                 let file = ProjectFile::loaded(path.to_path_buf(), &project);
                 self.replace_project(project, file);
                 self.touch_recent(path);
+                true
             }
             Err(e) => {
                 // If the file is missing on disk, drop it from the recent
@@ -1614,19 +1630,21 @@ impl Workspace {
                     self.forget_recent(path);
                 }
                 FileDialog::error("Failed to Open Project", &e.to_string());
+                false
             }
         }
     }
 
     /// Loads the bundled sample design — used by the welcome screen's
-    /// "Try the Sample" button.
-    pub fn open_sample(&self) {
+    /// "Try Taskflow Sample" action. Returns `true` if loaded, `false` if cancelled.
+    pub fn open_sample(&self) -> bool {
         if !self.confirm_discard_unsaved("Open Sample") {
-            return;
+            return false;
         }
         let project = sample_project();
         let file = ProjectFile::untitled(&project);
         self.replace_project(project, file);
+        true
     }
 
     /// Saves to the current path, or falls through to [`save_as`] if the
@@ -1729,6 +1747,7 @@ impl Workspace {
         let path_str = path.to_string_lossy().into_owned();
         self.settings.borrow_mut().project.touch_recent(path_str);
         self.persist_settings();
+        self.settings_revision.update(|r| *r += 1);
     }
 
     /// Removes `path` from the recent-projects list and persists settings.
@@ -1737,6 +1756,15 @@ impl Workspace {
         let path_str = path.to_string_lossy().into_owned();
         self.settings.borrow_mut().project.forget_recent(&path_str);
         self.persist_settings();
+        self.settings_revision.update(|r| *r += 1);
+    }
+
+    /// Updates the `show_welcome_on_startup` preference and persists settings.
+    fn set_show_welcome_on_startup(&self, show: bool) {
+        self.settings.borrow_mut().project.show_welcome_on_startup = show;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.persist_settings();
+        self.settings_revision.update(|r| *r += 1);
     }
 
     /// Writes the current settings to disk. Failure is logged but
@@ -1750,15 +1778,41 @@ impl Workspace {
     }
 
     /// Returns the directory to seed file dialogs with: the parent of the
-    /// current file path if the project has been saved, otherwise `None`
-    /// (let the OS pick its default — typically the last-used directory).
+    /// current file path if the project has been saved, otherwise the user's
+    /// configured `default_save_dir` (or its existing parent) if valid.
     #[cfg(not(target_arch = "wasm32"))]
     fn last_used_directory(&self) -> Option<std::path::PathBuf> {
-        self.file
+        if let Some(parent) = self
+            .file
             .borrow()
             .path
             .as_ref()
             .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+        {
+            return Some(parent);
+        }
+        let configured = self.settings.borrow().project.default_save_dir.clone();
+        let trimmed = configured.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let expanded = if let Some(rest) = trimmed.strip_prefix("~/") {
+            dirs::home_dir()
+                .map(|h| h.join(rest))
+                .unwrap_or_else(|| std::path::PathBuf::from(trimmed))
+        } else if trimmed == "~" {
+            dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from(trimmed))
+        } else {
+            std::path::PathBuf::from(trimmed)
+        };
+        if expanded.is_dir() {
+            Some(expanded)
+        } else {
+            expanded
+                .parent()
+                .filter(|p| p.is_dir())
+                .map(std::path::Path::to_path_buf)
+        }
     }
 
     /// If the project has unsaved changes, asks the user whether to discard
@@ -1844,8 +1898,9 @@ impl Workspace {
     }
 
     /// Builds the welcome screen modal. Pulls the current recent-projects
-    /// list from settings and wires action callbacks back into workspace
-    /// methods (`new_project`, `open_project`, `open_path`, `open_sample`).
+    /// list reactively from shared settings and wires action callbacks back
+    /// into workspace methods (`new_project`, `open_project`, `open_path`,
+    /// `forget_recent`, `open_sample`, `set_show_welcome_on_startup`).
     fn build_welcome_modal(&self) -> View {
         use crate::welcome::{self, WelcomeActions};
 
@@ -1855,6 +1910,11 @@ impl Workspace {
         let open_ws = self.clone();
         #[cfg(not(target_arch = "wasm32"))]
         let path_ws = self.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        let forget_ws = self.clone();
+        let recent_settings = self.settings.clone();
+        let startup_settings = self.settings.clone();
+        let set_startup_ws = self.clone();
 
         let actions = WelcomeActions {
             new_project: Rc::new(move || new_ws.new_project()),
@@ -1862,13 +1922,22 @@ impl Workspace {
             open_project: Rc::new(move || open_ws.open_project()),
             #[cfg(not(target_arch = "wasm32"))]
             open_path: Rc::new(move |p: std::path::PathBuf| path_ws.open_path(&p)),
+            #[cfg(not(target_arch = "wasm32"))]
+            forget_recent: Rc::new(move |p: std::path::PathBuf| forget_ws.forget_recent(&p)),
             open_sample: Rc::new(move || sample_ws.open_sample()),
+            recent_projects: Rc::new(move || {
+                recent_settings.borrow().project.recent_projects.clone()
+            }),
+            show_on_startup: Rc::new(move || {
+                startup_settings.borrow().project.show_welcome_on_startup
+            }),
+            set_show_on_startup: Rc::new(move |show| {
+                set_startup_ws.set_show_welcome_on_startup(show);
+            }),
+            settings_revision: self.settings_revision.clone(),
         };
 
-        let recent: Vec<crate::preferences::RecentProject> =
-            self.settings.borrow().project.recent_projects.clone();
-
-        welcome::build_welcome(&self.welcome, &actions, &recent)
+        welcome::build_welcome(&self.welcome, &actions)
     }
 
     /// Builds the keyboard shortcut directory modal.
@@ -1890,7 +1959,9 @@ impl Workspace {
                 let ws_save_as = self.clone();
                 let welcome_visible = self.welcome.visible.clone();
 
-                // Build the Open Recent submenu from settings.
+                // Build the Open Recent submenu from settings (subscribing to
+                // settings_revision so removals/clears refresh the menu).
+                let _ = self.settings_revision.get();
                 let recent_entries: Vec<MenuEntry> = {
                     let recent = self.settings.borrow().project.recent_projects.clone();
                     if recent.is_empty() {
@@ -1909,7 +1980,9 @@ impl Workspace {
                                 menu_item(&label)
                                     .action(move || {
                                         #[cfg(not(target_arch = "wasm32"))]
-                                        ws.open_path(std::path::Path::new(&path));
+                                        {
+                                            ws.open_path(std::path::Path::new(&path));
+                                        }
                                         #[cfg(target_arch = "wasm32")]
                                         let _ = (&ws, &path);
                                     })
@@ -1922,11 +1995,15 @@ impl Workspace {
                 vec![
                     menu_item("New")
                         .shortcut(shortcuts::new_project())
-                        .action(move || ws_new.new_project())
+                        .action(move || {
+                            ws_new.new_project();
+                        })
                         .into(),
                     menu_item("Open\u{2026}")
                         .shortcut(shortcuts::open_project())
-                        .action(move || ws_open.open_project())
+                        .action(move || {
+                            ws_open.open_project();
+                        })
                         .into(),
                     menu_item("Open Recent").submenu(recent_entries).into(),
                     menu_separator(),
