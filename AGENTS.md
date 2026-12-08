@@ -44,7 +44,7 @@ When building interfaces, visual or programmatic: every pixel, every parameter, 
 
 *The standard is not "does it work." The standard is "does it reflect that someone cared."*
 
-## Project Overview
+# Lumina Builder Agent Guide
 
 Lumina Builder is a visual UI builder for the Lumina ecosystem — a drag-and-drop design tool where every UI element is itself a Lumina UI widget. It is the flagship consumer of `lumina-ui` and `lumina` (the rendering/layout engine).
 
@@ -60,7 +60,7 @@ trunk serve        # build and serve for web (wasm32) at localhost:8080
 trunk build        # web production build to dist/
 ```
 
-**Requires sibling checkouts** of `lumina` and `lumina-ui` at `../lumina` and `../lumina-ui` (referenced as path dependencies in Cargo.toml).
+**Requires sibling checkouts** of `lumina` and `lumina-ui` at `../lumina` and `../lumina-ui` (referenced as path dependencies in `Cargo.toml`).
 
 Rust edition 2024, minimum toolchain version 1.94.
 
@@ -73,13 +73,31 @@ lumina-builder (this crate — application binary)
 └── cargo-ship  (build/bundle/sign/distribute — ../cargo-ship, library dep)
 ```
 
-The builder is a **consumer** of lumina-ui, not part of it. General-purpose widgets belong in lumina-ui; editor-specific infrastructure (description format, canvas, code export) lives here.
+The builder is a **consumer** of `lumina-ui`, not part of it. General-purpose widgets belong in `lumina-ui`; editor-specific infrastructure (description format, canvas, code export) lives here.
+
+### Modules
+
+| Module | Purpose |
+|--------|---------|
+| `description` | Serializable UI tree format (JSON) and screen/widget definitions |
+| `canvas` | Pannable/zoomable workspace, selection chrome, drag/drop, and layout preview |
+| `inspector` | Typed property, event, style-override, and collection editors |
+| `palette` | Searchable widget catalog sidebar with drag-to-canvas |
+| `tree_panel` | Screens and Layers hierarchy panels (`TreeView`) |
+| `workspace` | Top-level menu bar, toolbar, split-pane layout, command palette, and status bar |
+| `export` + `export_dialog` | Signal-native Rust codegen (`ui.rs` + scaffolded `app.rs` + `.lumina-export-manifest.json`) and Export modal |
+| `theme` | Studio Light / Studio Dark `Theme` implementations and accent cascade |
+| `preferences` + `preferences_dialog` | Shared `Settings` persistence (`Rc<RefCell<Settings>>`) and Preferences modal |
+| `welcome` | Welcome / startup dialog and recent project management |
+| `version_history` + `version_history_dialog` | Named snapshots, restore, and Version History modal |
+| `shortcuts` + `keyboard_directory` | Shortcut registry and Keyboard Shortcuts modal |
+| `undo`, `edit`, `project_file`, `validation` | Undo/redo stack, tree edits, `.lumina` save/load, and document validation |
 
 ### Distribution via cargo-ship
 
-The builder integrates [cargo-ship](../cargo-ship) (`cargo_ship` crate) as a library dependency for its "Build & Distribute" feature. After the user exports their design to a Rust project (ui.rs + app.rs), the builder can compile, bundle, sign, and package it into a distributable artifact — all from within the builder UI.
+The builder integrates [cargo-ship](../cargo-ship) (`cargo_ship` crate) as a library dependency for its "Build & Distribute" feature. After the user exports their design to a Rust project (`ui.rs` + `app.rs`), the builder can compile, bundle, sign, and package it into a distributable artifact — all from within the builder UI.
 
-cargo-ship is framework-agnostic (works for any Rust binary), but the builder constructs a `ShipConfig` programmatically from its own project state (app name, icon, version, target platforms) so the user never writes a `Ship.toml` by hand. Progress is reported via `ShipPipeline::on_progress` to drive the builder's progress UI.
+`cargo-ship` is framework-agnostic (works for any Rust binary), but the builder constructs a `ShipConfig` programmatically from its own project state (app name, icon, version, target platforms) so the user never writes a `Ship.toml` by hand. Progress is reported via `ShipPipeline::on_progress` to drive the builder's progress UI.
 
 See `docs/implementation_plans/IMPLEMENTATION_PLAN.md` Phase 1.9 for the full design.
 
@@ -87,28 +105,19 @@ See `docs/implementation_plans/IMPLEMENTATION_PLAN.md` Phase 1.9 for the full de
 
 The builder separates visual design from behavioral logic. Users design visually, name events on widgets, then export. Export produces `ui.rs` (generated, always safe to overwrite) and `app.rs` (user-owned, scaffolded once). The generated code is signal-native — handlers mutate `Signal`s on `AppState` and the view rebuilds reactively; there is no `Message` enum and no `update()` reducer. See `docs/reference/workflow.md` for full details.
 
-### Planned modules (not yet implemented)
+## UI, Layout & UX Rules
 
-- `description` — Serializable UI tree format (JSON), round-trips to live Views
-- `canvas` — Pannable/zoomable workspace for placing/arranging widgets
-- `inspector` — Typed property editors bound to the description format
-- `palette` — Widget catalog sidebar with drag-to-canvas
-- `assets` — Image/icon asset management (file import, icon set browsing, project references)
-- `export` — Template-based Rust code generation (`ui.rs` + `app.rs` scaffold)
-- `workspace` — Top-level split-pane layout tying everything together
+**Before building or modifying any UI in the builder, follow the Consumer Quick Reference in `../lumina-ui/AGENTS.md`**, along with:
+- `../lumina-ui/docs/reference/UX_PATTERNS.md` — interaction models, save semantics, keyboard navigation, accessibility
+- `../lumina-ui/docs/reference/LAYOUT_PATTERNS.md` — flex/scroll/absolute layout seams
+- `docs/reference/DESIGN_SYSTEM.md` — Studio theme tokens, hierarchy, and canvas chrome
 
-## UX Patterns
-
-**Before building any user-facing feature, read `../lumina-ui/docs/reference/UX_PATTERNS.md`.** It covers interaction models (event handling, save semantics, keyboard navigation), widget selection, accessibility requirements, and structural conventions. Every rule exists because the wrong choice was made at least once.
-
-Key points that are easy to get wrong:
-- Use `on_click` for buttons and tabs, never `on_pointer_down` (breaks press-drag-cancel and keyboard activation).
-- Every modal needs a cancel path with snapshot/revert. "Done" is not a valid save button label.
-- Content that can overflow must be in a `scroll_view`, not just `overflow(Hidden)`.
-- Don't render non-functional UI (placeholder search bars, "coming soon" controls). Keep TODOs in code comments.
-- All custom interactive views need `role()` and `label()` for accessibility.
-
-Visual design rules remain in `docs/reference/DESIGN_SYSTEM.md`.
+Builder-specific invariants:
+- **Undo/redo & restore integrity:** Restoring a snapshot or undoing/redoing must clamp `active_screen` to the restored screen list, resync `app_theme_idx` with the restored project theme, and preserve the unsaved-changes (`dirty`) baseline when restoring from Version History.
+- **Single shared settings cell:** Preferences, Welcome, and Workspace must share one `Rc<RefCell<Settings>>` + `settings_revision` signal so mutations (recent projects, accent, default save dir) stay consistent without reloading stale copies.
+- **Reactive top-level chrome:** Wrap menu bars and status indicators in `component("...", ...)` reading undo/selection/zoom signals so enabled states stay live.
+- **Headless layout tests:** Every modal or panel layout change should include a headless `ViewTree::compute_layout` test verifying non-collapsed 1px separators, non-overlapping header/scroller/footer regions, and aligned column headers.
+- **No non-functional UI:** Don't render placeholder controls or disabled stubs for unimplemented features. Keep TODOs in code comments.
 
 ## Code Standards
 
@@ -118,13 +127,13 @@ Visual design rules remain in `docs/reference/DESIGN_SYSTEM.md`.
 
 ### Missing Primitives Over Workarounds
 
-The builder sits on top of lumina and lumina-ui. When an implementation requires working around a limitation in either dependency, stop and name the missing primitive. Do not propose workarounds as implementation options — they are technical debt proposals.
+The builder sits on top of `lumina` and `lumina-ui`. When an implementation requires working around a limitation in either dependency, stop and name the missing primitive. Do not propose workarounds as implementation options — they are technical debt proposals.
 
 **Right:** "lumina-ui's progress bar doesn't support animated fill. We need to add a value spring primitive in lumina before this can work correctly."
 
 **Wrong:** Devising hacks in the builder to work around missing widget or rendering capabilities.
 
-If the correct solution requires something lumina or lumina-ui doesn't have yet, say so immediately and let the project lead decide whether to add the primitive downstream or rethink the approach. General-purpose primitives belong in the engine, not as special cases in the builder.
+If the correct solution requires something `lumina` or `lumina-ui` doesn't have yet, say so immediately and let the project lead decide whether to add the primitive downstream or rethink the approach. General-purpose primitives belong in the engine, not as special cases in the builder.
 
 ## Dependencies
 

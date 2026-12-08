@@ -112,7 +112,7 @@ Never use amber for decoration, illustrations, or large background areas. Its po
 
 Inter is already bundled with Lumina via the `default-fonts` feature. It was designed for computer interfaces and is highly legible at small sizes — exactly what a dense builder UI needs.
 
-JetBrains Mono is used in the export preview panel and anywhere code is displayed.
+Monospace (`code` tier) is intended for code previews and code-semantic property values (currently rendered with the bundled UI font until a monospace face is bundled).
 
 ### Type Scale
 
@@ -173,36 +173,32 @@ The builder is denser than a consumer app but less dense than a code editor. Spe
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│  Toolbar (surface-0, 40px)                               [  ]  │
-├────────┬──────────────────────────────────────────┬─────────────┤
-│        │                                          │             │
-│ Palette│              Canvas                      │  Inspector  │
-│  (220) │            (flexible)                    │    (300)    │
-│        │                                          │             │
-│ surface│              canvas                      │   surface   │
-│   -1   │                                          │     -1      │
-│        │                                          │             │
-├────────┴──────────────────────────────────────────┴─────────────┤
+│  Menu Bar + Toolbar (surface-0)                          [  ]   │
+├──────────┬────────────────────────────────────────┬─────────────┤
+│ Screens  │                                        │             │
+│ Layers   │                Canvas                  │  Inspector  │
+│ Palette  │              (flexible)                │             │
+│ surface-1│                canvas                  │  surface-1  │
+├──────────┴────────────────────────────────────────┴─────────────┤
 │  Status Bar (surface-0, 24px)                                   │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-- **Palette**: 220px default width, collapsible, left edge. Widget categories with disclosure triangles.
-- **Canvas**: Flexible center, fills remaining space. Has its own background color distinct from chrome.
-- **Inspector**: 300px default width, collapsible, right edge. Scrollable, sections for properties, events, theme overrides.
-- **Toolbar**: Full width, 40px height. Tools left-aligned, project actions right-aligned.
-- **Status bar**: Full width, 24px height. Selection info, coordinates, zoom level.
+- **Left Sidebar**: Collapsible, left edge; hosts **Screens**, **Layers** (`TreeView` with horizontal overflow), and the searchable **Palette** (widget categories with sticky header and search bar).
+- **Canvas**: Flexible center, fills remaining space. Has its own background color distinct from chrome (configurable in Preferences).
+- **Inspector**: Collapsible, right edge. Scrollable sections for properties, interactive events, style overrides, and collection editors.
+- **Menu Bar & Toolbar**: Full width across the top. File/Edit/View/Help menus plus quick project and canvas actions.
+- **Status bar**: Full width, 24px height. Selection info, target app theme selector (`Select::in_status_bar()`), and zoom level.
 
-Panel dividers are draggable for resize. Double-click a divider to collapse/expand that panel.
+Panel dividers are draggable for resize.
 
 ### Canvas Chrome
 
 The canvas itself has minimal chrome:
 
-- **Rulers** along top and left edges (togglable), using `text-tertiary` tick marks and labels
-- **Zoom indicator** in the bottom-right corner of the canvas area, `caption` size
-- **Grid** (togglable), rendered as dots at grid intersections using `border-subtle` color
 - **Artboard label** above each artboard/screen in `caption` at `text-secondary`
+- **Selection chrome** rendered above canvas content without clipping against sibling container bounds
+- **Zoom level** displayed and controlled via the status bar and `View` menu shortcuts
 
 ---
 
@@ -307,8 +303,8 @@ Icons never carry meaning alone — always paired with a label or tooltip.
 | Tree view item (hover) | `surface-3` background, full row |
 | Tree view item (selected) | `accent-subtle` background, full row, `text-primary` text |
 | Sidebar item (active) | `accent-subtle` background, `accent` left edge indicator (2px) |
-| Canvas widget (selected) | Amber selection ring (2px solid `accent`) with 4px square resize handles at corners and edge midpoints |
-| Canvas widget (hover, not selected) | Dashed `accent` outline at 50% opacity |
+| Canvas widget (selected) | Blue selection ring (`SELECTION_COLOR`, distinct from Studio amber chrome and warm user designs) with resize handles |
+| Canvas widget (hover, not selected) | Subtle blue hover outline |
 
 ---
 
@@ -354,17 +350,17 @@ The canvas area has a clearly distinct background from the chrome panels. A 1px 
 
 ### Canvas Background
 
-- Light mode: `#FFFFFF` (pure white) with optional dot grid in `#E8E6E1`
-- Dark mode: `#302E2A` (deep warm charcoal) with optional dot grid in `#48453F`
+- Light mode: `#FFFFFF` (pure white) by default, customizable in Preferences
+- Dark mode: `#302E2A` (deep warm charcoal) by default, customizable in Preferences
 - The canvas background is always uniform — no gradients, no textures
 
 ### Selection & Guides
 
-Selection and alignment guides use the amber accent color, ensuring they're visually distinct from any user content. Guide lines are 1px solid; snap indicators are small triangular arrows.
+Canvas selection uses a dedicated blue `SELECTION_COLOR` so it remains visually distinct from both the Studio amber chrome and warm user designs.
 
 ### Zoom
 
-The canvas zooms in discrete steps: 25%, 33%, 50%, 67%, 75%, 100%, 125%, 150%, 200%, 300%, 400%. The active zoom level is shown in the status bar and as a small label at the bottom-right of the canvas area.
+The canvas zooms in discrete steps (`View > Zoom In` / `Zoom Out` / `Zoom to Fit` / `Zoom to Selection`, plus Preferences default zoom). The active zoom level is shown in the status bar.
 
 ---
 
@@ -401,7 +397,7 @@ The Studio design language is built to be accessible, not retrofitted.
 
 ### As a Lumina-UI Theme
 
-Studio Light and Studio Dark will be implemented as custom `Theme` trait implementations in the builder crate, following the same pattern as `FrostedTheme` and `ObsidianTheme` but with the builder's own palette and metrics. They are not intended for use outside the builder.
+Studio Light and Studio Dark are implemented as custom `Theme` trait implementations in `src/theme.rs`, following the same pattern as `FrostedTheme` and `ObsidianTheme` but with the builder's own palette and metrics. They are not intended for use outside the builder.
 
 ```rust
 pub struct StudioTheme {
