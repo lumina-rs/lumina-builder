@@ -390,7 +390,7 @@ fn build_panel(header: View, items: Vec<View>, scroll: &ScrollController) -> Vie
         s.width_percent(100.0)
             .padding_vh(Space::Px(4.0), Space::Px(8.0))
     });
-    let scrollable = scroll_view(content).controller(scroll).fill().build();
+    let scrollable = scroll_view(content).controller(scroll).build();
 
     panel()
         .corner_radius(Radius::None)
@@ -519,7 +519,6 @@ fn build_screen_inspector(
         widgets::number_input(&w_num)
             .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
             .step(10.0)
-            .precision(0)
             .on_change({
                 let doc = doc.clone();
                 move |val: f32| {
@@ -545,7 +544,6 @@ fn build_screen_inspector(
         widgets::number_input(&h_num)
             .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
             .step(10.0)
-            .precision(0)
             .on_change({
                 let doc = doc.clone();
                 move |val: f32| {
@@ -2371,7 +2369,6 @@ fn table_columns_editor(
 
         let w_input = widgets::number_input(&w_state)
             .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
-            .precision(0)
             .step(10.0)
             .on_change({
                 let doc = doc.clone();
@@ -2827,7 +2824,6 @@ fn dimension_editor(
         let ni = widgets::number_input(&val_num)
             .range(NUMBER.min, NUMBER.max)
             .step(1.0)
-            .precision(0)
             .on_change({
                 let doc = doc.clone();
                 let id = node_id.to_string();
@@ -2891,7 +2887,6 @@ fn edges_editor(
             let ni = widgets::number_input(&num)
                 .range(NUMBER.min, NUMBER.max)
                 .step(1.0)
-                .precision(0)
                 .on_change({
                     let doc = doc.clone();
                     let id = node_id.to_string();
@@ -2998,7 +2993,6 @@ fn edges_editor(
         let ni = widgets::number_input(&num)
             .range(NUMBER.min, NUMBER.max)
             .step(1.0)
-            .precision(0)
             .on_change({
                 let doc = doc.clone();
                 let id = node_id.to_string();
@@ -3873,7 +3867,6 @@ fn build_repeater_editors(
                 widgets::number_input(&count_num)
                     .range(1.0, PREVIEW_COUNT.max)
                     .step(1.0)
-                    .precision(0)
                     .on_change({
                         let doc = doc.clone();
                         let id = node_id.to_string();

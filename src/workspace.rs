@@ -2693,7 +2693,6 @@ impl Workspace {
             .label("Screens");
         let scrollable = scroll_view(content)
             .controller(&self.screen_list_scroll)
-            .fill()
             .build()
             .on_key_down({
                 let active = self.active_screen.clone();

@@ -18,7 +18,7 @@ use lumina::{
 use lumina::{FileDialog, FileDialogConfig};
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeColors, ThemeContext};
-use lumina_ui::widgets::{self, ButtonVariant, TextFieldState, scroll_view};
+use lumina_ui::widgets::{self, ButtonVariant, TextFieldState, dialog_shell, scroll_view};
 use lumina_ui::{Modal, ModalBackdrop, Radius, ScrollState};
 
 use crate::description::Project;
@@ -121,12 +121,6 @@ fn build_dialog(state: &ExportDialogState, project: &Project) -> View {
 
     let generation = generate(project);
 
-    // ── Header ──────────────────────────────────────────────────────────
-    let title = label("Export to Rust")
-        .typography(theme.text_style(TextTier::Subtitle))
-        .color(tc.text)
-        .build();
-
     let summary_text = match &generation {
         Ok(gen_proj) => {
             let s = gen_proj.manifest.screens.len();
@@ -145,20 +139,6 @@ fn build_dialog(state: &ExportDialogState, project: &Project) -> View {
             project.metadata.name
         ),
     };
-    let subtitle = label(&summary_text)
-        .typography(small)
-        .color(tc.text_secondary)
-        .build();
-
-    let header = vstack(vec![title, subtitle])
-        .gap(Space::Xs)
-        .build()
-        .with_style(|s| {
-            s.width_percent(100.0)
-                .padding_vh(Space::Px(16.0), Space::Px(20.0))
-                .flex_shrink(0.0)
-        })
-        .key("export-header");
 
     // ── Body ────────────────────────────────────────────────────────────
     let mut body_items: Vec<View> = Vec::new();
@@ -194,7 +174,6 @@ fn build_dialog(state: &ExportDialogState, project: &Project) -> View {
         let browse_btn = widgets::button("Browse\u{2026}")
             .variant(ButtonVariant::Secondary)
             .build()
-            .with_style(|s| s.flex_shrink(0.0))
             .on_click({
                 let output_dir = state.output_dir.clone();
                 let report = state.last_report.clone();
@@ -345,20 +324,16 @@ fn build_dialog(state: &ExportDialogState, project: &Project) -> View {
         .color(tc.text_tertiary)
         .build();
 
-    let close_btn = widgets::button("Close")
-        .variant(ButtonVariant::Ghost)
-        .build()
-        .with_style(|s| s.flex_shrink(0.0))
-        .on_click({
-            let visible = state.visible.clone();
-            move || visible.set(false)
-        });
+    let visible_close = state.visible.clone();
+    let base_w = 720.0_f32.min(860.0 / density);
+    let base_h = 560.0_f32.min(660.0 / density);
 
-    let mut footer_items = vec![
-        foot_note,
-        View::new().with_style(|s| s.flex_grow(1.0)),
-        close_btn,
-    ];
+    let mut shell = dialog_shell("Export to Rust", body_view)
+        .subtitle(summary_text)
+        .size(base_w, base_h)
+        .footer_leading(foot_note)
+        .cancel_label("Close")
+        .on_cancel(move || visible_close.set(false));
 
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -368,92 +343,35 @@ fn build_dialog(state: &ExportDialogState, project: &Project) -> View {
         } else {
             "Export Files"
         };
-        let export_btn = if let Ok(generated) = generation
+        shell = shell.confirm_label(btn_label).confirm_disabled(!can_export);
+        if let Ok(generated) = generation
             && can_export
         {
-            widgets::button(btn_label)
-                .variant(ButtonVariant::Primary)
-                .build()
-                .with_style(|s| s.flex_shrink(0.0))
-                .on_click({
-                    let output_dir = state.output_dir.clone();
-                    let last_report = state.last_report.clone();
-                    let last_io_error = state.last_io_error.clone();
-                    move || {
-                        let dir = expand_tilde_path(&output_dir.get_untracked());
-                        match write_to_dir(&dir, &generated) {
-                            Ok(report) => {
-                                last_io_error.set(None);
-                                last_report.set(Some(report));
-                            }
-                            Err(e) => {
-                                last_report.set(None);
-                                last_io_error.set(Some(e.to_string()));
-                            }
-                        }
+            let output_dir = state.output_dir.clone();
+            let last_report = state.last_report.clone();
+            let last_io_error = state.last_io_error.clone();
+            shell = shell.on_confirm(move || {
+                let dir = expand_tilde_path(&output_dir.get_untracked());
+                match write_to_dir(&dir, &generated) {
+                    Ok(report) => {
+                        last_io_error.set(None);
+                        last_report.set(Some(report));
                     }
-                })
-        } else {
-            widgets::button(btn_label)
-                .variant(ButtonVariant::Primary)
-                .disabled(true)
-                .build()
-                .with_style(|s| s.flex_shrink(0.0))
-        };
-        footer_items.push(export_btn);
+                    Err(e) => {
+                        last_report.set(None);
+                        last_io_error.set(Some(e.to_string()));
+                    }
+                }
+            });
+        }
     }
 
-    let footer = hstack(footer_items)
-        .gap(Space::Sm)
-        .align(AlignItems::Center)
-        .build()
-        .with_style(|s| {
-            s.width_percent(100.0)
-                .padding_vh(Space::Px(12.0), Space::Px(20.0))
-                .flex_shrink(0.0)
-        })
-        .key("export-footer");
-
-    // ── Container ───────────────────────────────────────────────────────
-    let dialog_w = (720.0 * density).round().min(860.0);
-    let dialog_h = (560.0 * density).round().min(660.0);
-
-    View::new()
-        .style(
-            Style::new()
-                .width(dialog_w)
-                .height(dialog_h)
-                .background(tc.surface_elevated)
-                .corner_radius(Radius::Px(12.0))
-                .border(1.0, tc.border)
-                .overflow(Overflow::Hidden)
-                .column()
-                .gap(Space::Px(0.0)),
-        )
-        .children(vec![
-            header,
-            separator(tc).key("export-top-sep"),
-            body_view,
-            separator(tc).key("export-bottom-sep"),
-            footer,
-        ])
-        .role(Role::Dialog)
-        .label("Export to Rust")
+    shell.build()
 }
 
 // =============================================================================
 // Helpers
 // =============================================================================
-
-fn separator(tc: &ThemeColors) -> View {
-    View::new().style(
-        Style::new()
-            .width_percent(100.0)
-            .height(1.0)
-            .flex_shrink(0.0)
-            .background(tc.border),
-    )
-}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn file_status_pill(
@@ -671,7 +589,6 @@ fn build_code_preview(
         .with_style(|s| s.width_percent(100.0).padding(Space::Px(12.0)));
 
     let scroller = scroll_view(code_view)
-        .fill()
         .scroll(&state.code_scroll)
         .key_prefix("export-preview")
         .build();
@@ -756,10 +673,12 @@ mod tests {
         let mut tree = ViewTree::new(build_dialog(&state, &project)).expect("dialog");
         tree.compute_layout(1400.0, 900.0).expect("layout");
 
-        let (_, top_sep) = tree.view_by_key("export-top-sep").expect("top sep");
-        let (_, bottom_sep) = tree.view_by_key("export-bottom-sep").expect("bottom sep");
-        let (_, header) = tree.view_by_key("export-header").expect("header");
-        let (_, footer) = tree.view_by_key("export-footer").expect("footer");
+        let (_, top_sep) = tree.view_by_key("dialog-shell-top-sep").expect("top sep");
+        let (_, bottom_sep) = tree
+            .view_by_key("dialog-shell-bottom-sep")
+            .expect("bottom sep");
+        let (_, header) = tree.view_by_key("dialog-shell-header").expect("header");
+        let (_, footer) = tree.view_by_key("dialog-shell-footer").expect("footer");
         let (_, preview) = tree
             .view_by_key("export-preview-scroll-viewport")
             .expect("preview scroller");

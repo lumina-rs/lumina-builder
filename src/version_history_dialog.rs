@@ -11,13 +11,11 @@
 
 use std::rc::Rc;
 
-use lumina::{
-    AlignItems, Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View,
-};
-use lumina_ui::layout::{hstack, label, vstack};
+use lumina::{Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View};
+use lumina_ui::layout::{columns, hstack, label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
-use lumina_ui::widgets::{self, ButtonVariant, scroll_view};
+use lumina_ui::widgets::{dialog_shell, scroll_view};
 use lumina_ui::{Modal, ModalBackdrop, Radius, ScrollState};
 
 use crate::description::Project;
@@ -107,15 +105,8 @@ fn build_dialog(
 ) -> View {
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
-    let density = theme.density().scale;
     let body = theme.text_style(TextTier::Body);
     let small = theme.text_style(TextTier::Caption);
-
-    // ── Header ──────────────────────────────────────────────────────────
-    let title = label("Version History")
-        .typography(theme.text_style(TextTier::Subtitle))
-        .color(tc.text)
-        .build();
 
     let subtitle_text = if snapshots.is_empty() {
         "No snapshots yet. Save the project to start a history.".to_string()
@@ -126,24 +117,6 @@ fn build_dialog(
             if snapshots.len() == 1 { "" } else { "s" }
         )
     };
-    let subtitle = label(&subtitle_text)
-        .typography(small)
-        .color(tc.text_secondary)
-        .build();
-
-    let header_text = vstack(vec![title, subtitle]).gap(Space::Xs).build();
-
-    let header = hstack(vec![
-        header_text,
-        View::new().with_style(|s| s.flex_grow(1.0)),
-    ])
-    .build()
-    .with_style(|s| {
-        s.width_percent(100.0)
-            .padding(Space::Px(20.0))
-            .flex_shrink(0.0)
-    })
-    .key("vh-header");
 
     // ── Snapshot list ───────────────────────────────────────────────────
     let selected_idx = state.selected.get();
@@ -173,7 +146,6 @@ fn build_dialog(
             .with_style(|s| s.width_percent(100.0));
 
         let scrollable = scroll_view(list)
-            .fill()
             .scroll(&state.scroll)
             .key_prefix("version-history-list")
             .build();
@@ -191,12 +163,8 @@ fn build_dialog(
 
         let details = build_details(snapshots, selected_idx, tc, body, small);
 
-        // Stretch both columns vertically — `hstack` defaults to centering
-        // its children on the cross axis, which would leave the details
-        // panel floating in the middle of the dialog body.
-        hstack(vec![list_pane, details])
+        columns(vec![list_pane, details])
             .gap(Space::Lg)
-            .align(AlignItems::Stretch)
             .build()
             .with_style(|s| {
                 s.width_percent(100.0)
@@ -207,112 +175,46 @@ fn build_dialog(
             })
     };
 
-    // ── Footer ──────────────────────────────────────────────────────────
-    let cancel_btn = widgets::button("Cancel")
-        .variant(ButtonVariant::Ghost)
-        .build()
-        .on_click({
-            let visible = state.visible.clone();
-            move || visible.set(false)
-        });
-
     let restore_enabled =
         selected_idx.is_some() && selected_idx.and_then(|i| snapshots.get(i)).is_some();
 
-    // Disabled state must be set on the builder before .build(); the
-    // returned View has no disabled toggle. Build the button via two
-    // arms — same body, different `disabled` value — and only attach the
-    // click handler when it can actually fire.
-    let restore_btn = if restore_enabled {
-        widgets::button("Restore Selected")
-            .variant(ButtonVariant::Primary)
-            .disabled(false)
-            .build()
-            .on_click({
-                let visible = state.visible.clone();
-                let selected = state.selected.clone();
-                let snapshots = snapshots.to_vec();
-                let restore = actions.restore.clone();
-                move || {
-                    let Some(idx) = selected.get_untracked() else {
-                        return;
-                    };
-                    let Some(snap) = snapshots.get(idx) else {
-                        return;
-                    };
-                    match snap.load() {
-                        Ok(project) => {
-                            if restore(project) {
-                                visible.set(false);
-                            }
-                        }
-                        Err(e) => {
-                            lumina::FileDialog::error("Failed to Restore Snapshot", &e.to_string());
-                        }
+    let visible_cancel = state.visible.clone();
+    let visible_restore = state.visible.clone();
+    let selected = state.selected.clone();
+    let snaps = snapshots.to_vec();
+    let restore = actions.restore.clone();
+
+    dialog_shell("Version History", body_view)
+        .subtitle(subtitle_text)
+        .size(640.0, 480.0)
+        .cancel_label("Cancel")
+        .on_cancel(move || visible_cancel.set(false))
+        .confirm_label("Restore Selected")
+        .confirm_disabled(!restore_enabled)
+        .on_confirm(move || {
+            let Some(idx) = selected.get_untracked() else {
+                return;
+            };
+            let Some(snap) = snaps.get(idx) else {
+                return;
+            };
+            match snap.load() {
+                Ok(project) => {
+                    if restore(project) {
+                        visible_restore.set(false);
                     }
                 }
-            })
-    } else {
-        widgets::button("Restore Selected")
-            .variant(ButtonVariant::Primary)
-            .disabled(true)
-            .build()
-    };
-
-    let footer = hstack(vec![
-        View::new().with_style(|s| s.flex_grow(1.0)),
-        cancel_btn,
-        restore_btn,
-    ])
-    .gap(Space::Md)
-    .build()
-    .with_style(|s| {
-        s.width_percent(100.0)
-            .padding(Space::Px(16.0))
-            .flex_shrink(0.0)
-    })
-    .key("vh-footer");
-
-    // ── Container ───────────────────────────────────────────────────────
-    let dialog_w = (640.0 * density).round();
-    let dialog_h = (480.0 * density).round();
-
-    View::new()
-        .style(
-            Style::new()
-                .width(dialog_w)
-                .height(dialog_h)
-                .background(tc.surface_elevated)
-                .corner_radius(Radius::Px(12.0))
-                .border(1.0, tc.border)
-                .overflow(Overflow::Hidden)
-                .column()
-                .gap(Space::Px(0.0)),
-        )
-        .children(vec![
-            header,
-            separator(tc).key("vh-top-sep"),
-            body_view,
-            separator(tc).key("vh-bottom-sep"),
-            footer,
-        ])
-        .role(Role::Dialog)
-        .label("Version History")
+                Err(e) => {
+                    lumina::FileDialog::error("Failed to Restore Snapshot", &e.to_string());
+                }
+            }
+        })
+        .build()
 }
 
 // =============================================================================
 // Helpers
 // =============================================================================
-
-fn separator(tc: &ThemeColors) -> View {
-    View::new().style(
-        Style::new()
-            .width_percent(100.0)
-            .height(1.0)
-            .flex_shrink(0.0)
-            .background(tc.border),
-    )
-}
 
 fn snapshot_row(
     index: usize,
@@ -582,10 +484,12 @@ mod tests {
         let mut tree = ViewTree::new(build_dialog(&state, &actions, &snapshots)).expect("dialog");
         tree.compute_layout(1400.0, 900.0).expect("layout");
 
-        let (_, top_sep) = tree.view_by_key("vh-top-sep").expect("top sep");
-        let (_, bottom_sep) = tree.view_by_key("vh-bottom-sep").expect("bottom sep");
-        let (_, header) = tree.view_by_key("vh-header").expect("header");
-        let (_, footer) = tree.view_by_key("vh-footer").expect("footer");
+        let (_, top_sep) = tree.view_by_key("dialog-shell-top-sep").expect("top sep");
+        let (_, bottom_sep) = tree
+            .view_by_key("dialog-shell-bottom-sep")
+            .expect("bottom sep");
+        let (_, header) = tree.view_by_key("dialog-shell-header").expect("header");
+        let (_, footer) = tree.view_by_key("dialog-shell-footer").expect("footer");
         let (_, scroller) = tree
             .view_by_key("version-history-list-scroll-viewport")
             .expect("scroller");

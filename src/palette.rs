@@ -457,7 +457,7 @@ impl PaletteState {
         }
 
         let content = vstack(items).gap(Space::Xs).build();
-        let scrollable = scroll_view(content).controller(&self.scroll).fill().build();
+        let scrollable = scroll_view(content).controller(&self.scroll).build();
 
         // Shares the sidebar evenly with the layers panel; a percent height
         // here would claim the whole column.

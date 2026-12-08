@@ -465,7 +465,6 @@ impl TreePanelState {
         let scrollable = scroll_view(tree)
             .axis(ScrollAxis::Both)
             .controller(&self.scroll)
-            .fill()
             .build();
 
         // ── Shared context menu (single registration for the whole panel) ──

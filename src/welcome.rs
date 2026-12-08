@@ -21,10 +21,10 @@ use lumina::EventResult;
 use lumina::{
     AlignItems, Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View,
 };
-use lumina_ui::layout::{hstack, label, vstack};
+use lumina_ui::layout::{Divider, columns, hstack, label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::theme::{Theme, ThemeColors, ThemeContext};
-use lumina_ui::widgets::{self, ButtonVariant, scroll_view};
+use lumina_ui::widgets::{self, dialog_shell, scroll_view};
 use lumina_ui::{Modal, ModalBackdrop, Radius, ScrollState};
 
 use crate::preferences::RecentProject;
@@ -126,13 +126,6 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
     let body = theme.text_style(TextTier::Body);
     let small = theme.text_style(TextTier::Caption);
 
-    // ── Header ──────────────────────────────────────────────────────────
-    let title = label("Lumina Builder")
-        .typography(theme.text_style(TextTier::Display))
-        .color(tc.text)
-        .weight(FontWeight::Bold)
-        .build();
-
     let version_pill = label(format!("v{}", env!("CARGO_PKG_VERSION")))
         .typography(small)
         .color(tc.text_secondary)
@@ -144,28 +137,6 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
                 .corner_radius(Radius::Full)
                 .flex_shrink(0.0)
         });
-
-    let title_row = hstack(vec![title, version_pill])
-        .gap(Space::Sm)
-        .align(AlignItems::Center)
-        .build();
-
-    let tagline = label("Design Lumina UIs visually. Export to idiomatic Rust.")
-        .typography(theme.text_style(TextTier::Callout))
-        .color(tc.text_secondary)
-        .build();
-
-    let header = vstack(vec![title_row, tagline])
-        .gap(Space::Xs)
-        .build()
-        .with_style(|s| {
-            s.padding_vh(Space::Px(20.0), Space::Px(24.0))
-                .width_percent(100.0)
-                .flex_shrink(0.0)
-        })
-        .key("welcome-header")
-        .role(Role::Heading { level: 1 })
-        .label("Lumina Builder");
 
     // ── Quick Start column ──────────────────────────────────────────────
     let quick_heading =
@@ -231,15 +202,6 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
         .build()
         .with_style(move |s| s.width(quick_col_w).min_width(quick_col_w).flex_shrink(0.0));
 
-    // ── Vertical divider ────────────────────────────────────────────────
-    let col_divider = View::new().style(
-        Style::new()
-            .width(1.0)
-            .height_percent(100.0)
-            .flex_shrink(0.0)
-            .background(tc.border),
-    );
-
     // ── Recent column ───────────────────────────────────────────────────
     let recent_heading =
         section_label("Recent", tc.text_secondary, small).key("welcome-recent-heading");
@@ -265,7 +227,6 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
             .build()
             .with_style(|s| s.width_percent(100.0));
         let scroller = scroll_view(list)
-            .fill()
             .scroll(&state.scroll)
             .key_prefix("welcome-recent")
             .build();
@@ -293,21 +254,22 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
         });
 
     // ── Two-column body ─────────────────────────────────────────────────
-    // Stretch (not hstack's default centering) so both columns align at the
-    // top and the recent scroller has a strictly bounded height.
-    let body_row = hstack(vec![quick_column, col_divider, recent_column])
-        .gap(Space::Px(20.0))
-        .align(AlignItems::Stretch)
-        .build()
-        .with_style(|s| {
-            s.width_percent(100.0)
-                .flex_grow(1.0)
-                .min_height(0.0)
-                .overflow(Overflow::Hidden)
-                .padding_vh(Space::Px(20.0), Space::Px(24.0))
-        });
+    let body_row = columns(vec![
+        quick_column,
+        Divider::vertical().color(tc.border).build(),
+        recent_column,
+    ])
+    .gap(Space::Px(20.0))
+    .build()
+    .with_style(|s| {
+        s.width_percent(100.0)
+            .flex_grow(1.0)
+            .min_height(0.0)
+            .overflow(Overflow::Hidden)
+            .padding_vh(Space::Px(20.0), Space::Px(24.0))
+    });
 
-    // ── Footer ──────────────────────────────────────────────────────────
+    // ── Footer leading toggle ───────────────────────────────────────────
     let show_startup = (actions.show_on_startup)();
     let startup_checkbox = widgets::checkbox(show_startup, "Show on startup")
         .build()
@@ -316,68 +278,20 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
             move || set_show(!show_startup)
         });
 
-    let close_btn = widgets::button("Close")
-        .variant(ButtonVariant::Ghost)
+    let visible_close = state.visible.clone();
+    dialog_shell("Lumina Builder", body_row)
+        .subtitle("Design Lumina UIs visually. Export to idiomatic Rust.")
+        .header_trailing(version_pill)
+        .size(680.0, 456.0)
+        .footer_leading(startup_checkbox)
+        .cancel_label("Close")
+        .on_cancel(move || visible_close.set(false))
         .build()
-        .on_click({
-            let visible = state.visible.clone();
-            move || visible.set(false)
-        });
-
-    let footer = hstack(vec![
-        startup_checkbox,
-        View::new().with_style(|s| s.flex_grow(1.0)),
-        close_btn,
-    ])
-    .align(AlignItems::Center)
-    .build()
-    .with_style(|s| {
-        s.width_percent(100.0)
-            .padding_vh(Space::Px(12.0), Space::Px(24.0))
-            .flex_shrink(0.0)
-    })
-    .key("welcome-footer");
-
-    // ── Container ───────────────────────────────────────────────────────
-    let dialog_w = (680.0 * density).round();
-    let dialog_h = (456.0 * density).round();
-
-    View::new()
-        .style(
-            Style::new()
-                .width(dialog_w)
-                .height(dialog_h)
-                .background(tc.surface_elevated)
-                .corner_radius(Radius::Px(12.0))
-                .border(1.0, tc.border)
-                .overflow(Overflow::Hidden)
-                .column()
-                .gap(Space::Px(0.0)),
-        )
-        .children(vec![
-            header,
-            separator(tc).key("welcome-top-sep"),
-            body_row,
-            separator(tc).key("welcome-bottom-sep"),
-            footer,
-        ])
-        .role(Role::Dialog)
-        .label("Welcome to Lumina Builder")
 }
 
 // =============================================================================
 // Helpers
 // =============================================================================
-
-fn separator(tc: &ThemeColors) -> View {
-    View::new().style(
-        Style::new()
-            .width_percent(100.0)
-            .height(1.0)
-            .flex_shrink(0.0)
-            .background(tc.border),
-    )
-}
 
 fn section_label(text: &str, color: Color, style: TextMetrics) -> View {
     label(text)
@@ -738,9 +652,11 @@ mod tests {
         let mut tree = ViewTree::new(build_dialog(&state, &actions, &recent)).expect("dialog");
         tree.compute_layout(1400.0, 900.0).expect("layout");
 
-        let (_, top_sep) = tree.view_by_key("welcome-top-sep").expect("top separator");
+        let (_, top_sep) = tree
+            .view_by_key("dialog-shell-top-sep")
+            .expect("top separator");
         let (_, bottom_sep) = tree
-            .view_by_key("welcome-bottom-sep")
+            .view_by_key("dialog-shell-bottom-sep")
             .expect("bottom separator");
         assert!(
             top_sep.height >= 1.0,
@@ -764,8 +680,8 @@ mod tests {
             recent_h.y
         );
 
-        let (_, header) = tree.view_by_key("welcome-header").expect("header");
-        let (_, footer) = tree.view_by_key("welcome-footer").expect("footer");
+        let (_, header) = tree.view_by_key("dialog-shell-header").expect("header");
+        let (_, footer) = tree.view_by_key("dialog-shell-footer").expect("footer");
         let (_, scroller) = tree
             .view_by_key("welcome-recent-scroll-viewport")
             .expect("recent scroller");

@@ -18,10 +18,10 @@ use lumina::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{FileDialog, FileDialogConfig};
-use lumina_ui::layout::{hstack, label, vstack};
+use lumina_ui::layout::{Divider, columns, hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
-use lumina_ui::widgets::{self, ColorSwatchState, NumberInputState, TextFieldState};
+use lumina_ui::widgets::{self, ColorSwatchState, NumberInputState, TextFieldState, dialog_shell};
 use lumina_ui::{Modal, Radius, ScrollState, scroll_view};
 
 use crate::preferences::{
@@ -273,7 +273,6 @@ impl PreferencesState {
     fn build_dialog(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let density = theme.density().scale;
 
         let body = theme.text_style(TextTier::Body);
 
@@ -362,7 +361,6 @@ impl PreferencesState {
             .with_style(|s| s.padding(Space::Px(16.0)).width_percent(100.0));
 
         let content_scroll = scroll_view(content_inner)
-            .fill()
             .scroll(&self.scroll)
             .key_prefix("prefs-content")
             .build();
@@ -380,38 +378,17 @@ impl PreferencesState {
             .role(Role::TabPanel)
             .label(categories[self.category.get().min(categories.len() - 1)]);
 
-        // ── Divider ─────────────────────────────────────────────────────
-        let divider = View::new().style(
-            Style::new()
-                .width(1.0)
-                .height_percent(100.0)
-                .flex_shrink(0.0)
-                .background(tc.border),
-        );
-
         // ── Body: sidebar | divider | content ───────────────────────────
-        // Stretch, not hstack's default centering: the panes must take the
-        // row's full height for the content pane's fill scroller to have a
-        // bounded height at all.
-        let body_row = hstack(vec![sidebar, divider, content_panel])
-            .gap(Space::Px(0.0))
-            .align(AlignItems::Stretch)
-            .build()
-            .with_style(|s| s.flex_grow(1.0).min_height(0.0).width_percent(100.0));
+        let body_row = columns(vec![
+            sidebar,
+            Divider::vertical().color(tc.border).build(),
+            content_panel,
+        ])
+        .gap(Space::Px(0.0))
+        .build()
+        .with_style(|s| s.flex_grow(1.0).min_height(0.0).width_percent(100.0));
 
-        // ── Header (title only — action buttons live in the footer) ─────
-        let title = label("Preferences")
-            .typography(theme.text_style(TextTier::Subtitle))
-            .color(tc.text)
-            .build();
-
-        let header = hstack(vec![title]).build().with_style(|s| {
-            s.width_percent(100.0)
-                .padding_vh(Space::Px(14.0), Space::Px(16.0))
-                .flex_shrink(0.0)
-        });
-
-        // ── Footer: Reset left, Cancel + Save right ─────────────────────
+        // ── Footer leading action ───────────────────────────────────────
         let reset_btn = widgets::button("Reset All to Defaults")
             .variant(widgets::ButtonVariant::Ghost)
             .build()
@@ -423,66 +400,16 @@ impl PreferencesState {
                 }
             });
 
-        let cancel_btn = widgets::button("Cancel")
-            .variant(widgets::ButtonVariant::Ghost)
+        let cancel_state = self.clone();
+        let save_state = self.clone();
+        dialog_shell("Preferences", body_row)
+            .size(600.0, 460.0)
+            .footer_leading(reset_btn)
+            .cancel_label("Cancel")
+            .on_cancel(move || cancel_state.cancel())
+            .confirm_label("Save")
+            .on_confirm(move || save_state.save())
             .build()
-            .on_click({
-                let state = self.clone();
-                move || state.cancel()
-            });
-
-        let save_btn = widgets::button("Save")
-            .variant(widgets::ButtonVariant::Primary)
-            .build()
-            .on_click({
-                let state = self.clone();
-                move || state.save()
-            });
-
-        let footer = hstack(vec![
-            reset_btn,
-            View::new().with_style(|s| s.flex_grow(1.0)),
-            cancel_btn,
-            save_btn,
-        ])
-        .gap(Space::Sm)
-        .build()
-        .with_style(|s| {
-            s.width_percent(100.0)
-                .padding_vh(Space::Px(10.0), Space::Px(16.0))
-                .flex_shrink(0.0)
-        });
-
-        // ── Separator lines ─────────────────────────────────────────────
-        let sep = || {
-            View::new().style(
-                Style::new()
-                    .width_percent(100.0)
-                    .height(1.0)
-                    .flex_shrink(0.0)
-                    .background(tc.border),
-            )
-        };
-
-        // ── Dialog container ────────────────────────────────────────────
-        let dialog_w = (600.0 * density).round();
-        let dialog_h = (460.0 * density).round();
-
-        View::new()
-            .style(
-                Style::new()
-                    .width(dialog_w)
-                    .height(dialog_h)
-                    .background(tc.surface_elevated)
-                    .corner_radius(Radius::Px(12.0))
-                    .border(1.0, tc.border)
-                    .overflow(Overflow::Hidden)
-                    .column()
-                    .gap(Space::Px(0.0)),
-            )
-            .children(vec![header, sep(), body_row, sep(), footer])
-            .role(Role::Dialog)
-            .label("Preferences")
     }
 
     // ── Category panels ──────────────────────────────────────────────────
@@ -642,7 +569,6 @@ impl PreferencesState {
             let browse_btn = widgets::button("Browse\u{2026}")
                 .variant(widgets::ButtonVariant::Secondary)
                 .build()
-                .with_style(|s| s.flex_shrink(0.0))
                 .on_click(move || {
                     let mut config = FileDialogConfig::new().title("Choose Default Save Directory");
                     let current = save_dir.get_untracked();
@@ -701,7 +627,6 @@ impl PreferencesState {
                 .variant(widgets::ButtonVariant::Secondary)
                 .disabled(recent_count == 0)
                 .build()
-                .with_style(|s| s.flex_shrink(0.0))
                 .on_click({
                     let shared = self.shared_settings.clone();
                     let rev = self.settings_revision.clone();
@@ -746,7 +671,6 @@ impl PreferencesState {
                     .key("prefs-default-zoom")
                     .range(25.0, 400.0)
                     .step(25.0)
-                    .precision(0)
                     .on_change({
                         let live = self.live.clone();
                         move |pct: f32| live.set_default_zoom(pct / 100.0)
