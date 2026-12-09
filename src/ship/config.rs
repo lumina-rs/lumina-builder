@@ -302,10 +302,11 @@ path = "src/main.rs"
     #[test]
     fn build_ship_config_separates_display_and_binary_name_and_respects_cargo_meta() {
         let mut project = Project::new("Order History");
+        assert!(!project.ship.universal_binary);
         project.metadata.app_version = "0.2.0".into();
         project.metadata.description = "Track customer orders".into();
         project.metadata.authors = vec!["Acme Studio".into()];
-        project.ship.universal_binary = false;
+        project.ship.universal_binary = true;
 
         let meta = ExportedCrateMeta {
             binary_name: "custom-orders-bin".into(),
@@ -325,7 +326,7 @@ path = "src/main.rs"
             Some("Track customer orders")
         );
         assert_eq!(cfg.package.authors, vec!["Acme Studio"]);
-        assert!(!cfg.package.universal_binary);
+        assert!(cfg.package.universal_binary);
         assert_eq!(cfg.package.formats, vec!["app", "dmg"]);
         assert!(cfg.icons.source.is_none());
         assert!(cfg.macos.is_some());

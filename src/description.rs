@@ -1649,7 +1649,9 @@ pub struct ShipSettings {
     pub formats: BTreeMap<String, Vec<String>>,
 
     /// Build a macOS universal binary (`arm64` + `x86_64` via `lipo`).
-    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    /// Defaults to `false` so single-arch macOS hosts without the secondary
+    /// target installed are immediately ready to ship.
+    #[serde(default, skip_serializing_if = "is_false")]
     pub universal_binary: bool,
 
     /// Freedesktop / macOS category for Linux desktop entries (e.g. `"Utility"`).
@@ -1706,7 +1708,7 @@ impl Default for ShipSettings {
         Self {
             identifier: None,
             formats: BTreeMap::new(),
-            universal_binary: true,
+            universal_binary: false,
             linux_category: None,
             linux_desktop_entry: true,
             macos_signing_identity: None,

@@ -171,7 +171,7 @@ impl DistributeViewState {
             macos_team_id: TextFieldState::new(""),
             windows_thumbprint: TextFieldState::new(""),
             windows_timestamp_url: TextFieldState::new(""),
-            universal_toggle: Signal::new(true),
+            universal_toggle: Signal::new(false),
             linux_desktop_toggle: Signal::new(true),
             linux_cat_idx: Signal::new(Some(0)),
             linux_cat_open: Signal::new(false),
@@ -521,34 +521,27 @@ impl DistributeViewState {
             };
             let border_color = if selected { tc.primary } else { tc.border };
 
-            let mut row = vstack(row_lines)
+            let sel_sig = self.selected_platform.clone();
+            let row = vstack(row_lines)
                 .gap(Space::Px(2.0))
                 .build()
+                .key(format!("dist-target-{}", target.as_str()))
                 .with_style(move |s| {
                     s.width_percent(100.0)
                         .padding_vh(Space::Px(8.0), Space::Px(10.0))
                         .background(bg)
                         .border(1.0, border_color)
                         .corner_radius(Radius::Px(6.0))
-                        .cursor(if buildable {
-                            CursorStyle::Pointer
-                        } else {
-                            CursorStyle::Default
-                        })
+                        .cursor(CursorStyle::Pointer)
                 })
+                .hover_style(StyleOverride::new().background(if selected {
+                    tc.primary.with_alpha(0.16)
+                } else {
+                    tc.hover_overlay
+                }))
                 .role(Role::RadioButton)
-                .label(format!("{name_lbl} target ({badge_text})"));
-
-            if buildable {
-                let sel_sig = self.selected_platform.clone();
-                row = row
-                    .hover_style(StyleOverride::new().background(if selected {
-                        tc.primary.with_alpha(0.16)
-                    } else {
-                        tc.hover_overlay
-                    }))
-                    .on_click(move || sel_sig.set(target));
-            }
+                .label(format!("{name_lbl} target ({badge_text})"))
+                .on_click(move || sel_sig.set(target));
             target_rows.push(row);
         }
 
