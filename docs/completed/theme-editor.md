@@ -3,7 +3,7 @@
 **Status:** complete — foundation (`lumina-ui` `ed390ff`, `lumina-builder` `0b3cc7c` + `8a7de9b`), Slice 0 (`lumina-ui` `a8f18ba`), Slice 1 MVP (`19e7c57`), Slice 2 Deep Polish (`9984980`), and Slice 3 (paired Light/Dark project themes & status-bar contrast health integration) have landed.
 **Scope:** a dedicated visual Theme Editor inside `lumina-builder` (`WorkspaceMode::Theme`) backed by a perceptual token-derivation layer in `lumina-ui`, allowing users to design, stress-test, diff, and export cohesive themes without manually editing 400+ flat widget fields.
 
-This plan is written against what `lumina`, `lumina-ui`, and `lumina-builder` actually implement today. It supersedes the 4-bullet placeholder under [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) §3.2 while leaving §3.1/§3.3 (per-widget custom token bindings on `NodeStyle`) orthogonally scoped for later.
+This plan is written against what `lumina`, `lumina-ui`, and `lumina-builder` actually implement today. It supersedes the 4-bullet placeholder under [`IMPLEMENTATION_PLAN.md`](../implementation_plans/IMPLEMENTATION_PLAN.md) §3.2 while leaving §3.1/§3.3 (per-widget custom token bindings on `NodeStyle`) orthogonally scoped for later.
 
 ---
 

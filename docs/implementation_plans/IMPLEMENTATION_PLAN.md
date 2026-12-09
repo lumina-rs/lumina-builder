@@ -1351,7 +1351,7 @@ Themes aren't static files — they're reactive signals that propagate across th
 - [x] **Theme Editor Deep Polish (Slice 2)**: targeted **Widgets** override tab with `$materials` linkage to §1.15, bidirectional specimen cross-highlighting, `split_view` Side-by-Side Diff, `$palette` manager, and live builder-chrome preview toggle.
 - [x] **Paired Light/Dark Themes & Contrast Health (Slice 3)**: optional `ProjectCustomTheme::dark_source` exporting `ThemeContext::new(light, dark)` + dark `index.html` media query, Light/Dark pole switcher & `Paired Pole` Split Diff, and status-bar contrast warning pill jumping directly to the contrast audit.
 
-See [`theme-editor.md`](theme-editor.md) for the full architecture, cascade map, UX spec, and phased slices (Slices 0–3).
+See [`../completed/theme-editor.md`](../completed/theme-editor.md) for the full architecture, cascade map, UX spec, and completed slices (Slices 0–3).
 
 ### 3.3 Reactive Propagation
 
