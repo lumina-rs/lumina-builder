@@ -12,6 +12,8 @@ mod export_dialog;
 mod icons;
 mod inspector;
 mod keyboard_directory;
+mod materials;
+mod materials_view;
 mod palette;
 mod preferences;
 mod preferences_dialog;

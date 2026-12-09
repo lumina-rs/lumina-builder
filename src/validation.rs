@@ -17,12 +17,12 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use lumina::Dimension;
+use lumina::{Color, Dimension, MaterialConfig};
 
 use crate::canvas::MAX_ZOOM;
 use crate::description::{
-    ColorValue, Edges, NodeStyle, Project, RepeaterBinding, SCHEMA_VERSION, Screen, Widget,
-    WidgetNode,
+    ColorValue, Edges, MaterialRef, NodeStyle, Project, RepeaterBinding, SCHEMA_VERSION, Screen,
+    Widget, WidgetNode,
 };
 
 // =============================================================================
@@ -68,6 +68,10 @@ const JSON_LEVELS_IN_NODE: usize = 3;
 /// JSON levels between a custom widget's object and one of its property
 /// values: `widget` and `properties`.
 const JSON_LEVELS_ABOVE_PROPERTY: usize = 2;
+
+/// JSON levels opened by an inline material on a node: `style` → `material` →
+/// `value` → `config` → `backdrop` → `ramp` → `from` array.
+const JSON_LEVELS_INLINE_MATERIAL: usize = 7;
 
 /// How deep a tree of ordinary widgets may nest, the root counting as one.
 /// A widget at depth `d` has its object at JSON level
@@ -240,6 +244,19 @@ pub fn validate(project: &Project) -> Result<(), InvalidProject> {
         });
     }
 
+    for (name, def) in &project.materials {
+        let place = format!("Material \u{201C}{name}\u{201D}");
+        let mut on_material = Checker {
+            place: &place,
+            id: None,
+            problems: &mut problems,
+        };
+        if name.trim().is_empty() {
+            on_material.report("a named material cannot have an empty name");
+        }
+        on_material.material_config("material", &def.config);
+    }
+
     let mut ids = HashSet::new();
     for screen in &project.screens {
         check_screen(screen, &mut ids, &mut problems);
@@ -403,13 +420,16 @@ impl Checker<'_> {
     }
 
     fn depth(&mut self, node: &WidgetNode, depth: usize) {
-        let levels_in_node = match &node.widget {
+        let mut levels_in_node = match &node.widget {
             Widget::Custom { properties, .. } => {
                 let deepest = properties.values().map(json_depth).max().unwrap_or(0);
                 JSON_LEVELS_IN_NODE.max(JSON_LEVELS_ABOVE_PROPERTY + deepest)
             }
             _ => JSON_LEVELS_IN_NODE,
         };
+        if matches!(node.style.material, Some(MaterialRef::Inline(_))) {
+            levels_in_node = levels_in_node.max(JSON_LEVELS_INLINE_MATERIAL);
+        }
         // The root's object is one level below the screen's, and each level
         // of the tree adds a `children` array and an object.
         let node_level = JSON_LEVELS_ABOVE_ROOT + 2 * depth - 1;
@@ -443,8 +463,170 @@ impl Checker<'_> {
         self.optional("border_width", style.border_width, NON_NEGATIVE);
         self.color("border_color", style.border_color.as_ref());
         self.optional("opacity", style.opacity, UNIT);
+        if let Some(MaterialRef::Inline(def)) = &style.material {
+            self.material_config("material", &def.config);
+        }
         self.optional("font_size", style.font_size, FONT_SIZE);
         self.color("text_color", style.text_color.as_ref());
+    }
+
+    fn linear_color(&mut self, field: &str, color: Color) {
+        self.number(&format!("{field}.r"), color.r, NUMBER);
+        self.number(&format!("{field}.g"), color.g, NUMBER);
+        self.number(&format!("{field}.b"), color.b, NUMBER);
+        self.number(&format!("{field}.a"), color.a, UNIT);
+    }
+
+    fn material_config(&mut self, prefix: &str, cfg: &MaterialConfig) {
+        if let Some(bc) = &cfg.backdrop {
+            self.number(
+                &format!("{prefix}.blur_radius"),
+                bc.blur_radius,
+                NON_NEGATIVE,
+            );
+            self.number(
+                &format!("{prefix}.capture_scale"),
+                bc.capture_scale,
+                Bounds::new(0.125, 1.0),
+            );
+            self.number(&format!("{prefix}.vibrancy"), bc.vibrancy, NON_NEGATIVE);
+            self.number(
+                &format!("{prefix}.brightness"),
+                bc.brightness,
+                Bounds::new(-1.0, 1.0),
+            );
+            self.number(
+                &format!("{prefix}.effect_strength"),
+                bc.effect_strength,
+                UNIT,
+            );
+            self.number(
+                &format!("{prefix}.noise_intensity"),
+                bc.noise_intensity,
+                UNIT,
+            );
+            self.number(
+                &format!("{prefix}.displacement_strength"),
+                bc.displacement_strength,
+                NON_NEGATIVE,
+            );
+            self.number(
+                &format!("{prefix}.displacement_edge_strength"),
+                bc.displacement_edge_strength,
+                NON_NEGATIVE,
+            );
+            self.number(
+                &format!("{prefix}.displacement_edge_width"),
+                bc.displacement_edge_width,
+                NON_NEGATIVE,
+            );
+            self.number(
+                &format!("{prefix}.displacement_edge_pull"),
+                bc.displacement_edge_pull,
+                NON_NEGATIVE,
+            );
+            self.number(
+                &format!("{prefix}.displacement_ior"),
+                bc.displacement_ior,
+                Bounds::new(1.0, 5.0),
+            );
+            self.linear_color(&format!("{prefix}.glass_fill_color"), bc.glass_fill_color);
+            self.linear_color(&format!("{prefix}.tint"), bc.tint);
+            self.number(&format!("{prefix}.rim_width"), bc.rim_width, NON_NEGATIVE);
+            self.linear_color(&format!("{prefix}.rim_fill_color"), bc.rim_fill_color);
+            self.number(
+                &format!("{prefix}.rim_brightness"),
+                bc.rim_brightness,
+                Bounds::new(-1.0, 1.0),
+            );
+            if let Some(fallback) = bc.solid_fallback_color {
+                self.linear_color(&format!("{prefix}.solid_fallback_color"), fallback);
+            }
+        }
+        self.number(
+            &format!("{prefix}.specular_intensity"),
+            cfg.specular_intensity,
+            NON_NEGATIVE,
+        );
+        self.number(
+            &format!("{prefix}.specular_power"),
+            cfg.specular_power,
+            Bounds::new(0.5, 256.0),
+        );
+        self.number(
+            &format!("{prefix}.fresnel_intensity"),
+            cfg.fresnel_intensity,
+            NON_NEGATIVE,
+        );
+        self.number(
+            &format!("{prefix}.light_position.x"),
+            cfg.light_position[0],
+            UNIT,
+        );
+        self.number(
+            &format!("{prefix}.light_position.y"),
+            cfg.light_position[1],
+            UNIT,
+        );
+        self.number(
+            &format!("{prefix}.lighting_strength"),
+            cfg.lighting_strength,
+            UNIT,
+        );
+        self.number(
+            &format!("{prefix}.surface_effect_intensity"),
+            cfg.surface_effect_intensity,
+            UNIT,
+        );
+        self.number(
+            &format!("{prefix}.surface_effect_chromatic"),
+            cfg.surface_effect_chromatic,
+            NON_NEGATIVE,
+        );
+        self.number(
+            &format!("{prefix}.surface_effect_speed"),
+            cfg.surface_effect_speed,
+            NON_NEGATIVE,
+        );
+        self.number(
+            &format!("{prefix}.bevel_intensity"),
+            cfg.bevel_intensity,
+            UNIT,
+        );
+        self.number(
+            &format!("{prefix}.bevel_spread"),
+            cfg.bevel_spread,
+            NON_NEGATIVE,
+        );
+        self.linear_color(&format!("{prefix}.bevel_color"), cfg.bevel_color);
+        self.number(
+            &format!("{prefix}.corner_smoothing"),
+            cfg.corner_smoothing,
+            UNIT,
+        );
+        if let Some(border) = &cfg.border {
+            for (i, w) in border.widths.iter().enumerate() {
+                self.number(&format!("{prefix}.border.width[{i}]"), *w, NON_NEGATIVE);
+            }
+            for (i, c) in border.colors.iter().enumerate() {
+                self.linear_color(&format!("{prefix}.border.color[{i}]"), *c);
+            }
+        }
+        for (i, s) in cfg.shadows.iter().enumerate() {
+            self.number(
+                &format!("{prefix}.shadows[{i}].offset.x"),
+                s.offset[0],
+                NUMBER,
+            );
+            self.number(
+                &format!("{prefix}.shadows[{i}].offset.y"),
+                s.offset[1],
+                NUMBER,
+            );
+            self.number(&format!("{prefix}.shadows[{i}].blur"), s.blur, NON_NEGATIVE);
+            self.number(&format!("{prefix}.shadows[{i}].spread"), s.spread, NUMBER);
+            self.linear_color(&format!("{prefix}.shadows[{i}].color"), s.color);
+        }
     }
 
     fn repeater(&mut self, repeater: &RepeaterBinding) {
@@ -875,5 +1057,41 @@ mod tests {
                  row_count is 10001; it must be from 0 to 10000"
             )
         );
+    }
+
+    #[test]
+    fn valid_named_and_inline_materials_pass_validation() {
+        let mut project = Project::new("Materials");
+        let frosted =
+            crate::description::MaterialPreset::LiquidGlass.to_def(lumina::ColorScheme::Light);
+        project
+            .materials
+            .insert("Sidebar Glass".to_string(), frosted.clone());
+        project.screens[0].root.children.push(
+            WidgetNode::new(Widget::Panel { glass: None }).with_style(NodeStyle {
+                material: Some(MaterialRef::Named("Sidebar Glass".to_string())),
+                ..Default::default()
+            }),
+        );
+        project.screens[0].root.children.push(
+            WidgetNode::new(Widget::Panel { glass: None }).with_style(NodeStyle {
+                material: Some(MaterialRef::Inline(Box::new(frosted))),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(validate(&project), Ok(()));
+    }
+
+    #[test]
+    fn invalid_material_name_or_out_of_range_blur_is_rejected() {
+        let mut project = Project::new("BadMaterial");
+        let mut bad_def = crate::description::MaterialDef::default();
+        bad_def.config.backdrop = Some(lumina::BackdropConfig::default().blur_radius(-4.0));
+        project.materials.insert("   ".to_string(), bad_def);
+
+        let err = validate(&project).expect_err("should reject empty name and negative blur");
+        let msg = err.to_string();
+        assert!(msg.contains("empty name"), "got: {msg}");
+        assert!(msg.contains("blur_radius"), "got: {msg}");
     }
 }

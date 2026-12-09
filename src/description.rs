@@ -14,6 +14,8 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::materials::{MaterialDef, MaterialPreset, MaterialPresetCategory, MaterialRef};
+
 // =============================================================================
 // Node Identity
 // =============================================================================
@@ -454,6 +456,10 @@ pub struct NodeStyle {
     pub border_color: Option<ColorValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opacity: Option<f32>,
+    /// Composable optical material reference (named project material, built-in
+    /// engine preset, or one-off inline definition).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<MaterialRef>,
 
     // ── Text ────────────────────────────────────────────────────────────
     /// Ramp tier the text is set in. `font_size` overrides the tier's size
@@ -1440,6 +1446,14 @@ impl AppTheme {
         }
     }
 
+    /// The light/dark color scheme corresponding to this app theme.
+    pub const fn color_scheme(&self) -> lumina::ColorScheme {
+        match self {
+            Self::Obsidian => lumina::ColorScheme::Dark,
+            Self::Frosted | Self::HighContrast => lumina::ColorScheme::Light,
+        }
+    }
+
     /// Creates an `AppTheme` from an index into [`ALL`].
     pub fn from_index(i: usize) -> Self {
         match i {
@@ -1477,6 +1491,10 @@ pub struct Project {
     /// Remembered export settings (output crate directory).
     #[serde(default, skip_serializing_if = "ExportSettings::is_empty")]
     pub export: ExportSettings,
+
+    /// Reusable named materials authored in the Materials view.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub materials: BTreeMap<String, MaterialDef>,
 }
 
 /// Persisted export configuration stored on a `.lumina` project file.
@@ -1536,6 +1554,7 @@ impl Project {
             screens: vec![Screen::start("Main")],
             app_theme: AppTheme::default(),
             export: ExportSettings::default(),
+            materials: BTreeMap::new(),
         }
     }
 
@@ -2257,6 +2276,7 @@ mod tests {
             screens: vec![Screen::new("Only")],
             app_theme: AppTheme::default(),
             export: ExportSettings::default(),
+            materials: BTreeMap::new(),
         };
         // "Only" has is_start=false, but it's the first screen
         assert_eq!(project.start_screen().unwrap().name, "Only");

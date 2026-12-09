@@ -63,14 +63,26 @@ pub struct HandlerIdent {
     pub fn_name: String,
 }
 
-/// The resolved identifier maps for a whole project: screens (route + view fn)
-/// and event handlers, plus name → ident lookups used during event lowering.
+/// One named material's resolved Rust function identifier.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MaterialIdent {
+    /// The material's display name (key in `Project::materials`).
+    pub name: String,
+    /// The snake_case constructor function name in `ui.rs` (e.g. `frosted_sidebar_material`).
+    pub fn_name: String,
+}
+
+/// The resolved identifier maps for a whole project: screens (route + view fn),
+/// event handlers, and named materials, plus name → ident lookups used during
+/// lowering.
 #[derive(Debug, Clone)]
 pub struct IdentMap {
     screens: Vec<ScreenIdent>,
     route_by_name: HashMap<String, usize>,
     handlers: Vec<HandlerIdent>,
     handler_by_name: HashMap<String, usize>,
+    materials: Vec<MaterialIdent>,
+    material_by_name: HashMap<String, usize>,
 }
 
 impl IdentMap {
@@ -116,12 +128,39 @@ impl IdentMap {
             handlers.push(HandlerIdent { name, fn_name });
         }
 
+        let mut material_dedup = Deduper::new();
+        let mut materials = Vec::with_capacity(project.materials.len());
+        let mut material_by_name = HashMap::new();
+        for name in project.materials.keys() {
+            let base = format!("{}_material", sanitize_handler(name));
+            let fn_name = material_dedup.unique(&base);
+            material_by_name.insert(name.clone(), materials.len());
+            materials.push(MaterialIdent {
+                name: name.clone(),
+                fn_name,
+            });
+        }
+
         Self {
             screens,
             route_by_name,
             handlers,
             handler_by_name,
+            materials,
+            material_by_name,
         }
+    }
+
+    /// The resolved named materials, in `BTreeMap` key order.
+    pub fn materials(&self) -> &[MaterialIdent] {
+        &self.materials
+    }
+
+    /// The constructor function name in `ui.rs` for a named material.
+    pub fn material_fn(&self, material_name: &str) -> Option<&str> {
+        self.material_by_name
+            .get(material_name)
+            .map(|&i| self.materials[i].fn_name.as_str())
     }
 
     /// The resolved screens, in project order.

@@ -23,10 +23,12 @@ use lumina_ui::{Radius, ScrollController, ScrollState};
 
 use crate::description::{
     AlignItems, BadgeVariant, ButtonVariant, ColorValue, Dimension, Edges, EventAction,
-    FontWeight as DescFontWeight, ImageFit, JustifyContent, NavMode, NodeStyle, Project,
-    RepeaterBinding, Screen, TableColumnDef, TextTier as DescTextTier, Widget, WidgetNode,
+    FontWeight as DescFontWeight, ImageFit, JustifyContent, MaterialDef, MaterialPreset,
+    MaterialRef, NavMode, NodeStyle, Project, RepeaterBinding, Screen, TableColumnDef,
+    TextTier as DescTextTier, Widget, WidgetNode,
 };
 use crate::edit;
+use crate::materials::unique_material_name;
 use crate::undo::UndoStack;
 use crate::validation::{
     Bounds, FONT_SIZE, NON_NEGATIVE, NUMBER, PRECISION, PREVIEW_COUNT, SCREEN_SIZE, TABLE_ROWS,
@@ -130,6 +132,9 @@ impl EditorCache {
 // Inspector State
 // =============================================================================
 
+/// Callback invoked when the user clicks "Edit in Materials" in the Inspector.
+type EditMaterialCallback = Rc<dyn Fn(&MaterialRef, usize, &str)>;
+
 /// Inspector state — reads selection and document to show property editors.
 /// Owns a per-selection state cache so interactive widgets (text fields,
 /// select dropdowns, number inputs) persist across reactive rebuilds.
@@ -145,6 +150,9 @@ pub struct InspectorState {
     expanded_style_sections: Signal<HashSet<&'static str>>,
     /// Scroll state for the inspector panel.
     pub scroll: ScrollController,
+    /// Optional callback invoked by the Material picker's "Edit in Materials"
+    /// action: `(material_ref, screen_idx, node_id)`.
+    on_edit_material: Option<EditMaterialCallback>,
 }
 
 impl InspectorState {
@@ -164,7 +172,18 @@ impl InspectorState {
             cache: Rc::new(RefCell::new(EditorCache::default())),
             expanded_style_sections: Signal::new(HashSet::new()),
             scroll: ScrollController::new(0.0, 0.0).key_prefix("inspector"),
+            on_edit_material: None,
         }
+    }
+
+    /// Registers a callback that opens the dedicated Materials view for the
+    /// given material reference.
+    pub fn with_edit_material(
+        mut self,
+        handler: impl Fn(&MaterialRef, usize, &str) + 'static,
+    ) -> Self {
+        self.on_edit_material = Some(Rc::new(handler));
+        self
     }
 
     /// Builds the inspector panel view.
@@ -335,10 +354,13 @@ impl InspectorState {
             &edits,
             &self.cache,
             id,
+            idx,
+            &proj,
             &node.widget,
             &node.style,
             &expanded,
             &self.expanded_style_sections,
+            self.on_edit_material.as_ref(),
             &*theme,
         );
         sections.push(divider().build());
@@ -3190,6 +3212,7 @@ fn style_override_counts(style: &NodeStyle) -> [(&'static str, usize); 7] {
         style.border_width.is_some(),
         style.background.is_some(),
         style.border_color.is_some(),
+        style.material.is_some(),
     ]
     .into_iter()
     .filter(|&b| b)
@@ -3354,15 +3377,208 @@ fn make_enum_options<T: Copy + 'static>(
     opts
 }
 
+/// Lightweight Material picker row inside the Visual style section (§1.15).
+///
+/// Full material authoring lives in the dedicated Materials workspace view;
+/// here the widget inspector keeps only a compact selector (`None`, project
+/// materials, built-in presets, or `Inline`) plus quick actions:
+/// - **Edit in Materials** — jumps to the Materials view with this material active
+/// - **Detach** — copies a named/preset material into a widget-local inline copy
+/// - **Save as Named** — promotes an inline material into `Project::materials`
+#[allow(clippy::too_many_arguments)]
+fn material_picker_row(
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    node_id: &str,
+    screen_idx: usize,
+    project: &Project,
+    current: Option<&MaterialRef>,
+    on_edit_material: Option<&EditMaterialCallback>,
+    theme: &dyn lumina_ui::theme::Theme,
+) -> View {
+    let tc = theme.colors();
+    let caption = theme.text_style(TextTier::Caption);
+
+    let mut options: Vec<SelectOption> = Vec::new();
+    let mut selected_idx = 0_usize;
+
+    // 0: None
+    options.push(select_option("None").on_select({
+        let doc = doc.clone();
+        let id = node_id.to_string();
+        move || {
+            let id = id.clone();
+            doc.update_node(&id, |n| n.style.material = None);
+        }
+    }));
+
+    // Named project materials
+    for name in project.materials.keys() {
+        let idx = options.len();
+        if matches!(current, Some(MaterialRef::Named(n)) if n == name) {
+            selected_idx = idx;
+        }
+        options.push(select_option(format!("{name} (Project)")).on_select({
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            let mat_name = name.clone();
+            move || {
+                let id = id.clone();
+                let mat_name = mat_name.clone();
+                doc.update_node(&id, move |n| {
+                    n.style.material = Some(MaterialRef::Named(mat_name));
+                });
+            }
+        }));
+    }
+
+    // Built-in engine presets
+    for &preset in MaterialPreset::ALL {
+        let idx = options.len();
+        if matches!(current, Some(MaterialRef::Preset(p)) if *p == preset) {
+            selected_idx = idx;
+        }
+        options.push(select_option(preset.label()).on_select({
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            move || {
+                let id = id.clone();
+                doc.update_node(&id, move |n| {
+                    n.style.material = Some(MaterialRef::Preset(preset));
+                });
+            }
+        }));
+    }
+
+    // If this node currently holds an inline material, include it as the
+    // active option so the select trigger reads cleanly.
+    if matches!(current, Some(MaterialRef::Inline(_))) {
+        selected_idx = options.len();
+        options.push(select_option("Custom (Inline)"));
+    }
+
+    let sel_sig = cache
+        .borrow_mut()
+        .enum_signal("__style_material__", selected_idx);
+    let open_sig = cache
+        .borrow_mut()
+        .bool_signal("__style_material_open__", false);
+
+    let picker = select_items(&options, &sel_sig, &open_sig)
+        .build()
+        .with_style(|s| s.width_percent(100.0));
+
+    let mut children = vec![
+        label("Material")
+            .typography(caption)
+            .color(tc.text_secondary)
+            .build(),
+        picker,
+    ];
+
+    if let Some(mat_ref) = current {
+        let mut actions: Vec<View> = Vec::new();
+        if let Some(on_edit) = on_edit_material {
+            let cb = Rc::clone(on_edit);
+            let mat_clone = mat_ref.clone();
+            let id = node_id.to_string();
+            actions.push(
+                widgets::button("Edit in Materials")
+                    .variant(widgets::ButtonVariant::Secondary)
+                    .build()
+                    .on_click(move || cb(&mat_clone, screen_idx, &id)),
+            );
+        }
+
+        match mat_ref {
+            MaterialRef::Named(_) | MaterialRef::Preset(_) => {
+                let resolved_cfg =
+                    mat_ref.resolve_config(&project.materials, project.app_theme.color_scheme());
+                if let Some(cfg) = resolved_cfg {
+                    let base_preset = match mat_ref {
+                        MaterialRef::Preset(p) => Some(*p),
+                        MaterialRef::Named(n) => {
+                            project.materials.get(n).and_then(|d| d.base_preset)
+                        }
+                        MaterialRef::Inline(_) => None,
+                    };
+                    let doc = doc.clone();
+                    let id = node_id.to_string();
+                    actions.push(
+                        widgets::button("Detach")
+                            .variant(widgets::ButtonVariant::Ghost)
+                            .build()
+                            .on_click(move || {
+                                let id = id.clone();
+                                let def = MaterialDef {
+                                    config: cfg.clone(),
+                                    base_preset,
+                                };
+                                doc.update_node(&id, move |n| {
+                                    n.style.material = Some(MaterialRef::Inline(Box::new(def)));
+                                });
+                            }),
+                    );
+                }
+            }
+            MaterialRef::Inline(def) => {
+                let project_sig = doc.project.clone();
+                let undo = doc.undo.clone();
+                let toasts = doc.toasts.clone();
+                let id = node_id.to_string();
+                let def = (**def).clone();
+                actions.push(
+                    widgets::button("Save as Named")
+                        .variant(widgets::ButtonVariant::Ghost)
+                        .build()
+                        .on_click(move || {
+                            let id = id.clone();
+                            let def = def.clone();
+                            edit::commit(&project_sig, &undo, &toasts, move |proj| {
+                                let base = def
+                                    .base_preset
+                                    .map_or("Custom Material", MaterialPreset::label);
+                                let name = unique_material_name(&proj.materials, base);
+                                proj.materials.insert(name.clone(), def);
+                                if let Some(screen) = proj.screens.get_mut(screen_idx)
+                                    && let Some(node) = screen.root.find_node_mut(&id)
+                                {
+                                    node.style.material = Some(MaterialRef::Named(name));
+                                }
+                            });
+                        }),
+                );
+            }
+        }
+
+        if !actions.is_empty() {
+            children.push(
+                hstack(actions)
+                    .gap(Space::Xs)
+                    .align(lumina::AlignItems::Center)
+                    .build(),
+            );
+        }
+    }
+
+    vstack(children)
+        .gap(Space::Xs)
+        .build()
+        .with_style(|s| s.width_percent(100.0))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_style_editors(
     doc: &DocRef,
     cache: &Rc<RefCell<EditorCache>>,
     node_id: &str,
+    screen_idx: usize,
+    project: &Project,
     widget: &Widget,
     style: &NodeStyle,
     expanded: &HashSet<&'static str>,
     expanded_signal: &Signal<HashSet<&'static str>>,
+    on_edit_material: Option<&EditMaterialCallback>,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
     let body = theme.text_style(TextTier::Body);
@@ -3566,6 +3782,16 @@ fn build_style_editors(
                     tc.border,
                     theme,
                     |s, v| s.border_color = v,
+                ),
+                material_picker_row(
+                    doc,
+                    cache,
+                    node_id,
+                    screen_idx,
+                    project,
+                    style.material.as_ref(),
+                    on_edit_material,
+                    theme,
                 ),
             ]
         },

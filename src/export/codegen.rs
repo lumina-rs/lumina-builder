@@ -85,11 +85,18 @@ struct ResolvedScreen {
     body: LoweredTree,
 }
 
+/// One named material resolved to its function name and source expression.
+struct ResolvedMaterial {
+    fn_name: String,
+    expr: String,
+}
+
 /// Every screen resolved, plus the `UiState` the stateful widgets among them
-/// claimed.
+/// claimed, and any named project materials.
 struct ResolvedProject {
     screens: Vec<ResolvedScreen>,
     ui_fields: Vec<UiField>,
+    materials: Vec<ResolvedMaterial>,
     /// Whether any widget lowered to a stand-in (design §8).
     placeholders: bool,
 }
@@ -108,9 +115,20 @@ fn resolve_screens(project: &Project, idents: &IdentMap) -> Result<ResolvedProje
             body: lowerer.screen(screen)?,
         });
     }
+    let materials = idents
+        .materials()
+        .iter()
+        .filter_map(|m| {
+            project.materials.get(&m.name).map(|def| ResolvedMaterial {
+                fn_name: m.fn_name.clone(),
+                expr: crate::materials::emit_material_expr(&def.config),
+            })
+        })
+        .collect();
     Ok(ResolvedProject {
         screens,
         ui_fields: lowerer.fields().to_vec(),
+        materials,
         placeholders: lowerer.has_placeholders(),
     })
 }
@@ -206,12 +224,26 @@ const UI_HEADER_PLACEHOLDERS: &str = "\
 /// re-export, paired with the module they come from. The import list is built
 /// by looking for them in the emitted source, so it can never name something
 /// the bodies stopped using.
-const EXTRA_IMPORTS: [(&str, &str); 6] = [
+const EXTRA_IMPORTS: [(&str, &str); 20] = [
+    ("lumina", "AdaptiveVibrancyConfig"),
     ("lumina", "AlignItems"),
+    ("lumina", "BackdropConfig"),
+    ("lumina", "BlendSpace"),
+    ("lumina", "BlurAlgorithm"),
+    ("lumina", "BlurRamp"),
+    ("lumina", "ColorScheme"),
     ("lumina", "Dimension"),
+    ("lumina", "DisplacementShape"),
     ("lumina", "FontWeight"),
+    ("lumina", "GlassVariant"),
     ("lumina", "JustifyContent"),
+    ("lumina", "LightingMode"),
+    ("lumina", "Material"),
     ("lumina", "RichText"),
+    ("lumina", "Shadow"),
+    ("lumina", "ShadowMode"),
+    ("lumina", "SurfaceEffect"),
+    ("lumina", "VibrancyBlendMode"),
     ("lumina_ui::theme", "TextTier"),
 ];
 
@@ -221,7 +253,12 @@ fn extra_imports(body: &str) -> (String, String) {
     let line = |module: &str| {
         let used: Vec<&str> = EXTRA_IMPORTS
             .iter()
-            .filter(|(m, symbol)| *m == module && body.contains(&format!("{symbol}::")))
+            .filter(|(m, symbol)| {
+                *m == module
+                    && (body.contains(&format!("{symbol}::"))
+                        || body.contains(&format!("{symbol} {{"))
+                        || body.contains(&format!("-> {symbol}")))
+            })
             .map(|(_, symbol)| *symbol)
             .collect();
         match used.len() {
@@ -234,9 +271,10 @@ fn extra_imports(body: &str) -> (String, String) {
 }
 
 /// Emits `ui.rs`: the `Screen` enum, `UiState`, the `view` stack,
-/// `screen_label`, and one `{name}_view` per screen.
+/// `screen_label`, named material constructors, and one `{name}_view` per screen.
 fn ui_rs(resolved: &ResolvedProject) -> String {
-    let bodies = screen_views(resolved);
+    let mut bodies = material_fns(resolved);
+    bodies.push_str(&screen_views(resolved));
 
     let mut out = String::new();
     out.push_str(UI_HEADER);
@@ -339,6 +377,19 @@ fn emit_ui_state(out: &mut String, fields: &[UiField]) {
     out.push_str("        }\n");
     out.push_str("    }\n");
     out.push_str("}\n\n");
+}
+
+/// Emits one constructor function per named material in `Project::materials`.
+fn material_fns(resolved: &ResolvedProject) -> String {
+    let mut out = String::new();
+    for mat in &resolved.materials {
+        let _ = writeln!(out, "\nfn {}() -> Material {{", mat.fn_name);
+        for line in mat.expr.lines() {
+            let _ = writeln!(out, "    {line}");
+        }
+        out.push_str("}\n");
+    }
+    out
 }
 
 /// Emits every `{name}_view` function, separated by a blank line and preceded

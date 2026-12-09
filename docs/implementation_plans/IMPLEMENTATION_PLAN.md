@@ -762,49 +762,49 @@ Rather than maintaining a second hand-synced copy of `lumina::Material` in `lumi
 
 #### Description Format
 
-- [ ] Canonical serializable material config (in `lumina` behind `serde`, or thin `MaterialDef` wrapper if builder needs sparse `Option` overrides). Stored as JSON, round-trips cleanly.
-- [ ] **Named materials**: `Project` holds `materials: BTreeMap<String, MaterialDef>` — reusable named materials ("Frosted Sidebar", "Vibrant Title Bar", "Card Glass").
-- [ ] **Material references**: `MaterialRef` enum — `Named(String)` | `Preset(String)` | `Inline(MaterialDef)`. `NodeStyle::material` stores `Option<MaterialRef>` so any widget can bind to a material, replacing the Panel-specific `glass: Option<f32>` (which stays backward-compatible sugar).
+- [x] Canonical serializable material config (in `lumina` behind `serde`, wrapped by `MaterialDef` in `lumina-builder`). Stored as JSON, round-trips cleanly.
+- [x] **Named materials**: `Project` holds `materials: BTreeMap<String, MaterialDef>` — reusable named materials ("Frosted Sidebar", "Vibrant Title Bar", "Card Glass").
+- [x] **Material references**: `MaterialRef` enum — `Named(String)` | `Preset(MaterialPreset)` | `Inline(MaterialDef)`. `NodeStyle::material` stores `Option<MaterialRef>` so any widget can bind to a material, replacing the Panel-specific `glass: Option<f32>` (which stays backward-compatible sugar).
 
 #### Material Presets
 
 The engine ships 15+ presets as starting points — pick one, then customize:
 
-- [ ] **Glass family**: Frosted Glass, Frosted Glass Dark, Clear Glass, Liquid Glass, Liquid Glass Lens, Liquid Glass Subtle
-- [ ] **Specialty**: Holographic, Machined Metal, Chrome Bar, Energy Field, Recessed Display
-- [ ] **Functional**: Modal Panel, Touch Surface, Live Data Indicator
-- [ ] Presets are read-only — customizing a preset copies it into the project as a named material and records which preset it started from.
+- [x] **Glass family**: Glass Regular, Glass Clear, Glass Menu, Glass Tooltip, Frosted Glass, Vibrant Dark, Ultra Thin, Thick Glass, Liquid Glass, Liquid Glass Lens, Liquid Glass Subtle
+- [x] **Specialty**: Holographic, Machined Metal, Chrome Bar, Energy Field, Recessed Display
+- [x] **Functional**: Modal Panel, Touch Surface, Live Data Indicator
+- [x] Presets are read-only — customizing a preset copies it into the project as a named material and records which preset it started from.
 
 #### Workspace UI — Dedicated Materials View + Lightweight Inspector
 
 Optical materials (blur, refraction, fresnel, vibrancy) cannot be judged cleanly on a tiny swatch or flat canvas, and 20+ material sliders do not belong in every widget's layout inspector. Split the UX into two surfaces:
 
 **1. Widget Inspector (stays minimal):**
-- [ ] Single `Material` row when a widget is selected: pick None, a built-in Preset, or a Named Project Material.
-- [ ] Quick actions: **"Edit in Materials"** (jumps to the Materials view with that material selected) and **"Detach"** (copies to an inline one-off if needed).
+- [x] Single `Material` row when a widget is selected: pick None, a built-in Preset, or a Named Project Material.
+- [x] Quick actions: **"Edit in Materials"** (jumps to the Materials view with that material selected) and **"Detach"** (copies to an inline one-off if needed).
 
 **2. Dedicated Materials View (top-level workspace mode alongside Screens):**
-- [ ] **Left pane (Materials & Presets):** list of named project materials (create from preset/blank, duplicate, inline rename, delete with unused-reference check, usage count with jump-to-widget) plus built-in preset browser.
-- [ ] **Center stage (`glass_workshop`-style interactive preview):** live draggable/rotatable preview card (reusing `lumina-ui`'s `draggable` and `rotatable` primitives) over a switchable test backdrop — the user's **current app screen**, photo, high-contrast text/stripes, or light/dark surface — rendered through lumina's real compositor pipeline.
-- [ ] **Right pane (Grouped Controls + Copy Rust):** grouped disclosures for Backdrop Blur, Liquid Glass (when displacement != None), Surface & Lighting, Bevel, and Shape, updating live on both the preview stage and every widget using that material across the project.
-- [ ] **"Copy Rust" action:** copies a standalone `Material::new()...build()` snippet for the active material directly to the clipboard.
+- [x] **Left pane (Materials & Presets):** list of named project materials (create from preset/blank, duplicate, inline rename, delete with unused-reference check, usage count with jump-to-widget) plus built-in preset browser.
+- [x] **Center stage (`glass_workshop`-style interactive preview):** live draggable/rotatable preview card (reusing `lumina-ui`'s `draggable` and `rotatable` primitives) over a switchable test backdrop — the user's **current app screen**, photo, high-contrast text/stripes, or light/dark surface — rendered through lumina's real compositor pipeline.
+- [x] **Right pane (Grouped Controls + Copy Rust):** grouped disclosures for Backdrop Blur, Displacement, Surface & Lighting, Bevel & Border, and Shape & Shadows, updating live on both the preview stage and every widget using that material across the project.
+- [x] **"Copy Rust" action:** copies a standalone `Material::new()...build()` snippet for the active material directly to the clipboard.
 
 #### Canvas
 
-- [ ] **Live material rendering**: materials render on the canvas using lumina's full compositor pipeline — what the designer sees is exactly what the exported app produces.
-- [ ] **Material on any widget**: because materials live in `NodeStyle`, they work on Panels, ZStacks, ScrollViews, and other containers.
+- [x] **Live material rendering**: materials render on the canvas using lumina's full compositor pipeline — what the designer sees is exactly what the exported app produces.
+- [x] **Material on any widget**: because materials live in `NodeStyle`, they work on Panels, ZStacks, ScrollViews, and other containers.
 
 #### Export
 
-- [ ] **Named materials export as functions**: each named material generates a `fn material_name() -> Material { ... }` function in `ui.rs`.
-- [ ] **Widget material application**: widgets export with `.material(material_name())` or inline `.material(...)` in their builder chain.
-- [ ] **Panel glass backward compatibility**: `Widget::Panel { glass: Some(20.0) }` without a full material still exports as `.glass(20.0)`.
+- [x] **Named materials export as functions**: each named material generates a `fn material_name() -> Material { ... }` function in `ui.rs`.
+- [x] **Widget material application**: widgets export with `.material(material_name())` or inline `.material(...)` in their builder chain.
+- [x] **Panel glass backward compatibility**: `Widget::Panel { glass: Some(20.0) }` without a full material still exports as `.glass(20.0)`.
 
 #### Upstream Prerequisites
 
-- [ ] **Engine Milestones 1–2 (lumina):** clipped backdrops inside scroll containers and `compositor.rs` consolidation must land before building this so glass renders accurately inside real builder screens and scroll viewports.
-- [ ] **Canonical `serde` material config (lumina):** serialize `Material` / `BackdropConfig` (or a canonical config struct) from `lumina` so the builder does not maintain a duplicate hand-synced schema.
-- [ ] **`Panel::material(...)` and container forwarding (lumina-ui):** `Panel` and containers accept a full `Material` / `BackdropConfig` instead of only `backdrop(blur_radius)`.
+- [x] **Engine Milestone 1 & scroll-backdrop fix (lumina):** clipped backdrops inside scroll containers landed on `main` so glass renders accurately inside real builder screens and scroll viewports.
+- [x] **Canonical `serde` material config (lumina):** serialize `Material` / `BackdropConfig` via `MaterialConfig` from `lumina` so the builder does not maintain a duplicate hand-synced schema.
+- [x] **`Panel::material(...)` and container forwarding (lumina-ui):** `Panel` accepts a full `Material` and non-Panel containers forward via `Style::with_material`.
 
 #### Interactions with Other Sections
 

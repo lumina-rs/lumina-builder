@@ -6,15 +6,15 @@
 //! zoomable surface. Click to select, shift-click for multi-select.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
 #[cfg(feature = "profiler")]
 use web_time::Instant;
 
 use lumina::{
-    Color, CursorStyle, Dimension, DragData, EventResult, FontWeight, GesturePhase, Overflow,
-    Signal, StrokePattern, Style, StyleOverride, View,
+    Color, ColorScheme, CursorStyle, Dimension, DragData, EventResult, FontWeight, GesturePhase,
+    Overflow, Signal, StrokePattern, Style, StyleOverride, View,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
@@ -25,8 +25,8 @@ use lumina_ui::widgets::{
 };
 
 use crate::description::{
-    AppTheme, BadgeVariant, ButtonVariant, FontWeight as DescFontWeight, NodeStyle, Project,
-    RepeaterBinding, Widget, WidgetNode,
+    AppTheme, BadgeVariant, ButtonVariant, FontWeight as DescFontWeight, MaterialDef, NodeStyle,
+    Project, RepeaterBinding, Widget, WidgetNode,
 };
 use crate::edit;
 use crate::preferences::{CanvasBackground, LiveAppearance, parse_hex_color};
@@ -1500,6 +1500,13 @@ impl CanvasState {
 
     /// Iterative post-order render of `root` and its descendants.
     fn render_subtree(&self, root: &WidgetNode, app_theme: &dyn Theme, root_is_root: bool) -> View {
+        let project_snapshot = self.project.get_untracked();
+        let ctx = RenderContext {
+            theme: app_theme,
+            materials: &project_snapshot.materials,
+            scheme: project_snapshot.app_theme.color_scheme(),
+        };
+
         struct Frame<'a> {
             node: &'a WidgetNode,
             is_root: bool,
@@ -1545,14 +1552,9 @@ impl CanvasState {
             }
 
             if current.node.repeater.is_some() {
-                append_repeater_previews(current.node, &mut current.child_views, app_theme);
+                append_repeater_previews(current.node, &mut current.child_views, &ctx);
             }
-            let view = self.node_view(
-                current.node,
-                current.child_views,
-                app_theme,
-                current.is_root,
-            );
+            let view = self.node_view(current.node, current.child_views, &ctx, current.is_root);
             if let Some(mut parent) = parents.pop() {
                 parent.child_views.push(view);
                 current = parent;
@@ -1566,13 +1568,19 @@ impl CanvasState {
     /// of them it previews.
     #[cfg(test)]
     fn render_children(&self, node: &WidgetNode, app_theme: &dyn Theme) -> Vec<View> {
+        let project_snapshot = self.project.get_untracked();
+        let ctx = RenderContext {
+            theme: app_theme,
+            materials: &project_snapshot.materials,
+            scheme: project_snapshot.app_theme.color_scheme(),
+        };
         let mut views: Vec<View> = node
             .children
             .iter()
             .map(|c| self.render_node(c, app_theme))
             .collect();
         if node.repeater.is_some() {
-            append_repeater_previews(node, &mut views, app_theme);
+            append_repeater_previews(node, &mut views, &ctx);
         }
         views
     }
@@ -1588,10 +1596,10 @@ impl CanvasState {
         &self,
         node: &WidgetNode,
         child_views: Vec<View>,
-        app_theme: &dyn Theme,
+        ctx: &RenderContext<'_>,
         is_root: bool,
     ) -> View {
-        let widget_view = build_node_widget(node, child_views, app_theme, is_root);
+        let widget_view = build_node_widget(node, child_views, ctx, is_root);
         self.wrap_node_view(node, widget_view, is_root)
     }
 
@@ -1800,19 +1808,57 @@ fn build_canvas_surface(artboard: View, pan_x: f32, pan_y: f32, zoom: f32, panni
         .child(artboard)
 }
 
+/// Shared project context needed while rendering canvas widgets.
+struct RenderContext<'a> {
+    theme: &'a dyn Theme,
+    materials: &'a BTreeMap<String, MaterialDef>,
+    scheme: ColorScheme,
+}
+
+/// Renders the active screen of `project` as a non-interactive preview surface
+/// for use as a backdrop behind the Materials view's interactive stage card.
+pub fn render_screen_backdrop(project: &Project, screen_idx: usize) -> View {
+    let app_theme = resolve_app_theme(&project.app_theme);
+    let bg = app_theme.colors().background;
+    let ctx = RenderContext {
+        theme: app_theme.as_ref(),
+        materials: &project.materials,
+        scheme: project.app_theme.color_scheme(),
+    };
+    let screen = project
+        .screens
+        .get(screen_idx)
+        .or_else(|| project.screens.first());
+    let content = match screen {
+        Some(s) => render_preview_subtree(&s.root, &ctx),
+        None => View::new(),
+    };
+    View::new()
+        .style(
+            Style::new()
+                .width_percent(100.0)
+                .height_percent(100.0)
+                .background(bg)
+                .overflow(Overflow::Hidden)
+                .column()
+                .gap(Space::Px(0.0)),
+        )
+        .child(content)
+}
+
 #[inline(never)]
 fn build_node_widget(
     node: &WidgetNode,
     child_views: Vec<View>,
-    app_theme: &dyn Theme,
+    ctx: &RenderContext<'_>,
     is_root: bool,
 ) -> View {
     // Render the widget visual (pointer-events disabled), themed with the app theme.
     // Empty containers get a placeholder instead of the invisible zero-sized widget.
     let mut widget_view = if node.widget.is_container() && node.children.is_empty() {
-        build_empty_container_placeholder(node.widget.type_name(), app_theme)
+        build_empty_container_placeholder(node.widget.type_name(), ctx.theme)
     } else {
-        render_widget(&node.widget, &node.style, child_views, app_theme)
+        render_widget(&node.widget, &node.style, child_views, ctx)
     };
 
     // Containers stretch to fill their wrapper's height when the wrapper is
@@ -1830,7 +1876,7 @@ fn build_node_widget(
 }
 
 #[inline(never)]
-fn append_repeater_previews(node: &WidgetNode, views: &mut Vec<View>, app_theme: &dyn Theme) {
+fn append_repeater_previews(node: &WidgetNode, views: &mut Vec<View>, ctx: &RenderContext<'_>) {
     let Some(repeater) = &node.repeater else {
         return;
     };
@@ -1843,7 +1889,7 @@ fn append_repeater_previews(node: &WidgetNode, views: &mut Vec<View>, app_theme:
             if child.hidden {
                 continue;
             }
-            views.push(preview_copy_view(child, i, app_theme));
+            views.push(preview_copy_view(child, i, ctx));
         }
     }
 
@@ -1872,7 +1918,7 @@ fn hidden_node_view() -> View {
 ///
 /// Iterative post-order so a repeater wrapping a maximally deep subtree keeps
 /// O(1) stack usage.
-fn render_preview_subtree(root: &WidgetNode, app_theme: &dyn Theme) -> View {
+fn render_preview_subtree(root: &WidgetNode, ctx: &RenderContext<'_>) -> View {
     struct Frame<'a> {
         node: &'a WidgetNode,
         next_child: usize,
@@ -1909,7 +1955,7 @@ fn render_preview_subtree(root: &WidgetNode, app_theme: &dyn Theme) -> View {
             continue;
         }
 
-        let view = build_preview_node(current.node, current.child_views, app_theme);
+        let view = build_preview_node(current.node, current.child_views, ctx);
         if let Some(mut parent) = parents.pop() {
             parent.child_views.push(view);
             current = parent;
@@ -1920,8 +1966,8 @@ fn render_preview_subtree(root: &WidgetNode, app_theme: &dyn Theme) -> View {
 }
 
 #[inline(never)]
-fn build_preview_node(node: &WidgetNode, child_views: Vec<View>, app_theme: &dyn Theme) -> View {
-    let widget_view = build_node_widget(node, child_views, app_theme, false);
+fn build_preview_node(node: &WidgetNode, child_views: Vec<View>, ctx: &RenderContext<'_>) -> View {
+    let widget_view = build_node_widget(node, child_views, ctx, false);
     wrap_preview_node(node, widget_view)
 }
 
@@ -1935,8 +1981,8 @@ fn wrap_preview_node(node: &WidgetNode, widget_view: View) -> View {
 /// One faded copy of a repeater's template child, the `copy`th after the
 /// template itself.
 #[inline(never)]
-fn preview_copy_view(child: &WidgetNode, copy: usize, app_theme: &dyn Theme) -> View {
-    render_preview_subtree(child, app_theme)
+fn preview_copy_view(child: &WidgetNode, copy: usize, ctx: &RenderContext<'_>) -> View {
+    render_preview_subtree(child, ctx)
         .key(format!("rep-{}-{}", copy - 1, child.id.0))
         .with_style(|s| s.opacity(0.4))
 }
@@ -2027,8 +2073,13 @@ fn render_widget(
     widget: &Widget,
     style: &NodeStyle,
     children: Vec<View>,
-    theme: &dyn Theme,
+    ctx: &RenderContext<'_>,
 ) -> View {
+    let theme = ctx.theme;
+    let resolved_material = style
+        .material
+        .as_ref()
+        .and_then(|r| r.resolve(ctx.materials, ctx.scheme));
     let view = match widget {
         Widget::VStack { .. }
         | Widget::HStack { .. }
@@ -2039,7 +2090,9 @@ fn render_widget(
         | Widget::SplitView { .. }
         | Widget::Panel { .. }
         | Widget::Toolbar
-        | Widget::StatusBar => render_layout_widget(widget, children, theme),
+        | Widget::StatusBar => {
+            render_layout_widget(widget, children, theme, resolved_material.as_ref())
+        }
 
         Widget::Button { .. }
         | Widget::Checkbox { .. }
@@ -2072,8 +2125,13 @@ fn render_widget(
         Widget::ListView { items } => render_list_view_widget(items, theme),
     };
 
-    // Apply NodeStyle overrides
-    let view = apply_node_style(view, style);
+    // Panel already received `resolved_material` via `Panel::material(..)`.
+    let apply_material = if matches!(widget, Widget::Panel { .. }) {
+        None
+    } else {
+        resolved_material
+    };
+    let view = apply_node_style(view, style, apply_material);
 
     // Disable pointer events on this widget's own chrome so clicks pass through
     // to the canvas selection wrappers. Children (which are themselves selection
@@ -2089,7 +2147,12 @@ fn render_widget(
 }
 
 #[inline(never)]
-fn render_layout_widget(widget: &Widget, children: Vec<View>, theme: &dyn Theme) -> View {
+fn render_layout_widget(
+    widget: &Widget,
+    children: Vec<View>,
+    theme: &dyn Theme,
+    material: Option<&lumina::Material>,
+) -> View {
     match widget {
         Widget::VStack { gap } => {
             let mut s = vstack(children);
@@ -2144,7 +2207,15 @@ fn render_layout_widget(widget: &Widget, children: Vec<View>, theme: &dyn Theme)
                 hstack(children).build()
             }
         }
-        Widget::Panel { glass: _ } => widgets::panel().theme(theme).build(children),
+        Widget::Panel { glass } => {
+            let mut p = widgets::panel().theme(theme);
+            if let Some(mat) = material {
+                p = p.material(mat.clone());
+            } else if let Some(blur) = glass {
+                p = p.glass(*blur);
+            }
+            p.build(children)
+        }
         Widget::Toolbar => hstack(children).gap(Space::Sm).build(),
         Widget::StatusBar => hstack(children).gap(Space::Md).build(),
         _ => unreachable!("dispatched by category"),
@@ -2587,8 +2658,8 @@ fn build_empty_container_placeholder(type_name: &str, theme: &dyn Theme) -> View
 /// via [`wrapper_layout_style`] so widgets participate in flex containers
 /// identically to exported apps without double margins or nested percentages.
 #[inline(never)]
-fn apply_node_style(view: View, style: &NodeStyle) -> View {
-    if style.is_empty() {
+fn apply_node_style(view: View, style: &NodeStyle, material: Option<lumina::Material>) -> View {
+    if style.is_empty() && material.is_none() {
         return view;
     }
 
@@ -2630,8 +2701,22 @@ fn apply_node_style(view: View, style: &NodeStyle) -> View {
         if let Some(r) = corner_radius {
             s = s.corner_radius(Radius::Px(r));
         }
-        if let Some(bw) = border_width {
-            s = s.border(bw, border_color);
+        if let Some(mut mat) = material {
+            // `Style::with_material` suppresses style-synthesized borders, so
+            // compose any explicit `border_width` directly onto the material.
+            if let Some(bw) = border_width {
+                mat = mat.border(bw, border_color);
+            }
+            if mat.quad().backdrop_blur_enabled != 0 && background.is_none() {
+                s.background = Color::TRANSPARENT;
+            }
+            s = s.with_material(mat);
+        } else if let Some(bw) = border_width {
+            if let Some(existing) = s.inline_material.take() {
+                s = s.with_material(existing.border(bw, border_color));
+            } else {
+                s = s.border(bw, border_color);
+            }
         }
         if let Some(bg) = background {
             s.background = bg;
@@ -2959,6 +3044,12 @@ mod tests {
     #[test]
     fn render_widget_label() {
         let theme = test_theme();
+        let mats = BTreeMap::new();
+        let ctx = RenderContext {
+            theme: &theme,
+            materials: &mats,
+            scheme: ColorScheme::Light,
+        };
         let style = NodeStyle::default();
         let view = render_widget(
             &Widget::Label {
@@ -2966,7 +3057,7 @@ mod tests {
             },
             &style,
             vec![],
-            &theme,
+            &ctx,
         );
         // View was created (no panic)
         let _ = view;
@@ -2975,6 +3066,12 @@ mod tests {
     #[test]
     fn render_widget_vstack_with_children() {
         let theme = test_theme();
+        let mats = BTreeMap::new();
+        let ctx = RenderContext {
+            theme: &theme,
+            materials: &mats,
+            scheme: ColorScheme::Light,
+        };
         let style = NodeStyle::default();
         let child1 = render_widget(
             &Widget::Label {
@@ -2982,7 +3079,7 @@ mod tests {
             },
             &NodeStyle::default(),
             vec![],
-            &theme,
+            &ctx,
         );
         let child2 = render_widget(
             &Widget::Label {
@@ -2990,13 +3087,13 @@ mod tests {
             },
             &NodeStyle::default(),
             vec![],
-            &theme,
+            &ctx,
         );
         let view = render_widget(
             &Widget::VStack { gap: Some(8.0) },
             &style,
             vec![child1, child2],
-            &theme,
+            &ctx,
         );
         let _ = view;
     }

@@ -21,9 +21,10 @@
 //! that a re-themed app keeps the designer's intent (design §5).
 
 use crate::description::{
-    BadgeVariant, ButtonVariant, ColorValue, Dimension, Edges, FontWeight, NodeStyle,
-    TableColumnDef, TextTier, Widget, WidgetNode,
+    BadgeVariant, ButtonVariant, ColorValue, Dimension, Edges, FontWeight, MaterialDef,
+    MaterialRef, NodeStyle, TableColumnDef, TextTier, Widget, WidgetNode,
 };
+use crate::materials::emit_material_expr;
 
 use super::ExportError;
 use super::codegen::{LoweredEvent, escape_str, lower_event};
@@ -86,6 +87,8 @@ pub(super) struct Lowerer<'a> {
     /// The project's theme, which resolves a designed gap back to the named
     /// spacing step that produced it.
     theme: std::rc::Rc<dyn lumina_ui::theme::Theme>,
+    scheme: lumina::ColorScheme,
+    materials: &'a std::collections::BTreeMap<String, MaterialDef>,
     fields: Vec<UiField>,
     field_names: Deduper,
     placeholders: bool,
@@ -93,16 +96,34 @@ pub(super) struct Lowerer<'a> {
 
 impl<'a> Lowerer<'a> {
     pub(super) fn new(
-        project: &crate::description::Project,
+        project: &'a crate::description::Project,
         idents: &'a super::idents::IdentMap,
     ) -> Self {
         Self {
             idents,
             theme: crate::canvas::resolve_app_theme(&project.app_theme),
+            scheme: project.app_theme.color_scheme(),
+            materials: &project.materials,
             fields: Vec::new(),
             field_names: Deduper::new(),
             placeholders: false,
         }
+    }
+
+    /// Lowers a [`MaterialRef`] to its Rust expression (`fn_name()`, preset
+    /// constructor, or inline `Material::new()...`).
+    fn material_expr(&self, mat_ref: &MaterialRef) -> Option<String> {
+        match mat_ref {
+            MaterialRef::Named(name) => self.idents.material_fn(name).map(|f| format!("{f}()")),
+            MaterialRef::Preset(preset) => Some(preset.rust_expr(self.scheme)),
+            MaterialRef::Inline(def) => Some(emit_material_expr(&def.config)),
+        }
+    }
+
+    fn material_has_backdrop(&self, mat_ref: &MaterialRef) -> bool {
+        mat_ref
+            .resolve_config(self.materials, self.scheme)
+            .is_some_and(|c| c.backdrop.is_some())
     }
 
     /// The `UiState` fields claimed so far, in the order they were claimed.
@@ -234,7 +255,14 @@ impl<'a> Lowerer<'a> {
             }
             Widget::Panel { glass } => {
                 let mut e = Expr::call0("panel");
-                if let Some(blur) = glass {
+                if let Some(mat_expr) = node
+                    .style
+                    .material
+                    .as_ref()
+                    .and_then(|r| self.material_expr(r))
+                {
+                    e = e.method("material", vec![Expr::atom(mat_expr)]);
+                } else if let Some(blur) = glass {
                     e = e.method("glass", vec![num(*blur)]);
                 }
                 e.method("build", vec![Expr::Vector(children)])
@@ -856,7 +884,26 @@ impl<'a> Lowerer<'a> {
         if let Some(r) = style.corner_radius {
             out.push(format!("s = s.corner_radius({});", self.radius(r)));
         }
-        if let Some(width) = style.border_width {
+        let non_panel_mat = if matches!(node.widget, Widget::Panel { .. }) {
+            None
+        } else {
+            style
+                .material
+                .as_ref()
+                .and_then(|r| self.material_expr(r).map(|expr| (r, expr)))
+        };
+
+        if let Some((mat_ref, mut mat_expr)) = non_panel_mat {
+            if let Some(width) = style.border_width {
+                let color = hex_color_source(style.border_color.as_ref())
+                    .unwrap_or_else(|| DEFAULT_BORDER_COLOR.to_string());
+                mat_expr.push_str(&format!(".border({}, {color})", float(width)));
+            }
+            if self.material_has_backdrop(mat_ref) && style.background.is_none() {
+                out.push("s = s.background(Color::TRANSPARENT);".to_string());
+            }
+            out.push(format!("s = s.with_material({mat_expr});"));
+        } else if let Some(width) = style.border_width {
             let color = hex_color_source(style.border_color.as_ref())
                 .unwrap_or_else(|| DEFAULT_BORDER_COLOR.to_string());
             out.push(format!("s = s.border({}, {color});", float(width)));

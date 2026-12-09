@@ -1181,4 +1181,85 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&stage);
     }
+
+    #[test]
+    fn materials_export_emits_named_preset_inline_and_legacy_glass() {
+        use crate::description::{MaterialDef, MaterialPreset, MaterialRef};
+
+        let mut project = Project::new("GlassDemo");
+        let sidebar_def = MaterialPreset::FrostedGlass.to_def(lumina::ColorScheme::Light);
+        project
+            .materials
+            .insert("Frosted Sidebar".to_string(), sidebar_def);
+
+        let mut inline_def = MaterialDef::default();
+        inline_def.config.corner_smoothing = 0.6;
+        inline_def.config.specular_intensity = 0.4;
+
+        let panel_named = WidgetNode::new(Widget::Panel { glass: None }).with_style(NodeStyle {
+            material: Some(MaterialRef::Named("Frosted Sidebar".to_string())),
+            ..Default::default()
+        });
+        let stack_preset = WidgetNode::new(Widget::VStack { gap: None }).with_style(NodeStyle {
+            material: Some(MaterialRef::Preset(MaterialPreset::LiquidGlass)),
+            ..Default::default()
+        });
+        let panel_inline = WidgetNode::new(Widget::Panel { glass: None }).with_style(NodeStyle {
+            material: Some(MaterialRef::Inline(Box::new(inline_def))),
+            ..Default::default()
+        });
+        let panel_legacy = WidgetNode::new(Widget::Panel { glass: Some(20.0) });
+
+        project.screens = vec![screen_with(
+            "Main",
+            true,
+            vec![panel_named, stack_preset, panel_inline, panel_legacy],
+        )];
+
+        let generated = generate(&project).expect("generate with materials");
+        let ui = &generated.ui_rs;
+        assert!(
+            ui.contains("fn frosted_sidebar_material() -> Material"),
+            "missing named material fn:\n{ui}"
+        );
+        assert!(
+            ui.contains(".material(frosted_sidebar_material())"),
+            "missing named panel material call:\n{ui}"
+        );
+        assert!(
+            ui.contains("s = s.with_material(Material::liquid_glass_v2());"),
+            "missing preset stack material call:\n{ui}"
+        );
+        assert!(
+            ui.contains(".glass(20.0)"),
+            "legacy panel glass broken:\n{ui}"
+        );
+        assert!(
+            ui.contains("use lumina::{"),
+            "missing lumina material imports:\n{ui}"
+        );
+        // Verify emitted ui.rs parses cleanly with rustfmt (syntax-valid Rust).
+        let mut child = std::process::Command::new("rustfmt")
+            .args(["--edition", "2024", "--emit", "stdout"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn rustfmt");
+        {
+            use std::io::Write as _;
+            child
+                .stdin
+                .as_mut()
+                .unwrap()
+                .write_all(ui.as_bytes())
+                .unwrap();
+        }
+        let output = child.wait_with_output().expect("wait rustfmt");
+        assert!(
+            output.status.success(),
+            "generated ui.rs failed rustfmt:\n{}\n--- ui.rs ---\n{ui}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }

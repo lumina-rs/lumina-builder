@@ -40,6 +40,7 @@ use crate::edit;
 use crate::icons::ToolbarIcons;
 use crate::inspector::InspectorState;
 use crate::keyboard_directory::KeyboardDirectoryState;
+use crate::materials_view::{MaterialsViewState, WorkspaceMode};
 use crate::palette::PaletteState;
 use crate::preferences_dialog::PreferencesState;
 use crate::project_file::ProjectFile;
@@ -1117,6 +1118,12 @@ pub struct Workspace {
     /// Layers tree panel state.
     pub tree_panel: TreePanelState,
 
+    /// Top-level workspace mode (Screens editor vs dedicated Materials view).
+    pub mode: Signal<WorkspaceMode>,
+
+    /// Dedicated Materials workspace view state.
+    pub materials_view: MaterialsViewState,
+
     /// Split ratio for palette (left) vs content (right).
     outer_ratio: Signal<f32>,
 
@@ -1236,13 +1243,28 @@ impl Workspace {
             undo.clone(),
             toasts.clone(),
         );
+        let mode = Signal::new(WorkspaceMode::Screens);
+        let materials_view = MaterialsViewState::new(
+            project.clone(),
+            active_screen.clone(),
+            mode.clone(),
+            canvas.selection.clone(),
+            undo.clone(),
+            toasts.clone(),
+        );
         let inspector = InspectorState::new(
             project.clone(),
             active_screen.clone(),
             canvas.selection.clone(),
             undo.clone(),
             toasts.clone(),
-        );
+        )
+        .with_edit_material({
+            let mv = materials_view.clone();
+            move |mat_ref, screen_idx, node_id| {
+                mv.open_for_ref(mat_ref, screen_idx, node_id);
+            }
+        });
         let tree_panel = TreePanelState::new(canvas.clone());
         let app_theme_idx = Signal::new(Some(project.get_untracked().app_theme.index()));
         Self {
@@ -1252,6 +1274,8 @@ impl Workspace {
             palette,
             inspector,
             tree_panel,
+            mode,
+            materials_view,
             outer_ratio: Signal::new(0.15),
             inner_ratio: Signal::new(0.75),
             app_theme_idx,
@@ -2202,23 +2226,38 @@ impl Workspace {
                 let c_out = self.canvas.clone();
                 let c_fit = self.canvas.clone();
                 let c_sel = self.canvas.clone();
+                let m_screens = self.mode.clone();
+                let m_materials = self.mode.clone();
+                let is_materials = self.mode.get() == WorkspaceMode::Materials;
                 vec![
+                    menu_item("Screens Workspace")
+                        .disabled(!is_materials)
+                        .action(move || m_screens.set(WorkspaceMode::Screens))
+                        .into(),
+                    menu_item("Materials Workspace")
+                        .disabled(is_materials)
+                        .action(move || m_materials.set(WorkspaceMode::Materials))
+                        .into(),
+                    menu_separator(),
                     menu_item("Zoom In")
                         .shortcut(shortcuts::zoom_in())
+                        .disabled(is_materials)
                         .action(move || c_in.zoom_in())
                         .into(),
                     menu_item("Zoom Out")
                         .shortcut(shortcuts::zoom_out())
+                        .disabled(is_materials)
                         .action(move || c_out.zoom_out())
                         .into(),
                     menu_separator(),
                     menu_item("Zoom to Fit")
                         .shortcut(shortcuts::zoom_to_fit())
+                        .disabled(is_materials)
                         .action(move || c_fit.zoom_to_fit())
                         .into(),
                     menu_item("Zoom to Selection")
                         .shortcut(shortcuts::zoom_to_selection())
-                        .disabled(!has_selection)
+                        .disabled(is_materials || !has_selection)
                         .action(move || c_sel.zoom_to_selection())
                         .into(),
                 ]
@@ -2260,15 +2299,29 @@ impl Workspace {
         children.push(component("toolbar", {
             let ws = self.clone();
             move || {
-                // Track selection and project so alignment buttons reflect
-                // current state (can_align uses get_untracked internally).
+                // Track selection, project, and workspace mode so toolbar items
+                // stay live across Screens and Materials modes.
                 let _ = ws.canvas.selection.get();
                 let _ = ws.project.get();
+                let _ = ws.mode.get();
                 ws.build_toolbar()
             }
         }));
 
-        children.push(self.build_main_area());
+        // Switch top-level workspace mode directly in the root build rather
+        // than wrapping `build_main_area` in an outer `component(...)`, so the
+        // per-pane components (`canvas`, `inspector`, `layers`, `palette`,
+        // `materials_view`) are always registered as top-level installed
+        // components after a mode toggle.
+        match self.mode.get() {
+            WorkspaceMode::Screens => children.push(self.build_main_area()),
+            WorkspaceMode::Materials => {
+                children.push(component("materials_view", {
+                    let mv = self.materials_view.clone();
+                    move || mv.build()
+                }));
+            }
+        }
 
         // ── Status bar ──────────────────────────────────────────────────
         children.push(component("status_bar", {
@@ -2476,8 +2529,69 @@ impl Workspace {
             ToolMode::Pan,
         );
 
+        let active_ws_mode = self.mode.get();
+        let mode_pill = |lbl: &str, target: WorkspaceMode| -> View {
+            let is_on = active_ws_mode == target;
+            let bg = if is_on {
+                active_bg
+            } else {
+                lumina::Color::TRANSPARENT
+            };
+            let fg = if is_on { tc.text } else { tc.text_secondary };
+            let mode_sig = self.mode.clone();
+            View::new()
+                .style(
+                    Style::new()
+                        .height(btn_size)
+                        .padding_edges(Space::Px(0.0), Space::Sm, Space::Px(0.0), Space::Sm)
+                        .center()
+                        .corner_radius(Radius::Px(btn_radius))
+                        .background(bg)
+                        .cursor(CursorStyle::Pointer),
+                )
+                .hover_style(StyleOverride::new().background(if is_on {
+                    active_bg
+                } else {
+                    tc.hover_overlay
+                }))
+                .child(
+                    label(lbl)
+                        .typography(theme.text_style(TextTier::Caption))
+                        .color(fg)
+                        .weight(if is_on {
+                            lumina::FontWeight::SemiBold
+                        } else {
+                            lumina::FontWeight::Normal
+                        })
+                        .build(),
+                )
+                .role(Role::Button)
+                .label(format!("{lbl} workspace"))
+                .on_click(move || mode_sig.set(target))
+        };
+
+        let mode_switcher = ToolbarItem::custom(
+            lumina_ui::layout::hstack([
+                mode_pill("Screens", WorkspaceMode::Screens),
+                mode_pill("Materials", WorkspaceMode::Materials),
+            ])
+            .gap(Space::Px(2.0))
+            .align(AlignItems::Center)
+            .build(),
+        );
+
+        if active_ws_mode == WorkspaceMode::Materials {
+            return toolbar(vec![mode_switcher]).build();
+        }
+
         // ── Zoom controls ───────────────────────────────────────────────
-        let mut items = vec![select_btn, pan_btn, ToolbarItem::Separator];
+        let mut items = vec![
+            mode_switcher,
+            ToolbarItem::Separator,
+            select_btn,
+            pan_btn,
+            ToolbarItem::Separator,
+        ];
 
         if let Some(wi) = widget_icons {
             items.push(
