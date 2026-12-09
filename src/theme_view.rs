@@ -34,7 +34,7 @@ use crate::description::{AppTheme, Project, ThemeFileFormat};
 use crate::edit;
 use crate::preferences::{BuilderTheme, LiveAppearance, Settings};
 use crate::theme_editor::{
-    ContrastAudit, DiffTarget, ThemeDocument, WidgetFieldKind, WidgetSection,
+    ContrastAudit, DiffTarget, ThemeDocument, ThemePole, WidgetFieldKind, WidgetSection,
     base_name_to_app_theme, builtin_display_name, builtin_preview_swatches, format_color_hex,
     widget_section_specs,
 };
@@ -375,6 +375,7 @@ pub struct ThemeViewState {
 
     // Stage & right-rail UI state
     stage_mode: Signal<ThemeStageMode>,
+    active_pole: Signal<ThemePole>,
     diff_target: Signal<DiffTarget>,
     preview_on_builder: Signal<bool>,
     right_tab: Signal<usize>,
@@ -433,6 +434,7 @@ impl ThemeViewState {
             right_scroll: ScrollController::new(0.0, 0.0).key_prefix("theme-right"),
             source_scroll: ScrollController::new(0.0, 0.0).key_prefix("theme-source"),
             stage_mode: Signal::new(ThemeStageMode::Specimen),
+            active_pole: Signal::new(ThemePole::Light),
             diff_target: Signal::new(DiffTarget::Base),
             preview_on_builder: Signal::new(false),
             right_tab: Signal::new(0),
@@ -470,6 +472,65 @@ impl ThemeViewState {
         self.live_appearance.set_preview_chrome_theme(None);
     }
 
+    /// Expands the Contrast Health Header so the user lands directly on any
+    /// failing contrast checks when clicking the status-bar warning pill.
+    pub fn open_contrast_audit(&self) {
+        self.contrast_expanded.set(true);
+        self.stage_mode.set(ThemeStageMode::Specimen);
+    }
+
+    /// Synthesizes a harmonious Dark companion theme and enables Light/Dark
+    /// paired authoring & `ThemeContext::new(light, dark)` export.
+    fn enable_dark_pair(&self) {
+        let project = self.project.get_untracked();
+        let (mut light_doc, is_custom, _) =
+            ThemeDocument::from_project_pole(&project, ThemePole::Light);
+        light_doc.sync_project_materials(&project.materials);
+        if !is_custom {
+            light_doc.name = format!("Custom {}", builtin_display_name(&light_doc.base));
+        }
+        let light_resolved = light_doc.resolve().unwrap_or_default();
+        let dark_doc = light_doc.synthesize_dark_companion(&light_resolved);
+        let Ok(dark_src) = dark_doc.to_source() else {
+            return;
+        };
+        if let Ok(custom) = light_doc.to_project_custom_theme_with_dark(Some(dark_src)) {
+            let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
+                p.custom_theme = Some(custom);
+                p.app_theme = AppTheme::Custom;
+            });
+            if committed {
+                self.app_theme_idx.set(Some(AppTheme::Custom.index()));
+                self.active_pole.set(ThemePole::Dark);
+                self.refresh_chrome_preview();
+                self.toasts.show(
+                    toast("Created paired Dark companion theme").variant(ToastVariant::Success),
+                    Duration::from_secs(3),
+                );
+            }
+        }
+    }
+
+    /// Removes the paired Dark companion and returns to a single project theme.
+    fn disable_dark_pair(&self) {
+        let project = self.project.get_untracked();
+        let (light_doc, _, _) = ThemeDocument::from_project_pole(&project, ThemePole::Light);
+        if let Ok(custom) = light_doc.to_project_custom_theme_with_dark(None) {
+            let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
+                p.custom_theme = Some(custom);
+                p.app_theme = AppTheme::Custom;
+            });
+            if committed {
+                self.active_pole.set(ThemePole::Light);
+                self.refresh_chrome_preview();
+                self.toasts.show(
+                    toast("Unpaired Dark companion theme").variant(ToastVariant::Info),
+                    Duration::from_secs(2),
+                );
+            }
+        }
+    }
+
     fn toggle_chrome_preview(&self) {
         let next = !self.preview_on_builder.get_untracked();
         self.preview_on_builder.set(next);
@@ -485,7 +546,8 @@ impl ThemeViewState {
             return;
         }
         let project = self.project.get_untracked();
-        let (mut doc, _) = ThemeDocument::from_project(&project);
+        let pole = self.active_pole.get_untracked();
+        let (mut doc, _, _) = ThemeDocument::from_project_pole(&project, pole);
         doc.sync_project_materials(&project.materials);
         if let Ok(cfg) = doc.resolve() {
             self.live_appearance
@@ -594,7 +656,8 @@ impl ThemeViewState {
     /// from any built-in `AppTheme` on first edit).
     fn edit_doc(&self, mutate: impl FnOnce(&mut ThemeDocument, &ThemeConfig)) {
         let project = self.project.get_untracked();
-        let (mut doc, is_custom) = ThemeDocument::from_project(&project);
+        let pole = self.active_pole.get_untracked();
+        let (mut doc, is_custom, is_paired) = ThemeDocument::from_project_pole(&project, pole);
         doc.sync_project_materials(&project.materials);
         let resolved = doc.resolve().unwrap_or_default();
         if !is_custom {
@@ -602,7 +665,22 @@ impl ThemeViewState {
         }
         mutate(&mut doc, &resolved);
 
-        match doc.to_project_custom_theme() {
+        let result = if is_paired && pole == ThemePole::Dark {
+            let (mut light_doc, _, _) =
+                ThemeDocument::from_project_pole(&project, ThemePole::Light);
+            light_doc.name = doc.name.clone();
+            light_doc.format = doc.format;
+            doc.to_source()
+                .and_then(|dark_src| light_doc.to_project_custom_theme_with_dark(Some(dark_src)))
+        } else {
+            let existing_dark = project
+                .custom_theme
+                .as_ref()
+                .and_then(|ct| ct.dark_source.clone());
+            doc.to_project_custom_theme_with_dark(existing_dark)
+        };
+
+        match result {
             Ok(custom) => {
                 let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
                     p.custom_theme = Some(custom);
@@ -713,7 +791,7 @@ impl ThemeViewState {
             .unwrap_or("Imported Theme");
         match ThemeDocument::from_source(fallback_name, format, &content) {
             Ok(doc) => {
-                if let Ok(custom) = doc.to_project_custom_theme() {
+                if let Ok(custom) = doc.to_project_custom_theme_with_dark(None) {
                     let display_name = custom.name.clone();
                     let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
                         p.custom_theme = Some(custom);
@@ -785,17 +863,40 @@ impl ThemeViewState {
     /// Builds the full 3-pane Theme Editor workspace view.
     pub fn build(&self) -> View {
         let project = self.project.get();
-        let (mut doc, is_custom) = ThemeDocument::from_project(&project);
+        let raw_pole = self.active_pole.get();
+        let (mut doc, is_custom, is_paired) = ThemeDocument::from_project_pole(&project, raw_pole);
+        let active_pole = if is_paired {
+            raw_pole
+        } else {
+            ThemePole::Light
+        };
         doc.sync_project_materials(&project.materials);
         let resolved = doc.resolve().unwrap_or_default();
+        let companion_cfg = if is_paired {
+            let other_pole = match active_pole {
+                ThemePole::Light => ThemePole::Dark,
+                ThemePole::Dark => ThemePole::Light,
+            };
+            let (mut other_doc, _, _) = ThemeDocument::from_project_pole(&project, other_pole);
+            other_doc.sync_project_materials(&project.materials);
+            other_doc.resolve().ok()
+        } else {
+            None
+        };
         let audit = ContrastAudit::evaluate(&resolved);
         let selected_widget = self.selected_widget.get();
         let mat_names: Vec<String> = project.materials.keys().cloned().collect();
         self.controls
             .sync_from(&doc, &resolved, selected_widget, &mat_names);
 
-        let left_pane = self.build_left_pane(&project, &doc, is_custom);
-        let center_stage = self.build_center_stage(&project, &doc, &resolved);
+        let left_pane = self.build_left_pane(&project, &doc, is_custom, is_paired, active_pole);
+        let center_stage = self.build_center_stage(
+            &project,
+            &doc,
+            &resolved,
+            companion_cfg.as_ref(),
+            active_pole,
+        );
         let right_pane = self.build_right_pane(&project, &doc, &resolved, &audit);
 
         let inner_split = split_view(center_stage, right_pane)
@@ -825,7 +926,14 @@ impl ThemeViewState {
 
     // ── Left Pane: Active Theme & Built-in Bases ────────────────────────────
 
-    fn build_left_pane(&self, project: &Project, doc: &ThemeDocument, is_custom: bool) -> View {
+    fn build_left_pane(
+        &self,
+        project: &Project,
+        doc: &ThemeDocument,
+        is_custom: bool,
+        is_paired: bool,
+        active_pole: ThemePole,
+    ) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
         let caption = theme.text_style(TextTier::Caption);
@@ -939,6 +1047,68 @@ impl ThemeViewState {
                     .align(AlignItems::Center)
                     .build(),
             );
+
+            // Light/Dark pair controls
+            if is_paired {
+                let pole_pill = |lbl: &str, pole: ThemePole| -> View {
+                    let on = active_pole == pole;
+                    let st = self.clone();
+                    View::new()
+                        .style(
+                            Style::new()
+                                .flex_grow(1.0)
+                                .padding_edges(Space::Xs, Space::Sm, Space::Xs, Space::Sm)
+                                .center()
+                                .corner_radius(Radius::Sm)
+                                .background(if on { tc.primary } else { tc.surface })
+                                .border(1.0, if on { tc.primary } else { tc.border })
+                                .cursor(CursorStyle::Pointer),
+                        )
+                        .child(
+                            label(lbl)
+                                .typography(caption)
+                                .weight(if on {
+                                    FontWeight::SemiBold
+                                } else {
+                                    FontWeight::Normal
+                                })
+                                .color(if on {
+                                    best_ink(tc.primary)
+                                } else {
+                                    tc.text_secondary
+                                })
+                                .build(),
+                        )
+                        .role(Role::Button)
+                        .label(format!("Edit {lbl} pole"))
+                        .on_click(move || {
+                            st.active_pole.set(pole);
+                            st.refresh_chrome_preview();
+                        })
+                };
+                let st_unpair = self.clone();
+                active_rows.push(
+                    hstack([
+                        pole_pill("Light", ThemePole::Light),
+                        pole_pill("Dark", ThemePole::Dark),
+                        widgets::button("Unpair")
+                            .variant(ButtonVariant::Ghost)
+                            .build()
+                            .on_click(move || st_unpair.disable_dark_pair()),
+                    ])
+                    .gap(Space::Xs)
+                    .align(AlignItems::Center)
+                    .build(),
+                );
+            } else {
+                let st_pair = self.clone();
+                active_rows.push(
+                    widgets::button("+ Add Dark Pair")
+                        .variant(ButtonVariant::Secondary)
+                        .build()
+                        .on_click(move || st_pair.enable_dark_pair()),
+                );
+            }
         } else {
             active_rows.push(
                 label(&doc.name)
@@ -1241,6 +1411,8 @@ impl ThemeViewState {
         project: &Project,
         doc: &ThemeDocument,
         resolved: &ThemeConfig,
+        companion_cfg: Option<&ThemeConfig>,
+        active_pole: ThemePole,
     ) -> View {
         let chrome = ThemeContext::current_theme();
         let tc = chrome.colors();
@@ -1404,7 +1576,18 @@ impl ThemeViewState {
             ),
             ThemeStageMode::CurrentScreen => {
                 let idx = self.active_screen.get();
-                let backdrop = crate::canvas::render_screen_backdrop(project, idx);
+                let active_scheme =
+                    if ThemePolarity::from_background(resolved.colors.background).is_dark() {
+                        lumina::ColorScheme::Dark
+                    } else {
+                        lumina::ColorScheme::Light
+                    };
+                let backdrop = crate::canvas::render_screen_with_theme(
+                    project,
+                    idx,
+                    &preview_theme,
+                    active_scheme,
+                );
                 View::new()
                     .style(
                         Style::new()
@@ -1428,7 +1611,9 @@ impl ThemeViewState {
                             .child(backdrop),
                     )
             }
-            ThemeStageMode::SplitDiff => self.build_split_diff_stage(doc, resolved),
+            ThemeStageMode::SplitDiff => {
+                self.build_split_diff_stage(doc, resolved, companion_cfg, active_pole)
+            }
         };
 
         let mut stage_children = vec![top_bar, divider().build()];
@@ -1530,13 +1715,20 @@ impl ThemeViewState {
 
     /// Side-by-side Split Diff comparing a reference theme (left) against the
     /// active theme (right) on the same 4-zone specimen.
-    fn build_split_diff_stage(&self, doc: &ThemeDocument, resolved: &ThemeConfig) -> View {
+    fn build_split_diff_stage(
+        &self,
+        doc: &ThemeDocument,
+        resolved: &ThemeConfig,
+        companion_cfg: Option<&ThemeConfig>,
+        active_pole: ThemePole,
+    ) -> View {
         let chrome = ThemeContext::current_theme();
         let tc = chrome.colors();
         let caption = chrome.text_style(TextTier::Caption);
 
         let target = self.diff_target.get();
-        let (ref_label, ref_cfg) = doc.resolve_diff_reference(&target, resolved);
+        let (ref_label, ref_cfg) =
+            doc.resolve_diff_reference(&target, resolved, companion_cfg, active_pole);
         let ref_theme = ref_cfg.to_theme();
         let active_theme = resolved.to_theme();
 
@@ -4401,6 +4593,68 @@ mod tests {
             st.live_appearance
                 .preview_chrome_theme
                 .get_untracked()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn paired_light_dark_poles_edit_independently_and_unpair_cleanly() {
+        let st = test_state();
+        // Fork Light theme with indigo accent.
+        st.edit_doc(|doc, _| {
+            doc.set_color_override(ThemeColorRole::Primary, Color::hex(0x4F46E5));
+        });
+        assert!(
+            st.project
+                .get_untracked()
+                .custom_theme
+                .as_ref()
+                .expect("custom")
+                .dark_source
+                .is_none()
+        );
+
+        // Pair a Dark companion and edit the Dark pole's accent independently.
+        st.enable_dark_pair();
+        assert_eq!(st.active_pole.get_untracked(), ThemePole::Dark);
+        st.edit_doc(|doc, _| {
+            doc.set_color_override(ThemeColorRole::Primary, Color::hex(0xF1CF88));
+        });
+
+        let proj = st.project.get_untracked();
+        let (light_doc, _, is_paired) = ThemeDocument::from_project_pole(&proj, ThemePole::Light);
+        let (dark_doc, _, _) = ThemeDocument::from_project_pole(&proj, ThemePole::Dark);
+        assert!(is_paired);
+        assert_eq!(
+            format_color_hex(light_doc.resolve().expect("light").colors.primary),
+            "#4F46E5"
+        );
+        assert_eq!(
+            format_color_hex(dark_doc.resolve().expect("dark").colors.primary),
+            "#F1CF88"
+        );
+
+        // PairedPole split diff + open_contrast_audit layout cleanly.
+        st.stage_mode.set(ThemeStageMode::SplitDiff);
+        st.diff_target.set(DiffTarget::PairedPole);
+        st.open_contrast_audit();
+        assert!(st.contrast_expanded.get_untracked());
+
+        let root = View::new()
+            .style(Style::new().size(1280.0, 800.0).column())
+            .child(st.build());
+        let mut tree = lumina::ViewTree::new(root).expect("view tree");
+        tree.compute_layout(1280.0, 800.0).expect("layout");
+
+        st.disable_dark_pair();
+        assert_eq!(st.active_pole.get_untracked(), ThemePole::Light);
+        assert!(
+            st.project
+                .get_untracked()
+                .custom_theme
+                .as_ref()
+                .expect("custom")
+                .dark_source
                 .is_none()
         );
     }

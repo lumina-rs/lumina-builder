@@ -1,6 +1,6 @@
 # Theme Editor — Parametric Live Theming Workspace (§3.2)
 
-**Status:** complete through Slice 2 — foundation (`lumina-ui` `ed390ff`, `lumina-builder` `0b3cc7c` + `8a7de9b`), Slice 0 (`lumina-ui` `a8f18ba`), Slice 1 MVP (`19e7c57`), and Slice 2 Deep Polish landed; Slice 3 (optional paired Light/Dark export & lint unification) remains open.
+**Status:** complete — foundation (`lumina-ui` `ed390ff`, `lumina-builder` `0b3cc7c` + `8a7de9b`), Slice 0 (`lumina-ui` `a8f18ba`), Slice 1 MVP (`19e7c57`), Slice 2 Deep Polish (`9984980`), and Slice 3 (paired Light/Dark project themes & status-bar contrast health integration) have landed.
 **Scope:** a dedicated visual Theme Editor inside `lumina-builder` (`WorkspaceMode::Theme`) backed by a perceptual token-derivation layer in `lumina-ui`, allowing users to design, stress-test, diff, and export cohesive themes without manually editing 400+ flat widget fields.
 
 This plan is written against what `lumina`, `lumina-ui`, and `lumina-builder` actually implement today. It supersedes the 4-bullet placeholder under [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) §3.2 while leaving §3.1/§3.3 (per-widget custom token bindings on `NodeStyle`) orthogonally scoped for later.
@@ -326,9 +326,9 @@ Each slice leaves both repos building, formatted, linted, and tested with no pla
 - [x] **Named `$palette` manager** in the left pane + palette-ref picker in color editors.
 - [x] **"Preview on Builder" live chrome toggle** + **"Apply to Builder"** action writing into `Settings`.
 
-### Slice 3 — Optional Follow-On: Paired Light/Dark Project Themes & Lint Unification
-- [ ] Optional `ProjectCustomThemePair { light, dark }` (backward-compatible with single `ProjectCustomTheme`) exporting `ThemeContext::new(light, dark)` in `src/main.rs`.
-- [ ] Feed `ContrastAudit` findings into §1.8 Design Linting so contrast regressions surface in the main `Screens` workspace too.
+### Slice 3 — Paired Light/Dark Project Themes & Contrast Health Unification ✅
+- [x] Optional `ProjectCustomTheme::dark_source` (backward-compatible with single `ProjectCustomTheme`) exporting `src/theme.*` + `src/theme_dark.*`, `ThemeContext::new(light, dark)` in `src/main.rs`, and `@media (prefers-color-scheme: dark)` in `index.html`, with Light/Dark pole authoring and `DiffTarget::PairedPole` inside `WorkspaceMode::Theme`.
+- [x] Surface `ContrastAudit` warnings across both poles in the builder's main workspace status bar with one-click jump to the expanded Contrast Health Header.
 
 ---
 

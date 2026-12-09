@@ -130,6 +130,61 @@ pub struct ThemeDocument {
     pub overrides: serde_json::Map<String, serde_json::Value>,
 }
 
+/// Which pole of a Light/Dark custom theme pair is currently being edited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemePole {
+    /// Primary (or Light) theme document (`ProjectCustomTheme::source`).
+    #[default]
+    Light,
+    /// Companion Dark theme document (`ProjectCustomTheme::dark_source`).
+    Dark,
+}
+
+/// Maps a light built-in base slug to its natural dark companion slug.
+pub fn companion_dark_base(slug: &str) -> &'static str {
+    match slug {
+        "breeze_light" | "breeze" => "breeze_dark",
+        "high_contrast" | "high_contrast_light" => "high_contrast_dark",
+        "obsidian" | "glass" | "ember" | "solstice" | "breeze_dark" | "high_contrast_dark" => {
+            // Already dark; preserve canonical slug or fall back to obsidian.
+            match slug {
+                "glass" => "glass",
+                "ember" => "ember",
+                "solstice" => "solstice",
+                "breeze_dark" => "breeze_dark",
+                "high_contrast_dark" => "high_contrast_dark",
+                _ => "obsidian",
+            }
+        }
+        _ => "obsidian",
+    }
+}
+
+/// Evaluates the active project theme (and its paired dark companion, when
+/// present) and returns the total number of failing WCAG contrast checks.
+pub fn project_contrast_warnings(project: &Project) -> usize {
+    let (light_doc, is_custom, is_paired) =
+        ThemeDocument::from_project_pole(project, ThemePole::Light);
+    if !is_custom {
+        // Built-in themes are pre-calibrated; only flag authored custom themes
+        // in the status bar so built-in defaults stay quiet.
+        return 0;
+    }
+    let mut warnings = 0usize;
+    if let Ok(cfg) = light_doc.resolve() {
+        let audit = ContrastAudit::evaluate(&cfg);
+        warnings += audit.total_count().saturating_sub(audit.passing_count());
+    }
+    if is_paired {
+        let (dark_doc, _, _) = ThemeDocument::from_project_pole(project, ThemePole::Dark);
+        if let Ok(cfg) = dark_doc.resolve() {
+            let audit = ContrastAudit::evaluate(&cfg);
+            warnings += audit.total_count().saturating_sub(audit.passing_count());
+        }
+    }
+    warnings
+}
+
 impl ThemeDocument {
     /// Starts a clean sparse document inheriting from a built-in base slug.
     pub fn from_builtin(base_slug: &str) -> Self {
@@ -150,29 +205,63 @@ impl ThemeDocument {
         }
     }
 
-    /// Loads the active theme document from `project`.
-    ///
-    /// Returns `(doc, is_custom)`: when `project.app_theme == AppTheme::Custom`
-    /// and `project.custom_theme` is present, parses its sparse source;
-    /// otherwise returns a clean read-only document anchored on the active
-    /// built-in theme (`is_custom == false`).
+    /// Loads the active theme document from `project` for the primary pole.
     pub fn from_project(project: &Project) -> (Self, bool) {
+        let (doc, is_custom, _) = Self::from_project_pole(project, ThemePole::Light);
+        (doc, is_custom)
+    }
+
+    /// Loads the active theme document from `project` for `pole`.
+    ///
+    /// Returns `(doc, is_custom, is_paired)`. When `pole == ThemePole::Dark`
+    /// and `dark_source` is present, loads the companion dark document;
+    /// otherwise falls back to the primary document.
+    pub fn from_project_pole(project: &Project, pole: ThemePole) -> (Self, bool, bool) {
         if project.app_theme == AppTheme::Custom
             && let Some(ref ct) = project.custom_theme
         {
-            if let Ok(doc) = Self::from_source(&ct.name, ct.format, &ct.source) {
-                return (doc, true);
+            let is_paired = ct.dark_source.is_some();
+            let raw_src = match pole {
+                ThemePole::Dark => ct.dark_source.as_deref().unwrap_or(&ct.source),
+                ThemePole::Light => &ct.source,
+            };
+            if let Ok(doc) = Self::from_source(&ct.name, ct.format, raw_src) {
+                return (doc, true, is_paired);
             }
-            // Fallback: keep name/format if source had a parse issue.
-            let mut doc = Self::from_builtin("obsidian");
+            let mut doc = Self::from_builtin(if pole == ThemePole::Dark {
+                "obsidian"
+            } else {
+                "frosted"
+            });
             doc.name = ct.name.clone();
             doc.format = ct.format;
-            return (doc, true);
+            return (doc, true, is_paired);
         }
         let slug = app_theme_to_base_name(&project.app_theme);
         let mut doc = Self::from_builtin(slug);
         doc.name = builtin_display_name(slug).to_string();
-        (doc, false)
+        (doc, false, false)
+    }
+
+    /// Synthesizes a harmonious Dark companion [`ThemeDocument`] from `self`,
+    /// preserving accent, neutral warmth, geometry/spacing scales, and font
+    /// family while flipping polarity to [`ThemePolarity::Dark`].
+    pub fn synthesize_dark_companion(&self, resolved: &ThemeConfig) -> Self {
+        let mut seed = self
+            .seed
+            .clone()
+            .unwrap_or_else(|| ThemeSeed::from_theme(&resolved.to_theme()));
+        seed.polarity = ThemePolarity::Dark;
+        Self {
+            name: self.name.clone(),
+            base: companion_dark_base(&self.base).to_string(),
+            format: self.format,
+            seed: Some(seed),
+            font_family: self.font_family.clone(),
+            palette: self.palette.clone(),
+            materials: self.materials.clone(),
+            overrides: serde_json::Map::new(),
+        }
     }
 
     /// Parses a TOML or JSON theme document back into a sparse [`ThemeDocument`].
@@ -312,13 +401,18 @@ impl ThemeDocument {
         }
     }
 
-    /// Converts this document into a [`ProjectCustomTheme`] ready to store on `Project`.
-    pub fn to_project_custom_theme(&self) -> Result<ProjectCustomTheme, String> {
+    /// Converts this document into a [`ProjectCustomTheme`] preserving an
+    /// optional paired dark companion source.
+    pub fn to_project_custom_theme_with_dark(
+        &self,
+        dark_source: Option<String>,
+    ) -> Result<ProjectCustomTheme, String> {
         let source = self.to_source()?;
         Ok(ProjectCustomTheme {
             name: self.name.clone(),
             format: self.format,
             source,
+            dark_source,
         })
     }
 
@@ -616,11 +710,28 @@ impl ThemeDocument {
         &self,
         target: &DiffTarget,
         resolved: &ThemeConfig,
+        paired_companion: Option<&ThemeConfig>,
+        active_pole: ThemePole,
     ) -> (String, ThemeConfig) {
         match target {
             DiffTarget::Base => {
                 let cfg = ThemeConfig::from_builtin(&self.base).unwrap_or_default();
                 (format!("Base: {}", builtin_display_name(&self.base)), cfg)
+            }
+            DiffTarget::PairedPole => {
+                if let Some(comp) = paired_companion {
+                    let lbl = match active_pole {
+                        ThemePole::Light => "Paired Dark Pole".to_string(),
+                        ThemePole::Dark => "Paired Light Pole".to_string(),
+                    };
+                    return (lbl, comp.clone());
+                }
+                self.resolve_diff_reference(
+                    &DiffTarget::InvertedPolarity,
+                    resolved,
+                    None,
+                    active_pole,
+                )
             }
             DiffTarget::InvertedPolarity => {
                 let mut seed = self
@@ -658,6 +769,9 @@ pub enum DiffTarget {
     /// The active theme's own `base = "..."` built-in theme.
     #[default]
     Base,
+    /// The authored Light/Dark companion pole when paired (falls back to
+    /// [`Self::InvertedPolarity`] when single-theme).
+    PairedPole,
     /// The active theme synthesized in the opposite Light/Dark polarity.
     InvertedPolarity,
     /// A specific built-in reference theme slug (e.g. `"frosted"`, `"obsidian"`).
@@ -668,6 +782,7 @@ impl DiffTarget {
     /// Dropdown labels in display order.
     pub const LABELS: &'static [&'static str] = &[
         "Base Theme",
+        "Paired Pole",
         "Inverted Polarity",
         "Frosted (Light)",
         "Obsidian (Dark)",
@@ -678,11 +793,12 @@ impl DiffTarget {
     /// Converts a dropdown index into a [`DiffTarget`].
     pub fn from_index(idx: usize) -> Self {
         match idx {
-            1 => Self::InvertedPolarity,
-            2 => Self::Builtin("frosted".to_string()),
-            3 => Self::Builtin("obsidian".to_string()),
-            4 => Self::Builtin("high_contrast".to_string()),
-            5 => Self::Builtin("high_contrast_dark".to_string()),
+            1 => Self::PairedPole,
+            2 => Self::InvertedPolarity,
+            3 => Self::Builtin("frosted".to_string()),
+            4 => Self::Builtin("obsidian".to_string()),
+            5 => Self::Builtin("high_contrast".to_string()),
+            6 => Self::Builtin("high_contrast_dark".to_string()),
             _ => Self::Base,
         }
     }
@@ -1788,9 +1904,44 @@ mod tests {
     fn diff_target_inverted_polarity_flips_light_dark() {
         let doc = ThemeDocument::from_builtin("obsidian");
         let resolved = doc.resolve().expect("resolves");
-        let (lbl, inverted) = doc.resolve_diff_reference(&DiffTarget::InvertedPolarity, &resolved);
+        let (lbl, inverted) = doc.resolve_diff_reference(
+            &DiffTarget::InvertedPolarity,
+            &resolved,
+            None,
+            ThemePole::Light,
+        );
         assert_eq!(lbl, "Light Polarity");
         assert!(inverted.colors.background.luminance() > 0.5);
+    }
+
+    #[test]
+    fn paired_dark_companion_synthesis_and_contrast_warning_count() {
+        let mut light_doc = ThemeDocument::from_builtin("frosted");
+        light_doc.name = "Dual Theme".to_string();
+        light_doc.set_color_override(ThemeColorRole::Primary, Color::hex(0x6366F1));
+        let light_cfg = light_doc.resolve().expect("light resolves");
+
+        let dark_doc = light_doc.synthesize_dark_companion(&light_cfg);
+        assert_eq!(dark_doc.base, "obsidian");
+        let dark_cfg = dark_doc.resolve().expect("dark resolves");
+        assert!(dark_cfg.colors.background.luminance() < 0.18);
+
+        let mut project = Project::new("DualApp");
+        project.app_theme = AppTheme::Custom;
+        // Inject a failing dark secondary text to verify project_contrast_warnings catches dark pole too.
+        let mut bad_dark = dark_doc.clone();
+        bad_dark.set_color_override(ThemeColorRole::TextSecondary, Color::hex(0x28282C));
+        project.custom_theme = Some(
+            light_doc
+                .to_project_custom_theme_with_dark(Some(bad_dark.to_source().expect("dark toml")))
+                .expect("paired custom theme"),
+        );
+
+        let warnings = project_contrast_warnings(&project);
+        assert!(
+            warnings >= 1,
+            "expected paired dark pole contrast warning to surface, got {warnings}"
+        );
     }
 
     #[test]

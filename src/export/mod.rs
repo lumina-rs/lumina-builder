@@ -292,6 +292,14 @@ pub fn write_to_dir(
         };
         generated_files.push((rel_static, content.as_str()));
     }
+    if let Some((rel, content)) = &generated.dark_theme_file {
+        let rel_static = if rel == "src/theme_dark.json" {
+            "src/theme_dark.json"
+        } else {
+            "src/theme_dark.toml"
+        };
+        generated_files.push((rel_static, content.as_str()));
+    }
     let user_owned_files: [(&'static str, &str); 4] = [
         ("src/app.rs", &generated.app_rs),
         ("Cargo.toml", &resolved_cargo_toml),
@@ -371,6 +379,9 @@ pub struct GeneratedProject {
     /// Optional bundled custom theme file (`("src/theme.toml", ...)` or
     /// `("src/theme.json", ...)`), overwritten on every export when present.
     pub theme_file: Option<(String, String)>,
+    /// Optional paired dark companion theme file (`("src/theme_dark.toml", ...)`
+    /// or `("src/theme_dark.json", ...)`), overwritten on every export when present.
+    pub dark_theme_file: Option<(String, String)>,
     /// The manifest snapshot for this export.
     pub manifest: ExportManifest,
 }
@@ -494,6 +505,7 @@ pub fn generate(project: &Project) -> Result<GeneratedProject, ExportError> {
         app_rs: files.app_rs,
         main_rs: files.main_rs,
         theme_file: files.theme_file,
+        dark_theme_file: files.dark_theme_file,
         manifest,
     })
 }
@@ -1534,6 +1546,7 @@ mod tests {
                 name: "Test".to_string(),
                 format,
                 source: source.to_string(),
+                dark_source: None,
             });
 
             let generated = generate(&project).unwrap();
@@ -1571,6 +1584,77 @@ mod tests {
                 );
                 let _ = std::fs::remove_dir_all(&dir);
             }
+        }
+    }
+
+    #[test]
+    fn paired_light_dark_custom_theme_exports_both_files_and_rustfmt_clean_main() {
+        use crate::description::{AppTheme, ProjectCustomTheme, ThemeFileFormat};
+
+        let light_toml = "name = \"Dual\"\nbase = \"frosted\"\n[colors]\nbackground = \"#F7F7FA\"\nprimary = \"#4F46E5\"\n";
+        let dark_toml = "name = \"Dual\"\nbase = \"obsidian\"\n[colors]\nbackground = \"#12131A\"\nprimary = \"#818CF8\"\n";
+
+        let mut project = minimal_project();
+        project.app_theme = AppTheme::Custom;
+        project.custom_theme = Some(ProjectCustomTheme {
+            name: "Dual".to_string(),
+            format: ThemeFileFormat::Toml,
+            source: light_toml.to_string(),
+            dark_source: Some(dark_toml.to_string()),
+        });
+
+        let generated = generate(&project).expect("paired theme export succeeds");
+        assert_eq!(
+            generated.theme_file,
+            Some(("src/theme.toml".to_string(), light_toml.to_string()))
+        );
+        assert_eq!(
+            generated.dark_theme_file,
+            Some(("src/theme_dark.toml".to_string(), dark_toml.to_string()))
+        );
+        assert!(generated.main_rs.contains("include_str!(\"theme.toml\")"));
+        assert!(
+            generated
+                .main_rs
+                .contains("include_str!(\"theme_dark.toml\")")
+        );
+        assert!(
+            generated
+                .main_rs
+                .contains("ThemeContext::set_current(ThemeContext::new(light, dark));")
+        );
+        assert!(generated.index_html.contains("background: #f7f7fa;"));
+        assert!(
+            generated
+                .index_html
+                .contains("@media (prefers-color-scheme: dark)")
+        );
+        assert!(generated.index_html.contains("background: #12131a;"));
+
+        if let Some(formatted) = rustfmt(&generated.main_rs) {
+            assert_eq!(
+                generated.main_rs, formatted,
+                "paired custom-theme main.rs must be rustfmt-clean"
+            );
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let dir = std::env::temp_dir().join(format!(
+                "lumina-builder-paired-theme-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            write_to_dir(&dir, &generated).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(dir.join("src/theme.toml")).unwrap(),
+                light_toml
+            );
+            assert_eq!(
+                std::fs::read_to_string(dir.join("src/theme_dark.toml")).unwrap(),
+                dark_toml
+            );
+            let _ = std::fs::remove_dir_all(&dir);
         }
     }
 }

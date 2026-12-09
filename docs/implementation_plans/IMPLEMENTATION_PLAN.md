@@ -1349,6 +1349,7 @@ Themes aren't static files — they're reactive signals that propagate across th
 - [x] **Perceptual token derivation & cascade (`lumina-ui` `a8f18ba`)**: OKLCH color math + WCAG contrast helpers, optional `[seed]` macro parameters, and semantic-to-widget sub-theme cascading so editing core tokens updates un-overridden widget sub-themes automatically.
 - [x] **Dedicated Theme Editor MVP (`WorkspaceMode::Theme`, Slice 1)**: 3-pane studio view with **DNA** macro controls, **Tokens** paired surface/ink matrix with 8-pair Contrast Health Header + auto-fix, composed 4-zone **Specimen** + **Current Screen** + live TOML/JSON drawer, and sparse export/copy.
 - [x] **Theme Editor Deep Polish (Slice 2)**: targeted **Widgets** override tab with `$materials` linkage to §1.15, bidirectional specimen cross-highlighting, `split_view` Side-by-Side Diff, `$palette` manager, and live builder-chrome preview toggle.
+- [x] **Paired Light/Dark Themes & Contrast Health (Slice 3)**: optional `ProjectCustomTheme::dark_source` exporting `ThemeContext::new(light, dark)` + dark `index.html` media query, Light/Dark pole switcher & `Paired Pole` Split Diff, and status-bar contrast warning pill jumping directly to the contrast audit.
 
 See [`theme-editor.md`](theme-editor.md) for the full architecture, cascade map, UX spec, and phased slices (Slices 0–3).
 

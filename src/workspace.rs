@@ -1717,6 +1717,7 @@ impl Workspace {
             name: name.clone(),
             format,
             source: content,
+            dark_source: None,
         };
         *self.app_theme_file.borrow_mut() = Some(path.to_path_buf());
         if record_undo {
@@ -3193,6 +3194,33 @@ impl Workspace {
             }
         }
 
+        let mut right_items: Vec<View> = Vec::new();
+        let contrast_warnings = crate::theme_editor::project_contrast_warnings(&proj);
+        if contrast_warnings > 0 && self.mode.get() != WorkspaceMode::Theme {
+            let ws_audit = self.clone();
+            right_items.push(
+                label(format!("\u{26A0} {contrast_warnings} contrast"))
+                    .typography(small)
+                    .color(tc.warning)
+                    .weight(lumina::FontWeight::SemiBold)
+                    .build()
+                    .with_style(|s| {
+                        s.padding_vh(Space::Px(1.0), Space::Px(6.0))
+                            .background(tc.warning.with_alpha(0.14))
+                            .corner_radius(Radius::Px(4.0))
+                            .cursor(CursorStyle::Pointer)
+                    })
+                    .role(Role::Button)
+                    .label("Open Theme contrast audit")
+                    .on_click(move || {
+                        ws_audit.theme_view.open_contrast_audit();
+                        ws_audit.switch_mode(WorkspaceMode::Theme);
+                    }),
+            );
+        }
+        right_items.push(theme_select);
+        right_items.push(zoom_readout);
+
         status_bar()
             .left(vec![
                 label(&file_text)
@@ -3202,7 +3230,7 @@ impl Workspace {
                 label(&sel_text).typography(small).build(),
             ])
             .center(center_items)
-            .right(vec![theme_select, zoom_readout])
+            .right(right_items)
             .build()
     }
 

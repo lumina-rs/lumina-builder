@@ -1472,11 +1472,27 @@ impl ThemeFileFormat {
         }
     }
 
+    /// Relative path for a paired dark companion theme (`src/theme_dark.*`).
+    pub const fn dark_export_rel_path(self) -> &'static str {
+        match self {
+            Self::Toml => "src/theme_dark.toml",
+            Self::Json => "src/theme_dark.json",
+        }
+    }
+
     /// File name included from `src/main.rs` via `include_str!(...)`.
     pub const fn include_filename(self) -> &'static str {
         match self {
             Self::Toml => "theme.toml",
             Self::Json => "theme.json",
+        }
+    }
+
+    /// Companion dark file name included from `src/main.rs` via `include_str!(...)`.
+    pub const fn dark_include_filename(self) -> &'static str {
+        match self {
+            Self::Toml => "theme_dark.toml",
+            Self::Json => "theme_dark.json",
         }
     }
 
@@ -1502,8 +1518,13 @@ pub struct ProjectCustomTheme {
     /// Whether [`source`](Self::source) is TOML or JSON.
     #[serde(default)]
     pub format: ThemeFileFormat,
-    /// Raw TOML or JSON theme document.
+    /// Raw TOML or JSON theme document (primary theme, or Light pole when paired).
     pub source: String,
+    /// Optional paired dark-mode TOML or JSON document. When present, exported
+    /// crates bundle both `src/theme.*` and `src/theme_dark.*` and wire them
+    /// into `ThemeContext::new(light, dark)` so the app follows the OS scheme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dark_source: Option<String>,
 }
 
 impl AppTheme {

@@ -40,6 +40,7 @@ pub(super) struct RenderedFiles {
     pub(super) app_rs: String,
     pub(super) main_rs: String,
     pub(super) theme_file: Option<(String, String)>,
+    pub(super) dark_theme_file: Option<(String, String)>,
 }
 
 /// Resolves every screen's events, then emits every file of the exported crate.
@@ -47,13 +48,18 @@ pub(super) struct RenderedFiles {
 pub(super) fn render(project: &Project, idents: &IdentMap) -> Result<RenderedFiles, ExportError> {
     let resolved = resolve_screens(project, idents)?;
     let crate_name = crate_slug(&project.metadata.name);
-    let theme_file = if project.app_theme == AppTheme::Custom {
-        project
-            .custom_theme
-            .as_ref()
-            .map(|ct| (ct.format.export_rel_path().to_string(), ct.source.clone()))
+    let (theme_file, dark_theme_file) = if project.app_theme == AppTheme::Custom {
+        match project.custom_theme.as_ref() {
+            Some(ct) => (
+                Some((ct.format.export_rel_path().to_string(), ct.source.clone())),
+                ct.dark_source
+                    .as_ref()
+                    .map(|ds| (ct.format.dark_export_rel_path().to_string(), ds.clone())),
+            ),
+            None => (None, None),
+        }
     } else {
-        None
+        (None, None)
     };
     Ok(RenderedFiles {
         cargo_toml: cargo_toml(project, &crate_name),
@@ -64,6 +70,7 @@ pub(super) fn render(project: &Project, idents: &IdentMap) -> Result<RenderedFil
         app_rs: app_rs(idents, !resolved.ui_fields.is_empty()),
         main_rs: main_rs(project),
         theme_file,
+        dark_theme_file,
     })
 }
 
@@ -549,14 +556,30 @@ fn main_rs(project: &Project) -> String {
             ThemeFileFormat::Json => "from_json",
         };
         let filename = ct.format.include_filename();
-        let _ = writeln!(
-            out,
-            "    let theme = CustomTheme::{loader}(include_str!(\"{filename}\")).expect(\"valid bundled theme\");"
-        );
+        if ct.dark_source.is_some() {
+            let dark_filename = ct.format.dark_include_filename();
+            let _ = writeln!(
+                out,
+                "    let light =\n        CustomTheme::{loader}(include_str!(\"{filename}\")).expect(\"valid bundled light theme\");"
+            );
+            let _ = writeln!(
+                out,
+                "    let dark =\n        CustomTheme::{loader}(include_str!(\"{dark_filename}\")).expect(\"valid bundled dark theme\");"
+            );
+            out.push_str("    ThemeContext::set_current(ThemeContext::new(light, dark));\n");
+        } else {
+            let _ = writeln!(
+                out,
+                "    let theme = CustomTheme::{loader}(include_str!(\"{filename}\")).expect(\"valid bundled theme\");"
+            );
+            out.push_str(
+                "    ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));\n",
+            );
+        }
     } else {
         let _ = writeln!(out, "    let theme = {theme_ctor};");
+        out.push_str("    ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));\n");
     }
-    out.push_str("    ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));\n");
     out.push_str("    let state = AppState::new();\n");
     let _ = writeln!(out, "    lumina_ui::app(\"{title}\")");
     let _ = writeln!(out, "        .size({width}, {height})");
@@ -794,6 +817,22 @@ fn index_html(project: &Project, fallback_title: &str) -> String {
         AppTheme::HighContrast => "#ffffff",
         AppTheme::HighContrastDark => "#000000",
     });
+    let dark_bg_rule: String = if project.app_theme == AppTheme::Custom
+        && let Some(ref ct) = project.custom_theme
+        && let Some(ref dark_src) = ct.dark_source
+        && let Ok(dark_theme) =
+            lumina_ui::CustomTheme::from_str_auto(dark_src, Some(ct.format.ext()))
+    {
+        let s = dark_theme.config().colors.background.to_srgba();
+        let r = (s[0].clamp(0.0, 1.0) * 255.0).round() as u8;
+        let g = (s[1].clamp(0.0, 1.0) * 255.0).round() as u8;
+        let b = (s[2].clamp(0.0, 1.0) * 255.0).round() as u8;
+        format!(
+            "\n        @media (prefers-color-scheme: dark) {{ html, body {{ background: #{r:02x}{g:02x}{b:02x}; }} }}"
+        )
+    } else {
+        String::new()
+    };
     format!(
         "<!DOCTYPE html>\n\
          <html lang=\"en\">\n\
@@ -803,7 +842,7 @@ fn index_html(project: &Project, fallback_title: &str) -> String {
          \x20   <title>{title}</title>\n\
          \x20   <style>\n\
          \x20       * {{ margin: 0; padding: 0; box-sizing: border-box; }}\n\
-         \x20       html, body {{ width: 100%; height: 100%; overflow: hidden; background: {bg}; }}\n\
+         \x20       html, body {{ width: 100%; height: 100%; overflow: hidden; background: {bg}; }}{dark_bg_rule}\n\
          \x20   </style>\n\
          </head>\n\
          <body>\n\

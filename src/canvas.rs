@@ -1842,11 +1842,28 @@ struct RenderContext<'a> {
 /// for use as a backdrop behind the Materials view's interactive stage card.
 pub fn render_screen_backdrop(project: &Project, screen_idx: usize) -> View {
     let app_theme = resolve_project_theme(project);
-    let bg = app_theme.colors().background;
+    render_screen_with_theme(
+        project,
+        screen_idx,
+        app_theme.as_ref(),
+        project.active_color_scheme(),
+    )
+}
+
+/// Renders the active screen of `project` using an explicit `theme` and
+/// `scheme` (used by the Theme Editor's Current Screen stage to preview either
+/// Light or Dark poles live).
+pub(crate) fn render_screen_with_theme(
+    project: &Project,
+    screen_idx: usize,
+    theme: &dyn Theme,
+    scheme: ColorScheme,
+) -> View {
+    let bg = theme.colors().background;
     let ctx = RenderContext {
-        theme: app_theme.as_ref(),
+        theme,
         materials: &project.materials,
-        scheme: project.active_color_scheme(),
+        scheme,
     };
     let screen = project
         .screens
@@ -3407,6 +3424,7 @@ mod tests {
             name: "Studio Dark Export".to_string(),
             format: ThemeFileFormat::Toml,
             source: toml,
+            dark_source: None,
         });
 
         let resolved = resolve_project_theme(&project);
