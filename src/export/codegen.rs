@@ -24,7 +24,7 @@
 
 use std::fmt::Write as _;
 
-use crate::description::{AppTheme, EventAction, NavMode, Project};
+use crate::description::{AppTheme, EventAction, NavMode, Project, ThemeFileFormat};
 
 use super::ExportError;
 use super::idents::{IdentMap, crate_slug};
@@ -39,6 +39,7 @@ pub(super) struct RenderedFiles {
     pub(super) ui_rs: String,
     pub(super) app_rs: String,
     pub(super) main_rs: String,
+    pub(super) theme_file: Option<(String, String)>,
 }
 
 /// Resolves every screen's events, then emits every file of the exported crate.
@@ -46,6 +47,14 @@ pub(super) struct RenderedFiles {
 pub(super) fn render(project: &Project, idents: &IdentMap) -> Result<RenderedFiles, ExportError> {
     let resolved = resolve_screens(project, idents)?;
     let crate_name = crate_slug(&project.metadata.name);
+    let theme_file = if project.app_theme == AppTheme::Custom {
+        project
+            .custom_theme
+            .as_ref()
+            .map(|ct| (ct.format.export_rel_path().to_string(), ct.source.clone()))
+    } else {
+        None
+    };
     Ok(RenderedFiles {
         cargo_toml: cargo_toml(project, &crate_name),
         index_html: index_html(project, &crate_name),
@@ -54,6 +63,7 @@ pub(super) fn render(project: &Project, idents: &IdentMap) -> Result<RenderedFil
         ui_rs: ui_rs(&resolved),
         app_rs: app_rs(idents, !resolved.ui_fields.is_empty()),
         main_rs: main_rs(project),
+        theme_file,
     })
 }
 
@@ -531,7 +541,21 @@ fn main_rs(project: &Project) -> String {
     out.push_str("fn main() {\n");
     // The design's tiers and spacing steps are names; they only resolve to the
     // sizes the canvas showed once the designed theme is the ambient one.
-    let _ = writeln!(out, "    let theme = {theme_ctor};");
+    if project.app_theme == AppTheme::Custom
+        && let Some(ref ct) = project.custom_theme
+    {
+        let loader = match ct.format {
+            ThemeFileFormat::Toml => "from_toml",
+            ThemeFileFormat::Json => "from_json",
+        };
+        let filename = ct.format.include_filename();
+        let _ = writeln!(
+            out,
+            "    let theme = CustomTheme::{loader}(include_str!(\"{filename}\")).expect(\"valid bundled theme\");"
+        );
+    } else {
+        let _ = writeln!(out, "    let theme = {theme_ctor};");
+    }
     out.push_str("    ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));\n");
     out.push_str("    let state = AppState::new();\n");
     let _ = writeln!(out, "    lumina_ui::app(\"{title}\")");
@@ -577,6 +601,7 @@ fn theme_constructor(app_theme: &AppTheme) -> &'static str {
         AppTheme::BreezeDark => "lumina_ui::theme::BreezeTheme::dark()",
         AppTheme::HighContrast => "HighContrastTheme::new()",
         AppTheme::HighContrastDark => "HighContrastTheme::dark()",
+        AppTheme::Custom => "FrostedTheme::new()",
     }
 }
 
@@ -711,7 +736,11 @@ fn cargo_toml(project: &Project, crate_name: &str) -> String {
     out.push_str("# you exported elsewhere, or switch to version strings once published.\n");
     out.push_str("[dependencies]\n");
     out.push_str("lumina = { package = \"lumina-engine\", path = \"../lumina\" }\n");
-    out.push_str("lumina-ui = { path = \"../lumina-ui\" }\n");
+    if project.app_theme == AppTheme::Custom && project.custom_theme.is_some() {
+        out.push_str("lumina-ui = { path = \"../lumina-ui\", features = [\"serde\"] }\n");
+    } else {
+        out.push_str("lumina-ui = { path = \"../lumina-ui\" }\n");
+    }
     out
 }
 
@@ -741,8 +770,18 @@ fn index_html(project: &Project, fallback_title: &str) -> String {
     } else {
         raw_title
     });
-    let bg = match project.app_theme {
-        AppTheme::Frosted => "#f5f5f7",
+    let custom_bg: Option<String> = if project.app_theme == AppTheme::Custom {
+        let resolved = crate::canvas::resolve_project_theme(project);
+        let s = resolved.colors().background.to_srgba();
+        let r = (s[0].clamp(0.0, 1.0) * 255.0).round() as u8;
+        let g = (s[1].clamp(0.0, 1.0) * 255.0).round() as u8;
+        let b = (s[2].clamp(0.0, 1.0) * 255.0).round() as u8;
+        Some(format!("#{r:02x}{g:02x}{b:02x}"))
+    } else {
+        None
+    };
+    let bg = custom_bg.as_deref().unwrap_or(match project.app_theme {
+        AppTheme::Frosted | AppTheme::Custom => "#f5f5f7",
         AppTheme::Obsidian => "#1a1a1a",
         AppTheme::Glass => "#0e0e13",
         AppTheme::Default => "#fafafa",
@@ -754,7 +793,7 @@ fn index_html(project: &Project, fallback_title: &str) -> String {
         AppTheme::BreezeDark => "#202326",
         AppTheme::HighContrast => "#ffffff",
         AppTheme::HighContrastDark => "#000000",
-    };
+    });
     format!(
         "<!DOCTYPE html>\n\
          <html lang=\"en\">\n\

@@ -65,7 +65,7 @@ const CANVAS_BG_FALLBACK: Color = Color::hex(0xEBEBEB);
 /// scale and type ramp from so generated code names the same steps.
 pub(crate) fn resolve_app_theme(app_theme: &AppTheme) -> Rc<dyn Theme> {
     match app_theme {
-        AppTheme::Frosted => Rc::new(lumina_ui::theme::FrostedTheme::new()),
+        AppTheme::Frosted | AppTheme::Custom => Rc::new(lumina_ui::theme::FrostedTheme::new()),
         AppTheme::Obsidian => Rc::new(lumina_ui::theme::ObsidianTheme::new()),
         AppTheme::Glass => Rc::new(lumina_ui::theme::GlassTheme::new()),
         AppTheme::Default => Rc::new(lumina_ui::theme::DefaultTheme::new()),
@@ -80,6 +80,18 @@ pub(crate) fn resolve_app_theme(app_theme: &AppTheme) -> Rc<dyn Theme> {
         AppTheme::HighContrast => Rc::new(lumina_ui::theme::HighContrastTheme::new()),
         AppTheme::HighContrastDark => Rc::new(lumina_ui::theme::HighContrastTheme::dark()),
     }
+}
+
+/// Resolves the active canvas theme for `project`, loading
+/// [`Project::custom_theme`] when [`AppTheme::Custom`] is selected.
+pub(crate) fn resolve_project_theme(project: &Project) -> Rc<dyn Theme> {
+    if project.app_theme == AppTheme::Custom
+        && let Some(ref ct) = project.custom_theme
+        && let Ok(theme) = lumina_ui::CustomTheme::from_str_auto(&ct.source, Some(ct.format.ext()))
+    {
+        return Rc::new(theme);
+    }
+    resolve_app_theme(&project.app_theme)
 }
 
 /// Active tool mode for the canvas.
@@ -502,7 +514,7 @@ impl CanvasState {
         let Some(screen) = proj.screens.get(idx) else {
             return View::new();
         };
-        let app_theme = resolve_app_theme(&proj.app_theme);
+        let app_theme = resolve_project_theme(&proj);
         self.build(&screen.root, screen.width, screen.height, &*app_theme)
     }
 
@@ -1515,7 +1527,7 @@ impl CanvasState {
         let ctx = RenderContext {
             theme: app_theme,
             materials: &project_snapshot.materials,
-            scheme: project_snapshot.app_theme.color_scheme(),
+            scheme: project_snapshot.active_color_scheme(),
         };
 
         struct Frame<'a> {
@@ -1583,7 +1595,7 @@ impl CanvasState {
         let ctx = RenderContext {
             theme: app_theme,
             materials: &project_snapshot.materials,
-            scheme: project_snapshot.app_theme.color_scheme(),
+            scheme: project_snapshot.active_color_scheme(),
         };
         let mut views: Vec<View> = node
             .children
@@ -1829,12 +1841,12 @@ struct RenderContext<'a> {
 /// Renders the active screen of `project` as a non-interactive preview surface
 /// for use as a backdrop behind the Materials view's interactive stage card.
 pub fn render_screen_backdrop(project: &Project, screen_idx: usize) -> View {
-    let app_theme = resolve_app_theme(&project.app_theme);
+    let app_theme = resolve_project_theme(project);
     let bg = app_theme.colors().background;
     let ctx = RenderContext {
         theme: app_theme.as_ref(),
         materials: &project.materials,
-        scheme: project.app_theme.color_scheme(),
+        scheme: project.active_color_scheme(),
     };
     let screen = project
         .screens
@@ -3377,6 +3389,31 @@ mod tests {
             let roundtripped: AppTheme = serde_json::from_str(&json).unwrap();
             assert_eq!(&roundtripped, theme);
         }
+    }
+
+    #[test]
+    fn custom_project_theme_and_studio_roundtrip_resolve_cleanly() {
+        use crate::description::{ProjectCustomTheme, ThemeFileFormat};
+
+        let studio = crate::theme::StudioTheme::dark();
+        let toml = lumina_ui::ThemeConfig::from_theme(&studio)
+            .to_toml()
+            .expect("StudioTheme serializes to TOML");
+
+        let mut project = Project::new("CustomThemeApp");
+        project.app_theme = AppTheme::Custom;
+        project.custom_theme = Some(ProjectCustomTheme {
+            name: "Studio Dark Export".to_string(),
+            format: ThemeFileFormat::Toml,
+            source: toml,
+        });
+
+        let resolved = resolve_project_theme(&project);
+        assert_eq!(project.active_color_scheme(), lumina::ColorScheme::Dark);
+        let bg = resolved.colors().background;
+        assert!((bg.r - studio.colors().background.r).abs() < 0.01);
+        assert!((bg.g - studio.colors().background.g).abs() < 0.01);
+        assert!((bg.b - studio.colors().background.b).abs() < 0.01);
     }
 
     // ======================================================================

@@ -489,7 +489,7 @@ impl MaterialsViewState {
         &self,
         project: &Project,
     ) -> (String, MaterialConfig, Option<MaterialPreset>, bool) {
-        let scheme = project.app_theme.color_scheme();
+        let scheme = project.active_color_scheme();
         match self.selected.get() {
             MaterialSelection::Named(name) => match project.materials.get(&name) {
                 Some(def) => (name, def.config.clone(), None, true),
@@ -557,7 +557,7 @@ impl MaterialsViewState {
             MaterialSelection::Preset(preset) => {
                 let mut created_name: Option<String> = None;
                 let committed = edit::commit(&self.project, &self.undo, &self.toasts, |proj| {
-                    let scheme = proj.app_theme.color_scheme();
+                    let scheme = proj.active_color_scheme();
                     let mut def = preset.to_def(scheme);
                     edit_cfg(&mut def.config);
                     let name = unique_material_name(&proj.materials, preset.label());
@@ -619,7 +619,7 @@ impl MaterialsViewState {
 
     /// Forks a built-in preset explicitly into `Project::materials`.
     pub fn fork_preset(&self, preset: MaterialPreset) {
-        let scheme = self.project.get_untracked().app_theme.color_scheme();
+        let scheme = self.project.get_untracked().active_color_scheme();
         let def = preset.to_def(scheme);
         if let Some(name) = self.create_material(preset.label(), def) {
             self.toasts.show(
@@ -703,7 +703,7 @@ impl MaterialsViewState {
     /// clipboard and shows a confirmation toast.
     pub fn copy_rust(&self) -> String {
         let proj = self.project.get_untracked();
-        let scheme = proj.app_theme.color_scheme();
+        let scheme = proj.active_color_scheme();
         let (title, cfg, preset, _) = self.resolve_active(&proj);
         let snippet = emit_copy_rust_snippet(&title, &cfg, preset, scheme);
         copy_to_clipboard(&snippet, &self.toasts, &title);
@@ -981,7 +981,7 @@ impl MaterialsViewState {
         list_items.push(divider().build());
 
         // ── Section: Built-In Presets ───────────────────────────────────────
-        let scheme = project.app_theme.color_scheme();
+        let scheme = project.active_color_scheme();
         for &cat in MaterialPresetCategory::ALL {
             list_items.push(
                 label(format!("PRESETS \u{2014} {}", cat.label().to_uppercase()))

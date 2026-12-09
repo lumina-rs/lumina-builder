@@ -157,10 +157,18 @@ pub fn write_to_dir(
 
     let prev_manifest = read_manifest(dir);
 
-    let generated_files: [(&'static str, &str); 2] = [
+    let mut generated_files: Vec<(&'static str, &str)> = vec![
         ("src/ui.rs", &generated.ui_rs),
         ("src/main.rs", &generated.main_rs),
     ];
+    if let Some((rel, content)) = &generated.theme_file {
+        let rel_static = if rel == "src/theme.json" {
+            "src/theme.json"
+        } else {
+            "src/theme.toml"
+        };
+        generated_files.push((rel_static, content.as_str()));
+    }
     let user_owned_files: [(&'static str, &str); 4] = [
         ("src/app.rs", &generated.app_rs),
         ("Cargo.toml", &generated.cargo_toml),
@@ -237,6 +245,9 @@ pub struct GeneratedProject {
     pub app_rs: String,
     /// `src/main.rs` — regenerated glue.
     pub main_rs: String,
+    /// Optional bundled custom theme file (`("src/theme.toml", ...)` or
+    /// `("src/theme.json", ...)`), overwritten on every export when present.
+    pub theme_file: Option<(String, String)>,
     /// The manifest snapshot for this export.
     pub manifest: ExportManifest,
 }
@@ -359,6 +370,7 @@ pub fn generate(project: &Project) -> Result<GeneratedProject, ExportError> {
         ui_rs: files.ui_rs,
         app_rs: files.app_rs,
         main_rs: files.main_rs,
+        theme_file: files.theme_file,
         manifest,
     })
 }
@@ -1277,5 +1289,74 @@ mod tests {
             "generated ui.rs failed rustfmt:\n{}\n--- ui.rs ---\n{ui}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+
+    #[test]
+    fn custom_theme_export_emits_theme_file_serde_dep_and_rustfmt_clean_main() {
+        use crate::description::{AppTheme, ProjectCustomTheme, ThemeFileFormat};
+
+        let toml_source = "name = \"Midnight\"\nbase = \"obsidian\"\n[colors]\nbackground = \"#101218\"\nprimary = \"#F1CF88\"\n";
+        let json_source = r##"{"name":"Paper","base":"frosted","colors":{"background":"#F4F2EE","primary":"#2244AA"}}"##;
+
+        for (format, source, expected_rel, expected_loader, expected_bg) in [
+            (
+                ThemeFileFormat::Toml,
+                toml_source,
+                "src/theme.toml",
+                "CustomTheme::from_toml(include_str!(\"theme.toml\"))",
+                "background: #101218;",
+            ),
+            (
+                ThemeFileFormat::Json,
+                json_source,
+                "src/theme.json",
+                "CustomTheme::from_json(include_str!(\"theme.json\"))",
+                "background: #f4f2ee;",
+            ),
+        ] {
+            let mut project = minimal_project();
+            project.app_theme = AppTheme::Custom;
+            project.custom_theme = Some(ProjectCustomTheme {
+                name: "Test".to_string(),
+                format,
+                source: source.to_string(),
+            });
+
+            let generated = generate(&project).unwrap();
+            assert_eq!(
+                generated.theme_file,
+                Some((expected_rel.to_string(), source.to_string()))
+            );
+            assert!(
+                generated
+                    .cargo_toml
+                    .contains("lumina-ui = { path = \"../lumina-ui\", features = [\"serde\"] }")
+            );
+            assert!(generated.main_rs.contains(expected_loader));
+            assert!(generated.index_html.contains(expected_bg));
+
+            if let Some(formatted) = rustfmt(&generated.main_rs) {
+                assert_eq!(
+                    generated.main_rs, formatted,
+                    "custom-theme main.rs must be rustfmt-clean"
+                );
+            }
+
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let dir = std::env::temp_dir().join(format!(
+                    "lumina-builder-custom-theme-{}-{}",
+                    format.ext(),
+                    std::process::id()
+                ));
+                let _ = std::fs::remove_dir_all(&dir);
+                write_to_dir(&dir, &generated).unwrap();
+                assert_eq!(
+                    std::fs::read_to_string(dir.join(expected_rel)).unwrap(),
+                    source
+                );
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
     }
 }

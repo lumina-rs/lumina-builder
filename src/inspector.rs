@@ -3493,7 +3493,7 @@ fn material_picker_row(
         match mat_ref {
             MaterialRef::Named(_) | MaterialRef::Preset(_) => {
                 let resolved_cfg =
-                    mat_ref.resolve_config(&project.materials, project.app_theme.color_scheme());
+                    mat_ref.resolve_config(&project.materials, project.active_color_scheme());
                 if let Some(cfg) = resolved_cfg {
                     let base_preset = match mat_ref {
                         MaterialRef::Preset(p) => Some(*p),

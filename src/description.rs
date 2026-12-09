@@ -1439,10 +1439,75 @@ pub enum AppTheme {
     HighContrast,
     /// High Contrast Dark — dark WCAG AAA (7:1+) accessible theme.
     HighContrastDark,
+    /// Custom theme loaded from a `.theme.toml` or `.theme.json` file stored on
+    /// [`Project::custom_theme`].
+    Custom,
+}
+
+/// Serialization format of a custom theme file embedded in a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeFileFormat {
+    /// TOML document (`.theme.toml` / `.toml`).
+    #[default]
+    Toml,
+    /// JSON document (`.theme.json` / `.json`).
+    Json,
+}
+
+impl ThemeFileFormat {
+    /// File extension without leading dot (`"toml"` or `"json"`).
+    pub const fn ext(self) -> &'static str {
+        match self {
+            Self::Toml => "toml",
+            Self::Json => "json",
+        }
+    }
+
+    /// Relative path written inside an exported Cargo crate (`src/theme.*`).
+    pub const fn export_rel_path(self) -> &'static str {
+        match self {
+            Self::Toml => "src/theme.toml",
+            Self::Json => "src/theme.json",
+        }
+    }
+
+    /// File name included from `src/main.rs` via `include_str!(...)`.
+    pub const fn include_filename(self) -> &'static str {
+        match self {
+            Self::Toml => "theme.toml",
+            Self::Json => "theme.json",
+        }
+    }
+
+    /// Infers format from a path extension or content prefix.
+    pub fn detect(content: &str, path_hint: Option<&str>) -> Self {
+        let is_json = path_hint
+            .and_then(|p| p.rsplit('.').next())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            || content.trim_start().starts_with('{');
+        if is_json { Self::Json } else { Self::Toml }
+    }
+}
+
+/// A custom `.theme.toml` or `.theme.json` theme stored inside a project file.
+///
+/// Storing the authored source text preserves sparse `base = "..."` inheritance,
+/// `$palette`/`$material` references, comments, and `Project: PartialEq` while
+/// exporting cleanly as `src/theme.toml` or `src/theme.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectCustomTheme {
+    /// Display name shown in the status bar picker.
+    pub name: String,
+    /// Whether [`source`](Self::source) is TOML or JSON.
+    #[serde(default)]
+    pub format: ThemeFileFormat,
+    /// Raw TOML or JSON theme document.
+    pub source: String,
 }
 
 impl AppTheme {
-    /// All available app themes, in display order.
+    /// All built-in app themes, in display order.
     pub const ALL: &'static [AppTheme] = &[
         AppTheme::Frosted,
         AppTheme::Obsidian,
@@ -1477,12 +1542,16 @@ impl AppTheme {
             Self::BreezeDark => "Breeze Dark",
             Self::HighContrast => "High Contrast",
             Self::HighContrastDark => "High Contrast Dark",
+            Self::Custom => "Custom Theme",
         }
     }
 
-    /// Index into [`ALL`] for signal-based selection.
+    /// Index into [`ALL`] (or `ALL.len()` for [`Custom`](Self::Custom)).
     pub fn index(&self) -> usize {
-        Self::ALL.iter().position(|t| t == self).unwrap_or(0)
+        match self {
+            Self::Custom => Self::ALL.len(),
+            other => Self::ALL.iter().position(|t| t == other).unwrap_or(0),
+        }
     }
 
     /// The light/dark color scheme corresponding to this app theme.
@@ -1501,13 +1570,24 @@ impl AppTheme {
             | Self::Vista
             | Self::VistaGraphite
             | Self::BreezeLight
-            | Self::HighContrast => lumina::ColorScheme::Light,
+            | Self::HighContrast
+            | Self::Custom => lumina::ColorScheme::Light,
         }
     }
 
     /// Creates an `AppTheme` from an index into [`ALL`].
     pub fn from_index(i: usize) -> Self {
         Self::ALL.get(i).cloned().unwrap_or_default()
+    }
+
+    /// Creates an `AppTheme` from a status-bar picker index, accepting index
+    /// `ALL.len()` as [`AppTheme::Custom`] when `has_custom` is true.
+    pub fn from_picker_index(i: usize, has_custom: bool) -> Self {
+        if has_custom && i == Self::ALL.len() {
+            Self::Custom
+        } else {
+            Self::from_index(i)
+        }
     }
 }
 
@@ -1534,6 +1614,11 @@ pub struct Project {
     /// The theme used to render canvas widgets (not the builder chrome).
     #[serde(default)]
     pub app_theme: AppTheme,
+
+    /// Optional custom `.theme.toml` / `.theme.json` theme bundled with the
+    /// project. Active when [`app_theme`](Self::app_theme) is [`AppTheme::Custom`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_theme: Option<ProjectCustomTheme>,
 
     /// Remembered export settings (output crate directory).
     #[serde(default, skip_serializing_if = "ExportSettings::is_empty")]
@@ -1600,9 +1685,32 @@ impl Project {
             },
             screens: vec![Screen::start("Main")],
             app_theme: AppTheme::default(),
+            custom_theme: None,
             export: ExportSettings::default(),
             materials: BTreeMap::new(),
         }
+    }
+
+    /// Effective light/dark color scheme for this project's active canvas theme.
+    ///
+    /// For [`AppTheme::Custom`], parses the embedded custom theme and classifies
+    /// its background luminance so scheme-aware materials adapt automatically.
+    pub fn active_color_scheme(&self) -> lumina::ColorScheme {
+        if self.app_theme == AppTheme::Custom
+            && let Some(ref ct) = self.custom_theme
+            && let Ok(theme) =
+                lumina_ui::CustomTheme::from_str_auto(&ct.source, Some(ct.format.ext()))
+        {
+            use lumina_ui::theme::Theme as _;
+            let bg = theme.colors().background;
+            let lum = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b;
+            return if lum < 0.25 {
+                lumina::ColorScheme::Dark
+            } else {
+                lumina::ColorScheme::Light
+            };
+        }
+        self.app_theme.color_scheme()
     }
 
     /// Returns the start screen (or the first screen as fallback).
@@ -2322,6 +2430,7 @@ mod tests {
             },
             screens: vec![Screen::new("Only")],
             app_theme: AppTheme::default(),
+            custom_theme: None,
             export: ExportSettings::default(),
             materials: BTreeMap::new(),
         };

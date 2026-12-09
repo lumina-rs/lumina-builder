@@ -34,11 +34,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use lumina::{Color, Key, Signal};
+use lumina_ui::CustomTheme;
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::theme::ThemeContext;
 
 use crate::keyboard_directory::KeyboardDirectoryState;
-use crate::preferences::{LiveAppearance, Settings};
+use crate::preferences::{BuilderTheme, LiveAppearance, Settings};
 use crate::preferences_dialog::PreferencesState;
 use crate::theme::{Scheme, SizePreset, StudioTheme};
 use crate::workspace::Workspace;
@@ -47,23 +48,86 @@ use crate::workspace::Workspace;
 // Theme & Preferences Helpers
 // =============================================================================
 
-fn set_studio_theme(
+fn apply_builder_theme(
+    builder_theme: &BuilderTheme,
+    custom_theme: Option<&CustomTheme>,
     scheme: Scheme,
     size: SizePreset,
     accent: Option<Color>,
     icons: Option<WidgetIcons>,
 ) {
-    let mut theme = StudioTheme::from_scheme_with_accent(scheme, size, accent);
-    if let Some(icons) = icons {
-        theme.set_icons(icons);
+    match builder_theme {
+        BuilderTheme::Studio => {
+            let mut theme = StudioTheme::from_scheme_with_accent(scheme, size, accent);
+            if let Some(icons) = icons {
+                theme.set_icons(icons);
+            }
+            ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));
+        }
+        BuilderTheme::Builtin(name) => {
+            if let (Some(mut light), Some(mut dark)) = (
+                lumina_ui::resolve_builtin_theme(name),
+                lumina_ui::resolve_builtin_theme(name),
+            ) {
+                if let Some(icons) = icons {
+                    light.set_widget_icons(icons);
+                    dark.set_widget_icons(icons);
+                }
+                ThemeContext::set_current(ThemeContext::from_boxed(light, dark));
+            } else {
+                let mut theme = StudioTheme::from_scheme_with_accent(scheme, size, accent);
+                if let Some(icons) = icons {
+                    theme.set_icons(icons);
+                }
+                ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));
+            }
+        }
+        BuilderTheme::File(_) => {
+            if let Some(custom) = custom_theme {
+                let theme = if let Some(icons) = icons {
+                    custom.clone().with_widget_icons(icons)
+                } else {
+                    custom.clone()
+                };
+                ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));
+            } else {
+                let mut theme = StudioTheme::from_scheme_with_accent(scheme, size, accent);
+                if let Some(icons) = icons {
+                    theme.set_icons(icons);
+                }
+                ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));
+            }
+        }
     }
-    ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));
+}
+
+/// Optional `--theme <path>` CLI override for launching with a live TOML/JSON
+/// builder chrome theme file.
+#[cfg(not(target_arch = "wasm32"))]
+fn cli_theme_override() -> Option<String> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--theme" {
+            return args.next();
+        }
+        if let Some(path) = arg.strip_prefix("--theme=") {
+            return Some(path.to_string());
+        }
+    }
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn file_stamp(path: &std::path::Path) -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
 }
 
 fn save_preferences(appearance: &LiveAppearance, shared: &Rc<RefCell<Settings>>) {
     // Update the shared settings in place so recent projects, canvas background,
     // and workspace settings stay in sync and never clobber each other.
     let mut settings = shared.borrow_mut();
+    settings.appearance.builder_theme = appearance.builder_theme.get_untracked();
     settings.appearance.scheme = appearance.to_preference();
     settings.appearance.size_preset = appearance.size_preset.get_untracked();
     if let Err(e) = settings.save() {
@@ -80,6 +144,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // ── State signals ───────────────────────────────────────────────────
     let appearance = LiveAppearance::from_settings(&settings);
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(theme_path) = cli_theme_override() {
+        appearance.set_builder_theme(BuilderTheme::File(theme_path));
+    }
+    let builder_theme = appearance.builder_theme.clone();
+    let custom_chrome_theme = appearance.custom_chrome_theme.clone();
     let scheme = appearance.scheme.clone();
     let size_preset = appearance.size_preset.clone();
     let accent_color = appearance.accent_color.clone();
@@ -127,6 +197,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         .on_setup({
+            let builder_theme = builder_theme.clone();
+            let custom_chrome_theme = custom_chrome_theme.clone();
             let scheme = scheme.clone();
             let size_preset = size_preset.clone();
             let accent_color = accent_color.clone();
@@ -135,7 +207,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             move |cx| {
                 let icons = WidgetIcons::current();
                 widget_icons.set(icons);
-                set_studio_theme(
+                apply_builder_theme(
+                    &builder_theme.get_untracked(),
+                    custom_chrome_theme
+                        .get_untracked()
+                        .as_ref()
+                        .map(|loaded| &loaded.theme),
                     scheme.get_untracked(),
                     size_preset.get_untracked(),
                     accent_color.get_untracked(),
@@ -160,9 +237,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let shared_settings = shared_settings.clone();
             let widget_icons = widget_icons.clone();
             move || {
+                appearance.builder_theme.set(BuilderTheme::Studio);
                 appearance.scheme.update(|s| *s = s.next());
                 appearance.manual_override.set(true);
-                set_studio_theme(
+                apply_builder_theme(
+                    &BuilderTheme::Studio,
+                    None,
                     appearance.scheme.get_untracked(),
                     appearance.size_preset.get_untracked(),
                     appearance.accent_color.get_untracked(),
@@ -180,7 +260,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let next = current.next();
                 if next != current {
                     appearance.size_preset.set(next);
-                    set_studio_theme(
+                    apply_builder_theme(
+                        &appearance.builder_theme.get_untracked(),
+                        appearance
+                            .custom_chrome_theme
+                            .get_untracked()
+                            .as_ref()
+                            .map(|loaded| &loaded.theme),
                         appearance.scheme.get_untracked(),
                         next,
                         appearance.accent_color.get_untracked(),
@@ -199,7 +285,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let prev = current.prev();
                 if prev != current {
                     appearance.size_preset.set(prev);
-                    set_studio_theme(
+                    apply_builder_theme(
+                        &appearance.builder_theme.get_untracked(),
+                        appearance
+                            .custom_chrome_theme
+                            .get_untracked()
+                            .as_ref()
+                            .map(|loaded| &loaded.theme),
                         appearance.scheme.get_untracked(),
                         prev,
                         appearance.accent_color.get_untracked(),
@@ -389,6 +481,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         // ── Build UI ────────────────────────────────────────────────────
         .build({
+            let builder_theme = builder_theme.clone();
+            let custom_chrome_theme = custom_chrome_theme.clone();
             let scheme = scheme.clone();
             let size_preset = size_preset.clone();
             let accent_color = accent_color.clone();
@@ -396,10 +490,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let ws = ws.clone();
 
             move |cx| {
+                let bt = builder_theme.get();
+                let custom = custom_chrome_theme.get();
                 let s = scheme.get();
                 let sp = size_preset.get();
                 let accent = accent_color.get();
-                set_studio_theme(s, sp, accent, widget_icons.get());
+                apply_builder_theme(
+                    &bt,
+                    custom.as_ref().map(|loaded| &loaded.theme),
+                    s,
+                    sp,
+                    accent,
+                    widget_icons.get(),
+                );
 
                 // Subscribe to file_revision so the title updates on save, open,
                 // new, and dirty-state transitions. Project is read untracked —
@@ -410,6 +513,52 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ws.build()
             }
         });
+
+    // Live-reload external `.theme.toml` / `.theme.json` files for both the
+    // builder chrome and any imported app theme when edited on disk.
+    #[cfg(not(target_arch = "wasm32"))]
+    let app = app.on_interval(std::time::Duration::from_millis(500), {
+        let appearance = appearance.clone();
+        let ws = ws.clone();
+        let mut last_chrome: Option<(String, Option<(std::time::SystemTime, u64)>)> = None;
+        let mut last_app: Option<(std::path::PathBuf, Option<(std::time::SystemTime, u64)>)> = None;
+        move || {
+            if let BuilderTheme::File(path_str) = appearance.builder_theme.get_untracked()
+                && !path_str.trim().is_empty()
+            {
+                let stamp = file_stamp(std::path::Path::new(path_str.trim()));
+                let changed = match &last_chrome {
+                    Some((prev_path, prev_stamp)) if prev_path == &path_str => *prev_stamp != stamp,
+                    _ => false,
+                };
+                last_chrome = Some((path_str.clone(), stamp));
+                if changed && stamp.is_some() {
+                    match appearance.load_chrome_theme_file(&path_str) {
+                        Ok(name) => {
+                            ws.show_info_toast(&format!("Reloaded builder theme \"{name}\""))
+                        }
+                        Err(e) => ws.show_error_toast(&format!("Theme reload error: {e}")),
+                    }
+                }
+            } else {
+                last_chrome = None;
+            }
+
+            if let Some(app_path) = ws.app_theme_source_path() {
+                let stamp = file_stamp(&app_path);
+                let changed = match &last_app {
+                    Some((prev_path, prev_stamp)) if prev_path == &app_path => *prev_stamp != stamp,
+                    _ => false,
+                };
+                last_app = Some((app_path.clone(), stamp));
+                if changed && stamp.is_some() {
+                    ws.reload_app_theme_from_path(&app_path);
+                }
+            } else {
+                last_app = None;
+            }
+        }
+    });
 
     // Quit asks for the same close the window's close button does, so this
     // one handler stands between either of them and unsaved work.

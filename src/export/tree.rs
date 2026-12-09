@@ -101,8 +101,8 @@ impl<'a> Lowerer<'a> {
     ) -> Self {
         Self {
             idents,
-            theme: crate::canvas::resolve_app_theme(&project.app_theme),
-            scheme: project.app_theme.color_scheme(),
+            theme: crate::canvas::resolve_project_theme(project),
+            scheme: project.active_color_scheme(),
             materials: &project.materials,
             fields: Vec::new(),
             field_names: Deduper::new(),

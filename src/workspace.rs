@@ -36,6 +36,8 @@ use crate::description::{
     NavMode, NodeStyle, Project, RepeaterBinding, Screen, TextTier as DescTextTier, Widget,
     WidgetNode,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::description::{ProjectCustomTheme, ThemeFileFormat};
 use crate::edit;
 use crate::icons::ToolbarIcons;
 use crate::inspector::InspectorState;
@@ -1136,6 +1138,11 @@ pub struct Workspace {
     /// App theme dropdown open state.
     app_theme_open: Signal<bool>,
 
+    /// On-disk path of the most recently imported custom app theme file, if any,
+    /// so saving edits to that file hot-reloads the canvas automatically.
+    #[cfg(not(target_arch = "wasm32"))]
+    app_theme_file: Rc<RefCell<Option<std::path::PathBuf>>>,
+
     /// Preferences dialog state.
     pub prefs: PreferencesState,
 
@@ -1280,6 +1287,8 @@ impl Workspace {
             inner_ratio: Signal::new(0.75),
             app_theme_idx,
             app_theme_open: Signal::new(false),
+            #[cfg(not(target_arch = "wasm32"))]
+            app_theme_file: Rc::new(RefCell::new(None)),
             prefs,
             keyboard_directory,
             export_dialog: crate::export_dialog::ExportDialogState::new(),
@@ -1583,6 +1592,158 @@ impl Workspace {
         }
     }
 
+    /// Shows an informational toast notification.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn show_info_toast(&self, msg: &str) {
+        self.toasts.show(
+            widgets::toast(msg).variant(widgets::ToastVariant::Info),
+            std::time::Duration::from_secs(3),
+        );
+    }
+
+    /// Shows an error toast notification.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn show_error_toast(&self, msg: &str) {
+        self.toasts.show(
+            widgets::toast(msg).variant(widgets::ToastVariant::Error),
+            std::time::Duration::from_secs(5),
+        );
+    }
+
+    /// Returns the disk path of the currently watched custom app theme file, if any.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn app_theme_source_path(&self) -> Option<std::path::PathBuf> {
+        self.app_theme_file.borrow().clone()
+    }
+
+    /// Imports a `.theme.toml` or `.theme.json` file as the active canvas theme
+    /// for the current project, and starts watching it for live reload.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn import_app_theme(&self) {
+        let cfg =
+            FileDialogConfig::new()
+                .title("Import App Theme")
+                .filter(lumina::FileFilter::new(
+                    "Lumina Theme (TOML / JSON)",
+                    &["toml", "json"],
+                ));
+        let Some(path) = FileDialog::open_file(cfg) else {
+            return;
+        };
+        self.load_app_theme_from_path(&path, true);
+    }
+
+    /// Reloads an already-imported custom app theme file when modified on disk.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn reload_app_theme_from_path(&self, path: &std::path::Path) {
+        self.load_app_theme_from_path(path, false);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn load_app_theme_from_path(&self, path: &std::path::Path, record_undo: bool) {
+        let content = match std::fs::read_to_string(path) {
+            Ok(c) => c,
+            Err(e) => {
+                self.show_error_toast(&format!("Failed to read theme file: {e}"));
+                return;
+            }
+        };
+        let hint = path.to_str();
+        let parsed = match lumina_ui::CustomTheme::from_str_auto(&content, hint) {
+            Ok(t) => t,
+            Err(e) => {
+                self.show_error_toast(&format!("Invalid theme file: {e}"));
+                return;
+            }
+        };
+        let name = parsed
+            .name()
+            .map(str::to_string)
+            .or_else(|| {
+                path.file_stem()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.strip_suffix(".theme").unwrap_or(s).to_string())
+            })
+            .unwrap_or_else(|| "Custom".to_string());
+        let format = ThemeFileFormat::detect(&content, hint);
+        let custom = ProjectCustomTheme {
+            name: name.clone(),
+            format,
+            source: content,
+        };
+        *self.app_theme_file.borrow_mut() = Some(path.to_path_buf());
+        if record_undo {
+            self.do_action(|p| {
+                p.custom_theme = Some(custom);
+                p.app_theme = AppTheme::Custom;
+            });
+            self.app_theme_idx.set(Some(AppTheme::Custom.index()));
+            self.toasts.show(
+                widgets::toast(format!("Loaded app theme \"{name}\""))
+                    .variant(widgets::ToastVariant::Success),
+                std::time::Duration::from_secs(3),
+            );
+        } else {
+            self.project.update(|p| {
+                p.custom_theme = Some(custom);
+                p.app_theme = AppTheme::Custom;
+            });
+            self.app_theme_idx.set(Some(AppTheme::Custom.index()));
+            self.show_info_toast(&format!("Reloaded app theme \"{name}\""));
+        }
+    }
+
+    /// Exports the project's currently active canvas theme to a `.theme.toml`
+    /// or `.theme.json` file on disk.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn export_app_theme(&self) {
+        let proj = self.project.get_untracked();
+        let slug = match &proj.app_theme {
+            AppTheme::Custom => proj
+                .custom_theme
+                .as_ref()
+                .map_or("custom", |ct| ct.name.as_str()),
+            other => other.name(),
+        }
+        .to_ascii_lowercase()
+        .replace(' ', "-");
+        let cfg = FileDialogConfig::new()
+            .title("Export App Theme")
+            .default_name(format!("{slug}.theme.toml"))
+            .filter(lumina::FileFilter::new("TOML Theme", &["toml"]))
+            .filter(lumina::FileFilter::new("JSON Theme", &["json"]));
+        let Some(path) = FileDialog::save_file(cfg) else {
+            return;
+        };
+        let is_json = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+        let theme = crate::canvas::resolve_project_theme(&proj);
+        let mut theme_cfg = lumina_ui::ThemeConfig::from_theme(theme.as_ref());
+        if theme_cfg.name.is_none() {
+            theme_cfg.name = Some(proj.app_theme.name().to_string());
+        }
+        let serialized = if is_json {
+            theme_cfg.to_json()
+        } else {
+            theme_cfg.to_toml()
+        };
+        match serialized {
+            Ok(text) => match std::fs::write(&path, text) {
+                Ok(()) => {
+                    self.toasts.show(
+                        widgets::toast(format!("Exported theme to {}", path.display()))
+                            .variant(widgets::ToastVariant::Success),
+                        std::time::Duration::from_secs(3),
+                    );
+                }
+                Err(e) => self.show_error_toast(&format!("Failed to write theme: {e}")),
+            },
+            Err(e) => self.show_error_toast(&format!("Failed to serialize theme: {e}")),
+        }
+    }
+
     /// Replaces the current project entirely. Clears undo history, selection,
     /// and resets the active screen — used by both new-project and open-project
     /// flows so they leave the workspace in a consistent baseline state.
@@ -1600,6 +1761,10 @@ impl Workspace {
         self.canvas.zoom_to_fit();
         self.undo.borrow_mut().clear();
         self.export_dialog.reset_for_project();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            *self.app_theme_file.borrow_mut() = None;
+        }
         *self.file.borrow_mut() = new_file;
         self.file_revision.update(|r| *r += 1);
     }
@@ -2151,6 +2316,29 @@ impl Workspace {
                     menu_item("Welcome\u{2026}")
                         .action(move || welcome_visible.set(true))
                         .into(),
+                    menu_separator(),
+                    {
+                        let ws_import_theme = self.clone();
+                        menu_item("Import App Theme\u{2026}")
+                            .action(move || {
+                                #[cfg(not(target_arch = "wasm32"))]
+                                ws_import_theme.import_app_theme();
+                                #[cfg(target_arch = "wasm32")]
+                                let _ = &ws_import_theme;
+                            })
+                            .into()
+                    },
+                    {
+                        let ws_export_theme = self.clone();
+                        menu_item("Export App Theme\u{2026}")
+                            .action(move || {
+                                #[cfg(not(target_arch = "wasm32"))]
+                                ws_export_theme.export_app_theme();
+                                #[cfg(target_arch = "wasm32")]
+                                let _ = &ws_export_theme;
+                            })
+                            .into()
+                    },
                     menu_separator(),
                     menu_item("Export\u{2026}")
                         .shortcut(shortcuts::export())
@@ -2749,7 +2937,15 @@ impl Workspace {
 
         // App theme picker (select in status bar right section).
         // Signal lives on Workspace so the select's open/closed state survives rebuilds.
-        let theme_names: Vec<&str> = AppTheme::ALL.iter().map(|t| t.name()).collect();
+        let custom_label = proj
+            .custom_theme
+            .as_ref()
+            .map(|ct| format!("Custom: {}", ct.name));
+        let has_custom = custom_label.is_some();
+        let mut theme_names: Vec<&str> = AppTheme::ALL.iter().map(|t| t.name()).collect();
+        if let Some(ref lbl) = custom_label {
+            theme_names.push(lbl.as_str());
+        }
         let theme_select = widgets::select(&theme_names, &self.app_theme_idx, &self.app_theme_open)
             .in_status_bar()
             .on_change({
@@ -2760,7 +2956,7 @@ impl Workspace {
                 move |idx: usize, _label: &str| {
                     idx_sig.set(Some(idx));
                     edit::commit(&project, &undo, &toasts, |p| {
-                        p.app_theme = AppTheme::from_index(idx);
+                        p.app_theme = AppTheme::from_picker_index(idx, has_custom);
                     });
                 }
             })

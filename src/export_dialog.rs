@@ -649,14 +649,19 @@ fn build_code_preview(
     tc: &ThemeColors,
     small: lumina_ui::theme::TextMetrics,
 ) -> View {
-    let files = [
+    let mut files: Vec<(&str, &str)> = vec![
         ("src/ui.rs", generated.ui_rs.as_str()),
         ("src/app.rs", generated.app_rs.as_str()),
         ("src/main.rs", generated.main_rs.as_str()),
+    ];
+    if let Some((rel, content)) = &generated.theme_file {
+        files.push((rel.as_str(), content.as_str()));
+    }
+    files.extend([
         ("Cargo.toml", generated.cargo_toml.as_str()),
         ("index.html", generated.index_html.as_str()),
         (".gitignore", generated.gitignore.as_str()),
-    ];
+    ]);
     let active_tab = state.preview_tab.get().min(files.len() - 1);
 
     let tab_buttons: Vec<View> = files

@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 
 use lumina::{Color, ColorScheme, Signal};
+use lumina_ui::CustomTheme;
 use serde::{Deserialize, Serialize};
 
 use crate::description::ColorValue;
@@ -56,9 +57,86 @@ impl Default for Settings {
 // Appearance
 // =============================================================================
 
+/// Which theme styles the builder's own chrome (menus, panels, inspector).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BuilderTheme {
+    /// Built-in Studio theme (respects Color Scheme, UI Size, and Custom Accent).
+    #[default]
+    Studio,
+    /// One of `lumina-ui`'s built-in themes by canonical name (e.g. `"obsidian"`).
+    Builtin(String),
+    /// External `.theme.toml` or `.theme.json` file on disk (hot-reloaded on save).
+    File(String),
+}
+
+impl BuilderTheme {
+    /// Built-in `lumina-ui` theme entries offered in the Builder Theme selector:
+    /// `(canonical_name, display_label)`.
+    pub const BUILTINS: &'static [(&'static str, &'static str)] = &[
+        ("frosted", "Frosted"),
+        ("obsidian", "Obsidian"),
+        ("glass", "Glass"),
+        ("default", "Default"),
+        ("ember", "Ember"),
+        ("solstice", "Solstice"),
+        ("aqua", "Aqua"),
+        ("aqua_graphite", "Aqua Graphite"),
+        ("vista", "Vista"),
+        ("vista_graphite", "Vista Graphite"),
+        ("breeze_light", "Breeze Light"),
+        ("breeze_dark", "Breeze Dark"),
+        ("high_contrast", "High Contrast"),
+        ("high_contrast_dark", "High Contrast Dark"),
+    ];
+
+    /// Index of the "Custom File" entry in the Builder Theme selector.
+    pub const CUSTOM_FILE_INDEX: usize = Self::BUILTINS.len() + 1;
+
+    /// Labels for the Builder Theme select dropdown.
+    pub fn selector_labels() -> Vec<&'static str> {
+        let mut out = Vec::with_capacity(Self::BUILTINS.len() + 2);
+        out.push("Studio (Default)");
+        for &(_, label) in Self::BUILTINS {
+            out.push(label);
+        }
+        out.push("Custom File (TOML / JSON)");
+        out
+    }
+
+    /// Index into [`selector_labels()`](Self::selector_labels).
+    pub fn to_index(&self) -> usize {
+        match self {
+            Self::Studio => 0,
+            Self::Builtin(name) => Self::BUILTINS
+                .iter()
+                .position(|&(id, _)| id.eq_ignore_ascii_case(name))
+                .map_or(0, |i| i + 1),
+            Self::File(_) => Self::CUSTOM_FILE_INDEX,
+        }
+    }
+
+    /// Reconstruct from a selector index and the current custom-file path text.
+    pub fn from_index(idx: usize, file_path: &str) -> Self {
+        if idx == 0 {
+            Self::Studio
+        } else if idx == Self::CUSTOM_FILE_INDEX {
+            Self::File(file_path.to_string())
+        } else if let Some(&(id, _)) = Self::BUILTINS.get(idx - 1) {
+            Self::Builtin(id.to_string())
+        } else {
+            Self::Studio
+        }
+    }
+}
+
 /// Appearance-related settings.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AppearanceSettings {
+    /// Builder chrome theme: Studio, a built-in `lumina-ui` theme, or a file.
+    #[serde(default)]
+    pub builder_theme: BuilderTheme,
+
     /// Whether to follow the system color scheme or use a fixed scheme.
     #[serde(default)]
     pub scheme: SchemePreference,
@@ -131,6 +209,20 @@ impl SchemePreference {
 // Live Appearance
 // =============================================================================
 
+/// A loaded custom chrome theme paired with a monotonic revision so
+/// `Signal<Option<LoadedChromeTheme>>` always notifies on reload.
+#[derive(Clone)]
+pub struct LoadedChromeTheme {
+    rev: u64,
+    pub theme: CustomTheme,
+}
+
+impl PartialEq for LoadedChromeTheme {
+    fn eq(&self, other: &Self) -> bool {
+        self.rev == other.rev
+    }
+}
+
 /// Live appearance state — the signals the currently applied studio theme is
 /// built from.
 ///
@@ -140,6 +232,12 @@ impl SchemePreference {
 /// here first, then save to disk.
 #[derive(Clone)]
 pub struct LiveAppearance {
+    /// Active builder chrome theme selection (Studio, Built-in, or File).
+    pub builder_theme: Signal<BuilderTheme>,
+    /// Loaded custom chrome theme when `builder_theme` is `BuilderTheme::File`.
+    pub custom_chrome_theme: Signal<Option<LoadedChromeTheme>>,
+    /// Parse or I/O error from the last custom chrome theme file load.
+    pub chrome_theme_error: Signal<Option<String>>,
     /// The color scheme currently applied.
     pub scheme: Signal<Scheme>,
     /// Whether the scheme is a manual choice (`true`) or follows the OS.
@@ -164,13 +262,111 @@ impl LiveAppearance {
             .accent_color
             .as_deref()
             .and_then(parse_hex_color);
-        Self {
+        let live = Self {
+            builder_theme: Signal::new(settings.appearance.builder_theme.clone()),
+            custom_chrome_theme: Signal::new(None),
+            chrome_theme_error: Signal::new(None),
             scheme: Signal::new(scheme),
             manual_override: Signal::new(manual),
             size_preset: Signal::new(settings.appearance.size_preset),
             accent_color: Signal::new(accent),
             canvas_background: Signal::new(settings.appearance.canvas_background.clone()),
             default_zoom: Signal::new(settings.editor.default_zoom.clamp(0.25, 4.0)),
+        };
+        if let BuilderTheme::File(ref path) = settings.appearance.builder_theme
+            && !path.trim().is_empty()
+        {
+            let _ = live.load_chrome_theme_file(path);
+        }
+        live
+    }
+
+    /// Apply a builder chrome theme choice. When `BuilderTheme::File` has a
+    /// non-empty path on desktop, loads and parses the theme immediately.
+    pub fn set_builder_theme(&self, theme: BuilderTheme) {
+        match &theme {
+            BuilderTheme::File(path) if !path.trim().is_empty() => {
+                let _ = self.load_chrome_theme_file(path);
+            }
+            _ => {
+                self.chrome_theme_error.set(None);
+            }
+        }
+        self.builder_theme.set(theme);
+    }
+
+    /// Loads a `.theme.toml` or `.theme.json` file from disk into the live
+    /// chrome theme signal. Keeps the previous valid custom theme active if the
+    /// file currently fails to parse.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn load_chrome_theme_file(&self, path: &str) -> Result<String, String> {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            self.chrome_theme_error.set(None);
+            return Err("No theme file path set".to_string());
+        }
+        match CustomTheme::from_file(trimmed) {
+            Ok(theme) => {
+                let label = theme
+                    .name()
+                    .map(str::to_string)
+                    .or_else(|| {
+                        std::path::Path::new(trimmed)
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_else(|| trimmed.to_string());
+                let next_rev = self
+                    .custom_chrome_theme
+                    .get_untracked()
+                    .map_or(1, |prev| prev.rev.wrapping_add(1));
+                self.custom_chrome_theme.set(Some(LoadedChromeTheme {
+                    rev: next_rev,
+                    theme,
+                }));
+                self.chrome_theme_error.set(None);
+                Ok(label)
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                self.chrome_theme_error.set(Some(msg.clone()));
+                Err(msg)
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn load_chrome_theme_file(&self, _path: &str) -> Result<String, String> {
+        Err("Loading local theme files is only supported on desktop".to_string())
+    }
+
+    /// Parses and applies an in-memory TOML or JSON theme string directly to
+    /// the live builder chrome.
+    #[allow(dead_code)]
+    pub fn load_chrome_theme_str(
+        &self,
+        content: &str,
+        path_hint: Option<&str>,
+    ) -> Result<(), String> {
+        match CustomTheme::from_str_auto(content, path_hint) {
+            Ok(theme) => {
+                let next_rev = self
+                    .custom_chrome_theme
+                    .get_untracked()
+                    .map_or(1, |prev| prev.rev.wrapping_add(1));
+                self.custom_chrome_theme.set(Some(LoadedChromeTheme {
+                    rev: next_rev,
+                    theme,
+                }));
+                self.chrome_theme_error.set(None);
+                Ok(())
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                self.chrome_theme_error.set(Some(msg.clone()));
+                Err(msg)
+            }
         }
     }
 
@@ -788,5 +984,69 @@ mod tests {
             assert_eq!(restored.project.recent_projects.len(), 2);
             assert_eq!(restored.project.recent_projects[0].path, "/b.lumina");
         }
+    }
+
+    #[test]
+    fn builder_theme_selector_and_serde_roundtrip() {
+        let labels = BuilderTheme::selector_labels();
+        assert_eq!(labels.len(), BuilderTheme::BUILTINS.len() + 2);
+        assert_eq!(BuilderTheme::Studio.to_index(), 0);
+        assert_eq!(BuilderTheme::from_index(0, ""), BuilderTheme::Studio);
+
+        for (i, &(id, _)) in BuilderTheme::BUILTINS.iter().enumerate() {
+            let bt = BuilderTheme::Builtin(id.to_string());
+            assert_eq!(bt.to_index(), i + 1);
+            assert_eq!(BuilderTheme::from_index(i + 1, ""), bt);
+        }
+
+        let file_bt = BuilderTheme::File("/tmp/my.theme.toml".to_string());
+        assert_eq!(file_bt.to_index(), BuilderTheme::CUSTOM_FILE_INDEX);
+        assert_eq!(
+            BuilderTheme::from_index(BuilderTheme::CUSTOM_FILE_INDEX, "/tmp/my.theme.toml"),
+            file_bt
+        );
+
+        let s = Settings {
+            appearance: AppearanceSettings {
+                builder_theme: file_bt.clone(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&s).unwrap();
+        let restored: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.appearance.builder_theme, file_bt);
+    }
+
+    #[test]
+    fn live_chrome_theme_str_preserves_last_valid_on_parse_error() {
+        let live = LiveAppearance::from_settings(&Settings::default());
+        let valid = r##"
+name = "Amber Studio"
+base = "obsidian"
+[colors]
+primary = "#F1CF88"
+"##;
+        assert!(
+            live.load_chrome_theme_str(valid, Some("amber.toml"))
+                .is_ok()
+        );
+        assert_eq!(
+            live.custom_chrome_theme
+                .get_untracked()
+                .and_then(|t| t.theme.name().map(str::to_string)),
+            Some("Amber Studio".to_string())
+        );
+        assert!(live.chrome_theme_error.get_untracked().is_none());
+
+        assert!(live.load_chrome_theme_str("{{{ broken toml", None).is_err());
+        assert!(live.chrome_theme_error.get_untracked().is_some());
+        // Previous valid theme stays active so the running UI never breaks mid-edit.
+        assert_eq!(
+            live.custom_chrome_theme
+                .get_untracked()
+                .and_then(|t| t.theme.name().map(str::to_string)),
+            Some("Amber Studio".to_string())
+        );
     }
 }

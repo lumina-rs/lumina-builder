@@ -17,7 +17,7 @@ use lumina::{
     Style, StyleOverride, View,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use lumina::{FileDialog, FileDialogConfig};
+use lumina::{FileDialog, FileDialogConfig, FileFilter};
 use lumina_ui::layout::{Divider, columns, hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
@@ -25,7 +25,8 @@ use lumina_ui::widgets::{self, ColorSwatchState, NumberInputState, TextFieldStat
 use lumina_ui::{Modal, Radius, ScrollState, scroll_view};
 
 use crate::preferences::{
-    CanvasBackground, LiveAppearance, SchemePreference, Settings, format_hex_color, parse_hex_color,
+    BuilderTheme, CanvasBackground, LiveAppearance, SchemePreference, Settings, format_hex_color,
+    parse_hex_color,
 };
 use crate::theme::SizePreset;
 
@@ -50,6 +51,9 @@ pub struct PreferencesState {
     category: Signal<usize>,
 
     // ── Appearance signals ───────────────────────────────────────────────
+    builder_theme_idx: Signal<Option<usize>>,
+    builder_theme_open: Signal<bool>,
+    theme_file_path: TextFieldState,
     scheme_idx: Signal<Option<usize>>,
     scheme_open: Signal<bool>,
     size_idx: Signal<Option<usize>>,
@@ -118,9 +122,16 @@ impl PreferencesState {
             }
             _ => DEFAULT_CUSTOM_CANVAS_BG,
         };
+        let initial_theme_file = match &settings.appearance.builder_theme {
+            BuilderTheme::File(path) => path.clone(),
+            _ => String::new(),
+        };
         Self {
             visible: Signal::new(false),
             category: Signal::new(0),
+            builder_theme_idx: Signal::new(Some(settings.appearance.builder_theme.to_index())),
+            builder_theme_open: Signal::new(false),
+            theme_file_path: TextFieldState::new(&initial_theme_file),
             scheme_idx: Signal::new(Some(settings.appearance.scheme.to_index())),
             scheme_open: Signal::new(false),
             size_idx: Signal::new(Some(settings.appearance.size_preset.to_index())),
@@ -174,6 +185,10 @@ impl PreferencesState {
     /// any other fields (e.g., `recent_projects` or unexposed editor fields)
     /// untouched.
     pub fn apply_to(&self, target: &mut Settings) {
+        let builder_theme = BuilderTheme::from_index(
+            self.builder_theme_idx.get_untracked().unwrap_or(0),
+            &self.theme_file_path.get_untracked(),
+        );
         let scheme = SchemePreference::from_index(self.scheme_idx.get_untracked().unwrap_or(0));
         let size_preset = SizePreset::from_index(self.size_idx.get_untracked().unwrap_or(0));
         let canvas_background = match self.canvas_bg_idx.get_untracked().unwrap_or(0) {
@@ -187,6 +202,7 @@ impl PreferencesState {
             None
         };
 
+        target.appearance.builder_theme = builder_theme;
         target.appearance.scheme = scheme;
         target.appearance.size_preset = size_preset;
         target.appearance.accent_color = accent_color;
@@ -205,6 +221,7 @@ impl PreferencesState {
 
     /// Closes any open select dropdowns inside the dialog.
     fn close_dropdowns(&self) {
+        self.builder_theme_open.set(false);
         self.scheme_open.set(false);
         self.size_open.set(false);
         self.canvas_bg_open.set(false);
@@ -420,76 +437,215 @@ impl PreferencesState {
 
         let mut items = Vec::new();
 
-        // Color Scheme
-        let scheme_labels = ["System", "Light", "Dark", "True Black", "High Contrast"];
+        // Builder Chrome Theme (Studio, any built-in lumina-ui theme, or TOML/JSON file)
+        let theme_labels = BuilderTheme::selector_labels();
         items.push(pref_row(
-            "Color Scheme",
-            widgets::select(&scheme_labels, &self.scheme_idx, &self.scheme_open)
-                .on_change({
-                    let live = self.live.clone();
-                    move |idx, _| live.set_scheme(&SchemePreference::from_index(idx))
-                })
-                .build(),
+            "Builder Theme",
+            widgets::select(
+                &theme_labels,
+                &self.builder_theme_idx,
+                &self.builder_theme_open,
+            )
+            .on_change({
+                let live = self.live.clone();
+                let path_field = self.theme_file_path.clone();
+                move |idx, _| {
+                    let next = BuilderTheme::from_index(idx, &path_field.get_untracked());
+                    live.set_builder_theme(next);
+                }
+            })
+            .build(),
             tc.text_secondary,
             small,
         ));
 
-        // Size Preset
-        let size_labels = ["Compact", "Default", "Large", "Extra Large"];
-        items.push(pref_row(
-            "UI Size",
-            widgets::select(&size_labels, &self.size_idx, &self.size_open)
+        let active_theme_idx = self.builder_theme_idx.get().unwrap_or(0);
+        if active_theme_idx == BuilderTheme::CUSTOM_FILE_INDEX {
+            let path_input = widgets::text_input(&self.theme_file_path)
+                .placeholder("/path/to/my.theme.toml or .json")
                 .on_change({
                     let live = self.live.clone();
-                    move |idx, _| live.set_size(SizePreset::from_index(idx))
+                    move |text: &str| {
+                        live.set_builder_theme(BuilderTheme::File(text.to_string()));
+                    }
                 })
-                .build(),
-            tc.text_secondary,
-            small,
-        ));
+                .build()
+                .with_style(|s| s.flex_grow(1.0));
 
-        // Custom Accent Color (live-previewed via StudioTheme)
-        items.push(
-            widgets::toggle(&self.accent_enabled, "Custom accent color")
-                .on_change({
+            #[cfg(not(target_arch = "wasm32"))]
+            let file_row = {
+                let browse_btn = widgets::button("Browse\u{2026}")
+                    .variant(widgets::ButtonVariant::Secondary)
+                    .build()
+                    .on_click({
+                        let path_field = self.theme_file_path.clone();
+                        let live = self.live.clone();
+                        move || {
+                            let cfg = FileDialogConfig::new().title("Select Theme File").filter(
+                                FileFilter::new("Lumina Theme (TOML / JSON)", &["toml", "json"]),
+                            );
+                            if let Some(path) = FileDialog::open_file(cfg) {
+                                let path_str = path.to_string_lossy().into_owned();
+                                path_field.set(&path_str);
+                                live.set_builder_theme(BuilderTheme::File(path_str));
+                            }
+                        }
+                    });
+                let reload_btn = widgets::button("Reload")
+                    .variant(widgets::ButtonVariant::Secondary)
+                    .build()
+                    .on_click({
+                        let path_field = self.theme_file_path.clone();
+                        let live = self.live.clone();
+                        move || {
+                            let p = path_field.get_untracked();
+                            let _ = live.load_chrome_theme_file(&p);
+                        }
+                    });
+                hstack(vec![path_input, browse_btn, reload_btn])
+                    .gap(Space::Sm)
+                    .align(AlignItems::Center)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0))
+            };
+
+            #[cfg(target_arch = "wasm32")]
+            let file_row = path_input.with_style(|s| s.width_percent(100.0));
+
+            items.push(pref_row("Theme File", file_row, tc.text_secondary, small));
+            if let Some(err) = self.live.chrome_theme_error.get() {
+                items.push(label(err).typography(small).color(tc.error).build());
+            } else {
+                items.push(
+                    label("Edits saved to this TOML or JSON file hot-reload live.")
+                        .typography(small)
+                        .color(tc.text_tertiary)
+                        .build(),
+                );
+            }
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let export_btn = widgets::button("Export Current Theme\u{2026}")
+                .variant(widgets::ButtonVariant::Secondary)
+                .build()
+                .on_click({
                     let live = self.live.clone();
-                    let swatch = self.accent_swatch.clone();
-                    move |enabled| {
-                        if enabled {
-                            live.set_accent_color(Some(swatch.color()));
-                        } else {
-                            live.set_accent_color(None);
+                    move || {
+                        let cfg = FileDialogConfig::new()
+                            .title("Export Builder Theme")
+                            .default_name("builder.theme.toml")
+                            .filter(FileFilter::new("TOML Theme", &["toml"]))
+                            .filter(FileFilter::new("JSON Theme", &["json"]));
+                        if let Some(path) = FileDialog::save_file(cfg) {
+                            let current = ThemeContext::current_theme();
+                            let theme_cfg = lumina_ui::ThemeConfig::from_theme(current.as_ref());
+                            let is_json = path
+                                .extension()
+                                .and_then(|e| e.to_str())
+                                .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+                            let serialized = if is_json {
+                                theme_cfg.to_json()
+                            } else {
+                                theme_cfg.to_toml()
+                            };
+                            match serialized {
+                                Ok(text) => {
+                                    if let Err(e) = std::fs::write(&path, text) {
+                                        live.chrome_theme_error
+                                            .set(Some(format!("Failed to write theme: {e}")));
+                                    } else {
+                                        live.chrome_theme_error.set(None);
+                                    }
+                                }
+                                Err(e) => {
+                                    live.chrome_theme_error.set(Some(e.to_string()));
+                                }
+                            }
                         }
                     }
-                })
-                .build(),
-        );
-        if self.accent_enabled.get() {
-            let current_hex = format_hex_color(self.accent_swatch.color());
-            let picker = widgets::color_swatch(&self.accent_swatch)
-                .label("Accent Color")
-                .key("prefs-accent-swatch")
-                .on_change({
-                    let live = self.live.clone();
-                    move |color: Color| {
-                        live.set_accent_color(Some(color));
-                    }
-                })
-                .build();
-            let hex_lbl = label(&current_hex)
-                .typography(small)
-                .color(tc.text_secondary)
-                .build();
-            let swatch_row = hstack(vec![picker, hex_lbl])
-                .gap(Space::Sm)
-                .align(AlignItems::Center)
-                .build();
+                });
             items.push(pref_row(
-                "Accent Color",
-                swatch_row,
+                "Starter File",
+                export_btn,
                 tc.text_secondary,
                 small,
             ));
+        }
+
+        if active_theme_idx == 0 {
+            // Color Scheme (Studio)
+            let scheme_labels = ["System", "Light", "Dark", "True Black", "High Contrast"];
+            items.push(pref_row(
+                "Color Scheme",
+                widgets::select(&scheme_labels, &self.scheme_idx, &self.scheme_open)
+                    .on_change({
+                        let live = self.live.clone();
+                        move |idx, _| live.set_scheme(&SchemePreference::from_index(idx))
+                    })
+                    .build(),
+                tc.text_secondary,
+                small,
+            ));
+
+            // Size Preset (Studio)
+            let size_labels = ["Compact", "Default", "Large", "Extra Large"];
+            items.push(pref_row(
+                "UI Size",
+                widgets::select(&size_labels, &self.size_idx, &self.size_open)
+                    .on_change({
+                        let live = self.live.clone();
+                        move |idx, _| live.set_size(SizePreset::from_index(idx))
+                    })
+                    .build(),
+                tc.text_secondary,
+                small,
+            ));
+
+            // Custom Accent Color (live-previewed via StudioTheme)
+            items.push(
+                widgets::toggle(&self.accent_enabled, "Custom accent color")
+                    .on_change({
+                        let live = self.live.clone();
+                        let swatch = self.accent_swatch.clone();
+                        move |enabled| {
+                            if enabled {
+                                live.set_accent_color(Some(swatch.color()));
+                            } else {
+                                live.set_accent_color(None);
+                            }
+                        }
+                    })
+                    .build(),
+            );
+            if self.accent_enabled.get() {
+                let current_hex = format_hex_color(self.accent_swatch.color());
+                let picker = widgets::color_swatch(&self.accent_swatch)
+                    .label("Accent Color")
+                    .key("prefs-accent-swatch")
+                    .on_change({
+                        let live = self.live.clone();
+                        move |color: Color| {
+                            live.set_accent_color(Some(color));
+                        }
+                    })
+                    .build();
+                let hex_lbl = label(&current_hex)
+                    .typography(small)
+                    .color(tc.text_secondary)
+                    .build();
+                let swatch_row = hstack(vec![picker, hex_lbl])
+                    .gap(Space::Sm)
+                    .align(AlignItems::Center)
+                    .build();
+                items.push(pref_row(
+                    "Accent Color",
+                    swatch_row,
+                    tc.text_secondary,
+                    small,
+                ));
+            }
         }
 
         // Canvas Background (live-previewed on the canvas pasteboard)
@@ -696,6 +852,16 @@ impl PreferencesState {
     /// Cancel, and open-time re-seeding). Also live-applies the appearance so
     /// the visible theme and canvas match the snapshot.
     pub fn apply_settings(&self, s: &Settings) {
+        self.builder_theme_idx
+            .set(Some(s.appearance.builder_theme.to_index()));
+        if let BuilderTheme::File(path) = &s.appearance.builder_theme {
+            self.theme_file_path.set(path);
+        } else {
+            self.theme_file_path.set("");
+        }
+        self.live
+            .set_builder_theme(s.appearance.builder_theme.clone());
+
         self.scheme_idx.set(Some(s.appearance.scheme.to_index()));
         self.size_idx.set(Some(s.appearance.size_preset.to_index()));
         self.live.set_scheme(&s.appearance.scheme);
