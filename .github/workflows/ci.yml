@@ -42,6 +42,11 @@ jobs:
           repository: lumina-rs/lumina-devtools
           ssh-key: ${{ secrets.LUMINA_DEVTOOLS_DEPLOY_KEY }}
           path: lumina-devtools
+      - uses: actions/checkout@v4
+        with:
+          repository: lumina-rs/cargo-ship
+          ssh-key: ${{ secrets.CARGO_SHIP_DEPLOY_KEY }}
+          path: cargo-ship
 
       # gtk3/libxdo: lumina's desktop stack links tray-icon and muda on
       # Linux. wayland/xkbcommon: winit's Linux backends.
@@ -100,6 +105,11 @@ jobs:
           repository: lumina-rs/lumina-devtools
           ssh-key: ${{ secrets.LUMINA_DEVTOOLS_DEPLOY_KEY }}
           path: lumina-devtools
+      - uses: actions/checkout@v4
+        with:
+          repository: lumina-rs/cargo-ship
+          ssh-key: ${{ secrets.CARGO_SHIP_DEPLOY_KEY }}
+          path: cargo-ship
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -155,6 +165,11 @@ jobs:
           repository: lumina-rs/lumina-devtools
           ssh-key: ${{ secrets.LUMINA_DEVTOOLS_DEPLOY_KEY }}
           path: lumina-devtools
+      - uses: actions/checkout@v4
+        with:
+          repository: lumina-rs/cargo-ship
+          ssh-key: ${{ secrets.CARGO_SHIP_DEPLOY_KEY }}
+          path: cargo-ship
 
       # gtk3/libxdo: lumina's desktop stack links tray-icon and muda on
       # Linux. wayland/xkbcommon: winit's Linux backends.
@@ -214,6 +229,11 @@ jobs:
           repository: lumina-rs/lumina-devtools
           ssh-key: ${{ secrets.LUMINA_DEVTOOLS_DEPLOY_KEY }}
           path: lumina-devtools
+      - uses: actions/checkout@v4
+        with:
+          repository: lumina-rs/cargo-ship
+          ssh-key: ${{ secrets.CARGO_SHIP_DEPLOY_KEY }}
+          path: cargo-ship
 
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:

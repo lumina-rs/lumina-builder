@@ -18,6 +18,7 @@ mod palette;
 mod preferences;
 mod preferences_dialog;
 mod project_file;
+mod ship;
 mod shortcuts;
 mod theme;
 mod tree_panel;
@@ -557,6 +558,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 last_app = None;
             }
         }
+    });
+
+    // Drain background `cargo-ship` build events into the reactive Distribute UI
+    // and status bar at 10 Hz (no-ops immediately when no build is running).
+    #[cfg(not(target_arch = "wasm32"))]
+    let app = app.on_interval(std::time::Duration::from_millis(100), {
+        let ws = ws.clone();
+        move || ws.drain_build_runner()
     });
 
     // Quit asks for the same close the window's close button does, so this

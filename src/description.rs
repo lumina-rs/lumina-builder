@@ -1624,9 +1624,94 @@ pub struct Project {
     #[serde(default, skip_serializing_if = "ExportSettings::is_empty")]
     pub export: ExportSettings,
 
+    /// Persisted Build & Distribute settings (bundle ID, formats, non-secret signing metadata).
+    #[serde(default, skip_serializing_if = "ShipSettings::is_empty")]
+    pub ship: ShipSettings,
+
     /// Reusable named materials authored in the Materials view.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub materials: BTreeMap<String, MaterialDef>,
+}
+
+/// Persisted Build & Distribute configuration stored on a `.lumina` project file.
+///
+/// Holds only non-secret packaging metadata (identifiers, formats, signing
+/// identities/thumbprints). Passwords and certificates stay in `SHIP_*`
+/// environment variables and are never serialized to project files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShipSettings {
+    /// Reverse-DNS bundle identifier (e.g. `"com.example.order-history"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identifier: Option<String>,
+
+    /// Selected output formats keyed by platform (`"macos"`, `"linux"`, `"windows"`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub formats: BTreeMap<String, Vec<String>>,
+
+    /// Build a macOS universal binary (`arm64` + `x86_64` via `lipo`).
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub universal_binary: bool,
+
+    /// Freedesktop / macOS category for Linux desktop entries (e.g. `"Utility"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linux_category: Option<String>,
+
+    /// Generate a `.desktop` menu entry on Linux.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub linux_desktop_entry: bool,
+
+    /// Non-secret macOS code-signing identity name (or `"-"` for ad-hoc).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub macos_signing_identity: Option<String>,
+
+    /// Non-secret Apple ID email for notarization (password stays in `SHIP_APPLE_PASSWORD`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub macos_apple_id: Option<String>,
+
+    /// Non-secret Apple Developer Team ID for notarization.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub macos_team_id: Option<String>,
+
+    /// Non-secret Windows signing certificate thumbprint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows_certificate_thumbprint: Option<String>,
+
+    /// Non-secret Windows RFC 3161 timestamp server URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows_timestamp_url: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
+impl Default for ShipSettings {
+    fn default() -> Self {
+        Self {
+            identifier: None,
+            formats: BTreeMap::new(),
+            universal_binary: true,
+            linux_category: None,
+            linux_desktop_entry: true,
+            macos_signing_identity: None,
+            macos_apple_id: None,
+            macos_team_id: None,
+            windows_certificate_thumbprint: None,
+            windows_timestamp_url: None,
+        }
+    }
+}
+
+impl ShipSettings {
+    /// Returns `true` when every field matches its default so clean project
+    /// files omit the `ship` key entirely.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Persisted export configuration stored on a `.lumina` project file.
@@ -1687,6 +1772,7 @@ impl Project {
             app_theme: AppTheme::default(),
             custom_theme: None,
             export: ExportSettings::default(),
+            ship: ShipSettings::default(),
             materials: BTreeMap::new(),
         }
     }
@@ -2432,6 +2518,7 @@ mod tests {
             app_theme: AppTheme::default(),
             custom_theme: None,
             export: ExportSettings::default(),
+            ship: ShipSettings::default(),
             materials: BTreeMap::new(),
         };
         // "Only" has is_start=false, but it's the first screen

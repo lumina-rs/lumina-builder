@@ -60,6 +60,8 @@ pub enum WorkspaceMode {
     Screens,
     /// Author reusable optical materials on an interactive stage.
     Materials,
+    /// Build, bundle, and distribute native application packages via cargo-ship.
+    Distribute,
 }
 
 /// Which material is currently active in the Materials workspace view.

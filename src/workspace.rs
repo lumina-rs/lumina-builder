@@ -1120,11 +1120,18 @@ pub struct Workspace {
     /// Layers tree panel state.
     pub tree_panel: TreePanelState,
 
-    /// Top-level workspace mode (Screens editor vs dedicated Materials view).
+    /// Top-level workspace mode (Screens, Materials, or Distribute).
     pub mode: Signal<WorkspaceMode>,
 
     /// Dedicated Materials workspace view state.
     pub materials_view: MaterialsViewState,
+
+    /// Workspace-owned `cargo-ship` build runner (survives view switches).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub build_runner: crate::ship::BuildRunner,
+
+    /// Dedicated Build & Distribute workspace view state.
+    pub distribute_view: crate::ship::DistributeViewState,
 
     /// Split ratio for palette (left) vs content (right).
     outer_ratio: Signal<f32>,
@@ -1259,6 +1266,18 @@ impl Workspace {
             undo.clone(),
             toasts.clone(),
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        let build_runner = crate::ship::BuildRunner::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        let distribute_view = crate::ship::DistributeViewState::new(
+            project.clone(),
+            undo.clone(),
+            toasts.clone(),
+            build_runner.clone(),
+        );
+        #[cfg(target_arch = "wasm32")]
+        let distribute_view =
+            crate::ship::DistributeViewState::new(project.clone(), undo.clone(), toasts.clone());
         let inspector = InspectorState::new(
             project.clone(),
             active_screen.clone(),
@@ -1283,6 +1302,9 @@ impl Workspace {
             tree_panel,
             mode,
             materials_view,
+            #[cfg(not(target_arch = "wasm32"))]
+            build_runner,
+            distribute_view,
             outer_ratio: Signal::new(0.15),
             inner_ratio: Signal::new(0.75),
             app_theme_idx,
@@ -1766,6 +1788,9 @@ impl Workspace {
             *self.app_theme_file.borrow_mut() = None;
         }
         *self.file.borrow_mut() = new_file;
+        let resolved_export = self.resolve_export_directory_string();
+        self.distribute_view
+            .reset_for_project(resolved_export.as_deref());
         self.file_revision.update(|r| *r += 1);
     }
 
@@ -2040,10 +2065,68 @@ impl Workspace {
         !self.is_dirty()
     }
 
-    /// Whether the app may quit: asks first when quitting would lose unsaved
-    /// changes.
+    /// Switch the top-level workspace mode, syncing Distribute fields and host
+    /// capability preflight lazily on entry.
+    pub fn switch_mode(&self, target: WorkspaceMode) {
+        if target == WorkspaceMode::Distribute {
+            let resolved = self.resolve_export_directory_string();
+            self.distribute_view.on_enter(resolved.as_deref());
+        }
+        self.mode.set(target);
+    }
+
+    /// Drain background `cargo-ship` build events (called at 10 Hz from `main.rs`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn drain_build_runner(&self) {
+        self.build_runner.drain();
+    }
+
+    /// Resolve the current project's remembered export directory (or default
+    /// sibling folder) as a display path string.
+    fn resolve_export_directory_string(&self) -> Option<String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let project = self.project.get_untracked();
+            if let Some(stored) = project.export.directory.as_deref() {
+                let stored_path = std::path::Path::new(stored);
+                let resolved = if stored_path.is_relative() {
+                    self.file
+                        .borrow()
+                        .path
+                        .as_ref()
+                        .and_then(|p| p.parent())
+                        .map(|parent| parent.join(stored_path))
+                        .unwrap_or_else(|| stored_path.to_path_buf())
+                } else {
+                    stored_path.to_path_buf()
+                };
+                Some(resolved.to_string_lossy().into_owned())
+            } else {
+                let slug = crate::export::crate_slug(&project.metadata.name);
+                self.last_used_directory()
+                    .map(|base| base.join(&slug).to_string_lossy().into_owned())
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            None
+        }
+    }
+
+    /// Whether the app may quit: asks first when quitting would interrupt an
+    /// active build or lose unsaved changes.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn confirm_quit(&self) -> bool {
+        if self.build_runner.is_active() {
+            let cancel_ok = FileDialog::yes_no(
+                "Cancel Active Build?",
+                "A Build & Distribute job is currently running. Cancel it and quit Lumina Builder?",
+            );
+            if !cancel_ok {
+                return false;
+            }
+            self.build_runner.cancel();
+        }
         self.confirm_discard_unsaved("Quit Lumina Builder")
     }
 
@@ -2414,38 +2497,44 @@ impl Workspace {
                 let c_out = self.canvas.clone();
                 let c_fit = self.canvas.clone();
                 let c_sel = self.canvas.clone();
-                let m_screens = self.mode.clone();
-                let m_materials = self.mode.clone();
-                let is_materials = self.mode.get() == WorkspaceMode::Materials;
+                let ws_screens = self.clone();
+                let ws_materials = self.clone();
+                let ws_distribute = self.clone();
+                let active_mode = self.mode.get();
+                let not_screens = active_mode != WorkspaceMode::Screens;
                 vec![
                     menu_item("Screens Workspace")
-                        .disabled(!is_materials)
-                        .action(move || m_screens.set(WorkspaceMode::Screens))
+                        .disabled(active_mode == WorkspaceMode::Screens)
+                        .action(move || ws_screens.switch_mode(WorkspaceMode::Screens))
                         .into(),
                     menu_item("Materials Workspace")
-                        .disabled(is_materials)
-                        .action(move || m_materials.set(WorkspaceMode::Materials))
+                        .disabled(active_mode == WorkspaceMode::Materials)
+                        .action(move || ws_materials.switch_mode(WorkspaceMode::Materials))
+                        .into(),
+                    menu_item("Distribute Workspace")
+                        .disabled(active_mode == WorkspaceMode::Distribute)
+                        .action(move || ws_distribute.switch_mode(WorkspaceMode::Distribute))
                         .into(),
                     menu_separator(),
                     menu_item("Zoom In")
                         .shortcut(shortcuts::zoom_in())
-                        .disabled(is_materials)
+                        .disabled(not_screens)
                         .action(move || c_in.zoom_in())
                         .into(),
                     menu_item("Zoom Out")
                         .shortcut(shortcuts::zoom_out())
-                        .disabled(is_materials)
+                        .disabled(not_screens)
                         .action(move || c_out.zoom_out())
                         .into(),
                     menu_separator(),
                     menu_item("Zoom to Fit")
                         .shortcut(shortcuts::zoom_to_fit())
-                        .disabled(is_materials)
+                        .disabled(not_screens)
                         .action(move || c_fit.zoom_to_fit())
                         .into(),
                     menu_item("Zoom to Selection")
                         .shortcut(shortcuts::zoom_to_selection())
-                        .disabled(is_materials || !has_selection)
+                        .disabled(not_screens || !has_selection)
                         .action(move || c_sel.zoom_to_selection())
                         .into(),
                 ]
@@ -2507,6 +2596,29 @@ impl Workspace {
                 children.push(component("materials_view", {
                     let mv = self.materials_view.clone();
                     move || mv.build()
+                }));
+            }
+            WorkspaceMode::Distribute => {
+                let actions = crate::ship::DistributeActions {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    remember_export_dir: {
+                        let ws = self.clone();
+                        Rc::new(move |dir: &str| ws.remember_export_directory(dir))
+                    },
+                    #[cfg(not(target_arch = "wasm32"))]
+                    resolve_export_dir: {
+                        let ws = self.clone();
+                        Rc::new(move || ws.resolve_export_directory_string())
+                    },
+                    #[cfg(target_arch = "wasm32")]
+                    open_export: {
+                        let ws = self.clone();
+                        Rc::new(move || ws.open_export())
+                    },
+                };
+                children.push(component("distribute_view", {
+                    let dv = self.distribute_view.clone();
+                    move || dv.build(&actions)
                 }));
             }
         }
@@ -2726,7 +2838,7 @@ impl Workspace {
                 lumina::Color::TRANSPARENT
             };
             let fg = if is_on { tc.text } else { tc.text_secondary };
-            let mode_sig = self.mode.clone();
+            let ws_switch = self.clone();
             View::new()
                 .style(
                     Style::new()
@@ -2755,20 +2867,21 @@ impl Workspace {
                 )
                 .role(Role::Button)
                 .label(format!("{lbl} workspace"))
-                .on_click(move || mode_sig.set(target))
+                .on_click(move || ws_switch.switch_mode(target))
         };
 
         let mode_switcher = ToolbarItem::custom(
             lumina_ui::layout::hstack([
                 mode_pill("Screens", WorkspaceMode::Screens),
                 mode_pill("Materials", WorkspaceMode::Materials),
+                mode_pill("Distribute", WorkspaceMode::Distribute),
             ])
             .gap(Space::Px(2.0))
             .align(AlignItems::Center)
             .build(),
         );
 
-        if active_ws_mode == WorkspaceMode::Materials {
+        if active_ws_mode != WorkspaceMode::Screens {
             return toolbar(vec![mode_switcher]).build();
         }
 
@@ -2982,6 +3095,64 @@ impl Workspace {
         // File label uses primary color when dirty so the bullet glyph reads
         // as a state indicator, not just punctuation.
         let file_color = if dirty { tc.primary } else { tc.text_secondary };
+
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut center_items = vec![label(screen_name).typography(small).build()];
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            match self.build_runner.state.get() {
+                crate::ship::BuildState::Running { stage, .. } => {
+                    let ws_open = self.clone();
+                    let status_pill = label(format!("Building: {stage}\u{2026}"))
+                        .typography(small)
+                        .color(tc.primary)
+                        .weight(lumina::FontWeight::SemiBold)
+                        .build()
+                        .with_style(|s| {
+                            s.padding_vh(Space::Px(1.0), Space::Px(6.0))
+                                .background(tc.primary.with_alpha(0.12))
+                                .corner_radius(Radius::Px(4.0))
+                                .cursor(CursorStyle::Pointer)
+                        })
+                        .role(Role::Button)
+                        .label("Open Distribute build progress")
+                        .on_click(move || ws_open.switch_mode(WorkspaceMode::Distribute));
+
+                    let runner_cancel = self.build_runner.clone();
+                    let cancel_pill = label("Cancel")
+                        .typography(small)
+                        .color(tc.error)
+                        .build()
+                        .with_style(|s| {
+                            s.padding_vh(Space::Px(1.0), Space::Px(5.0))
+                                .background(tc.error.with_alpha(0.12))
+                                .corner_radius(Radius::Px(4.0))
+                                .cursor(CursorStyle::Pointer)
+                        })
+                        .role(Role::Button)
+                        .label("Cancel active build")
+                        .on_click(move || runner_cancel.cancel());
+
+                    center_items.push(
+                        lumina_ui::layout::hstack([status_pill, cancel_pill])
+                            .gap(Space::Px(4.0))
+                            .align(AlignItems::Center)
+                            .build(),
+                    );
+                }
+                crate::ship::BuildState::Cancelling { .. } => {
+                    center_items.push(
+                        label("Cancelling build\u{2026}")
+                            .typography(small)
+                            .color(tc.warning)
+                            .build(),
+                    );
+                }
+                _ => {}
+            }
+        }
+
         status_bar()
             .left(vec![
                 label(&file_text)
@@ -2990,7 +3161,7 @@ impl Workspace {
                     .build(),
                 label(&sel_text).typography(small).build(),
             ])
-            .center(vec![label(screen_name).typography(small).build()])
+            .center(center_items)
             .right(vec![theme_select, zoom_readout])
             .build()
     }

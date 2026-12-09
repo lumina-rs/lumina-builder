@@ -35,6 +35,10 @@ web-time = "1.1"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Platform directories for preferences
 dirs = "6"
+# Native build & distribution pipeline
+cargo-ship = { package = "cargo-ship-cli", version = "0.1", path = "../cargo-ship" }
+# Reading back user-owned Cargo.toml from exported crates
+toml = "0.8"
 
 # Web-only dependencies
 [target.'cfg(target_arch = "wasm32")'.dependencies]
