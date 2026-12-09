@@ -12,12 +12,16 @@ unmaintained = "workspace"
 yanked = "warn"
 # zip 0.6.6 arrives only through cargo-ship → cargo-packager 0.11.8 (whose main
 # branch moved to zip 9, unreleased). cargo-packager never calls zip's extract
-# methods; it unpacks entries individually as plain files without symlinks or
-# Unix modes. Remove with the cargo-packager release that moves to zip 9.
+# methods or ZipStreamReader (it unpacks central-directory entries individually
+# as plain files without symlinks or Unix modes) and disables `aes-crypto`.
+# Remove with the cargo-packager release that moves to zip 9.
 ignore = [
     "RUSTSEC-2026-0367",
     "RUSTSEC-2026-0368",
     "RUSTSEC-2026-0369",
+    "RUSTSEC-2026-0429",
+    "RUSTSEC-2026-0545",
+    "RUSTSEC-2026-0548",
 ]
 
 [licenses]
