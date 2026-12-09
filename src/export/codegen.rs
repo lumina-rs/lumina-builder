@@ -515,7 +515,7 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
 fn main_rs(project: &Project) -> String {
     let title = escape_str(&project.metadata.name);
     let (width, height) = window_size(project);
-    let theme = theme_type(&project.app_theme);
+    let theme_ctor = theme_constructor(&project.app_theme);
 
     let mut out = String::new();
     out.push_str("//! Generated entry point - do not edit.\n");
@@ -531,7 +531,7 @@ fn main_rs(project: &Project) -> String {
     out.push_str("fn main() {\n");
     // The design's tiers and spacing steps are names; they only resolve to the
     // sizes the canvas showed once the designed theme is the ambient one.
-    let _ = writeln!(out, "    let theme = {theme}::new();");
+    let _ = writeln!(out, "    let theme = {theme_ctor};");
     out.push_str("    ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));\n");
     out.push_str("    let state = AppState::new();\n");
     let _ = writeln!(out, "    lumina_ui::app(\"{title}\")");
@@ -555,14 +555,28 @@ fn main_rs(project: &Project) -> String {
     out
 }
 
-/// The lumina-ui theme type for the project's designed theme — the same
-/// mapping the canvas renders through (`canvas::resolve_app_theme`), so the
-/// exported app resolves every named step and tier the way the canvas did.
-fn theme_type(app_theme: &AppTheme) -> &'static str {
+/// The lumina-ui theme constructor expression for the project's designed theme
+/// — the same mapping the canvas renders through (`canvas::resolve_app_theme`),
+/// so the exported app resolves every named step and tier the way the canvas did.
+///
+/// Themes re-exported by `lumina_ui::prelude` emit unqualified names; the rest
+/// qualify through `lumina_ui::theme::` so generated `main.rs` needs no extra imports.
+fn theme_constructor(app_theme: &AppTheme) -> &'static str {
     match app_theme {
-        AppTheme::Frosted => "FrostedTheme",
-        AppTheme::Obsidian => "ObsidianTheme",
-        AppTheme::HighContrast => "HighContrastTheme",
+        AppTheme::Frosted => "FrostedTheme::new()",
+        AppTheme::Obsidian => "ObsidianTheme::new()",
+        AppTheme::Glass => "GlassTheme::new()",
+        AppTheme::Default => "lumina_ui::theme::DefaultTheme::new()",
+        AppTheme::Ember => "lumina_ui::theme::EmberTheme::new()",
+        AppTheme::Solstice => "lumina_ui::theme::SolsticeTheme::new()",
+        AppTheme::Aqua => "lumina_ui::theme::AquaTheme::new()",
+        AppTheme::AquaGraphite => "lumina_ui::theme::AquaTheme::graphite()",
+        AppTheme::Vista => "lumina_ui::theme::VistaTheme::new()",
+        AppTheme::VistaGraphite => "lumina_ui::theme::VistaTheme::graphite()",
+        AppTheme::BreezeLight => "lumina_ui::theme::BreezeTheme::new()",
+        AppTheme::BreezeDark => "lumina_ui::theme::BreezeTheme::dark()",
+        AppTheme::HighContrast => "HighContrastTheme::new()",
+        AppTheme::HighContrastDark => "HighContrastTheme::dark()",
     }
 }
 
@@ -730,7 +744,16 @@ fn index_html(project: &Project, fallback_title: &str) -> String {
     let bg = match project.app_theme {
         AppTheme::Frosted => "#f5f5f7",
         AppTheme::Obsidian => "#1a1a1a",
-        AppTheme::HighContrast => "#000000",
+        AppTheme::Glass => "#0e0e13",
+        AppTheme::Default => "#fafafa",
+        AppTheme::Ember => "#1a1614",
+        AppTheme::Solstice => "#0c0e1a",
+        AppTheme::Aqua | AppTheme::AquaGraphite => "#ececec",
+        AppTheme::Vista | AppTheme::VistaGraphite => "#f0f0f0",
+        AppTheme::BreezeLight => "#eff0f1",
+        AppTheme::BreezeDark => "#202326",
+        AppTheme::HighContrast => "#ffffff",
+        AppTheme::HighContrastDark => "#000000",
     };
     format!(
         "<!DOCTYPE html>\n\
@@ -911,5 +934,22 @@ mod tests {
         let html = index_html(&project, "a-b-app");
         assert!(html.contains("<title>A &amp; B &lt;App&gt;</title>"));
         assert!(html.contains("background: #1a1a1a;"));
+    }
+
+    #[test]
+    fn main_rs_and_index_html_cover_every_app_theme() {
+        for theme in AppTheme::ALL {
+            let mut project = Project::new("ThemeTest");
+            project.app_theme = theme.clone();
+            let main = main_rs(&project);
+            let ctor = theme_constructor(theme);
+            assert!(
+                main.contains(&format!("let theme = {ctor};")),
+                "main.rs missing constructor for {}",
+                theme.name()
+            );
+            let html = index_html(&project, "theme-test");
+            assert!(html.contains("background: #"));
+        }
     }
 }

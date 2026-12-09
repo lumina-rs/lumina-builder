@@ -967,6 +967,22 @@ mod tests {
                 );
             }
         }
+
+        // Every AppTheme variant's emitted main.rs must also stay rustfmt-clean.
+        for theme in crate::description::AppTheme::ALL {
+            let mut project = minimal_project();
+            project.app_theme = theme.clone();
+            let generated = generate(&project).unwrap();
+            let Some(formatted) = rustfmt(&generated.main_rs) else {
+                return;
+            };
+            assert_eq!(
+                &generated.main_rs,
+                &formatted,
+                "main.rs for {} is not rustfmt-clean",
+                theme.name()
+            );
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]

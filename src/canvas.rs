@@ -67,7 +67,18 @@ pub(crate) fn resolve_app_theme(app_theme: &AppTheme) -> Rc<dyn Theme> {
     match app_theme {
         AppTheme::Frosted => Rc::new(lumina_ui::theme::FrostedTheme::new()),
         AppTheme::Obsidian => Rc::new(lumina_ui::theme::ObsidianTheme::new()),
+        AppTheme::Glass => Rc::new(lumina_ui::theme::GlassTheme::new()),
+        AppTheme::Default => Rc::new(lumina_ui::theme::DefaultTheme::new()),
+        AppTheme::Ember => Rc::new(lumina_ui::theme::EmberTheme::new()),
+        AppTheme::Solstice => Rc::new(lumina_ui::theme::SolsticeTheme::new()),
+        AppTheme::Aqua => Rc::new(lumina_ui::theme::AquaTheme::new()),
+        AppTheme::AquaGraphite => Rc::new(lumina_ui::theme::AquaTheme::graphite()),
+        AppTheme::Vista => Rc::new(lumina_ui::theme::VistaTheme::new()),
+        AppTheme::VistaGraphite => Rc::new(lumina_ui::theme::VistaTheme::graphite()),
+        AppTheme::BreezeLight => Rc::new(lumina_ui::theme::BreezeTheme::new()),
+        AppTheme::BreezeDark => Rc::new(lumina_ui::theme::BreezeTheme::dark()),
         AppTheme::HighContrast => Rc::new(lumina_ui::theme::HighContrastTheme::new()),
+        AppTheme::HighContrastDark => Rc::new(lumina_ui::theme::HighContrastTheme::dark()),
     }
 }
 
@@ -3333,6 +3344,38 @@ mod tests {
         for (i, theme) in AppTheme::ALL.iter().enumerate() {
             assert_eq!(theme.index(), i);
             assert_eq!(AppTheme::from_index(i), *theme);
+        }
+        assert_eq!(
+            AppTheme::from_index(AppTheme::ALL.len() + 5),
+            AppTheme::default()
+        );
+    }
+
+    #[test]
+    fn all_app_themes_resolve_and_match_color_scheme() {
+        for theme in AppTheme::ALL {
+            let resolved = resolve_app_theme(theme);
+            let bg = resolved.colors().background;
+            let lum = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b;
+            match theme.color_scheme() {
+                lumina::ColorScheme::Dark => {
+                    assert!(
+                        lum < 0.25,
+                        "{} reported Dark but resolved background luminance is {lum:.3}",
+                        theme.name()
+                    );
+                }
+                lumina::ColorScheme::Light => {
+                    assert!(
+                        lum > 0.25,
+                        "{} reported Light but resolved background luminance is {lum:.3}",
+                        theme.name()
+                    );
+                }
+            }
+            let json = serde_json::to_string(theme).unwrap();
+            let roundtripped: AppTheme = serde_json::from_str(&json).unwrap();
+            assert_eq!(&roundtripped, theme);
         }
     }
 

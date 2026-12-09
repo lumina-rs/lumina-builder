@@ -1405,19 +1405,40 @@ impl Screen {
 
 /// The theme used to render canvas content (the user's app, not the builder chrome).
 ///
-/// Controls how widgets on the canvas look — a button should render as a Frosted
-/// button or an Obsidian button, not a Studio button.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Controls how widgets on the canvas look — a button renders in the project's
+/// chosen `lumina-ui` theme, not the builder's Studio theme.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
-#[derive(Default)]
 pub enum AppTheme {
     /// Frosted — light mode with glassmorphism effects.
     #[default]
     Frosted,
     /// Obsidian — dark mode with vibrancy and depth.
     Obsidian,
-    /// High Contrast — WCAG AAA compliant.
+    /// Glass — dark mode with backdrop-blurred glass surfaces.
+    Glass,
+    /// Default — clean, neutral light baseline theme.
+    Default,
+    /// Ember — warm dark mode with tonal depth and amber accent.
+    Ember,
+    /// Solstice — deep indigo dark mode with sharp geometric borders.
+    Solstice,
+    /// Aqua — glossy blue gel controls over pinstriped light gray.
+    Aqua,
+    /// Aqua Graphite — desaturated graphite variant of Aqua.
+    AquaGraphite,
+    /// Vista — Aero glass chrome over two-tone glossy light controls.
+    Vista,
+    /// Vista Graphite — slate-tinted graphite variant of Vista.
+    VistaGraphite,
+    /// Breeze Light — KDE Plasma's flat light control language.
+    BreezeLight,
+    /// Breeze Dark — KDE Plasma's flat dark control language.
+    BreezeDark,
+    /// High Contrast — light WCAG AAA (7:1+) accessible theme.
     HighContrast,
+    /// High Contrast Dark — dark WCAG AAA (7:1+) accessible theme.
+    HighContrastDark,
 }
 
 impl AppTheme {
@@ -1425,7 +1446,18 @@ impl AppTheme {
     pub const ALL: &'static [AppTheme] = &[
         AppTheme::Frosted,
         AppTheme::Obsidian,
+        AppTheme::Glass,
+        AppTheme::Default,
+        AppTheme::Ember,
+        AppTheme::Solstice,
+        AppTheme::Aqua,
+        AppTheme::AquaGraphite,
+        AppTheme::Vista,
+        AppTheme::VistaGraphite,
+        AppTheme::BreezeLight,
+        AppTheme::BreezeDark,
         AppTheme::HighContrast,
+        AppTheme::HighContrastDark,
     ];
 
     /// Human-readable name for display.
@@ -1433,34 +1465,49 @@ impl AppTheme {
         match self {
             Self::Frosted => "Frosted",
             Self::Obsidian => "Obsidian",
+            Self::Glass => "Glass",
+            Self::Default => "Default",
+            Self::Ember => "Ember",
+            Self::Solstice => "Solstice",
+            Self::Aqua => "Aqua",
+            Self::AquaGraphite => "Aqua Graphite",
+            Self::Vista => "Vista",
+            Self::VistaGraphite => "Vista Graphite",
+            Self::BreezeLight => "Breeze Light",
+            Self::BreezeDark => "Breeze Dark",
             Self::HighContrast => "High Contrast",
+            Self::HighContrastDark => "High Contrast Dark",
         }
     }
 
     /// Index into [`ALL`] for signal-based selection.
     pub fn index(&self) -> usize {
-        match self {
-            Self::Frosted => 0,
-            Self::Obsidian => 1,
-            Self::HighContrast => 2,
-        }
+        Self::ALL.iter().position(|t| t == self).unwrap_or(0)
     }
 
     /// The light/dark color scheme corresponding to this app theme.
     pub const fn color_scheme(&self) -> lumina::ColorScheme {
         match self {
-            Self::Obsidian => lumina::ColorScheme::Dark,
-            Self::Frosted | Self::HighContrast => lumina::ColorScheme::Light,
+            Self::Obsidian
+            | Self::Glass
+            | Self::Ember
+            | Self::Solstice
+            | Self::BreezeDark
+            | Self::HighContrastDark => lumina::ColorScheme::Dark,
+            Self::Frosted
+            | Self::Default
+            | Self::Aqua
+            | Self::AquaGraphite
+            | Self::Vista
+            | Self::VistaGraphite
+            | Self::BreezeLight
+            | Self::HighContrast => lumina::ColorScheme::Light,
         }
     }
 
     /// Creates an `AppTheme` from an index into [`ALL`].
     pub fn from_index(i: usize) -> Self {
-        match i {
-            0 => Self::Frosted,
-            1 => Self::Obsidian,
-            _ => Self::HighContrast,
-        }
+        Self::ALL.get(i).cloned().unwrap_or_default()
     }
 }
 
