@@ -222,10 +222,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Center the artboard in the estimated canvas viewport area.
                 // The canvas occupies the center of a split layout:
                 //   outer_ratio=0.15 (left sidebar), inner_ratio=0.75 (canvas portion)
-                let size = cx.window.inner_size();
-                let scale = cx.window.scale_factor() as f32;
-                let window_w = size.width as f32 / scale;
-                let window_h = size.height as f32 / scale;
+                let (window_w, window_h) = cx.size();
                 let est_viewport_w = window_w * (1.0 - 0.15) * 0.75;
                 let est_viewport_h = window_h - 60.0;
                 canvas.center_in_viewport(est_viewport_w, est_viewport_h);
@@ -508,7 +505,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // new, and dirty-state transitions. Project is read untracked —
                 // per-edit rebuilds are handled by individual panel components.
                 let _ = ws.file_revision.get();
-                cx.window().set_title(&ws.window_title());
+                cx.set_title(&ws.window_title());
 
                 ws.build()
             }
