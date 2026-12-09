@@ -21,6 +21,8 @@ mod project_file;
 mod ship;
 mod shortcuts;
 mod theme;
+mod theme_editor;
+mod theme_view;
 mod tree_panel;
 mod undo;
 mod validation;

@@ -48,6 +48,7 @@ use crate::preferences_dialog::PreferencesState;
 use crate::project_file::ProjectFile;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::project_file::{self, FILE_EXTENSION, FILE_FILTER};
+use crate::theme_view::ThemeViewState;
 use crate::tree_panel::TreePanelState;
 use crate::undo::UndoStack;
 
@@ -1120,8 +1121,11 @@ pub struct Workspace {
     /// Layers tree panel state.
     pub tree_panel: TreePanelState,
 
-    /// Top-level workspace mode (Screens, Materials, or Distribute).
+    /// Top-level workspace mode (Screens, Theme, Materials, or Distribute).
     pub mode: Signal<WorkspaceMode>,
+
+    /// Dedicated Theme Editor workspace view state.
+    pub theme_view: ThemeViewState,
 
     /// Dedicated Materials workspace view state.
     pub materials_view: MaterialsViewState,
@@ -1293,6 +1297,13 @@ impl Workspace {
         });
         let tree_panel = TreePanelState::new(canvas.clone());
         let app_theme_idx = Signal::new(Some(project.get_untracked().app_theme.index()));
+        let theme_view = ThemeViewState::new(
+            project.clone(),
+            active_screen.clone(),
+            app_theme_idx.clone(),
+            undo.clone(),
+            toasts.clone(),
+        );
         Self {
             project,
             active_screen,
@@ -1301,6 +1312,7 @@ impl Workspace {
             inspector,
             tree_panel,
             mode,
+            theme_view,
             materials_view,
             #[cfg(not(target_arch = "wasm32"))]
             build_runner,
@@ -2498,6 +2510,7 @@ impl Workspace {
                 let c_fit = self.canvas.clone();
                 let c_sel = self.canvas.clone();
                 let ws_screens = self.clone();
+                let ws_theme = self.clone();
                 let ws_materials = self.clone();
                 let ws_distribute = self.clone();
                 let active_mode = self.mode.get();
@@ -2506,6 +2519,10 @@ impl Workspace {
                     menu_item("Screens Workspace")
                         .disabled(active_mode == WorkspaceMode::Screens)
                         .action(move || ws_screens.switch_mode(WorkspaceMode::Screens))
+                        .into(),
+                    menu_item("Theme Workspace")
+                        .disabled(active_mode == WorkspaceMode::Theme)
+                        .action(move || ws_theme.switch_mode(WorkspaceMode::Theme))
                         .into(),
                     menu_item("Materials Workspace")
                         .disabled(active_mode == WorkspaceMode::Materials)
@@ -2592,6 +2609,12 @@ impl Workspace {
         // components after a mode toggle.
         match self.mode.get() {
             WorkspaceMode::Screens => children.push(self.build_main_area()),
+            WorkspaceMode::Theme => {
+                children.push(component("theme_view", {
+                    let tv = self.theme_view.clone();
+                    move || tv.build()
+                }));
+            }
             WorkspaceMode::Materials => {
                 children.push(component("materials_view", {
                     let mv = self.materials_view.clone();
@@ -2873,6 +2896,7 @@ impl Workspace {
         let mode_switcher = ToolbarItem::custom(
             lumina_ui::layout::hstack([
                 mode_pill("Screens", WorkspaceMode::Screens),
+                mode_pill("Theme", WorkspaceMode::Theme),
                 mode_pill("Materials", WorkspaceMode::Materials),
                 mode_pill("Distribute", WorkspaceMode::Distribute),
             ])

@@ -1,6 +1,6 @@
 # Theme Editor — Parametric Live Theming Workspace (§3.2)
 
-**Status:** planned — foundation landed (`lumina-ui` `ed390ff`, `lumina-builder` `0b3cc7c` + `8a7de9b`).
+**Status:** in progress — foundation (`lumina-ui` `ed390ff`, `lumina-builder` `0b3cc7c` + `8a7de9b`), Slice 0 (`lumina-ui` `a8f18ba`), and Slice 1 MVP (`WorkspaceMode::Theme`) landed; Slice 2 next.
 **Scope:** a dedicated visual Theme Editor inside `lumina-builder` (`WorkspaceMode::Theme`) backed by a perceptual token-derivation layer in `lumina-ui`, allowing users to design, stress-test, diff, and export cohesive themes without manually editing 400+ flat widget fields.
 
 This plan is written against what `lumina`, `lumina-ui`, and `lumina-builder` actually implement today. It supersedes the 4-bullet placeholder under [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) §3.2 while leaving §3.1/§3.3 (per-widget custom token bindings on `NodeStyle`) orthogonally scoped for later.
@@ -303,21 +303,21 @@ Collapsible `disclosure_group` sections:
 
 Each slice leaves both repos building, formatted, linted, and tested with no placeholder UI.
 
-### Slice 0 — `lumina-ui`: OKLCH Math, `ThemeSeed`, & Token Cascade (~450–700 LOC)
-- [ ] Add `lumina-ui/src/theme/color_math.rs` (`Oklch`, gamut-preserving clamping, `composite_over`, `contrast_ratio`, `ContrastGrade`, `best_ink`, `derive_hover`/`derive_pressed`, `derive_surface_ramp`).
-- [ ] Add `ThemePolarity`, `ThemeSeed`, and `ThemeConfig::seed` behind the existing `serde` feature in `lumina-ui/src/theme/config.rs`.
-- [ ] Implement 5-stage resolution + `cascade_tokens_to_sub_themes` in `ThemeConfig::from_json_value` so sparse `[seed]` and `[colors]`/`[radii]`/`[spacing]` edits cascade cleanly to un-overridden widget sub-themes while preserving explicit overrides and exact built-in round-trips.
-- [ ] Add `ThemeColorRole` + `ThemeConfig::role_consumers(role)` provenance table.
-- [ ] Unit tests: OKLCH round-trip & gamut clamping, WCAG contrast pairs (incl. translucent compositing), cascade precedence (`base < seed < semantic < widget override`), and regression test verifying all 14 built-in themes still round-trip unchanged.
+### Slice 0 — `lumina-ui`: OKLCH Math, `ThemeSeed`, & Token Cascade (~450–700 LOC) ✅
+- [x] Add `lumina-ui/src/theme/color_math.rs` (`Oklch`, gamut-preserving clamping, `composite_over`, `contrast_ratio`, `ContrastGrade`, `best_ink`, `derive_hover`/`derive_pressed`, `derive_surface_ramp`).
+- [x] Add `ThemePolarity`, `ThemeSeed`, and `ThemeConfig::seed` behind the existing `serde` feature in `lumina-ui/src/theme/config.rs`.
+- [x] Implement 5-stage resolution + `cascade_tokens_to_sub_themes` in `ThemeConfig::from_json_value` so sparse `[seed]` and `[colors]`/`[radii]`/`[spacing]` edits cascade cleanly to un-overridden widget sub-themes while preserving explicit overrides and exact built-in round-trips.
+- [x] Add `ThemeColorRole` + `ThemeConfig::role_consumers(role)` provenance table.
+- [x] Unit tests: OKLCH round-trip & gamut clamping, WCAG contrast pairs (incl. translucent compositing), cascade precedence (`base < seed < semantic < widget override`), and regression test verifying all 14 built-in themes still round-trip unchanged.
 
-### Slice 1 — `lumina-builder`: Theme Editor MVP (`WorkspaceMode::Theme`) (~1,800–2,400 LOC)
-- [ ] Add `src/theme_editor.rs`: `ThemeDocument` sparse model, bidirectional sync with `ProjectCustomTheme`, `ContrastAudit` (8 pairs + auto-fix lightness), and undo-friendly edit helpers.
-- [ ] Add `WorkspaceMode::Theme` to `src/materials_view.rs` / `src/workspace.rs` (mode pill bar, `View ▸ Theme` menu item, shortcut, command palette).
-- [ ] Build `src/theme_view.rs`:
+### Slice 1 — `lumina-builder`: Theme Editor MVP (`WorkspaceMode::Theme`) (~1,800–2,400 LOC) ✅
+- [x] Add `src/theme_editor.rs`: `ThemeDocument` sparse model, bidirectional sync with `ProjectCustomTheme`, `ContrastAudit` (8 pairs + auto-fix lightness), and undo-friendly edit helpers.
+- [x] Add `WorkspaceMode::Theme` to `src/materials_view.rs` / `src/workspace.rs` (mode pill bar, `View ▸ Theme Workspace` menu item).
+- [x] Build `src/theme_view.rs`:
   - Left pane: Active Theme header (name, base, reset, import/export) + 14 Built-in Bases browser.
   - Center stage: **Specimen** (all 4 zones: Elevation Stack, Pinned State Strip, Dense Form/Data/Toasts, Type/Spacing/Radius Ruler) + **Current Screen** view + collapsible live TOML/JSON drawer.
   - Right pane: Sticky Contrast Health Header + **DNA** tab (~10 macro controls) + **Tokens** tab (Surface & Ink Matrix, Interactive/Status colors, Scales) + sticky Copy/Export footer.
-- [ ] Headless `ViewTree::compute_layout` tests verifying the 3-pane layout, non-overlapping header/scroll/footer regions, and non-collapsed separators.
+- [x] Headless `ViewTree::compute_layout` tests verifying the 3-pane layout, non-overlapping header/scroll/footer regions, and non-collapsed separators.
 
 ### Slice 2 — `lumina-builder`: Deep Polish, Overrides, Diff & Cross-Highlighting (~1,200–1,600 LOC)
 - [ ] **Widgets tab** in the right pane: category-scoped sub-theme override editors with derived-vs-overridden indicators, per-field/per-widget reset, and `$materials` linkage to `WorkspaceMode::Materials`.

@@ -21,9 +21,10 @@ profiler = ["lumina/profiler", "lumina-ui/profiler"]
 lumina = { package = "lumina-engine", version = "0.1", path = "../lumina", features = ["serde", "webgpu"] }
 lumina-ui = { version = "0.1", path = "../lumina-ui", features = ["serde"] }
 
-# Serialization for UI description format
+# Serialization for UI description format & theme documents
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+toml = "0.8"
 
 # Unique identifiers for widget nodes
 uuid = { version = "1", features = ["v4", "js"] }
@@ -37,8 +38,6 @@ web-time = "1.1"
 dirs = "6"
 # Native build & distribution pipeline
 cargo-ship = { package = "cargo-ship-cli", version = "0.1", path = "../cargo-ship" }
-# Reading back user-owned Cargo.toml from exported crates
-toml = "0.8"
 
 # Web-only dependencies
 [target.'cfg(target_arch = "wasm32")'.dependencies]

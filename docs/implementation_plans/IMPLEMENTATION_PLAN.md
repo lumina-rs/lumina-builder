@@ -1346,8 +1346,9 @@ Themes aren't static files — they're reactive signals that propagate across th
 ### 3.2 Custom Theme Builder
 
 - [x] **Live theme runtime & export foundation** (`lumina-ui` `ed390ff`, `lumina-builder` `0b3cc7c`, `8a7de9b`): `ThemeConfig` / `CustomTheme` TOML & JSON serialization with sparse `base` inheritance, `$palette`/`$material` refs, `ProjectCustomTheme` on `Project`, live builder-chrome and canvas theming, and `src/theme.toml`/`json` crate export.
-- [ ] **Perceptual token derivation & cascade (`lumina-ui`)**: OKLCH color math + WCAG contrast helpers, optional `[seed]` macro parameters, and semantic-to-widget sub-theme cascading so editing core tokens updates un-overridden widget sub-themes automatically.
-- [ ] **Dedicated Theme Editor (`WorkspaceMode::Theme`)**: 3-pane studio view with 3 zoom levels (**DNA** macro controls → **Tokens** paired surface/ink matrix with live contrast badges → **Widgets** targeted overrides), composed stress-test **Specimen** + **Current Screen** + **Split Diff** stage, bidirectional cross-highlighting, `$materials` linkage to §1.15, and sparse TOML/JSON copy/export.
+- [x] **Perceptual token derivation & cascade (`lumina-ui` `a8f18ba`)**: OKLCH color math + WCAG contrast helpers, optional `[seed]` macro parameters, and semantic-to-widget sub-theme cascading so editing core tokens updates un-overridden widget sub-themes automatically.
+- [x] **Dedicated Theme Editor MVP (`WorkspaceMode::Theme`, Slice 1)**: 3-pane studio view with **DNA** macro controls, **Tokens** paired surface/ink matrix with 8-pair Contrast Health Header + auto-fix, composed 4-zone **Specimen** + **Current Screen** + live TOML/JSON drawer, and sparse export/copy.
+- [ ] **Theme Editor Deep Polish (Slice 2)**: targeted **Widgets** override tab with `$materials` linkage to §1.15, bidirectional specimen cross-highlighting, `split_view` Side-by-Side Diff, `$palette` manager, and live builder-chrome preview toggle.
 
 See [`theme-editor.md`](theme-editor.md) for the full architecture, cascade map, UX spec, and phased slices (Slices 0–3).
 
