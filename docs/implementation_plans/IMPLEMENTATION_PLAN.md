@@ -1345,10 +1345,11 @@ Themes aren't static files — they're reactive signals that propagate across th
 
 ### 3.2 Custom Theme Builder
 
-- Visual theme editor: `color_picker` for colors, `slider` for spacing scales, live preview on a sample widget set
-- Create custom themes that implement the `Theme` trait
-- Export themes as standalone Rust modules usable without the builder
-- Theme diffing: `split_view` comparing two themes side-by-side on the same design
+- [x] **Live theme runtime & export foundation** (`lumina-ui` `ed390ff`, `lumina-builder` `0b3cc7c`, `8a7de9b`): `ThemeConfig` / `CustomTheme` TOML & JSON serialization with sparse `base` inheritance, `$palette`/`$material` refs, `ProjectCustomTheme` on `Project`, live builder-chrome and canvas theming, and `src/theme.toml`/`json` crate export.
+- [ ] **Perceptual token derivation & cascade (`lumina-ui`)**: OKLCH color math + WCAG contrast helpers, optional `[seed]` macro parameters, and semantic-to-widget sub-theme cascading so editing core tokens updates un-overridden widget sub-themes automatically.
+- [ ] **Dedicated Theme Editor (`WorkspaceMode::Theme`)**: 3-pane studio view with 3 zoom levels (**DNA** macro controls → **Tokens** paired surface/ink matrix with live contrast badges → **Widgets** targeted overrides), composed stress-test **Specimen** + **Current Screen** + **Split Diff** stage, bidirectional cross-highlighting, `$materials` linkage to §1.15, and sparse TOML/JSON copy/export.
+
+See [`theme-editor.md`](theme-editor.md) for the full architecture, cascade map, UX spec, and phased slices (Slices 0–3).
 
 ### 3.3 Reactive Propagation
 
