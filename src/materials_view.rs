@@ -426,7 +426,7 @@ impl MaterialsViewState {
             let proj = project.get_untracked();
             match proj.materials.keys().next() {
                 Some(name) => MaterialSelection::Named(name.clone()),
-                None => MaterialSelection::Preset(MaterialPreset::LiquidGlass),
+                None => MaterialSelection::Preset(MaterialPreset::RefractiveGlass),
             }
         };
         Self {
@@ -496,7 +496,7 @@ impl MaterialsViewState {
             MaterialSelection::Named(name) => match project.materials.get(&name) {
                 Some(def) => (name, def.config.clone(), None, true),
                 None => {
-                    let fallback = MaterialPreset::LiquidGlass;
+                    let fallback = MaterialPreset::RefractiveGlass;
                     (
                         fallback.label().to_string(),
                         fallback.to_config(scheme),
@@ -528,7 +528,7 @@ impl MaterialsViewState {
                 match inline_cfg {
                     Some((title, cfg)) => (title, cfg, None, false),
                     None => {
-                        let fallback = MaterialPreset::LiquidGlass;
+                        let fallback = MaterialPreset::RefractiveGlass;
                         (
                             fallback.label().to_string(),
                             fallback.to_config(scheme),
@@ -650,7 +650,7 @@ impl MaterialsViewState {
                     .next()
                     .cloned()
                     .map(MaterialSelection::Named)
-                    .unwrap_or(MaterialSelection::Preset(MaterialPreset::LiquidGlass));
+                    .unwrap_or(MaterialSelection::Preset(MaterialPreset::RefractiveGlass));
                 self.selected.set(next);
             }
             let msg = if cleared > 0 {

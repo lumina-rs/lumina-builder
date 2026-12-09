@@ -39,7 +39,7 @@ Every widget the builder needs to both *use* in its chrome and *offer* on the pa
 - Full text editing: IME, clipboard, undo/redo, selection, platform-aware shortcuts
 - Accessibility: AccessKit integration, ARIA for WASM
 - Focus management: tab order, focus groups, focusable override
-- Composable material system: backdrop blur (Gaussian/Kawase/DualFilter), vibrancy, tint, noise, liquid glass displacement (convex/concave lens, ripple, heat haze, swirl), specular/fresnel lighting, surface effects (shimmer/pulse/ripple), inset shadows, corner smoothing (squircle), gradients, 15+ presets
+- Composable material system: backdrop blur (Gaussian/Kawase/DualFilter), vibrancy, tint, noise, refractive displacement (convex/concave lens, ripple, heat haze, swirl), specular/fresnel lighting, surface effects (shimmer/pulse/ripple), inset shadows, corner smoothing (squircle), gradients, 15+ presets
 
 ---
 
@@ -726,7 +726,7 @@ Overlays compile down to lumina-ui's presentation primitives (`../lumina-ui/docs
 
 ### 1.15 Material Editor
 
-Lumina's engine has a full composable material system — backdrop blur with configurable algorithm/vibrancy/tint, specular highlights, fresnel, bevel shading, liquid glass displacement, surface effects, gradients, corner smoothing, and 15+ presets. None of this is surfaceable to builder users today (`Panel`'s `glass: Option<f32>` is a single blur radius).
+Lumina's engine has a full composable material system — backdrop blur with configurable algorithm/vibrancy/tint, specular highlights, fresnel, bevel shading, refractive displacement, surface effects, gradients, corner smoothing, and 15+ presets. None of this is surfaceable to builder users today (`Panel`'s `glass: Option<f32>` is a single blur radius).
 
 The material editor lives **inside `lumina-builder`** — not as a separate app — so named materials live in the project file, update live across every screen, and export straight into `ui.rs` with zero handoff gap. A **"Copy Rust"** action in the Materials view gives hand-coders (including WASM users on `lumina-website`) the standalone material-playground workflow without maintaining a second tool. `lumina-ui/examples/glass_workshop.rs` stays an interactive engine/widget diagnostic example, not a competing product.
 
@@ -742,7 +742,7 @@ Rather than maintaining a second hand-synced copy of `lumina::Material` in `lumi
 - `tint: Color` — overlay color blended with the blurred backdrop
 - `noise_intensity: f32` (0–0.15) — film grain for anti-banding on gradients
 
-**Liquid Glass** — refractive displacement effects:
+**Displacement** — refractive lens and distortion effects:
 - `displacement_shape: DisplacementShape` (None / ConvexLens / ConcaveLens / Ripple / HeatHaze / Swirl)
 - `displacement_strength: f32` (0–1.0) — how much the backdrop distorts
 - `displacement_ior: f32` (1.0–3.0) — index of refraction (glass ≈ 1.5)
@@ -770,7 +770,7 @@ Rather than maintaining a second hand-synced copy of `lumina::Material` in `lumi
 
 The engine ships 15+ presets as starting points — pick one, then customize:
 
-- [x] **Glass family**: Glass Regular, Glass Clear, Glass Menu, Glass Tooltip, Frosted Glass, Vibrant Dark, Ultra Thin, Thick Glass, Liquid Glass, Liquid Glass Lens, Liquid Glass Subtle
+- [x] **Glass family**: Glass Regular, Glass Clear, Glass Menu, Glass Tooltip, Frosted Glass, Vibrant Dark, Ultra Thin, Thick Glass, Refractive Glass, Glass Lens, Glass Subtle
 - [x] **Specialty**: Holographic, Machined Metal, Chrome Bar, Energy Field, Recessed Display
 - [x] **Functional**: Modal Panel, Touch Surface, Live Data Indicator
 - [x] Presets are read-only — customizing a preset copies it into the project as a named material and records which preset it started from.

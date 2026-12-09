@@ -1063,7 +1063,7 @@ mod tests {
     fn valid_named_and_inline_materials_pass_validation() {
         let mut project = Project::new("Materials");
         let frosted =
-            crate::description::MaterialPreset::LiquidGlass.to_def(lumina::ColorScheme::Light);
+            crate::description::MaterialPreset::RefractiveGlass.to_def(lumina::ColorScheme::Light);
         project
             .materials
             .insert("Sidebar Glass".to_string(), frosted.clone());

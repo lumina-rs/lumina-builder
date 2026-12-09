@@ -64,7 +64,7 @@ pub enum MaterialPreset {
     GlassMenu,
     /// Measured tooltip glass with rim and soft halo.
     GlassTooltip,
-    /// Apple-style light frosted glass backdrop.
+    /// Light frosted glass backdrop.
     FrostedGlass,
     /// Dark vibrant translucent backdrop.
     VibrantDark,
@@ -72,12 +72,12 @@ pub enum MaterialPreset {
     UltraThin,
     /// Heavy, more opaque backdrop.
     Thick,
-    /// Refractive convex-lens liquid glass with cursor lighting and caustic shadow.
-    LiquidGlass,
+    /// Refractive convex-lens glass with cursor lighting and caustic shadow.
+    RefractiveGlass,
     /// Optical glass with stronger convex lens refraction.
-    LiquidGlassLens,
+    GlassLens,
     /// Minimal frosted glass with subtle bevel for compact controls.
-    LiquidGlassSubtle,
+    GlassSubtle,
 
     // ── Specialty ───────────────────────────────────────────────────────
     /// Sci-fi holographic shimmer with animated rim lighting.
@@ -111,9 +111,9 @@ impl MaterialPreset {
         Self::VibrantDark,
         Self::UltraThin,
         Self::Thick,
-        Self::LiquidGlass,
-        Self::LiquidGlassLens,
-        Self::LiquidGlassSubtle,
+        Self::RefractiveGlass,
+        Self::GlassLens,
+        Self::GlassSubtle,
         Self::Holographic,
         Self::MachinedMetal,
         Self::ChromeBar,
@@ -135,9 +135,9 @@ impl MaterialPreset {
             Self::VibrantDark => "Vibrant Dark",
             Self::UltraThin => "Ultra Thin",
             Self::Thick => "Thick Glass",
-            Self::LiquidGlass => "Liquid Glass",
-            Self::LiquidGlassLens => "Liquid Glass Lens",
-            Self::LiquidGlassSubtle => "Liquid Glass Subtle",
+            Self::RefractiveGlass => "Refractive Glass",
+            Self::GlassLens => "Glass Lens",
+            Self::GlassSubtle => "Glass Subtle",
             Self::Holographic => "Holographic",
             Self::MachinedMetal => "Machined Metal",
             Self::ChromeBar => "Chrome Bar",
@@ -160,9 +160,9 @@ impl MaterialPreset {
             | Self::VibrantDark
             | Self::UltraThin
             | Self::Thick
-            | Self::LiquidGlass
-            | Self::LiquidGlassLens
-            | Self::LiquidGlassSubtle => MaterialPresetCategory::Glass,
+            | Self::RefractiveGlass
+            | Self::GlassLens
+            | Self::GlassSubtle => MaterialPresetCategory::Glass,
             Self::Holographic
             | Self::MachinedMetal
             | Self::ChromeBar
@@ -185,9 +185,11 @@ impl MaterialPreset {
             Self::VibrantDark => "Dark translucent backdrop with high contrast",
             Self::UltraThin => "Subtle high-transparency frosted layer",
             Self::Thick => "Strong 40px blur for dense floating chrome",
-            Self::LiquidGlass => "Refractive convex lens with cursor specular and caustic shadow",
-            Self::LiquidGlassLens => "Pronounced optical lens magnification",
-            Self::LiquidGlassSubtle => "Minimal glass with light bevel for compact controls",
+            Self::RefractiveGlass => {
+                "Refractive convex lens with cursor specular and caustic shadow"
+            }
+            Self::GlassLens => "Pronounced optical lens magnification",
+            Self::GlassSubtle => "Minimal glass with light bevel for compact controls",
             Self::Holographic => "Iridescent animated shimmer and cyan edge rim",
             Self::MachinedMetal => "Opaque brushed metal with tight specular highlight",
             Self::ChromeBar => "Polished header bar with subtle blur and top sheen",
@@ -210,9 +212,9 @@ impl MaterialPreset {
             Self::VibrantDark => Material::new().backdrop_blur(BackdropConfig::vibrant_dark()),
             Self::UltraThin => Material::new().backdrop_blur(BackdropConfig::ultra_thin()),
             Self::Thick => Material::new().backdrop_blur(BackdropConfig::thick()),
-            Self::LiquidGlass => Material::liquid_glass_v2(),
-            Self::LiquidGlassLens => Material::liquid_glass_lens(),
-            Self::LiquidGlassSubtle => Material::liquid_glass_subtle(),
+            Self::RefractiveGlass => Material::refractive_glass(),
+            Self::GlassLens => Material::glass_lens(),
+            Self::GlassSubtle => Material::glass_subtle(),
             Self::Holographic => Material::holographic(),
             Self::MachinedMetal => Material::machined_metal(),
             Self::ChromeBar => Material::chrome_bar(),
@@ -263,9 +265,9 @@ impl MaterialPreset {
                 "Material::new().backdrop_blur(BackdropConfig::ultra_thin())".to_string()
             }
             Self::Thick => "Material::new().backdrop_blur(BackdropConfig::thick())".to_string(),
-            Self::LiquidGlass => "Material::liquid_glass_v2()".to_string(),
-            Self::LiquidGlassLens => "Material::liquid_glass_lens()".to_string(),
-            Self::LiquidGlassSubtle => "Material::liquid_glass_subtle()".to_string(),
+            Self::RefractiveGlass => "Material::refractive_glass()".to_string(),
+            Self::GlassLens => "Material::glass_lens()".to_string(),
+            Self::GlassSubtle => "Material::glass_subtle()".to_string(),
             Self::Holographic => "Material::holographic()".to_string(),
             Self::MachinedMetal => "Material::machined_metal()".to_string(),
             Self::ChromeBar => "Material::chrome_bar()".to_string(),
@@ -950,7 +952,7 @@ mod tests {
 
     #[test]
     fn material_def_and_ref_roundtrip_json() {
-        let def = MaterialPreset::LiquidGlass.to_def(ColorScheme::Dark);
+        let def = MaterialPreset::RefractiveGlass.to_def(ColorScheme::Dark);
         let json = serde_json::to_string(&def).unwrap();
         let back: MaterialDef = serde_json::from_str(&json).unwrap();
         assert_eq!(back, def);

@@ -1443,7 +1443,7 @@ mod tests {
             ..Default::default()
         });
         let stack_preset = WidgetNode::new(Widget::VStack { gap: None }).with_style(NodeStyle {
-            material: Some(MaterialRef::Preset(MaterialPreset::LiquidGlass)),
+            material: Some(MaterialRef::Preset(MaterialPreset::RefractiveGlass)),
             ..Default::default()
         });
         let panel_inline = WidgetNode::new(Widget::Panel { glass: None }).with_style(NodeStyle {
@@ -1469,7 +1469,7 @@ mod tests {
             "missing named panel material call:\n{ui}"
         );
         assert!(
-            ui.contains("s = s.with_material(Material::liquid_glass_v2());"),
+            ui.contains("s = s.with_material(Material::refractive_glass());"),
             "missing preset stack material call:\n{ui}"
         );
         assert!(
