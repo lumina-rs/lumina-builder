@@ -131,7 +131,7 @@ fn home_view(state: &AppState) -> View {
                 s.max_width = Dimension::Px(640.0);
                 s.max_height = Dimension::Percent(80.0);
                 s = s.padding(Space::Lg);
-                s.margin = [0.0, 8.0, 12.0, 8.0];
+                s = s.margin_edges(0.0, 8.0, 12.0, 8.0);
                 s = s.flex_grow(1.0);
                 s = s.flex_shrink(0.0);
                 s = s.opacity(0.95);

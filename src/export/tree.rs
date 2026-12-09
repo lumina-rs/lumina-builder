@@ -870,7 +870,7 @@ impl<'a> Lowerer<'a> {
             out.push(self.padding_stmt(edges));
         }
         if let Some(edges) = &style.margin {
-            out.push(format!("s.margin = {};", edge_array(edges)));
+            out.push(margin_stmt(edges));
         }
         for (method, value) in [
             ("flex_grow", style.flex_grow),
@@ -1147,15 +1147,19 @@ fn dimension(dim: Dimension) -> String {
     }
 }
 
-fn edge_array(edges: &Edges) -> String {
+fn margin_stmt(edges: &Edges) -> String {
     let [top, right, bottom, left] = edges.to_array();
-    format!(
-        "[{}, {}, {}, {}]",
-        float(top),
-        float(right),
-        float(bottom),
-        float(left)
-    )
+    if top == right && right == bottom && bottom == left {
+        format!("s = s.margin({});", float(top))
+    } else {
+        format!(
+            "s = s.margin_edges({}, {}, {}, {});",
+            float(top),
+            float(right),
+            float(bottom),
+            float(left)
+        )
+    }
 }
 
 /// A colour the designer picked, as `Color::hex(0x…)`. A design-token

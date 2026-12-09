@@ -2071,7 +2071,8 @@ fn wrapper_layout_style(widget: &Widget, style: &NodeStyle, is_root: bool) -> St
         s.max_height = mh;
     }
     if let Some(ref m) = style.margin {
-        s.margin = m.to_array();
+        let [top, right, bottom, left] = m.to_array();
+        s = s.margin_edges(top, right, bottom, left);
     }
     if let Some(fg) = style.flex_grow {
         s.flex_grow = fg;
