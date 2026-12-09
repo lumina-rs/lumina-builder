@@ -17,11 +17,11 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 #[cfg(not(target_arch = "wasm32"))]
-use lumina::EventResult;
-use lumina::{
-    AlignItems, Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View,
-};
-use lumina_ui::layout::{Divider, columns, hstack, label, vstack};
+use lumina::{AlignItems, EventResult};
+use lumina::{Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View};
+#[cfg(not(target_arch = "wasm32"))]
+use lumina_ui::layout::hstack;
+use lumina_ui::layout::{Divider, columns, label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::theme::{Theme, ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, dialog_shell, scroll_view};

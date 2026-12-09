@@ -597,6 +597,7 @@ impl PreferencesState {
             .color(tc.text_tertiary)
             .build();
 
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut items = vec![
             section_heading("Default Save Directory", tc.text, body),
             dir_row,

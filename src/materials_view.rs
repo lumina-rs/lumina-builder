@@ -90,6 +90,7 @@ pub struct StageImage {
 }
 
 impl StageImage {
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn new(data: impl Into<Arc<[u8]>>) -> Self {
         use std::hash::{Hash, Hasher};
         let data: Arc<[u8]> = data.into();
@@ -124,6 +125,7 @@ pub enum StageBackdrop {
     /// Clean neutral dark studio backdrop.
     DarkSurface,
     /// User-selected image file (native).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Image(StageImage),
 }
 
@@ -2518,7 +2520,11 @@ fn copy_to_clipboard(text: &str, toasts: &ToastHost, title: &str) {
     let title = title.to_string();
     let toasts = toasts.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        match lumina::web::WebClipboard::write_text(&text).await {
+        let result = match lumina::web::WebClipboard::new() {
+            Ok(clip) => clip.write_text(&text).await,
+            Err(e) => Err(e),
+        };
+        match result {
             Ok(()) => {
                 toasts.show(
                     toast(format!("Copied Rust snippet for \u{201C}{title}\u{201D}"))
