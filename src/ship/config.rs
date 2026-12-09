@@ -9,7 +9,8 @@
 use std::path::Path;
 
 use cargo_ship::config::{
-    IconConfig, LinuxConfig, MacosConfig, PackageConfig, Platform, ShipConfig, WindowsConfig,
+    IconConfig, LinuxConfig, MacosConfig, PackageConfig, Platform, ShipConfig, WebConfig,
+    WindowsConfig,
 };
 
 use crate::description::Project;
@@ -220,6 +221,15 @@ pub fn build_ship_config(
         digest_algorithm: Some("sha256".into()),
     });
 
+    let web = (platform == Platform::Web).then(|| WebConfig {
+        use_trunk: None,
+        optimize: project.ship.web_optimize,
+        display_mode: non_empty(project.ship.web_display_mode.as_deref())
+            .or_else(|| Some("standalone".into())),
+        theme_color: None,
+        service_worker: project.ship.web_service_worker,
+    });
+
     ShipConfig {
         package: PackageConfig {
             name: display_name,
@@ -237,7 +247,7 @@ pub fn build_ship_config(
         macos,
         windows,
         linux,
-        web: None,
+        web,
         assets: None,
         hooks: Default::default(),
     }
@@ -341,5 +351,23 @@ path = "src/main.rs"
         assert_eq!(linux.formats, vec!["deb", "appimage"]);
         assert_eq!(linux.category.as_deref(), Some("Development"));
         assert!(!linux.desktop_entry);
+    }
+
+    #[test]
+    fn build_ship_config_maps_web_options() {
+        let mut project = Project::new("Web Counter");
+        project.ship.web_optimize = false;
+        project.ship.web_service_worker = true;
+        project.ship.web_display_mode = Some("minimal-ui".into());
+
+        let cfg = build_ship_config(&project, None, Platform::Web);
+        assert_eq!(cfg.package.name, "Web Counter");
+        assert_eq!(cfg.package.binary_name(), "web-counter");
+        assert!(cfg.package.formats.is_empty());
+        let web = cfg.web.expect("web section");
+        assert_eq!(web.use_trunk, None);
+        assert!(!web.optimize);
+        assert!(web.service_worker);
+        assert_eq!(web.display_mode.as_deref(), Some("minimal-ui"));
     }
 }

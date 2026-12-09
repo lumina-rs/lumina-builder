@@ -1210,6 +1210,54 @@ mod tests {
         let _ = std::fs::remove_dir_all(&stage);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "shells out to cargo check --target wasm32-unknown-unknown on exported crates"]
+    fn exported_crates_compile_for_wasm32() {
+        let workspace_parent = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("lumina-builder sits beside sibling checkouts");
+        let stage =
+            std::env::temp_dir().join(format!("lumina-builder-wasm32-e2e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&stage);
+        std::fs::create_dir_all(&stage).unwrap();
+
+        #[cfg(unix)]
+        for sibling in ["lumina", "lumina-ui", "fontdf", "lumina-devtools"] {
+            let src = workspace_parent.join(sibling);
+            if src.exists() {
+                std::os::unix::fs::symlink(&src, stage.join(sibling)).unwrap();
+            }
+        }
+
+        let target_dir = stage.join("shared-target");
+        for (label, project) in [
+            ("fixture", fixture_project()),
+            ("minimal", minimal_project()),
+        ] {
+            let generated = generate(&project).unwrap();
+            let crate_dir = stage.join(&generated.crate_name);
+            write_to_dir(&crate_dir, &generated).unwrap();
+
+            let output = Command::new("cargo")
+                .args(["check", "--target", "wasm32-unknown-unknown"])
+                .current_dir(&crate_dir)
+                .env("CARGO_TARGET_DIR", &target_dir)
+                .env("RUSTFLAGS", "-D warnings")
+                .output()
+                .expect("failed to invoke cargo");
+
+            assert!(
+                output.status.success(),
+                "exported {label} crate failed `cargo check --target wasm32-unknown-unknown`:\nstdout:\n{}\nstderr:\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&stage);
+    }
+
     #[test]
     fn materials_export_emits_named_preset_inline_and_legacy_glass() {
         use crate::description::{MaterialDef, MaterialPreset, MaterialRef};

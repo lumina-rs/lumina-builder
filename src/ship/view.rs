@@ -129,6 +129,10 @@ pub struct DistributeViewState {
     linux_cat_idx: Signal<Option<usize>>,
     #[cfg(not(target_arch = "wasm32"))]
     linux_cat_open: Signal<bool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    web_optimize_toggle: Signal<bool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    web_sw_toggle: Signal<bool>,
     #[cfg(target_arch = "wasm32")]
     _wasm: (),
 }
@@ -169,6 +173,8 @@ impl DistributeViewState {
             linux_desktop_toggle: Signal::new(true),
             linux_cat_idx: Signal::new(Some(0)),
             linux_cat_open: Signal::new(false),
+            web_optimize_toggle: Signal::new(true),
+            web_sw_toggle: Signal::new(false),
         };
         state.sync_fields_from_project(None);
         state
@@ -261,6 +267,8 @@ impl DistributeViewState {
             .set(proj.ship.windows_timestamp_url.as_deref().unwrap_or(""));
         self.universal_toggle.set(proj.ship.universal_binary);
         self.linux_desktop_toggle.set(proj.ship.linux_desktop_entry);
+        self.web_optimize_toggle.set(proj.ship.web_optimize);
+        self.web_sw_toggle.set(proj.ship.web_service_worker);
 
         let cat_name = proj.ship.linux_category.as_deref().unwrap_or("Utility");
         let cat_pos = LINUX_CATEGORIES
@@ -450,11 +458,8 @@ impl DistributeViewState {
             Platform::Web,
         ] {
             let report = reports.iter().find(|r| r.platform == target);
-            let is_web_placeholder = target == Platform::Web;
-            let buildable = !is_web_placeholder && report.is_some_and(|r| r.buildable);
-            let reason = if is_web_placeholder {
-                Some("Web pipeline arrives in Phase 5 (P6)".to_string())
-            } else if let Some(rep) = report {
+            let buildable = report.is_some_and(|r| r.buildable);
+            let reason = if let Some(rep) = report {
                 rep.summary_reason()
             } else {
                 Some("Checking host toolchain\u{2026}".to_string())
@@ -688,6 +693,43 @@ impl DistributeViewState {
             }
 
             sections.push(section_card("Package Formats", fmt_items, heading, tc));
+        } else if platform == Platform::Web {
+            let opt_project = self.project.clone();
+            let opt_undo = self.undo.clone();
+            let opt_toasts = self.toasts.clone();
+            let sw_project = self.project.clone();
+            let sw_undo = self.undo.clone();
+            let sw_toasts = self.toasts.clone();
+            sections.push(section_card(
+                "Web / PWA Options",
+                vec![
+                    widgets::toggle(&self.web_optimize_toggle, "Optimize WASM with wasm-opt -Oz")
+                        .on_change(move |enabled| {
+                            edit::commit(&opt_project, &opt_undo, &opt_toasts, |p| {
+                                p.ship.web_optimize = enabled;
+                            });
+                        })
+                        .build(),
+                    widgets::toggle(
+                        &self.web_sw_toggle,
+                        "Generate offline service worker (sw.js)",
+                    )
+                    .on_change(move |enabled| {
+                        edit::commit(&sw_project, &sw_undo, &sw_toasts, |p| {
+                            p.ship.web_service_worker = enabled;
+                        });
+                    })
+                    .build(),
+                    label(
+                        "Uses exported index.html (Trunk auto-detected) and writes manifest.json + WASM assets into target/ship/web.",
+                    )
+                    .typography(small)
+                    .color(tc.text_tertiary)
+                    .build(),
+                ],
+                heading,
+                tc,
+            ));
         }
 
         // ── Identity ────────────────────────────────────────────────────
@@ -989,11 +1031,10 @@ impl DistributeViewState {
         let body = theme.text_style(TextTier::Body);
         let small = theme.text_style(TextTier::Caption);
 
-        let is_buildable = platform != Platform::Web
-            && reports
-                .iter()
-                .find(|r| r.platform == platform)
-                .is_some_and(|r| r.buildable);
+        let is_buildable = reports
+            .iter()
+            .find(|r| r.platform == platform)
+            .is_some_and(|r| r.buildable);
         let raw_dir = self.export_dir.get();
         let id_valid = validate_identifier(&self.bundle_id.get()).is_ok();
         let is_active = matches!(
@@ -1031,15 +1072,11 @@ impl DistributeViewState {
         };
 
         let subtitle = if !is_buildable {
-            if platform == Platform::Web {
-                "Web pipeline is not wired yet (Phase 5 / P6).".to_string()
-            } else {
-                reports
-                    .iter()
-                    .find(|r| r.platform == platform)
-                    .and_then(PreflightReport::summary_reason)
-                    .unwrap_or_else(|| "Selected target is unavailable on this host.".into())
-            }
+            reports
+                .iter()
+                .find(|r| r.platform == platform)
+                .and_then(PreflightReport::summary_reason)
+                .unwrap_or_else(|| "Selected target is unavailable on this host.".into())
         } else if !id_valid {
             "Fix the Bundle Identifier before shipping.".to_string()
         } else if raw_dir.trim().is_empty() {

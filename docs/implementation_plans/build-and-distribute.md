@@ -1,8 +1,9 @@
 # Build & Distribute — the cargo-ship Integration (§1.9)
 
-**Status:** in progress — Slice A (on-disk crate export) and upstream P7
-(`LinuxConfig` mapping) have landed; upstream P1–P5/P8 and builder Slices B+C
-remain, followed by P6 (Web). Scope: turning a design into an
+**Status:** complete — Slice A (on-disk crate export), all upstream primitives
+(P1–P7 in `cargo-ship`, P8 in `lumina`), Slices B+C (`WorkspaceMode::Distribute`
++ `BuildRunner` + `ship/config.rs`), and `Platform::Web` (WASM/PWA) have landed.
+Scope: turning a design into an
 installable application without leaving the builder — writing the exported crate
 to disk, then driving [`cargo_ship`](../../../cargo-ship) over it and reporting
 the result. This is the claim the product is built on ("design it, ship it"), so
@@ -15,8 +16,8 @@ sketch assumes several things neither side has.
 ## 1. The chain, and where it breaks today
 
 ```
-design ──▶ .lumina file ──▶ exported crate ──▶ cargo-ship ──▶ MyApp.deb / .dmg
-   ✔            ✔                 ✔                ~               ~
+design ──▶ .lumina file ──▶ exported crate ──▶ cargo-ship ──▶ MyApp.deb / .dmg / web
+   ✔            ✔                 ✔                ✔                   ✔
 ```
 
 **Builder side.** Slice A shipped (`42aa237`): `File ▸ Export…` writes a
@@ -298,14 +299,15 @@ ShipConfig`, unit-testable without touching the filesystem.
    ([`export-widget-tree-codegen.md`](../completed/export-widget-tree-codegen.md)).
 2. ~~**Slice A**~~ — **done** (`42aa237`): writer, `Cargo.toml`/`index.html`/
    `.gitignore` emitters, `Export…` enabled, re-export report.
-3. ~~**Upstream P7**~~ — **done** (`cargo-ship` Phase 4.3, `24aae9c`/`a5679f1`).
-4. **Upstream desktop primitives (parallel)** — P1+P2, P3, P4, P5 in
-   `cargo-ship` alongside P8 in `lumina`. Each with tests in its own repo.
-5. **Slices B + C (desktop end-to-end)** — `cargo-ship` added as a
-   `cfg(not(target_arch = "wasm32"))` dependency, runner, `WorkspaceMode::Distribute`
-   view, native host targets end-to-end (`.app`/`.dmg` on macOS, `.deb` on Linux).
-6. **P6 + Web** — `cargo-ship` Phase 5 web pipeline, verify exported crate
-   compiles on `wasm32-unknown-unknown`, then enable the Web target in Distribute.
+3. ~~**Upstream P7**~~ — **done** (`cargo-ship` Phase 4.3).
+4. ~~**Upstream desktop primitives**~~ — **done**: P1–P5 in `cargo-ship`
+   (`f7e92ce`) and P8 `reveal_in_file_manager` in `lumina` (`e52922aa`).
+5. ~~**Slices B + C (desktop end-to-end)**~~ — **done**: `cargo-ship`
+   desktop-only dep, `ShipSettings`, `src/ship/{config,runner,view}.rs`,
+   `WorkspaceMode::Distribute`, status-bar build pill, quit guard.
+6. ~~**P6 + Web**~~ — **done**: `cargo-ship` Phase 5 (`0122664`), exported
+   crates verified for `wasm32-unknown-unknown`, Web target + PWA toggles wired
+   into `WorkspaceMode::Distribute`.
 
 ## 8. Testing
 

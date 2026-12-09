@@ -1679,6 +1679,18 @@ pub struct ShipSettings {
     /// Non-secret Windows RFC 3161 timestamp server URL.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub windows_timestamp_url: Option<String>,
+
+    /// Optimize WebAssembly output with `wasm-opt -Oz` when available.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub web_optimize: bool,
+
+    /// Generate a cache-first offline service worker (`sw.js`) for Web builds.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub web_service_worker: bool,
+
+    /// PWA `display` mode in `manifest.json` (defaults to `"standalone"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_display_mode: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -1702,6 +1714,9 @@ impl Default for ShipSettings {
             macos_team_id: None,
             windows_certificate_thumbprint: None,
             windows_timestamp_url: None,
+            web_optimize: true,
+            web_service_worker: false,
+            web_display_mode: None,
         }
     }
 }
