@@ -1,6 +1,8 @@
 # Build & Distribute — the cargo-ship Integration (§1.9)
 
-**Status:** proposed (not yet implemented). Scope: turning a design into an
+**Status:** in progress — Slice A (on-disk crate export) and upstream P7
+(`LinuxConfig` mapping) have landed; upstream P1–P5/P8 and builder Slices B+C
+remain, followed by P6 (Web). Scope: turning a design into an
 installable application without leaving the builder — writing the exported crate
 to disk, then driving [`cargo_ship`](../../../cargo-ship) over it and reporting
 the result. This is the claim the product is built on ("design it, ship it"), so
@@ -13,41 +15,39 @@ sketch assumes several things neither side has.
 ## 1. The chain, and where it breaks today
 
 ```
-design ──▶ .lumina file ──▶ exported crate ──▶ cargo-ship ──▶ MyApp.deb
-   ✔            ✔                 ✘                ~              ✘
+design ──▶ .lumina file ──▶ exported crate ──▶ cargo-ship ──▶ MyApp.deb / .dmg
+   ✔            ✔                 ✔                ~               ~
 ```
 
-**Builder side.** `export::generate` (`src/export/mod.rs`) returns three
-`String`s — `ui.rs`, `app.rs`, `main.rs` — and an `ExportManifest`. Nothing
-writes them anywhere; the module is `#![allow(dead_code)]` and the File menu's
-`Export…` item is `.disabled(true)` (`src/workspace.rs:1476`). There is no
-`Cargo.toml` emitter, so there is no crate for cargo-ship to build. Screen
-bodies are real now — widget tree, styling, and type ramp
-([`export-widget-tree-codegen.md`](../completed/export-widget-tree-codegen.md),
-landed) — so the missing piece is only the writer, not the content. That
-document's §7 also names the one thing it adds to the manifest: the generated
-crate needs `lumina` as a direct dependency alongside `lumina-ui`.
+**Builder side.** Slice A shipped (`42aa237`): `File ▸ Export…` writes a
+standalone, compilable Cargo crate (`Cargo.toml` with `[workspace]` + direct
+sibling `lumina`/`lumina-ui` deps, `index.html`, `.gitignore`,
+`.lumina-export-manifest.json`, `src/{ui,main,app}.rs`), preserves user-owned
+files on re-export, and persists `Project.export.directory`. Screen bodies are
+real ([`export-widget-tree-codegen.md`](../completed/export-widget-tree-codegen.md),
+landed). Reading back a user-edited `Cargo.toml` for renamed bin/version moves
+into Slice B's `ship/config.rs`.
 
-**cargo-ship side.** The library API is real: `ShipPipeline::new(config)
-.project_dir(..).on_progress(..).run(platform)` runs compile → icons → bundle →
-sign → package with hooks at every transition, and `dry_run` reports the steps
-without executing them. What is missing is not the API but four properties the
-builder needs from it, listed in §3.
+**cargo-ship side.** The library API is real (`ShipPipeline::new(config)
+.project_dir(..).on_progress(..).run(platform)`), and Phase 4.3 Linux packaging
+(P7: `LinuxConfig`, `DebianConfig`, `AppImageConfig`, `PacmanConfig`, hicolor
+icons, and default `.desktop` with `StartupNotify=true`) has landed and is
+verified end-to-end. What remains is listed in §3.
 
 **Neither side has:** a way to know which targets the host can actually produce,
 and a way to show the user the artifact once it exists.
 
 | What the builder needs | State today |
 |---|---|
-| Exported crate on disk (`Cargo.toml`, `src/`, `index.html`) | nothing |
-| Streamed compiler output for a log panel | `compile.rs` inherits stdio; no lines reach `PipelineEvent::Output` |
+| Exported crate on disk (`Cargo.toml`, `src/`, `index.html`) | **done** (Slice A, `42aa237`) |
+| Streamed compiler output for a log panel | `compile.rs` & `icons.rs` inherit stdio; `hooks.rs` buffers until exit |
 | Cancel a running build | no cancellation anywhere in the pipeline |
 | Ship without an app icon | `icons.rs:57` hard-errors when `icons.source` is unset |
-| Crate/binary name distinct from display name | `compile.rs:45` and `bundler.rs:93` both use `package.name` for both |
-| Know if this host can build a `.dmg` | no host capability query |
-| A working `.deb` (icon + `.desktop` entry) | `LinuxConfig` is parsed but never mapped (cargo-ship Phase 4.3) |
-| A web target | cargo-ship Phase 5 is unimplemented |
-| Reveal an artifact in the file manager | no such primitive in lumina |
+| Crate/binary name distinct from display name | `compile.rs:58` and `bundler.rs:162` both use `package.name` for both |
+| Know which targets this host can build | no host capability query |
+| A working `.deb` (icon + `.desktop` entry) | **done** (`cargo-ship` Phase 4.3, `24aae9c` / `a5679f1`) |
+| A web target | `cargo-ship` Phase 5 is unimplemented |
+| Reveal an artifact in the file manager | no such primitive in `lumina` |
 
 ## 2. Slice A — the exported crate on disk
 
@@ -139,14 +139,14 @@ re-implementing the pipeline it depends on.
 
 | # | Primitive | Where | Blocks | Size |
 |---|---|---|---|---|
-| P1 | Streamed subprocess output | `cargo-ship/src/compile.rs`, `icons.rs:154` | log panel | small |
-| P2 | Cancellation | `cargo-ship` pipeline + compile | Cancel button | small (same change as P1) |
+| P1 | Streamed subprocess output | `cargo-ship/src/process.rs` (new), `compile.rs`, `icons.rs`, `hooks.rs` | log panel | small |
+| P2 | Cancellation | `cargo-ship` pipeline + subprocess runner (`ShipError::Cancelled`) | Cancel button | small (same change as P1) |
 | P3 | `binary_name` separate from display name | `cargo-ship/src/config.rs`, `compile.rs`, `bundler.rs` | any app whose name isn't a valid crate name | small |
-| P4 | Icons optional | `cargo-ship/src/icons.rs` | shipping before the assets module | tiny |
-| P5 | Host capability preflight | `cargo-ship/src/pipeline.rs` | honest target selector | small |
-| P6 | Web pipeline (Phase 5) | `cargo-ship/src/web.rs` (new) | Web target | large |
-| P7 | Linux config mapping (Phase 4.3) | `cargo-ship/src/bundler.rs` | a `.deb` with an icon and a menu entry | medium |
-| P8 | Reveal path in file manager | `lumina/src/platform` | Reveal button | small |
+| P4 | Icons optional | `cargo-ship/src/icons.rs`, `bundler.rs` desktop template | shipping before the assets module | tiny |
+| P5 | Host capability preflight | `cargo-ship/src/preflight.rs` (new), `main.rs` (`doctor`) | honest target selector | small–medium |
+| P6 | Web pipeline (Phase 5) | `cargo-ship/src/web.rs` (new) | Web target (deferred after desktop e2e) | large |
+| ~~P7~~ | ~~Linux config mapping (Phase 4.3)~~ | `cargo-ship/src/bundler.rs` | **done** (`24aae9c`, `a5679f1`) | — |
+| P8 | Reveal path in file manager | `lumina/src/platform/desktop/reveal.rs` (new) | Reveal button | small |
 
 **P1 + P2 are one change.** `compile.rs:71` and `:135` call `.status()`, which
 inherits the builder's stdio: cargo's output goes to the builder's terminal, not
@@ -231,13 +231,21 @@ stage the bar is indeterminate. Compile is 90 % of the wall clock and cargo's
 `Compiling foo v1.2` lines are the only real signal — the panel shows the most
 recent one as the status line under the bar rather than faking a percentage.
 
-## 5. Slice C — the Distribute panel
+## 5. Slice C — the Distribute workspace view
 
-Not a modal. Builds run for minutes and the user may keep designing, so the
-right pane gains a mode switch — `Inspector | Distribute` — over the as-built
-`split_view(canvas, inspector_panel)` (`src/workspace.rs:1657`). While a build
-runs with the panel hidden, the status bar carries the stage and a cancel
-affordance.
+Not a modal, and not squeezed into the 220–300 px right inspector sidebar.
+Builds run for minutes and the user may keep designing, so Distribute is a
+third top-level `WorkspaceMode::Distribute` view alongside `Screens |
+Materials` (`src/workspace.rs`) with a full-width two-column layout (left:
+target, formats, identity, signing; right: dry-run preview, progress, live log,
+artifacts). The `BuildRunner` lives on `Workspace`, so switching back to
+`Screens` or `Materials` keeps the build alive and shows a compact stage +
+Cancel pill in the status bar.
+
+Clicking **Ship** auto-exports `src/ui.rs` and `src/main.rs` into
+`project.export.directory` (preserving user-owned files; prompting for a folder
+if unset, with the same non-empty-directory guard as `Export…`) before invoking
+`cargo-ship`, so every artifact reflects the current design.
 
 Contents, top to bottom:
 
@@ -286,20 +294,18 @@ ShipConfig`, unit-testable without touching the filesystem.
 
 ## 7. Sequencing
 
-1. **Slice A** — writer, `Cargo.toml`/`index.html`/`.gitignore` emitters,
-   `Export…` enabled, re-export report. Builder-only; no new dependency yet.
-2. **Upstream** — P1+P2, P3, P4, P5, P7 in cargo-ship; P8 in lumina. Each with
-   tests in its own repo.
-3. ~~**Widget-tree codegen**~~ — **done**
-   ([`export-widget-tree-codegen.md`](../completed/export-widget-tree-codegen.md)),
-   so the first artifact this pipeline produces looks like the design rather
-   than a column of placeholder labels (decision §10.2).
-4. **Slices B + C** — `cargo-ship` added as a `cfg(not(target_arch = "wasm32"))`
-   dependency, runner, panel, Linux targets end to end.
-5. **P6 + Web** — cargo-ship's web pipeline, then the Web target in the panel.
-
-Step 3 landed first; steps 1 and 2 are what remain before a slice B runner has
-anything to run.
+1. ~~**Widget-tree codegen**~~ — **done**
+   ([`export-widget-tree-codegen.md`](../completed/export-widget-tree-codegen.md)).
+2. ~~**Slice A**~~ — **done** (`42aa237`): writer, `Cargo.toml`/`index.html`/
+   `.gitignore` emitters, `Export…` enabled, re-export report.
+3. ~~**Upstream P7**~~ — **done** (`cargo-ship` Phase 4.3, `24aae9c`/`a5679f1`).
+4. **Upstream desktop primitives (parallel)** — P1+P2, P3, P4, P5 in
+   `cargo-ship` alongside P8 in `lumina`. Each with tests in its own repo.
+5. **Slices B + C (desktop end-to-end)** — `cargo-ship` added as a
+   `cfg(not(target_arch = "wasm32"))` dependency, runner, `WorkspaceMode::Distribute`
+   view, native host targets end-to-end (`.app`/`.dmg` on macOS, `.deb` on Linux).
+6. **P6 + Web** — `cargo-ship` Phase 5 web pipeline, verify exported crate
+   compiles on `wasm32-unknown-unknown`, then enable the Web target in Distribute.
 
 ## 8. Testing
 
@@ -346,4 +352,13 @@ which is exactly what P5 exists to say out loud.
 5. **Secrets stay in the environment.** The project file holds signing
    identities, never passwords or certificates.
 6. **`Cargo.toml` is user-owned after first write**, like `app.rs`. The builder
-   reads it back on re-export instead of overwriting it.
+   reads it back on re-export/build instead of overwriting it.
+7. **Dedicated `WorkspaceMode::Distribute` view (2026-12-08).** Full-width
+   two-column view beside `Screens | Materials` instead of a tab inside the
+   220–300 px right inspector sidebar; status bar carries progress + Cancel
+   while working in other views.
+8. **Auto-export on Ship (2026-12-08).** Clicking Ship refreshes generated
+   `src/ui.rs` + `src/main.rs` (preserving user-owned files) before running
+   `cargo-ship`, prompting for an export folder only when unset.
+9. **Desktop end-to-end before Web (2026-12-08).** Land P1–P5, P8, and Slices
+   B+C first so native artifacts ship from the builder before taking on P6.
