@@ -291,11 +291,16 @@ impl BuildRunner {
                 }
                 Err(err) => {
                     let msg = err.to_string();
-                    self.push_log_line(LogLine {
-                        text: format!("error: {msg}"),
-                        kind: LogKind::Stderr,
-                    });
-                    log_changed = true;
+                    // Only append the error to the log if live stderr did not
+                    // already stream an `error:` line (avoids repeating cargo's
+                    // stderr tail twice below the red error banner).
+                    if self.first_error_line().is_none() {
+                        self.push_log_line(LogLine {
+                            text: format!("error: {msg}"),
+                            kind: LogKind::Stderr,
+                        });
+                        log_changed = true;
+                    }
                     self.state.set(BuildState::Failed {
                         platform,
                         error: msg,

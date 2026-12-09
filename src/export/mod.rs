@@ -139,14 +139,136 @@ pub fn needs_overwrite_confirmation(dir: &Path) -> bool {
         .is_some()
 }
 
+/// Resolves the directory containing the local `lumina` and `lumina-ui`
+/// checkouts so crates exported outside the workspace (e.g. `~/Documents/my-app`)
+/// still get compilable relative `path = "..."` entries before the crates are
+/// published to crates.io.
+#[cfg(not(target_arch = "wasm32"))]
+fn locate_lumina_workspace_dir() -> Option<PathBuf> {
+    let has_siblings = |dir: &Path| {
+        dir.join("lumina/Cargo.toml").is_file() && dir.join("lumina-ui/Cargo.toml").is_file()
+    };
+
+    if let Some(env_dir) = std::env::var_os("LUMINA_WORKSPACE_DIR") {
+        let candidate = PathBuf::from(env_dir);
+        if has_siblings(&candidate) {
+            return Some(candidate);
+        }
+    }
+
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors() {
+            if has_siblings(ancestor) {
+                return Some(ancestor.to_path_buf());
+            }
+        }
+    }
+
+    let manifest_parent = Path::new(env!("CARGO_MANIFEST_DIR")).parent()?;
+    has_siblings(manifest_parent).then(|| manifest_parent.to_path_buf())
+}
+
+/// Computes a forward-slash relative path from `from_dir` to `to_dir`,
+/// falling back to `to_dir` when the two paths share no common root (for
+/// example, different drive letters on Windows).
+#[cfg(not(target_arch = "wasm32"))]
+fn relative_path_between(from_dir: &Path, to_dir: &Path) -> String {
+    use std::path::Component;
+
+    let from_comps: Vec<Component<'_>> = from_dir.components().collect();
+    let to_comps: Vec<Component<'_>> = to_dir.components().collect();
+
+    let common = from_comps
+        .iter()
+        .zip(to_comps.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
+
+    if common == 0 {
+        return to_dir.to_string_lossy().replace('\\', "/");
+    }
+
+    let mut parts: Vec<String> = Vec::new();
+    for comp in &from_comps[common..] {
+        if matches!(comp, Component::Normal(_)) {
+            parts.push("..".to_string());
+        }
+    }
+    for comp in &to_comps[common..] {
+        if let Component::Normal(seg) = comp {
+            parts.push(seg.to_string_lossy().into_owned());
+        }
+    }
+
+    if parts.is_empty() {
+        ".".to_string()
+    } else {
+        parts.join("/")
+    }
+}
+
+/// Rewrites default `path = "../lumina"` and `path = "../lumina-ui"` entries
+/// in `cargo_toml` when `dir` is not a direct sibling of those checkouts and a
+/// local workspace is available.
+#[cfg(not(target_arch = "wasm32"))]
+fn resolve_cargo_toml_for_dir(dir: &Path, cargo_toml: &str) -> String {
+    let sibling_lumina = dir.join("../lumina/Cargo.toml").is_file();
+    let sibling_ui = dir.join("../lumina-ui/Cargo.toml").is_file();
+    if sibling_lumina && sibling_ui {
+        return cargo_toml.to_string();
+    }
+
+    let Some(ws) = locate_lumina_workspace_dir() else {
+        return cargo_toml.to_string();
+    };
+    let canon_dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let canon_ws = std::fs::canonicalize(&ws).unwrap_or(ws);
+
+    let lumina_rel = relative_path_between(&canon_dir, &canon_ws.join("lumina"))
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    let ui_rel = relative_path_between(&canon_dir, &canon_ws.join("lumina-ui"))
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+
+    cargo_toml
+        .replace("path = \"../lumina\"", &format!("path = \"{lumina_rel}\""))
+        .replace("path = \"../lumina-ui\"", &format!("path = \"{ui_rel}\""))
+}
+
+/// Repairs unresolved `path = "../lumina"` / `path = "../lumina-ui"` entries
+/// in an existing exported `Cargo.toml` when the crate lives outside the
+/// sibling workspace and local checkouts can be located. Returns `Ok(true)` if
+/// `Cargo.toml` was updated.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn repair_broken_sibling_paths(dir: &Path) -> std::io::Result<bool> {
+    let cargo_path = dir.join("Cargo.toml");
+    if !cargo_path.is_file() {
+        return Ok(false);
+    }
+    let existing = std::fs::read_to_string(&cargo_path)?;
+    if !existing.contains("path = \"../lumina\"") && !existing.contains("path = \"../lumina-ui\"") {
+        return Ok(false);
+    }
+    let updated = resolve_cargo_toml_for_dir(dir, &existing);
+    if updated == existing {
+        return Ok(false);
+    }
+    std::fs::write(&cargo_path, updated)?;
+    Ok(true)
+}
+
 /// Writes a complete, compilable Cargo crate into `dir`, creating `dir` and
 /// `dir/src` if necessary.
 ///
 /// Always overwrites `src/ui.rs` and `src/main.rs`. Writes `src/app.rs`,
 /// `Cargo.toml`, `index.html`, and `.gitignore` **only** if absent so
 /// user-written logic, dependencies, and web shell customizations are never
-/// clobbered. Persists [`MANIFEST_FILENAME`] at the crate root and returns
-/// per-file outcomes plus the diff against any prior manifest.
+/// clobbered. When `dir` is not directly beside the `lumina`/`lumina-ui`
+/// checkouts, rewrites the generated `Cargo.toml`'s sibling paths to the
+/// relative path to the local checkouts so the crate builds out of the box.
+/// Persists [`MANIFEST_FILENAME`] at the crate root and returns per-file
+/// outcomes plus the diff against any prior manifest.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_to_dir(
     dir: &Path,
@@ -156,6 +278,7 @@ pub fn write_to_dir(
     std::fs::create_dir_all(&src_dir)?;
 
     let prev_manifest = read_manifest(dir);
+    let resolved_cargo_toml = resolve_cargo_toml_for_dir(dir, &generated.cargo_toml);
 
     let mut generated_files: Vec<(&'static str, &str)> = vec![
         ("src/ui.rs", &generated.ui_rs),
@@ -171,7 +294,7 @@ pub fn write_to_dir(
     }
     let user_owned_files: [(&'static str, &str); 4] = [
         ("src/app.rs", &generated.app_rs),
-        ("Cargo.toml", &generated.cargo_toml),
+        ("Cargo.toml", &resolved_cargo_toml),
         ("index.html", &generated.index_html),
         (".gitignore", &generated.gitignore),
     ];
@@ -1256,6 +1379,49 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&stage);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn relative_path_between_computes_clean_relative_paths() {
+        assert_eq!(
+            relative_path_between(
+                Path::new("/Users/user/Documents/taskflow"),
+                Path::new("/Users/user/workspace/lumina"),
+            ),
+            "../../workspace/lumina"
+        );
+        assert_eq!(
+            relative_path_between(
+                Path::new("/Users/user/workspace/taskflow"),
+                Path::new("/Users/user/workspace/lumina"),
+            ),
+            "../lumina"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn repair_broken_sibling_paths_updates_non_sibling_cargo_toml() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumina-builder-repair-paths-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let original = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\nlumina = { package = \"lumina-engine\", path = \"../lumina\" }\nlumina-ui = { path = \"../lumina-ui\" }\n";
+        std::fs::write(dir.join("Cargo.toml"), original).unwrap();
+
+        let repaired = repair_broken_sibling_paths(&dir).unwrap();
+        assert!(repaired, "should rewrite unresolved ../lumina paths");
+        let after = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+        assert!(!after.contains("path = \"../lumina\""));
+        assert!(!after.contains("path = \"../lumina-ui\""));
+        // Calling a second time is a no-op.
+        assert!(!repair_broken_sibling_paths(&dir).unwrap());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

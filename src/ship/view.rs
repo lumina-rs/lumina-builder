@@ -41,7 +41,9 @@ use cargo_ship::pipeline::{PreflightReport, ShipPipeline, preflight_all};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::edit;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::export::{crate_slug, generate, needs_overwrite_confirmation, write_to_dir};
+use crate::export::{
+    crate_slug, generate, needs_overwrite_confirmation, repair_broken_sibling_paths, write_to_dir,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ship::config::{
     LINUX_CATEGORIES, build_ship_config, default_identifier, read_exported_crate_meta,
@@ -1555,6 +1557,10 @@ impl DistributeViewState {
             );
             return;
         }
+        // If a prior export wrote relative `../lumina` paths into a folder that
+        // is not beside the Lumina checkouts, repair those two dependency paths
+        // automatically before launching `cargo-ship`.
+        let _ = repair_broken_sibling_paths(&dir);
         let dir_str = dir.to_string_lossy().into_owned();
         self.export_dir.set(&dir_str);
         (actions.remember_export_dir)(&dir_str);

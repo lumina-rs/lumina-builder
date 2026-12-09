@@ -229,7 +229,7 @@ fn build_dialog(
             .with_style(|s| s.width_percent(100.0));
 
         let path_note = label(
-            "Writes Cargo.toml, index.html, .gitignore, and src/. Expects ../lumina and ../lumina-ui beside the export folder.",
+            "Writes Cargo.toml, index.html, .gitignore, and src/. Resolves local lumina and lumina-ui paths automatically.",
         )
         .typography(small)
         .color(tc.text_tertiary)
