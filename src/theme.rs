@@ -394,6 +394,49 @@ impl SizePreset {
             _ => Self::Compact,
         }
     }
+
+    /// Scale factor applied to non-Studio themes' density, type ramp, and
+    /// fixed chrome metrics, matching `StudioTheme`'s `12 / 14 / 16 / 18 px`
+    /// body progression around the `14 px` `Default` baseline.
+    pub const fn theme_scale(self) -> f32 {
+        match self {
+            Self::Compact => 12.0 / 14.0,
+            Self::Default => 1.0,
+            Self::Large => 16.0 / 14.0,
+            Self::ExtraLarge => 18.0 / 14.0,
+        }
+    }
+
+    /// Applies this size preset to any serializable [`lumina_ui::ThemeConfig`]
+    /// so built-in `lumina-ui` themes and custom TOML/JSON themes respond to
+    /// Preferences UI Size and `Cmd++` / `Cmd+-`.
+    pub fn apply_to_config(self, cfg: &mut lumina_ui::ThemeConfig) {
+        let k = self.theme_scale();
+        if (k - 1.0).abs() < f32::EPSILON {
+            return;
+        }
+        cfg.density.scale *= k;
+        cfg.density.min_target_size *= k;
+        cfg.type_scale.ramp = cfg.type_scale.ramp.scaled(k);
+
+        // Scale chrome bars, list/menu rows, icon buttons, and scrollbars that
+        // read their own metrics directly rather than multiplying by `density.scale`.
+        cfg.menu_bar.height *= k;
+        cfg.menu_bar.title_padding_horizontal *= k;
+        cfg.menu_bar.icon_size *= k;
+        cfg.toolbar.height *= k;
+        cfg.toolbar.icon_size *= k;
+        cfg.toolbar.item_padding *= k;
+        cfg.status_bar.height *= k;
+        cfg.list.item_height *= k;
+        cfg.list.item_padding *= k;
+        cfg.menu.item_height *= k;
+        cfg.menu.item_padding *= k;
+        cfg.icon_button.visual_size *= k;
+        cfg.icon_button.corner_radius *= k;
+        cfg.scroll_view.scrollbar_width *= k;
+        cfg.scroll_view.min_thumb_height *= k;
+    }
 }
 
 // =============================================================================
@@ -2006,6 +2049,41 @@ mod tests {
             let _ = t.dialog();
             let _ = t.shadow_preset(ShadowLevel::None);
             let _ = t.shadow_preset(ShadowLevel::Md);
+        }
+    }
+
+    #[test]
+    fn size_preset_scales_theme_config_monotonically() {
+        let base = lumina_ui::ThemeConfig::from_builtin("obsidian").expect("obsidian exists");
+        let mut at_default = base.clone();
+        SizePreset::Default.apply_to_config(&mut at_default);
+        assert_eq!(at_default.density.scale, base.density.scale);
+        assert_eq!(at_default.type_scale.ramp, base.type_scale.ramp);
+        assert_eq!(at_default.toolbar.height, base.toolbar.height);
+
+        let presets = [
+            SizePreset::Compact,
+            SizePreset::Default,
+            SizePreset::Large,
+            SizePreset::ExtraLarge,
+        ];
+        let configs: Vec<_> = presets
+            .iter()
+            .map(|&p| {
+                let mut c = base.clone();
+                p.apply_to_config(&mut c);
+                c
+            })
+            .collect();
+        for pair in configs.windows(2) {
+            assert!(pair[0].density.scale < pair[1].density.scale);
+            assert!(
+                pair[0].type_scale.ramp[TextTier::Body].size
+                    < pair[1].type_scale.ramp[TextTier::Body].size
+            );
+            assert!(pair[0].toolbar.height < pair[1].toolbar.height);
+            assert!(pair[0].menu_bar.height < pair[1].menu_bar.height);
+            assert!(pair[0].list.item_height < pair[1].list.item_height);
         }
     }
 }

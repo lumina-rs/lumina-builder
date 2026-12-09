@@ -574,6 +574,20 @@ impl PreferencesState {
             ));
         }
 
+        // UI Size applies to every builder theme (Studio, built-ins, and custom files).
+        let size_labels = ["Compact", "Default", "Large", "Extra Large"];
+        items.push(pref_row(
+            "UI Size",
+            widgets::select(&size_labels, &self.size_idx, &self.size_open)
+                .on_change({
+                    let live = self.live.clone();
+                    move |idx, _| live.set_size(SizePreset::from_index(idx))
+                })
+                .build(),
+            tc.text_secondary,
+            small,
+        ));
+
         if active_theme_idx == 0 {
             // Color Scheme (Studio)
             let scheme_labels = ["System", "Light", "Dark", "True Black", "High Contrast"];
@@ -583,20 +597,6 @@ impl PreferencesState {
                     .on_change({
                         let live = self.live.clone();
                         move |idx, _| live.set_scheme(&SchemePreference::from_index(idx))
-                    })
-                    .build(),
-                tc.text_secondary,
-                small,
-            ));
-
-            // Size Preset (Studio)
-            let size_labels = ["Compact", "Default", "Large", "Extra Large"];
-            items.push(pref_row(
-                "UI Size",
-                widgets::select(&size_labels, &self.size_idx, &self.size_open)
-                    .on_change({
-                        let live = self.live.clone();
-                        move |idx, _| live.set_size(SizePreset::from_index(idx))
                     })
                     .build(),
                 tc.text_secondary,

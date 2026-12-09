@@ -65,15 +65,13 @@ fn apply_builder_theme(
             ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));
         }
         BuilderTheme::Builtin(name) => {
-            if let (Some(mut light), Some(mut dark)) = (
-                lumina_ui::resolve_builtin_theme(name),
-                lumina_ui::resolve_builtin_theme(name),
-            ) {
+            if let Some(mut cfg) = lumina_ui::ThemeConfig::from_builtin(name) {
+                size.apply_to_config(&mut cfg);
+                let mut theme = cfg.into_theme();
                 if let Some(icons) = icons {
-                    light.set_widget_icons(icons);
-                    dark.set_widget_icons(icons);
+                    theme = theme.with_widget_icons(icons);
                 }
-                ThemeContext::set_current(ThemeContext::from_boxed(light, dark));
+                ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));
             } else {
                 let mut theme = StudioTheme::from_scheme_with_accent(scheme, size, accent);
                 if let Some(icons) = icons {
@@ -84,11 +82,12 @@ fn apply_builder_theme(
         }
         BuilderTheme::File(_) => {
             if let Some(custom) = custom_theme {
-                let theme = if let Some(icons) = icons {
-                    custom.clone().with_widget_icons(icons)
-                } else {
-                    custom.clone()
-                };
+                let mut cfg = custom.config().clone();
+                size.apply_to_config(&mut cfg);
+                let mut theme = cfg.into_theme();
+                if let Some(icons) = icons {
+                    theme = theme.with_widget_icons(icons);
+                }
                 ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));
             } else {
                 let mut theme = StudioTheme::from_scheme_with_accent(scheme, size, accent);
