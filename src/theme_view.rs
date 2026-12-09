@@ -1,10 +1,12 @@
 //! Dedicated Theme Editor Workspace View (`WorkspaceMode::Theme`, §3.2).
 //!
 //! Structured around three progressive zoom levels — **DNA** (perceptual macro
-//! controls) → **Tokens** (paired surface/ink matrix + scales) → *(Slice 2:
-//! targeted widget overrides)* — alongside a composed 4-zone **Specimen**
-//! stress-test stage, live **Current Screen** preview, sticky 8-pair **Contrast
-//! Health Header**, and collapsible sparse TOML/JSON drawer.
+//! controls) → **Tokens** (paired surface/ink matrix + scales + `$palette`
+//! refs) → **Widgets** (targeted sub-theme overrides + `$materials` linkage) —
+//! alongside a composed 4-zone **Specimen** stress-test stage with
+//! bidirectional cross-highlighting, **Current Screen** preview, side-by-side
+//! **Split Diff**, live **Preview on Builder** chrome dogfooding, sticky 8-pair
+//! **Contrast Health Header**, and collapsible sparse TOML/JSON drawer.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -30,9 +32,11 @@ use lumina_ui::{
 
 use crate::description::{AppTheme, Project, ThemeFileFormat};
 use crate::edit;
+use crate::preferences::{BuilderTheme, LiveAppearance, Settings};
 use crate::theme_editor::{
-    ContrastAudit, ThemeDocument, base_name_to_app_theme, builtin_display_name,
-    builtin_preview_swatches, format_color_hex,
+    ContrastAudit, DiffTarget, ThemeDocument, WidgetFieldKind, WidgetSection,
+    base_name_to_app_theme, builtin_display_name, builtin_preview_swatches, format_color_hex,
+    widget_section_specs,
 };
 use crate::undo::UndoStack;
 
@@ -49,6 +53,9 @@ pub enum ThemeStageMode {
     Specimen,
     /// Live preview of the project's active design screen under the theme.
     CurrentScreen,
+    /// Side-by-side `split_view` comparing a reference theme against the active
+    /// theme on the same specimen.
+    SplitDiff,
 }
 
 // =============================================================================
@@ -120,6 +127,19 @@ struct ThemeControlSignals {
     spec_slider: Signal<f32>,
     spec_tab: Signal<usize>,
     spec_input: TextFieldState,
+
+    // Slice 2: Named $palette manager, Split Diff, and Widgets override pool
+    new_palette_name: TextFieldState,
+    new_palette_swatch: ColorSwatchState,
+    palette_swatches: [ColorSwatchState; 16],
+    diff_target_idx: Signal<Option<usize>>,
+    diff_target_open: Signal<bool>,
+    widget_section_idx: Signal<Option<usize>>,
+    widget_section_open: Signal<bool>,
+    widget_material_idx: Signal<Option<usize>>,
+    widget_material_open: Signal<bool>,
+    widget_swatches: [ColorSwatchState; 12],
+    widget_nums: [NumberInputState; 8],
 }
 
 impl ThemeControlSignals {
@@ -177,10 +197,27 @@ impl ThemeControlSignals {
             spec_slider: Signal::new(0.65),
             spec_tab: Signal::new(0),
             spec_input: TextFieldState::new("Quarterly forecast"),
+            new_palette_name: TextFieldState::new(""),
+            new_palette_swatch: ColorSwatchState::new(Color::hex(0xF1CF88)),
+            palette_swatches: std::array::from_fn(|_| ColorSwatchState::new(Color::WHITE)),
+            diff_target_idx: Signal::new(Some(0)),
+            diff_target_open: Signal::new(false),
+            widget_section_idx: Signal::new(Some(0)),
+            widget_section_open: Signal::new(false),
+            widget_material_idx: Signal::new(Some(0)),
+            widget_material_open: Signal::new(false),
+            widget_swatches: std::array::from_fn(|_| ColorSwatchState::new(Color::WHITE)),
+            widget_nums: std::array::from_fn(|_| NumberInputState::new(0.0)),
         }
     }
 
-    fn sync_from(&self, doc: &ThemeDocument, resolved: &ThemeConfig) {
+    fn sync_from(
+        &self,
+        doc: &ThemeDocument,
+        resolved: &ThemeConfig,
+        selected_widget: WidgetSection,
+        project_material_names: &[String],
+    ) {
         let sync_num = |state: &NumberInputState, v: f32| {
             if (state.get_untracked() - v).abs() > 1e-4 {
                 state.set(v);
@@ -265,12 +302,52 @@ impl ThemeControlSignals {
             &self.timing_tooltip,
             resolved.timing.tooltip_delay.as_millis() as f32,
         );
+
+        // Sync named $palette swatches
+        for (i, (_, &col)) in doc
+            .palette
+            .iter()
+            .take(self.palette_swatches.len())
+            .enumerate()
+        {
+            sync_swatch(&self.palette_swatches[i], col);
+        }
+
+        // Sync Widgets tab section selector, material binding, and control pool
+        self.widget_section_idx.set(Some(selected_widget.index()));
+        let mat_idx = doc
+            .bound_widget_material(selected_widget)
+            .and_then(|bound| project_material_names.iter().position(|n| n == bound))
+            .map_or(0, |i| i + 1);
+        self.widget_material_idx.set(Some(mat_idx));
+
+        let specs = widget_section_specs(selected_widget, resolved);
+        let mut color_slot = 0usize;
+        let mut num_slot = 0usize;
+        for spec in specs {
+            match spec.kind {
+                WidgetFieldKind::Color(c) => {
+                    if let Some(sw) = self.widget_swatches.get(color_slot) {
+                        sync_swatch(sw, c);
+                    }
+                    color_slot += 1;
+                }
+                WidgetFieldKind::Number { value, .. } => {
+                    if let Some(ni) = self.widget_nums.get(num_slot) {
+                        sync_num(ni, value);
+                    }
+                    num_slot += 1;
+                }
+            }
+        }
     }
 }
 
 // =============================================================================
 // ThemeViewState
 // =============================================================================
+
+type EditMaterialCallback = Rc<dyn Fn(&str)>;
 
 /// Reactive state for the dedicated Theme Editor workspace view.
 #[derive(Clone)]
@@ -280,18 +357,31 @@ pub struct ThemeViewState {
     app_theme_idx: Signal<Option<usize>>,
     undo: Rc<RefCell<UndoStack>>,
     toasts: ToastHost,
+    live_appearance: LiveAppearance,
+    shared_settings: Rc<RefCell<Settings>>,
+    settings_revision: Signal<u64>,
+    on_edit_material: Option<EditMaterialCallback>,
 
     // Pane layout & scroll controllers
     outer_ratio: Signal<f32>,
     inner_ratio: Signal<f32>,
+    diff_ratio: Signal<f32>,
     left_scroll: ScrollController,
     stage_scroll: ScrollController,
+    diff_left_scroll: ScrollController,
+    diff_right_scroll: ScrollController,
     right_scroll: ScrollController,
     source_scroll: ScrollController,
 
     // Stage & right-rail UI state
     stage_mode: Signal<ThemeStageMode>,
+    diff_target: Signal<DiffTarget>,
+    preview_on_builder: Signal<bool>,
     right_tab: Signal<usize>,
+    selected_widget: Signal<WidgetSection>,
+    widgets_modified_only: Signal<bool>,
+    inspected_target: Signal<Option<(ThemeColorRole, WidgetSection)>>,
+    highlighted_role: Signal<Option<ThemeColorRole>>,
     contrast_expanded: Signal<bool>,
     show_source_drawer: Signal<bool>,
 
@@ -311,13 +401,17 @@ pub struct ThemeViewState {
 
 impl ThemeViewState {
     /// Creates a new Theme Editor view state backed by the workspace's shared
-    /// project, screen, theme-picker, undo, and toast signals.
+    /// project, screen, theme-picker, undo, toast, and appearance signals.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         project: Signal<Project>,
         active_screen: Signal<usize>,
         app_theme_idx: Signal<Option<usize>>,
         undo: Rc<RefCell<UndoStack>>,
         toasts: ToastHost,
+        live_appearance: LiveAppearance,
+        shared_settings: Rc<RefCell<Settings>>,
+        settings_revision: Signal<u64>,
     ) -> Self {
         Self {
             project,
@@ -325,14 +419,27 @@ impl ThemeViewState {
             app_theme_idx,
             undo,
             toasts,
+            live_appearance,
+            shared_settings,
+            settings_revision,
+            on_edit_material: None,
             outer_ratio: Signal::new(0.19),
             inner_ratio: Signal::new(0.67),
+            diff_ratio: Signal::new(0.5),
             left_scroll: ScrollController::new(0.0, 0.0).key_prefix("theme-left"),
             stage_scroll: ScrollController::new(0.0, 0.0).key_prefix("theme-stage"),
+            diff_left_scroll: ScrollController::new(0.0, 0.0).key_prefix("theme-diff-left"),
+            diff_right_scroll: ScrollController::new(0.0, 0.0).key_prefix("theme-diff-right"),
             right_scroll: ScrollController::new(0.0, 0.0).key_prefix("theme-right"),
             source_scroll: ScrollController::new(0.0, 0.0).key_prefix("theme-source"),
             stage_mode: Signal::new(ThemeStageMode::Specimen),
+            diff_target: Signal::new(DiffTarget::Base),
+            preview_on_builder: Signal::new(false),
             right_tab: Signal::new(0),
+            selected_widget: Signal::new(WidgetSection::Button),
+            widgets_modified_only: Signal::new(false),
+            inspected_target: Signal::new(None),
+            highlighted_role: Signal::new(None),
             contrast_expanded: Signal::new(false),
             show_source_drawer: Signal::new(false),
             sec_polarity: Signal::new(true),
@@ -348,6 +455,138 @@ impl ThemeViewState {
         }
     }
 
+    /// Registers a callback invoked when the user clicks "Edit in Materials"
+    /// for a linked `$material`.
+    pub fn with_edit_material(mut self, f: impl Fn(&str) + 'static) -> Self {
+        self.on_edit_material = Some(Rc::new(f));
+        self
+    }
+
+    /// Clears any transient live builder-chrome theme preview.
+    pub fn stop_chrome_preview(&self) {
+        if self.preview_on_builder.get_untracked() {
+            self.preview_on_builder.set(false);
+        }
+        self.live_appearance.set_preview_chrome_theme(None);
+    }
+
+    fn toggle_chrome_preview(&self) {
+        let next = !self.preview_on_builder.get_untracked();
+        self.preview_on_builder.set(next);
+        if next {
+            self.refresh_chrome_preview();
+        } else {
+            self.live_appearance.set_preview_chrome_theme(None);
+        }
+    }
+
+    fn refresh_chrome_preview(&self) {
+        if !self.preview_on_builder.get_untracked() {
+            return;
+        }
+        let project = self.project.get_untracked();
+        let (mut doc, _) = ThemeDocument::from_project(&project);
+        doc.sync_project_materials(&project.materials);
+        if let Ok(cfg) = doc.resolve() {
+            self.live_appearance
+                .set_preview_chrome_theme(Some(cfg.into_theme()));
+        }
+    }
+
+    /// Saves the active theme into the user's builder themes directory and
+    /// applies it as the persisted builder chrome theme.
+    fn apply_to_builder_chrome(&self) {
+        let project = self.project.get_untracked();
+        let (mut doc, _) = ThemeDocument::from_project(&project);
+        doc.sync_project_materials(&project.materials);
+        let Ok(src) = doc.to_source() else {
+            self.toasts.show(
+                toast("Could not serialize theme").variant(ToastVariant::Error),
+                Duration::from_secs(4),
+            );
+            return;
+        };
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let slug: String = doc
+                .name
+                .to_ascii_lowercase()
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                .collect();
+            let slug = slug.trim_matches('-');
+            let slug = if slug.is_empty() { "custom" } else { slug };
+            let dir = dirs::config_dir()
+                .unwrap_or_else(|| std::path::PathBuf::from("."))
+                .join("lumina-builder")
+                .join("themes");
+            if let Err(e) = std::fs::create_dir_all(&dir) {
+                self.toasts.show(
+                    toast(format!("Failed to create themes directory: {e}"))
+                        .variant(ToastVariant::Error),
+                    Duration::from_secs(5),
+                );
+                return;
+            }
+            let path = dir.join(format!("{slug}.theme.{}", doc.format.ext()));
+            if let Err(e) = std::fs::write(&path, &src) {
+                self.toasts.show(
+                    toast(format!("Failed to write builder theme: {e}"))
+                        .variant(ToastVariant::Error),
+                    Duration::from_secs(5),
+                );
+                return;
+            }
+            let path_str = path.to_string_lossy().to_string();
+            self.stop_chrome_preview();
+            self.live_appearance
+                .set_builder_theme(BuilderTheme::File(path_str.clone()));
+            {
+                let mut settings = self.shared_settings.borrow_mut();
+                settings.appearance.builder_theme = BuilderTheme::File(path_str);
+                let _ = settings.save();
+            }
+            self.settings_revision
+                .set(self.settings_revision.get_untracked().wrapping_add(1));
+            self.toasts.show(
+                toast(format!(
+                    "Applied \u{201C}{}\u{201D} to Builder Chrome",
+                    doc.name
+                ))
+                .variant(ToastVariant::Success),
+                Duration::from_secs(3),
+            );
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.stop_chrome_preview();
+            if self
+                .live_appearance
+                .load_chrome_theme_str(&src, Some(doc.format.ext()))
+                .is_ok()
+            {
+                self.live_appearance
+                    .set_builder_theme(BuilderTheme::File(String::new()));
+                {
+                    let mut settings = self.shared_settings.borrow_mut();
+                    settings.appearance.builder_theme = BuilderTheme::File(String::new());
+                }
+                self.settings_revision
+                    .set(self.settings_revision.get_untracked().wrapping_add(1));
+                self.toasts.show(
+                    toast(format!(
+                        "Applied \u{201C}{}\u{201D} to Builder Chrome",
+                        doc.name
+                    ))
+                    .variant(ToastVariant::Success),
+                    Duration::from_secs(3),
+                );
+            }
+        }
+    }
+
     // ── Project Mutation Helpers ────────────────────────────────────────────
 
     /// Loads the active [`ThemeDocument`], applies `mutate`, re-serializes to
@@ -356,6 +595,7 @@ impl ThemeViewState {
     fn edit_doc(&self, mutate: impl FnOnce(&mut ThemeDocument, &ThemeConfig)) {
         let project = self.project.get_untracked();
         let (mut doc, is_custom) = ThemeDocument::from_project(&project);
+        doc.sync_project_materials(&project.materials);
         let resolved = doc.resolve().unwrap_or_default();
         if !is_custom {
             doc.name = format!("Custom {}", builtin_display_name(&doc.base));
@@ -370,6 +610,7 @@ impl ThemeViewState {
                 });
                 if committed {
                     self.app_theme_idx.set(Some(AppTheme::Custom.index()));
+                    self.refresh_chrome_preview();
                 }
             }
             Err(err) => {
@@ -392,6 +633,7 @@ impl ThemeViewState {
         });
         if committed {
             self.app_theme_idx.set(Some(app_theme.index()));
+            self.refresh_chrome_preview();
         }
     }
 
@@ -543,14 +785,18 @@ impl ThemeViewState {
     /// Builds the full 3-pane Theme Editor workspace view.
     pub fn build(&self) -> View {
         let project = self.project.get();
-        let (doc, is_custom) = ThemeDocument::from_project(&project);
+        let (mut doc, is_custom) = ThemeDocument::from_project(&project);
+        doc.sync_project_materials(&project.materials);
         let resolved = doc.resolve().unwrap_or_default();
         let audit = ContrastAudit::evaluate(&resolved);
-        self.controls.sync_from(&doc, &resolved);
+        let selected_widget = self.selected_widget.get();
+        let mat_names: Vec<String> = project.materials.keys().cloned().collect();
+        self.controls
+            .sync_from(&doc, &resolved, selected_widget, &mat_names);
 
         let left_pane = self.build_left_pane(&project, &doc, is_custom);
         let center_stage = self.build_center_stage(&project, &doc, &resolved);
-        let right_pane = self.build_right_pane(&doc, &resolved, &audit);
+        let right_pane = self.build_right_pane(&project, &doc, &resolved, &audit);
 
         let inner_split = split_view(center_stage, right_pane)
             .ratio(&self.inner_ratio)
@@ -835,6 +1081,142 @@ impl ThemeViewState {
             );
         }
 
+        // Named $palette Manager
+        items.push(
+            label("PALETTE ($REFS)")
+                .typography(caption)
+                .color(tc.text_secondary)
+                .build()
+                .with_style(|s| s.padding_edges(Space::Md, Space::Md, Space::Xs, Space::Md)),
+        );
+
+        for (i, (pal_name, &pal_color)) in doc
+            .palette
+            .iter()
+            .take(self.controls.palette_swatches.len())
+            .enumerate()
+        {
+            let name_edit = pal_name.clone();
+            let name_del = pal_name.clone();
+            let st_edit = self.clone();
+            let st_del = self.clone();
+            let pal_row = hstack([
+                color_swatch(&self.controls.palette_swatches[i])
+                    .label(format!("${pal_name}"))
+                    .on_change(move |c| {
+                        let k = name_edit.clone();
+                        st_edit.edit_doc(|d, _| {
+                            d.set_palette_entry(&k, c);
+                        });
+                    })
+                    .build(),
+                vstack([
+                    label(format!("${pal_name}"))
+                        .typography(caption)
+                        .weight(FontWeight::Medium)
+                        .color(tc.text)
+                        .truncate()
+                        .build(),
+                    label(format_color_hex(pal_color))
+                        .typography(caption)
+                        .color(tc.text_tertiary)
+                        .build(),
+                ])
+                .gap(Space::Px(0.0))
+                .build()
+                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                widgets::button("\u{00D7}")
+                    .variant(ButtonVariant::Ghost)
+                    .build()
+                    .on_click(move || {
+                        let k = name_del.clone();
+                        st_del.edit_doc(|d, _| d.remove_palette_entry(&k));
+                    }),
+            ])
+            .gap(Space::Xs)
+            .align(AlignItems::Center)
+            .padding_edges(Space::Px(2.0), Space::Sm, Space::Px(2.0), Space::Sm)
+            .build();
+            items.push(pal_row);
+        }
+
+        // Add new $palette entry row
+        let add_pal_row = hstack([
+            text_input(&self.controls.new_palette_name)
+                .placeholder("brand_gold")
+                .build()
+                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+            color_swatch(&self.controls.new_palette_swatch)
+                .label("New palette color")
+                .build(),
+            widgets::button("+")
+                .variant(ButtonVariant::Secondary)
+                .build()
+                .on_click({
+                    let st = self.clone();
+                    move || {
+                        let raw = st.controls.new_palette_name.get_untracked();
+                        let col = st.controls.new_palette_swatch.color();
+                        if !raw.trim().is_empty() {
+                            st.edit_doc(|d, _| {
+                                d.set_palette_entry(&raw, col);
+                            });
+                            st.controls.new_palette_name.set("");
+                        }
+                    }
+                }),
+        ])
+        .gap(Space::Xs)
+        .align(AlignItems::Center)
+        .padding_edges(Space::Xs, Space::Sm, Space::Sm, Space::Sm)
+        .build();
+        items.push(add_pal_row);
+
+        // Linked Optical Materials Summary
+        let linked_slots: Vec<(WidgetSection, String)> = [
+            WidgetSection::Panel,
+            WidgetSection::Menu,
+            WidgetSection::Tooltip,
+        ]
+        .into_iter()
+        .filter_map(|sec| doc.bound_widget_material(sec).map(|m| (sec, m.to_string())))
+        .collect();
+
+        if !linked_slots.is_empty() {
+            items.push(
+                label("LINKED MATERIALS")
+                    .typography(caption)
+                    .color(tc.text_secondary)
+                    .build()
+                    .with_style(|s| s.padding_edges(Space::Sm, Space::Md, Space::Xs, Space::Md)),
+            );
+            for (sec, mat_name) in linked_slots {
+                let mat_click = mat_name.clone();
+                let on_edit = self.on_edit_material.clone();
+                let mat_row = hstack([
+                    label(format!("{} \u{2192} ${mat_name}", sec.label()))
+                        .typography(caption)
+                        .color(tc.text)
+                        .truncate()
+                        .build()
+                        .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                    widgets::button("\u{2197}")
+                        .variant(ButtonVariant::Ghost)
+                        .build()
+                        .on_click(move || {
+                            if let Some(ref cb) = on_edit {
+                                cb(&mat_click);
+                            }
+                        }),
+                ])
+                .gap(Space::Xs)
+                .align(AlignItems::Center)
+                .padding_edges(Space::Px(2.0), Space::Sm, Space::Px(2.0), Space::Sm)
+                .build();
+                items.push(mat_row);
+            }
+        }
+
         let scroll = scroll_view(vstack(items).gap(Space::Px(0.0)).build())
             .controller(&self.left_scroll)
             .build()
@@ -866,6 +1248,7 @@ impl ThemeViewState {
 
         let active_stage = self.stage_mode.get();
         let show_source = self.show_source_drawer.get();
+        let preview_chrome_on = self.preview_on_builder.get();
 
         let stage_pill = |title: &str, mode: ThemeStageMode| -> View {
             let on = active_stage == mode;
@@ -898,6 +1281,49 @@ impl ThemeViewState {
                 .role(Role::Button)
                 .label(format!("{title} preview"))
                 .on_click(move || sig.set(mode))
+        };
+
+        let chrome_preview_toggle = {
+            let st = self.clone();
+            View::new()
+                .style(
+                    Style::new()
+                        .padding_edges(Space::Xs, Space::Sm, Space::Xs, Space::Sm)
+                        .corner_radius(Radius::Sm)
+                        .background(if preview_chrome_on {
+                            tc.primary
+                        } else {
+                            Color::TRANSPARENT
+                        })
+                        .border(
+                            1.0,
+                            if preview_chrome_on {
+                                tc.primary
+                            } else {
+                                tc.border
+                            },
+                        )
+                        .cursor(CursorStyle::Pointer)
+                        .flex_shrink(0.0),
+                )
+                .child(
+                    label("Preview on Builder")
+                        .typography(caption)
+                        .weight(if preview_chrome_on {
+                            FontWeight::SemiBold
+                        } else {
+                            FontWeight::Normal
+                        })
+                        .color(if preview_chrome_on {
+                            best_ink(tc.primary)
+                        } else {
+                            tc.text_secondary
+                        })
+                        .build(),
+                )
+                .role(Role::Button)
+                .label("Preview theme on builder chrome")
+                .on_click(move || st.toggle_chrome_preview())
         };
 
         let source_toggle = {
@@ -935,34 +1361,47 @@ impl ThemeViewState {
                 .on_click(move || sig.set(!sig.get_untracked()))
         };
 
-        let polarity_label = if ThemePolarity::from_background(resolved.colors.background).is_dark()
-        {
-            "Dark"
-        } else {
-            "Light"
-        };
-
-        let top_bar = hstack([
+        let mut bar_items = vec![
             stage_pill("Specimen", ThemeStageMode::Specimen),
             stage_pill("Current Screen", ThemeStageMode::CurrentScreen),
-            spacer().into(),
-            label(format!("{} \u{00B7} {}", doc.name, polarity_label))
-                .typography(caption)
-                .color(tc.text_secondary)
-                .truncate()
+            stage_pill("Split Diff", ThemeStageMode::SplitDiff),
+        ];
+
+        if active_stage == ThemeStageMode::SplitDiff {
+            let diff_sig = self.diff_target.clone();
+            bar_items.push(
+                select(
+                    DiffTarget::LABELS,
+                    &self.controls.diff_target_idx,
+                    &self.controls.diff_target_open,
+                )
+                .on_change(move |idx, _| {
+                    diff_sig.set(DiffTarget::from_index(idx));
+                })
                 .build()
-                .with_style(|s| s.min_width(0.0)),
-            source_toggle,
-        ])
-        .gap(Space::Sm)
-        .align(AlignItems::Center)
-        .padding_edges(Space::Sm, Space::Md, Space::Sm, Space::Md)
-        .build()
-        .with_style(move |s| s.flex_shrink(0.0).background(tc.surface));
+                .with_style(|s| s.width(155.0).flex_shrink(0.0)),
+            );
+        }
+
+        bar_items.push(spacer().into());
+        bar_items.push(chrome_preview_toggle);
+        bar_items.push(source_toggle);
+
+        let top_bar = hstack(bar_items)
+            .gap(Space::Sm)
+            .align(AlignItems::Center)
+            .padding_edges(Space::Sm, Space::Md, Space::Sm, Space::Md)
+            .build()
+            .with_style(move |s| s.flex_shrink(0.0).background(tc.surface));
 
         let preview_theme = resolved.to_theme();
         let stage_body = match active_stage {
-            ThemeStageMode::Specimen => self.build_specimen_stage(&preview_theme),
+            ThemeStageMode::Specimen => self.build_specimen_view(
+                &preview_theme,
+                &self.stage_scroll,
+                "theme-specimen-scroll",
+                true,
+            ),
             ThemeStageMode::CurrentScreen => {
                 let idx = self.active_screen.get();
                 let backdrop = crate::canvas::render_screen_backdrop(project, idx);
@@ -989,9 +1428,43 @@ impl ThemeViewState {
                             .child(backdrop),
                     )
             }
+            ThemeStageMode::SplitDiff => self.build_split_diff_stage(doc, resolved),
         };
 
-        let mut stage_children = vec![top_bar, divider().build(), stage_body];
+        let mut stage_children = vec![top_bar, divider().build()];
+
+        if preview_chrome_on {
+            let st_apply = self.clone();
+            let st_revert = self.clone();
+            let banner = hstack([
+                label(
+                    "Previewing on Builder Chrome (temporary \u{2014} reverts on workspace switch)",
+                )
+                .typography(caption)
+                .color(tc.text)
+                .truncate()
+                .build()
+                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                widgets::button("Apply to Builder")
+                    .variant(ButtonVariant::Primary)
+                    .build()
+                    .on_click(move || st_apply.apply_to_builder_chrome()),
+                widgets::button("Revert")
+                    .variant(ButtonVariant::Secondary)
+                    .build()
+                    .on_click(move || st_revert.stop_chrome_preview()),
+            ])
+            .gap(Space::Sm)
+            .align(AlignItems::Center)
+            .padding_edges(Space::Xs, Space::Md, Space::Xs, Space::Md)
+            .build()
+            .key("theme-chrome-preview-banner")
+            .with_style(move |s| s.flex_shrink(0.0).background(tc.selection));
+            stage_children.push(banner);
+            stage_children.push(divider().build());
+        }
+
+        stage_children.push(stage_body);
 
         if show_source {
             let source_text = doc.to_source().unwrap_or_else(|e| format!("# {e}"));
@@ -1055,9 +1528,119 @@ impl ThemeViewState {
             .with_style(|s| s.width_percent(100.0).height_percent(100.0).min_height(0.0))
     }
 
+    /// Side-by-side Split Diff comparing a reference theme (left) against the
+    /// active theme (right) on the same 4-zone specimen.
+    fn build_split_diff_stage(&self, doc: &ThemeDocument, resolved: &ThemeConfig) -> View {
+        let chrome = ThemeContext::current_theme();
+        let tc = chrome.colors();
+        let caption = chrome.text_style(TextTier::Caption);
+
+        let target = self.diff_target.get();
+        let (ref_label, ref_cfg) = doc.resolve_diff_reference(&target, resolved);
+        let ref_theme = ref_cfg.to_theme();
+        let active_theme = resolved.to_theme();
+
+        let pane_header = |tag: &str, title: &str| -> View {
+            hstack([
+                label(tag)
+                    .typography(caption)
+                    .weight(FontWeight::SemiBold)
+                    .color(tc.primary)
+                    .build(),
+                label(title)
+                    .typography(caption)
+                    .color(tc.text_secondary)
+                    .truncate()
+                    .build()
+                    .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+            ])
+            .gap(Space::Xs)
+            .align(AlignItems::Center)
+            .padding_edges(Space::Xs, Space::Sm, Space::Xs, Space::Sm)
+            .build()
+            .with_style(move |s| s.flex_shrink(0.0).background(tc.surface))
+        };
+
+        let left_pane = vstack([
+            pane_header("REFERENCE", &ref_label),
+            divider().build(),
+            self.build_specimen_view(
+                &ref_theme,
+                &self.diff_left_scroll,
+                "theme-diff-left-pane",
+                false,
+            ),
+        ])
+        .gap(Space::Px(0.0))
+        .build()
+        .key("theme-diff-ref")
+        .with_style(|s| s.width_percent(100.0).height_percent(100.0).min_height(0.0));
+
+        let right_pane = vstack([
+            pane_header("ACTIVE", &doc.name),
+            divider().build(),
+            self.build_specimen_view(
+                &active_theme,
+                &self.diff_right_scroll,
+                "theme-diff-right-pane",
+                true,
+            ),
+        ])
+        .gap(Space::Px(0.0))
+        .build()
+        .key("theme-diff-active")
+        .with_style(|s| s.width_percent(100.0).height_percent(100.0).min_height(0.0));
+
+        split_view(left_pane, right_pane)
+            .ratio(&self.diff_ratio)
+            .min_first(160.0)
+            .min_second(160.0)
+            .build()
+            .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0))
+    }
+
+    /// Wraps a specimen element with bidirectional cross-highlighting:
+    /// - Highlights with a 2px accent ring when `highlighted_role` matches any
+    ///   role in `roles`.
+    /// - Clicking sets `inspected_target = Some((primary_role, widget))`.
+    fn inspect_wrap(
+        &self,
+        child: View,
+        primary_role: ThemeColorRole,
+        roles: &[ThemeColorRole],
+        widget: WidgetSection,
+        enable_inspect: bool,
+        accent: Color,
+    ) -> View {
+        let highlighted = enable_inspect
+            && self
+                .highlighted_role
+                .get()
+                .is_some_and(|hr| roles.contains(&hr));
+        let mut style = Style::new().corner_radius(Radius::Md);
+        if highlighted {
+            style = style.border(2.0, accent);
+        }
+        if enable_inspect {
+            style = style.cursor(CursorStyle::Pointer);
+            let target_sig = self.inspected_target.clone();
+            View::new().style(style).child(child).on_click(move || {
+                target_sig.set(Some((primary_role, widget)));
+            })
+        } else {
+            View::new().style(style).child(child)
+        }
+    }
+
     /// Builds the composed 4-zone stress-test Specimen rendered directly through
     /// `preview` (never the builder's ambient chrome theme).
-    fn build_specimen_stage(&self, preview: &dyn Theme) -> View {
+    fn build_specimen_view(
+        &self,
+        preview: &dyn Theme,
+        scroll_ctrl: &ScrollController,
+        scroll_key: &'static str,
+        enable_inspect: bool,
+    ) -> View {
         let pc = preview.colors();
         let caption = preview.text_style(TextTier::Caption);
         let body = preview.text_style(TextTier::Body);
@@ -1260,6 +1843,46 @@ impl ThemeViewState {
             .build(vec![card_content])
             .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
+        let mini_sidebar = self.inspect_wrap(
+            mini_sidebar,
+            ThemeColorRole::Primary,
+            &[
+                ThemeColorRole::Primary,
+                ThemeColorRole::Surface,
+                ThemeColorRole::Border,
+            ],
+            WidgetSection::List,
+            enable_inspect,
+            pc.primary,
+        );
+        let main_card = self
+            .inspect_wrap(
+                main_card,
+                ThemeColorRole::Surface,
+                &[
+                    ThemeColorRole::Surface,
+                    ThemeColorRole::Text,
+                    ThemeColorRole::Border,
+                    ThemeColorRole::Divider,
+                ],
+                WidgetSection::Panel,
+                enable_inspect,
+                pc.primary,
+            )
+            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+        let elevated_menu = self.inspect_wrap(
+            elevated_menu,
+            ThemeColorRole::SurfaceElevated,
+            &[
+                ThemeColorRole::SurfaceElevated,
+                ThemeColorRole::Primary,
+                ThemeColorRole::Border,
+            ],
+            WidgetSection::Menu,
+            enable_inspect,
+            pc.primary,
+        );
+
         let zone_a = specimen_section(
             preview,
             "ELEVATION STACK \u{00B7} BACKGROUND \u{2192} SURFACE \u{2192} ELEVATED",
@@ -1337,10 +1960,22 @@ impl ThemeViewState {
         let zone_b = specimen_section(
             preview,
             "PINNED STATES \u{00B7} IDLE / HOVER / PRESSED / FOCUSED / DISABLED",
-            panel()
-                .theme(preview)
-                .build(vec![state_strip])
-                .with_style(|s| s.width_percent(100.0)),
+            self.inspect_wrap(
+                panel()
+                    .theme(preview)
+                    .build(vec![state_strip])
+                    .with_style(|s| s.width_percent(100.0)),
+                ThemeColorRole::Primary,
+                &[
+                    ThemeColorRole::Primary,
+                    ThemeColorRole::FocusRing,
+                    ThemeColorRole::Disabled,
+                ],
+                WidgetSection::Button,
+                enable_inspect,
+                pc.primary,
+            )
+            .with_style(|s| s.width_percent(100.0)),
         );
 
         // ── Zone C: Dense Form, Data & Feedback Cluster ─────────────────────
@@ -1520,6 +2155,53 @@ impl ThemeViewState {
         .gap(Space::Sm)
         .build();
 
+        let form_controls = self
+            .inspect_wrap(
+                form_controls,
+                ThemeColorRole::Border,
+                &[
+                    ThemeColorRole::Border,
+                    ThemeColorRole::Primary,
+                    ThemeColorRole::Text,
+                    ThemeColorRole::TextTertiary,
+                ],
+                WidgetSection::TextInput,
+                enable_inspect,
+                pc.primary,
+            )
+            .with_style(|s| s.width_percent(100.0));
+
+        let mini_table = self
+            .inspect_wrap(
+                mini_table,
+                ThemeColorRole::Divider,
+                &[
+                    ThemeColorRole::Divider,
+                    ThemeColorRole::RowStripe,
+                    ThemeColorRole::Surface,
+                ],
+                WidgetSection::Table,
+                enable_inspect,
+                pc.primary,
+            )
+            .with_style(|s| s.width_percent(100.0));
+
+        let toast_strip = self
+            .inspect_wrap(
+                toast_strip,
+                ThemeColorRole::Success,
+                &[
+                    ThemeColorRole::Success,
+                    ThemeColorRole::Warning,
+                    ThemeColorRole::Error,
+                    ThemeColorRole::Primary,
+                ],
+                WidgetSection::Toast,
+                enable_inspect,
+                pc.primary,
+            )
+            .with_style(|s| s.width_percent(100.0));
+
         let zone_c = specimen_section(
             preview,
             "FORM CONTROLS, DATA TABLE & SEMANTIC FEEDBACK",
@@ -1653,9 +2335,9 @@ impl ThemeViewState {
             .with_style(move |s| s.width_percent(100.0).background(pc.background));
 
         scroll_view(content)
-            .controller(&self.stage_scroll)
+            .controller(scroll_ctrl)
             .build()
-            .key("theme-specimen-scroll")
+            .key(scroll_key)
             .with_style(move |s| {
                 s.width_percent(100.0)
                     .flex_grow(1.0)
@@ -1664,10 +2346,11 @@ impl ThemeViewState {
             })
     }
 
-    // ── Right Pane: Contrast Header + DNA / Tokens + Footer ─────────────────
+    // ── Right Pane: Contrast Header + Provenance + DNA / Tokens / Widgets ───
 
     fn build_right_pane(
         &self,
+        project: &Project,
         doc: &ThemeDocument,
         resolved: &ThemeConfig,
         audit: &ContrastAudit,
@@ -1677,15 +2360,17 @@ impl ThemeViewState {
         let caption = theme.text_style(TextTier::Caption);
 
         let contrast_header = self.build_contrast_header(audit);
+        let provenance_banner = self.build_provenance_banner();
 
-        let tab_bar = tabs(&["DNA", "Tokens"], &self.right_tab)
+        let tab_bar = tabs(&["DNA", "Tokens", "Widgets"], &self.right_tab)
             .build()
             .with_style(|s| s.flex_shrink(0.0));
 
         let active_tab = self.right_tab.get();
         let body = match active_tab {
             0 => self.build_dna_tab(doc, resolved),
-            _ => self.build_tokens_tab(doc, resolved),
+            1 => self.build_tokens_tab(doc, resolved),
+            _ => self.build_widgets_tab(project, doc, resolved),
         };
 
         let scroll = scroll_view(body)
@@ -1727,24 +2412,97 @@ impl ThemeViewState {
             .with_style(move |s| s.flex_shrink(0.0).background(tc.surface));
 
         let _ = caption;
-        vstack([
-            contrast_header,
-            divider().build(),
+        let mut right_children = vec![contrast_header, divider().build()];
+        if let Some(banner) = provenance_banner {
+            right_children.push(banner);
+            right_children.push(divider().build());
+        }
+        right_children.extend([
             tab_bar,
             divider().build(),
             scroll,
             divider().build(),
             footer,
-        ])
-        .gap(Space::Px(0.0))
-        .build()
-        .key("theme-right-pane")
-        .with_style(move |s| {
-            s.width_percent(100.0)
-                .height_percent(100.0)
-                .min_height(0.0)
-                .background(tc.surface)
-        })
+        ]);
+
+        vstack(right_children)
+            .gap(Space::Px(0.0))
+            .build()
+            .key("theme-right-pane")
+            .with_style(move |s| {
+                s.width_percent(100.0)
+                    .height_percent(100.0)
+                    .min_height(0.0)
+                    .background(tc.surface)
+            })
+    }
+
+    /// Sticky provenance banner shown when the user clicks an element on the
+    /// Specimen, letting them jump straight to the driving semantic token or
+    /// the widget's targeted override section.
+    fn build_provenance_banner(&self) -> Option<View> {
+        let (role, widget) = self.inspected_target.get()?;
+        let chrome = ThemeContext::current_theme();
+        let tc = chrome.colors();
+        let caption = chrome.text_style(TextTier::Caption);
+        let consumers = ThemeConfig::role_consumers(role).len();
+
+        let tab_tok = self.right_tab.clone();
+        let hl_tok = self.highlighted_role.clone();
+        let tab_w = self.right_tab.clone();
+        let sel_w = self.selected_widget.clone();
+        let dismiss = self.inspected_target.clone();
+        let hl_clear = self.highlighted_role.clone();
+
+        Some(
+            vstack([
+                hstack([
+                    label(format!(
+                        "{} \u{00B7} {} ({consumers} slots)",
+                        widget.label(),
+                        role.label()
+                    ))
+                    .typography(caption)
+                    .weight(FontWeight::SemiBold)
+                    .color(tc.text)
+                    .truncate()
+                    .build()
+                    .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                    widgets::button("\u{00D7}")
+                        .variant(ButtonVariant::Ghost)
+                        .build()
+                        .on_click(move || {
+                            dismiss.set(None);
+                            hl_clear.set(None);
+                        }),
+                ])
+                .align(AlignItems::Center)
+                .build(),
+                hstack([
+                    widgets::button("Edit Token")
+                        .variant(ButtonVariant::Secondary)
+                        .build()
+                        .on_click(move || {
+                            tab_tok.set(1);
+                            hl_tok.set(Some(role));
+                        }),
+                    widgets::button(format!("Override {}", widget.label()))
+                        .variant(ButtonVariant::Secondary)
+                        .build()
+                        .on_click(move || {
+                            sel_w.set(widget);
+                            tab_w.set(2);
+                        }),
+                ])
+                .gap(Space::Xs)
+                .build(),
+            ])
+            .gap(Space::Xs)
+            .padding_edges(Space::Xs, Space::Md, Space::Xs, Space::Md)
+            .build()
+            .key("theme-provenance-banner")
+            .with_style(move |s| s.flex_shrink(0.0).background(tc.surface_elevated)),
+        )
     }
 
     fn build_contrast_header(&self, audit: &ContrastAudit) -> View {
@@ -2608,13 +3366,16 @@ impl ThemeViewState {
             .position(|&r| r == role)
             .unwrap_or(0);
         let overridden = doc.has_color_override(role);
+        let pal_ref = doc.color_palette_ref(role).map(str::to_string);
         let consumers = ThemeConfig::role_consumers(role).len();
         let hex = format_color_hex(role.get(&resolved.colors));
+        let is_highlighted = self.highlighted_role.get() == Some(role);
 
-        let subtitle = if consumers > 0 {
-            format!("{hex} \u{00B7} {consumers} slots")
-        } else {
-            hex
+        let subtitle = match (&pal_ref, consumers) {
+            (Some(r), n) if n > 0 => format!("${r} ({hex}) \u{00B7} {n} slots"),
+            (Some(r), _) => format!("${r} ({hex})"),
+            (None, n) if n > 0 => format!("{hex} \u{00B7} {n} slots"),
+            (None, _) => hex,
         };
 
         let mut left_title = vec![
@@ -2643,7 +3404,11 @@ impl ThemeViewState {
                 .build(),
             label(subtitle)
                 .typography(caption)
-                .color(tc.text_tertiary)
+                .color(if pal_ref.is_some() {
+                    tc.primary
+                } else {
+                    tc.text_tertiary
+                })
                 .build(),
         ])
         .gap(Space::Px(0.0))
@@ -2660,7 +3425,34 @@ impl ThemeViewState {
             })
             .build();
 
-        let mut items = vec![label_col, swatch];
+        let mut items = vec![label_col];
+        if !doc.palette.is_empty() {
+            let pal_keys: Vec<String> = doc.palette.keys().cloned().collect();
+            let cur_ref = pal_ref.clone();
+            let st_pal = self.clone();
+            items.push(
+                widgets::button(if cur_ref.is_some() { "$*" } else { "$" })
+                    .variant(ButtonVariant::Ghost)
+                    .build()
+                    .on_click(move || {
+                        let next_key = match cur_ref.as_deref() {
+                            None => pal_keys.first().cloned(),
+                            Some(cur) => {
+                                let idx = pal_keys.iter().position(|k| k == cur);
+                                match idx {
+                                    Some(i) => pal_keys.get(i + 1).cloned(),
+                                    None => pal_keys.first().cloned(),
+                                }
+                            }
+                        };
+                        st_pal.edit_doc(|d, _| match next_key.as_deref() {
+                            Some(k) => d.set_color_palette_ref(role, k),
+                            None => d.clear_color_override(role),
+                        });
+                    }),
+            );
+        }
+        items.push(swatch);
         if overridden {
             let st_rst = self.clone();
             items.push(
@@ -2673,10 +3465,30 @@ impl ThemeViewState {
             );
         }
 
+        let hl_enter = self.highlighted_role.clone();
+        let hl_leave = self.highlighted_role.clone();
         hstack(items)
             .gap(Space::Xs)
             .align(AlignItems::Center)
+            .padding_edges(Space::Px(2.0), Space::Xs, Space::Px(2.0), Space::Xs)
             .build()
+            .with_style(move |s| {
+                if is_highlighted {
+                    s.background(tc.selection).corner_radius(Radius::Sm)
+                } else {
+                    s
+                }
+            })
+            .on_mouse_enter(move |_| {
+                hl_enter.set(Some(role));
+                lumina::EventResult::Propagate
+            })
+            .on_mouse_leave(move |_| {
+                if hl_leave.get_untracked() == Some(role) {
+                    hl_leave.set(None);
+                }
+                lumina::EventResult::Propagate
+            })
     }
 
     fn build_scale_tokens(&self) -> View {
@@ -2811,6 +3623,278 @@ impl ThemeViewState {
         vstack([fw, fo, divider().build(), tf, tn, tt])
             .gap(Space::Sm)
             .build()
+    }
+
+    // ── Right Pane Tab 3: Targeted Widget Sub-Theme Overrides ───────────────
+
+    fn build_widgets_tab(
+        &self,
+        project: &Project,
+        doc: &ThemeDocument,
+        resolved: &ThemeConfig,
+    ) -> View {
+        let chrome = ThemeContext::current_theme();
+        let tc = chrome.colors();
+        let caption = chrome.text_style(TextTier::Caption);
+        let body = chrome.text_style(TextTier::Body);
+
+        let section = self.selected_widget.get();
+        let modified_only = self.widgets_modified_only.get();
+        let section_labels: Vec<&str> = WidgetSection::ALL.iter().map(|s| s.label()).collect();
+        let section_overrides = doc.section_override_count(section);
+
+        let picker = select_row(
+            "Widget Sub-Theme",
+            &section_labels,
+            &self.controls.widget_section_idx,
+            &self.controls.widget_section_open,
+            {
+                let sig = self.selected_widget.clone();
+                move |idx| sig.set(WidgetSection::from_index(idx))
+            },
+        );
+
+        let mut header_items = vec![
+            badge(section.category().label())
+                .variant(BadgeVariant::Default)
+                .build(),
+            label(if section_overrides > 0 {
+                format!("{section_overrides} overridden")
+            } else {
+                "All derived".to_string()
+            })
+            .typography(caption)
+            .color(tc.text_secondary)
+            .build(),
+            spacer().into(),
+        ];
+        if section_overrides > 0 {
+            let st_rst = self.clone();
+            header_items.push(
+                widgets::button("Reset Section")
+                    .variant(ButtonVariant::Ghost)
+                    .build()
+                    .on_click(move || {
+                        st_rst.edit_doc(|d, _| d.clear_section_overrides(section));
+                    }),
+            );
+        }
+        let section_header = hstack(header_items)
+            .gap(Space::Xs)
+            .align(AlignItems::Center)
+            .build();
+
+        let filter_toggle = toggle_row("Modified only", &self.widgets_modified_only, {
+            let sig = self.widgets_modified_only.clone();
+            move |v| sig.set(v)
+        });
+
+        let mut rows: Vec<View> = vec![picker, section_header, filter_toggle, divider().build()];
+
+        // Optical material binding for Panel / Menu / Tooltip
+        if section.supports_material() {
+            let mat_names: Vec<String> = project.materials.keys().cloned().collect();
+            let mut mat_options: Vec<String> = vec!["None (flat / theme blur)".to_string()];
+            mat_options.extend(mat_names.iter().cloned());
+            let mat_opt_refs: Vec<&str> = mat_options.iter().map(String::as_str).collect();
+            let bound_name = doc.bound_widget_material(section).map(str::to_string);
+
+            let mat_picker = select_row(
+                "Optical Material ($materials)",
+                &mat_opt_refs,
+                &self.controls.widget_material_idx,
+                &self.controls.widget_material_open,
+                {
+                    let st = self.clone();
+                    let names = mat_names.clone();
+                    let proj_mats = project.materials.clone();
+                    move |idx| {
+                        let chosen = if idx == 0 {
+                            None
+                        } else {
+                            names.get(idx - 1).map(String::as_str)
+                        };
+                        st.edit_doc(|d, _| d.bind_widget_material(section, chosen, &proj_mats));
+                    }
+                },
+            );
+            rows.push(mat_picker);
+
+            if let Some(bound) = bound_name {
+                let on_edit = self.on_edit_material.clone();
+                rows.push(
+                    widgets::button(format!(
+                        "Edit \u{201C}{bound}\u{201D} in Materials \u{2197}"
+                    ))
+                    .variant(ButtonVariant::Secondary)
+                    .build()
+                    .on_click(move || {
+                        if let Some(ref cb) = on_edit {
+                            cb(&bound);
+                        }
+                    }),
+                );
+            } else if mat_names.is_empty() {
+                rows.push(
+                    label("Create named optical materials in the Materials workspace to bind them here.")
+                        .typography(caption)
+                        .color(tc.text_tertiary)
+                        .build(),
+                );
+            }
+            rows.push(divider().build());
+        }
+
+        // Editable color & numeric sub-theme fields
+        let specs = widget_section_specs(section, resolved);
+        let mut color_slot = 0usize;
+        let mut num_slot = 0usize;
+        let mut rendered_any = false;
+
+        for spec in specs {
+            let field = spec.field;
+            let overridden = doc.has_widget_field(section, field);
+            match spec.kind {
+                WidgetFieldKind::Color(col) => {
+                    let slot_idx = color_slot;
+                    color_slot += 1;
+                    if modified_only && !overridden {
+                        continue;
+                    }
+                    let Some(swatch_state) = self.controls.widget_swatches.get(slot_idx) else {
+                        continue;
+                    };
+                    rendered_any = true;
+                    let mut title_parts = vec![
+                        label(spec.label)
+                            .typography(body)
+                            .color(if overridden {
+                                tc.text
+                            } else {
+                                tc.text_secondary
+                            })
+                            .truncate()
+                            .build(),
+                    ];
+                    if overridden {
+                        title_parts.push(
+                            View::new().style(
+                                Style::new()
+                                    .size(6.0, 6.0)
+                                    .corner_radius(Radius::Full)
+                                    .background(tc.primary)
+                                    .flex_shrink(0.0),
+                            ),
+                        );
+                    }
+                    let lbl_col = vstack([
+                        hstack(title_parts)
+                            .gap(Space::Xs)
+                            .align(AlignItems::Center)
+                            .build(),
+                        label(format_color_hex(col))
+                            .typography(caption)
+                            .color(tc.text_tertiary)
+                            .build(),
+                    ])
+                    .gap(Space::Px(0.0))
+                    .build()
+                    .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+
+                    let sw = color_swatch(swatch_state)
+                        .label(spec.label)
+                        .on_change({
+                            let st = self.clone();
+                            move |c| {
+                                st.edit_doc(|d, _| d.set_widget_color(section, field, c));
+                            }
+                        })
+                        .build();
+
+                    let mut row_items = vec![lbl_col, sw];
+                    if overridden {
+                        let st_rst = self.clone();
+                        row_items.push(
+                            widgets::button("\u{21BA}")
+                                .variant(ButtonVariant::Ghost)
+                                .build()
+                                .on_click(move || {
+                                    st_rst.edit_doc(|d, _| d.clear_widget_field(section, field));
+                                }),
+                        );
+                    }
+                    rows.push(
+                        hstack(row_items)
+                            .gap(Space::Xs)
+                            .align(AlignItems::Center)
+                            .build(),
+                    );
+                }
+                WidgetFieldKind::Number {
+                    min,
+                    max,
+                    step,
+                    precision,
+                    ..
+                } => {
+                    let slot_idx = num_slot;
+                    num_slot += 1;
+                    if modified_only && !overridden {
+                        continue;
+                    }
+                    let Some(num_state) = self.controls.widget_nums.get(slot_idx) else {
+                        continue;
+                    };
+                    rendered_any = true;
+                    let control =
+                        slider_num_row(spec.label, num_state, min, max, step, precision, {
+                            let st = self.clone();
+                            move |v| {
+                                st.edit_doc(|d, _| d.set_widget_f32(section, field, v));
+                            }
+                        });
+                    if overridden {
+                        let st_rst = self.clone();
+                        rows.push(
+                            hstack([
+                                control.with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                                widgets::button("\u{21BA}")
+                                    .variant(ButtonVariant::Ghost)
+                                    .build()
+                                    .on_click(move || {
+                                        st_rst
+                                            .edit_doc(|d, _| d.clear_widget_field(section, field));
+                                    }),
+                            ])
+                            .gap(Space::Xs)
+                            .align(AlignItems::Center)
+                            .build(),
+                        );
+                    } else {
+                        rows.push(control);
+                    }
+                }
+            }
+        }
+
+        if modified_only && !rendered_any {
+            rows.push(
+                label(format!(
+                    "No explicit overrides on {} \u{2014} every field currently inherits from DNA / Tokens.",
+                    section.label()
+                ))
+                .typography(caption)
+                .color(tc.text_secondary)
+                .build(),
+            );
+        }
+
+        vstack(rows)
+            .gap(Space::Sm)
+            .padding(Space::Sm)
+            .build()
+            .key("theme-widgets-tab")
+            .with_style(|s| s.width_percent(100.0))
     }
 }
 
@@ -3139,7 +4223,20 @@ mod tests {
         let app_theme_idx = Signal::new(Some(AppTheme::Frosted.index()));
         let undo = Rc::new(RefCell::new(UndoStack::new()));
         let toasts = ToastHost::new();
-        ThemeViewState::new(project, active_screen, app_theme_idx, undo, toasts)
+        let settings = Settings::default();
+        let live = LiveAppearance::from_settings(&settings);
+        let shared = Rc::new(RefCell::new(settings));
+        let rev = Signal::new(0);
+        ThemeViewState::new(
+            project,
+            active_screen,
+            app_theme_idx,
+            undo,
+            toasts,
+            live,
+            shared,
+            rev,
+        )
     }
 
     #[test]
@@ -3235,5 +4332,76 @@ mod tests {
             .expect("right bounds");
         assert!(right.width >= 280.0);
         assert!(right.height >= 700.0);
+    }
+
+    #[test]
+    fn split_diff_widgets_tab_provenance_and_chrome_preview_layout_and_sync() {
+        let st = test_state();
+        st.stage_mode.set(ThemeStageMode::SplitDiff);
+        st.diff_target.set(DiffTarget::InvertedPolarity);
+        st.right_tab.set(2);
+        st.selected_widget.set(WidgetSection::Panel);
+        st.inspected_target
+            .set(Some((ThemeColorRole::Primary, WidgetSection::Button)));
+
+        // Enable transient live builder chrome preview and verify revert.
+        st.toggle_chrome_preview();
+        assert!(st.preview_on_builder.get_untracked());
+        assert!(
+            st.live_appearance
+                .preview_chrome_theme
+                .get_untracked()
+                .is_some()
+        );
+
+        let root = View::new()
+            .style(Style::new().size(1280.0, 800.0).column())
+            .child(st.build());
+        let mut tree = lumina::ViewTree::new(root).expect("view tree");
+        tree.compute_layout(1280.0, 800.0).expect("layout");
+
+        let ref_pane = tree
+            .get_bounds(tree.find_view_by_key("theme-diff-ref").expect("diff ref"))
+            .expect("ref bounds");
+        let act_pane = tree
+            .get_bounds(
+                tree.find_view_by_key("theme-diff-active")
+                    .expect("diff active"),
+            )
+            .expect("active bounds");
+        let prov = tree
+            .get_bounds(
+                tree.find_view_by_key("theme-provenance-banner")
+                    .expect("provenance banner"),
+            )
+            .expect("prov bounds");
+        let banner = tree
+            .get_bounds(
+                tree.find_view_by_key("theme-chrome-preview-banner")
+                    .expect("chrome preview banner"),
+            )
+            .expect("banner bounds");
+
+        assert!(
+            ref_pane.width >= 160.0,
+            "ref pane width: {}",
+            ref_pane.width
+        );
+        assert!(
+            act_pane.width >= 160.0,
+            "active pane width: {}",
+            act_pane.width
+        );
+        assert!(prov.height >= 24.0, "provenance height: {}", prov.height);
+        assert!(banner.height >= 24.0, "banner height: {}", banner.height);
+
+        st.stop_chrome_preview();
+        assert!(!st.preview_on_builder.get_untracked());
+        assert!(
+            st.live_appearance
+                .preview_chrome_theme
+                .get_untracked()
+                .is_none()
+        );
     }
 }

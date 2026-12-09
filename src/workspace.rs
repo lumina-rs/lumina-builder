@@ -1303,7 +1303,20 @@ impl Workspace {
             app_theme_idx.clone(),
             undo.clone(),
             toasts.clone(),
-        );
+            prefs.live().clone(),
+            prefs.shared_settings(),
+            prefs.settings_revision(),
+        )
+        .with_edit_material({
+            let mv = materials_view.clone();
+            move |mat_name| {
+                mv.open_for_ref(
+                    &crate::description::MaterialRef::Named(mat_name.to_string()),
+                    0,
+                    "",
+                );
+            }
+        });
         Self {
             project,
             active_screen,
@@ -2080,6 +2093,9 @@ impl Workspace {
     /// Switch the top-level workspace mode, syncing Distribute fields and host
     /// capability preflight lazily on entry.
     pub fn switch_mode(&self, target: WorkspaceMode) {
+        if target != WorkspaceMode::Theme {
+            self.theme_view.stop_chrome_preview();
+        }
         if target == WorkspaceMode::Distribute {
             let resolved = self.resolve_export_directory_string();
             self.distribute_view.on_enter(resolved.as_deref());

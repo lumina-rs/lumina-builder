@@ -1,6 +1,6 @@
 # Theme Editor — Parametric Live Theming Workspace (§3.2)
 
-**Status:** in progress — foundation (`lumina-ui` `ed390ff`, `lumina-builder` `0b3cc7c` + `8a7de9b`), Slice 0 (`lumina-ui` `a8f18ba`), and Slice 1 MVP (`WorkspaceMode::Theme`) landed; Slice 2 next.
+**Status:** complete through Slice 2 — foundation (`lumina-ui` `ed390ff`, `lumina-builder` `0b3cc7c` + `8a7de9b`), Slice 0 (`lumina-ui` `a8f18ba`), Slice 1 MVP (`19e7c57`), and Slice 2 Deep Polish landed; Slice 3 (optional paired Light/Dark export & lint unification) remains open.
 **Scope:** a dedicated visual Theme Editor inside `lumina-builder` (`WorkspaceMode::Theme`) backed by a perceptual token-derivation layer in `lumina-ui`, allowing users to design, stress-test, diff, and export cohesive themes without manually editing 400+ flat widget fields.
 
 This plan is written against what `lumina`, `lumina-ui`, and `lumina-builder` actually implement today. It supersedes the 4-bullet placeholder under [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) §3.2 while leaving §3.1/§3.3 (per-widget custom token bindings on `NodeStyle`) orthogonally scoped for later.
@@ -319,12 +319,12 @@ Each slice leaves both repos building, formatted, linted, and tested with no pla
   - Right pane: Sticky Contrast Health Header + **DNA** tab (~10 macro controls) + **Tokens** tab (Surface & Ink Matrix, Interactive/Status colors, Scales) + sticky Copy/Export footer.
 - [x] Headless `ViewTree::compute_layout` tests verifying the 3-pane layout, non-overlapping header/scroll/footer regions, and non-collapsed separators.
 
-### Slice 2 — `lumina-builder`: Deep Polish, Overrides, Diff & Cross-Highlighting (~1,200–1,600 LOC)
-- [ ] **Widgets tab** in the right pane: category-scoped sub-theme override editors with derived-vs-overridden indicators, per-field/per-widget reset, and `$materials` linkage to `WorkspaceMode::Materials`.
-- [ ] **Bidirectional cross-highlighting:** click specimen element → inspect provenance & jump to token/widget; hover token → highlight consuming specimen regions.
-- [ ] **Side-by-Side Split Diff** mode on the center stage (`Active vs. Base`, `Active vs. Built-in`, `Light vs. Dark`).
-- [ ] **Named `$palette` manager** in the left pane + palette-ref picker in color editors.
-- [ ] **"Preview on Builder" live chrome toggle** + **"Save to Builder Themes"** action writing into `Settings`.
+### Slice 2 — `lumina-builder`: Deep Polish, Overrides, Diff & Cross-Highlighting (~1,200–1,600 LOC) ✅
+- [x] **Widgets tab** in the right pane: category-scoped sub-theme override editors with derived-vs-overridden indicators, per-field/per-widget reset, and `$materials` linkage to `WorkspaceMode::Materials`.
+- [x] **Bidirectional cross-highlighting:** click specimen element → inspect provenance & jump to token/widget; hover token → highlight consuming specimen regions.
+- [x] **Side-by-Side Split Diff** mode on the center stage (`Active vs. Base`, `Active vs. Built-in`, `Light vs. Dark`).
+- [x] **Named `$palette` manager** in the left pane + palette-ref picker in color editors.
+- [x] **"Preview on Builder" live chrome toggle** + **"Apply to Builder"** action writing into `Settings`.
 
 ### Slice 3 — Optional Follow-On: Paired Light/Dark Project Themes & Lint Unification
 - [ ] Optional `ProjectCustomThemePair { light, dark }` (backward-compatible with single `ProjectCustomTheme`) exporting `ThemeContext::new(light, dark)` in `src/main.rs`.

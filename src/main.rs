@@ -482,6 +482,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build({
             let builder_theme = builder_theme.clone();
             let custom_chrome_theme = custom_chrome_theme.clone();
+            let preview_chrome_theme = appearance.preview_chrome_theme.clone();
             let scheme = scheme.clone();
             let size_preset = size_preset.clone();
             let accent_color = accent_color.clone();
@@ -491,17 +492,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             move |cx| {
                 let bt = builder_theme.get();
                 let custom = custom_chrome_theme.get();
+                let preview = preview_chrome_theme.get();
                 let s = scheme.get();
                 let sp = size_preset.get();
                 let accent = accent_color.get();
-                apply_builder_theme(
-                    &bt,
-                    custom.as_ref().map(|loaded| &loaded.theme),
-                    s,
-                    sp,
-                    accent,
-                    widget_icons.get(),
-                );
+                let icons = widget_icons.get();
+                if let Some(ref preview_loaded) = preview {
+                    apply_builder_theme(
+                        &BuilderTheme::File(String::new()),
+                        Some(&preview_loaded.theme),
+                        s,
+                        sp,
+                        accent,
+                        icons,
+                    );
+                } else {
+                    apply_builder_theme(
+                        &bt,
+                        custom.as_ref().map(|loaded| &loaded.theme),
+                        s,
+                        sp,
+                        accent,
+                        icons,
+                    );
+                }
 
                 // Subscribe to file_revision so the title updates on save, open,
                 // new, and dirty-state transitions. Project is read untracked —

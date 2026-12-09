@@ -236,6 +236,9 @@ pub struct LiveAppearance {
     pub builder_theme: Signal<BuilderTheme>,
     /// Loaded custom chrome theme when `builder_theme` is `BuilderTheme::File`.
     pub custom_chrome_theme: Signal<Option<LoadedChromeTheme>>,
+    /// Transient in-memory chrome theme preview from the Theme Editor
+    /// (`WorkspaceMode::Theme`). Never persisted to `Settings`.
+    pub preview_chrome_theme: Signal<Option<LoadedChromeTheme>>,
     /// Parse or I/O error from the last custom chrome theme file load.
     pub chrome_theme_error: Signal<Option<String>>,
     /// The color scheme currently applied.
@@ -265,6 +268,7 @@ impl LiveAppearance {
         let live = Self {
             builder_theme: Signal::new(settings.appearance.builder_theme.clone()),
             custom_chrome_theme: Signal::new(None),
+            preview_chrome_theme: Signal::new(None),
             chrome_theme_error: Signal::new(None),
             scheme: Signal::new(scheme),
             manual_override: Signal::new(manual),
@@ -339,6 +343,28 @@ impl LiveAppearance {
     #[cfg(target_arch = "wasm32")]
     pub fn load_chrome_theme_file(&self, _path: &str) -> Result<String, String> {
         Err("Loading local theme files is only supported on desktop".to_string())
+    }
+
+    /// Sets or clears a transient builder-chrome theme preview without altering
+    /// persisted preferences.
+    pub fn set_preview_chrome_theme(&self, theme: Option<CustomTheme>) {
+        match theme {
+            Some(t) => {
+                let next_rev = self
+                    .preview_chrome_theme
+                    .get_untracked()
+                    .map_or(1, |prev| prev.rev.wrapping_add(1));
+                self.preview_chrome_theme.set(Some(LoadedChromeTheme {
+                    rev: next_rev,
+                    theme: t,
+                }));
+            }
+            None => {
+                if self.preview_chrome_theme.get_untracked().is_some() {
+                    self.preview_chrome_theme.set(None);
+                }
+            }
+        }
     }
 
     /// Parses and applies an in-memory TOML or JSON theme string directly to

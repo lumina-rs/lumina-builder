@@ -8,13 +8,13 @@
 
 use std::collections::BTreeMap;
 
-use lumina::Color;
+use lumina::{Color, MaterialConfig};
 use lumina_ui::{
-    BUILTIN_THEME_NAMES, ContrastGrade, ThemeColorRole, ThemeConfig, ThemeError, ThemeSeed,
-    best_ink, contrast_ratio, nudge_lightness_for_contrast, resolve_builtin_theme,
+    BUILTIN_THEME_NAMES, ContrastGrade, ThemeColorRole, ThemeConfig, ThemeError, ThemePolarity,
+    ThemeSeed, best_ink, contrast_ratio, nudge_lightness_for_contrast, resolve_builtin_theme,
 };
 
-use crate::description::{AppTheme, Project, ProjectCustomTheme, ThemeFileFormat};
+use crate::description::{AppTheme, MaterialDef, Project, ProjectCustomTheme, ThemeFileFormat};
 
 // =============================================================================
 // Built-in Theme Mapping Helpers
@@ -121,6 +121,9 @@ pub struct ThemeDocument {
     pub font_family: Option<String>,
     /// Named `$palette` color swatches.
     pub palette: BTreeMap<String, Color>,
+    /// Named `$materials` optical definitions linked from project materials
+    /// (`panel.material`, `menu.material`, `tooltip.material`).
+    pub materials: BTreeMap<String, MaterialConfig>,
     /// Explicit sparse overrides mirroring `ThemeConfig` keys (`colors`,
     /// `radii`, `spacing`, `shadows`, `timing`, `focus_ring`, platform enums,
     /// and widget sub-themes).
@@ -142,6 +145,7 @@ impl ThemeDocument {
             seed: None,
             font_family: None,
             palette: BTreeMap::new(),
+            materials: BTreeMap::new(),
             overrides: serde_json::Map::new(),
         }
     }
@@ -227,6 +231,13 @@ impl ThemeDocument {
             }
         }
 
+        let mut materials = BTreeMap::new();
+        if let Some(mat_val) = map.remove("materials")
+            && let Ok(parsed) = serde_json::from_value::<BTreeMap<String, MaterialConfig>>(mat_val)
+        {
+            materials = parsed;
+        }
+
         Ok(Self {
             name,
             base,
@@ -234,6 +245,7 @@ impl ThemeDocument {
             seed,
             font_family,
             palette,
+            materials,
             overrides: map,
         })
     }
@@ -270,6 +282,11 @@ impl ThemeDocument {
                 pal.insert(k.clone(), serde_json::Value::String(format_color_hex(c)));
             }
             root.insert("palette".to_string(), serde_json::Value::Object(pal));
+        }
+        if !self.materials.is_empty()
+            && let Ok(mat_val) = serde_json::to_value(&self.materials)
+        {
+            root.insert("materials".to_string(), mat_val);
         }
         for (k, v) in &self.overrides {
             root.insert(k.clone(), v.clone());
@@ -379,12 +396,13 @@ impl ThemeDocument {
             .is_some_and(|m| m.contains_key(field))
     }
 
-    /// Clears all authored seed, font, palette, and field overrides while
-    /// keeping `name`, `base`, and `format`.
+    /// Clears all authored seed, font, palette, material, and field overrides
+    /// while keeping `name`, `base`, and `format`.
     pub fn reset_all_overrides(&mut self) {
         self.seed = None;
         self.font_family = None;
         self.palette.clear();
+        self.materials.clear();
         self.overrides.clear();
     }
 
@@ -404,6 +422,1077 @@ impl ThemeDocument {
             count += 1;
         }
         count
+    }
+
+    // ── Named Palette ($palette) Helpers ────────────────────────────────────
+
+    /// Adds or updates a named `$palette` entry (sanitizing the key to
+    /// lowercase ASCII identifiers). Returns the normalized key if valid.
+    pub fn set_palette_entry(&mut self, raw_name: &str, color: Color) -> Option<String> {
+        let key: String = raw_name
+            .trim()
+            .trim_start_matches('$')
+            .to_ascii_lowercase()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let key = key.trim_matches('_').to_string();
+        if key.is_empty() {
+            return None;
+        }
+        self.palette.insert(key.clone(), color);
+        Some(key)
+    }
+
+    /// Removes a `$palette` entry and replaces any `"$name"` references in
+    /// `overrides` with the entry's last resolved hex color so the theme never
+    /// becomes invalid on delete.
+    pub fn remove_palette_entry(&mut self, name: &str) {
+        let Some(fallback) = self.palette.remove(name) else {
+            return;
+        };
+        let needle = format!("${name}");
+        let replacement = format_color_hex(fallback);
+        fn replace_refs(val: &mut serde_json::Value, needle: &str, replacement: &str) {
+            match val {
+                serde_json::Value::String(s) if s == needle => {
+                    *s = replacement.to_string();
+                }
+                serde_json::Value::Object(m) => {
+                    for v in m.values_mut() {
+                        replace_refs(v, needle, replacement);
+                    }
+                }
+                serde_json::Value::Array(arr) => {
+                    for v in arr {
+                        replace_refs(v, needle, replacement);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for v in self.overrides.values_mut() {
+            replace_refs(v, &needle, &replacement);
+        }
+    }
+
+    /// Binds a semantic `[colors.<role>]` field to a `"$palette_name"` ref.
+    pub fn set_color_palette_ref(&mut self, role: ThemeColorRole, palette_name: &str) {
+        if self.palette.contains_key(palette_name) {
+            self.set_nested_field(
+                "colors",
+                role.key(),
+                serde_json::Value::String(format!("${palette_name}")),
+            );
+        }
+    }
+
+    /// Returns the `$palette` name referenced by `[colors.<role>]`, if any.
+    pub fn color_palette_ref(&self, role: ThemeColorRole) -> Option<&str> {
+        self.overrides
+            .get("colors")
+            .and_then(|v| v.as_object())
+            .and_then(|m| m.get(role.key()))
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.strip_prefix('$'))
+    }
+
+    // ── Widget Sub-Theme & Material Binding Helpers ─────────────────────────
+
+    /// Sets an explicit color override on a widget sub-theme field.
+    pub fn set_widget_color(&mut self, section: WidgetSection, field: &str, color: Color) {
+        self.set_nested_field(
+            section.key(),
+            field,
+            serde_json::Value::String(format_color_hex(color)),
+        );
+    }
+
+    /// Sets an explicit numeric override on a widget sub-theme field.
+    pub fn set_widget_f32(&mut self, section: WidgetSection, field: &str, value: f32) {
+        self.set_nested_field(section.key(), field, serde_json::json!(value));
+    }
+
+    /// Clears a single override field on a widget sub-theme.
+    pub fn clear_widget_field(&mut self, section: WidgetSection, field: &str) {
+        self.clear_nested_field(section.key(), field);
+    }
+
+    /// Returns `true` if `field` on `section` has an explicit override.
+    pub fn has_widget_field(&self, section: WidgetSection, field: &str) -> bool {
+        self.has_nested_field(section.key(), field)
+    }
+
+    /// Number of explicitly overridden fields on `section`.
+    pub fn section_override_count(&self, section: WidgetSection) -> usize {
+        self.overrides
+            .get(section.key())
+            .and_then(|v| v.as_object())
+            .map_or(0, serde_json::Map::len)
+    }
+
+    /// Clears every explicit override on `section` (pruning unused `$materials`).
+    pub fn clear_section_overrides(&mut self, section: WidgetSection) {
+        self.overrides.remove(section.key());
+        self.prune_unused_materials();
+    }
+
+    /// Binds `section.material` (`panel`, `menu`, or `tooltip`) to a named
+    /// project material via `"$<name>"`, or clears it when `material_name` is
+    /// `None`. Copies the material's `MaterialConfig` into `[materials.<name>]`
+    /// so the exported `.theme.toml` is self-contained.
+    pub fn bind_widget_material(
+        &mut self,
+        section: WidgetSection,
+        material_name: Option<&str>,
+        project_materials: &BTreeMap<String, MaterialDef>,
+    ) {
+        if !section.supports_material() {
+            return;
+        }
+        match material_name {
+            Some(name) => {
+                if let Some(def) = project_materials.get(name) {
+                    self.materials.insert(name.to_string(), def.config.clone());
+                    self.set_nested_field(
+                        section.key(),
+                        "material",
+                        serde_json::Value::String(format!("${name}")),
+                    );
+                }
+            }
+            None => {
+                self.clear_nested_field(section.key(), "material");
+            }
+        }
+        self.prune_unused_materials();
+    }
+
+    /// Returns the named `$material` currently bound to `section`, if any.
+    pub fn bound_widget_material(&self, section: WidgetSection) -> Option<&str> {
+        if !section.supports_material() {
+            return None;
+        }
+        self.overrides
+            .get(section.key())
+            .and_then(|v| v.as_object())
+            .and_then(|m| m.get("material"))
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.strip_prefix('$'))
+    }
+
+    /// Refreshes any linked `[materials.<name>]` entries from `project_materials`
+    /// so edits made in `WorkspaceMode::Materials` stay live in the theme.
+    pub fn sync_project_materials(&mut self, project_materials: &BTreeMap<String, MaterialDef>) {
+        for (name, cfg) in &mut self.materials {
+            if let Some(def) = project_materials.get(name) {
+                *cfg = def.config.clone();
+            }
+        }
+    }
+
+    fn prune_unused_materials(&mut self) {
+        let mut referenced = std::collections::HashSet::new();
+        for section in [
+            WidgetSection::Panel,
+            WidgetSection::Menu,
+            WidgetSection::Tooltip,
+        ] {
+            if let Some(name) = self.bound_widget_material(section) {
+                referenced.insert(name.to_string());
+            }
+        }
+        self.materials.retain(|k, _| referenced.contains(k));
+    }
+
+    /// Resolves a reference [`ThemeConfig`] for the Split Diff stage mode.
+    pub fn resolve_diff_reference(
+        &self,
+        target: &DiffTarget,
+        resolved: &ThemeConfig,
+    ) -> (String, ThemeConfig) {
+        match target {
+            DiffTarget::Base => {
+                let cfg = ThemeConfig::from_builtin(&self.base).unwrap_or_default();
+                (format!("Base: {}", builtin_display_name(&self.base)), cfg)
+            }
+            DiffTarget::InvertedPolarity => {
+                let mut seed = self
+                    .seed
+                    .clone()
+                    .unwrap_or_else(|| ThemeSeed::from_theme(&resolved.to_theme()));
+                seed.polarity = if seed.polarity.is_dark() {
+                    ThemePolarity::Light
+                } else {
+                    ThemePolarity::Dark
+                };
+                let label = if seed.polarity.is_dark() {
+                    "Dark Polarity".to_string()
+                } else {
+                    "Light Polarity".to_string()
+                };
+                let cfg = ThemeConfig::from_seed(Some(&self.base), seed).unwrap_or_default();
+                (label, cfg)
+            }
+            DiffTarget::Builtin(slug) => {
+                let cfg = ThemeConfig::from_builtin(slug).unwrap_or_default();
+                (builtin_display_name(slug).to_string(), cfg)
+            }
+        }
+    }
+}
+
+// =============================================================================
+// Split Diff Targets & Widget Section Descriptors
+// =============================================================================
+
+/// Reference theme compared against the active theme in Split Diff stage mode.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum DiffTarget {
+    /// The active theme's own `base = "..."` built-in theme.
+    #[default]
+    Base,
+    /// The active theme synthesized in the opposite Light/Dark polarity.
+    InvertedPolarity,
+    /// A specific built-in reference theme slug (e.g. `"frosted"`, `"obsidian"`).
+    Builtin(String),
+}
+
+impl DiffTarget {
+    /// Dropdown labels in display order.
+    pub const LABELS: &'static [&'static str] = &[
+        "Base Theme",
+        "Inverted Polarity",
+        "Frosted (Light)",
+        "Obsidian (Dark)",
+        "High Contrast",
+        "High Contrast Dark",
+    ];
+
+    /// Converts a dropdown index into a [`DiffTarget`].
+    pub fn from_index(idx: usize) -> Self {
+        match idx {
+            1 => Self::InvertedPolarity,
+            2 => Self::Builtin("frosted".to_string()),
+            3 => Self::Builtin("obsidian".to_string()),
+            4 => Self::Builtin("high_contrast".to_string()),
+            5 => Self::Builtin("high_contrast_dark".to_string()),
+            _ => Self::Base,
+        }
+    }
+}
+
+/// Grouping category for widget sub-theme sections.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WidgetCategory {
+    Actions,
+    Inputs,
+    Containers,
+    Navigation,
+    Overlays,
+    Data,
+    Feedback,
+}
+
+impl WidgetCategory {
+    /// Display label for the category badge.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Actions => "Actions",
+            Self::Inputs => "Inputs",
+            Self::Containers => "Containers",
+            Self::Navigation => "Navigation",
+            Self::Overlays => "Overlays",
+            Self::Data => "Data",
+            Self::Feedback => "Feedback",
+        }
+    }
+}
+
+/// Editable widget sub-theme sections in the Theme Editor's `Widgets` tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum WidgetSection {
+    #[default]
+    Button,
+    TextInput,
+    Checkbox,
+    Toggle,
+    Slider,
+    Panel,
+    List,
+    Menu,
+    Tabs,
+    Toast,
+    Table,
+    Dialog,
+    Tooltip,
+    Progress,
+    Toolbar,
+}
+
+impl WidgetSection {
+    /// All editable widget sub-theme sections in display order.
+    pub const ALL: &'static [Self] = &[
+        Self::Button,
+        Self::TextInput,
+        Self::Checkbox,
+        Self::Toggle,
+        Self::Slider,
+        Self::Panel,
+        Self::List,
+        Self::Menu,
+        Self::Tabs,
+        Self::Toast,
+        Self::Table,
+        Self::Dialog,
+        Self::Tooltip,
+        Self::Progress,
+        Self::Toolbar,
+    ];
+
+    /// Exact TOML/JSON table key in [`ThemeConfig`].
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Button => "button",
+            Self::TextInput => "text_input",
+            Self::Checkbox => "checkbox",
+            Self::Toggle => "toggle",
+            Self::Slider => "slider",
+            Self::Panel => "panel",
+            Self::List => "list",
+            Self::Menu => "menu",
+            Self::Tabs => "tabs",
+            Self::Toast => "toast",
+            Self::Table => "table",
+            Self::Dialog => "dialog",
+            Self::Tooltip => "tooltip",
+            Self::Progress => "progress",
+            Self::Toolbar => "toolbar",
+        }
+    }
+
+    /// Human-readable widget section name.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Button => "Button",
+            Self::TextInput => "Text Input",
+            Self::Checkbox => "Checkbox",
+            Self::Toggle => "Toggle",
+            Self::Slider => "Slider",
+            Self::Panel => "Panel",
+            Self::List => "List",
+            Self::Menu => "Menu",
+            Self::Tabs => "Tabs",
+            Self::Toast => "Toast",
+            Self::Table => "Table",
+            Self::Dialog => "Dialog",
+            Self::Tooltip => "Tooltip",
+            Self::Progress => "Progress",
+            Self::Toolbar => "Toolbar",
+        }
+    }
+
+    /// Category for badge display.
+    pub const fn category(self) -> WidgetCategory {
+        match self {
+            Self::Button | Self::Toolbar => WidgetCategory::Actions,
+            Self::TextInput | Self::Checkbox | Self::Toggle | Self::Slider => {
+                WidgetCategory::Inputs
+            }
+            Self::Panel | Self::Dialog => WidgetCategory::Containers,
+            Self::Tabs => WidgetCategory::Navigation,
+            Self::Menu | Self::Tooltip => WidgetCategory::Overlays,
+            Self::List | Self::Table => WidgetCategory::Data,
+            Self::Toast | Self::Progress => WidgetCategory::Feedback,
+        }
+    }
+
+    /// Returns `true` for the three widget sections that accept an optical
+    /// `material: Option<Material>` slot (`panel`, `menu`, `tooltip`).
+    pub const fn supports_material(self) -> bool {
+        matches!(self, Self::Panel | Self::Menu | Self::Tooltip)
+    }
+
+    /// Index inside [`Self::ALL`].
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|&s| s == self).unwrap_or(0)
+    }
+
+    /// Lookup from dropdown index.
+    pub fn from_index(idx: usize) -> Self {
+        Self::ALL.get(idx).copied().unwrap_or(Self::Button)
+    }
+}
+
+/// Typed value descriptor for an editable field on a widget sub-theme.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WidgetFieldKind {
+    /// Editable color slot.
+    Color(Color),
+    /// Editable numeric metric with bounded range and step.
+    Number {
+        value: f32,
+        min: f32,
+        max: f32,
+        step: f32,
+        precision: usize,
+    },
+}
+
+/// Single editable field descriptor returned by [`widget_section_specs`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WidgetFieldSpec {
+    /// Exact TOML/JSON field key within the widget's table.
+    pub field: &'static str,
+    /// Human-readable control label.
+    pub label: &'static str,
+    /// Current resolved value and editor type.
+    pub kind: WidgetFieldKind,
+}
+
+/// Returns the editable color and geometry fields for `section` populated from
+/// `resolved`.
+pub fn widget_section_specs(
+    section: WidgetSection,
+    resolved: &ThemeConfig,
+) -> Vec<WidgetFieldSpec> {
+    let c = &resolved.colors;
+    let col = |field: &'static str, label: &'static str, color: Color| WidgetFieldSpec {
+        field,
+        label,
+        kind: WidgetFieldKind::Color(color),
+    };
+    let num = |field: &'static str,
+               label: &'static str,
+               value: f32,
+               min: f32,
+               max: f32,
+               step: f32,
+               precision: usize| WidgetFieldSpec {
+        field,
+        label,
+        kind: WidgetFieldKind::Number {
+            value,
+            min,
+            max,
+            step,
+            precision,
+        },
+    };
+
+    match section {
+        WidgetSection::Button => {
+            let b = &resolved.button;
+            let pbg = b.primary_background.unwrap_or(c.primary);
+            vec![
+                col("primary_background", "Primary Fill", pbg),
+                col(
+                    "primary_hover",
+                    "Primary Hover",
+                    b.primary_hover.unwrap_or(pbg),
+                ),
+                col(
+                    "primary_pressed",
+                    "Primary Pressed",
+                    b.primary_pressed.unwrap_or(pbg),
+                ),
+                col(
+                    "primary_text",
+                    "Primary Ink",
+                    b.primary_text.unwrap_or_else(|| best_ink(pbg)),
+                ),
+                col(
+                    "secondary_background",
+                    "Secondary Fill",
+                    b.secondary_background.unwrap_or(Color::TRANSPARENT),
+                ),
+                col(
+                    "secondary_text",
+                    "Secondary Ink",
+                    b.secondary_text.unwrap_or(c.primary),
+                ),
+                col(
+                    "danger_background",
+                    "Danger Fill",
+                    b.danger_background.unwrap_or(c.error),
+                ),
+                col(
+                    "disabled_background",
+                    "Disabled Fill",
+                    b.disabled_background.unwrap_or(c.disabled),
+                ),
+                col(
+                    "disabled_text",
+                    "Disabled Ink",
+                    b.disabled_text.unwrap_or(c.text_tertiary),
+                ),
+                num(
+                    "corner_radius",
+                    "Corner Radius",
+                    b.corner_radius,
+                    0.0,
+                    24.0,
+                    0.5,
+                    1,
+                ),
+                num("height", "Height", b.height, 22.0, 52.0, 1.0, 0),
+                num(
+                    "border_width",
+                    "Border Width",
+                    b.border_width,
+                    0.0,
+                    4.0,
+                    0.5,
+                    1,
+                ),
+                num(
+                    "gradient_strength",
+                    "Gradient Strength",
+                    b.gradient_strength,
+                    0.0,
+                    0.25,
+                    0.01,
+                    2,
+                ),
+            ]
+        }
+        WidgetSection::TextInput => {
+            let t = &resolved.text_input;
+            vec![
+                col(
+                    "background",
+                    "Background",
+                    t.background.unwrap_or(c.surface),
+                ),
+                col("border_color", "Border", t.border_color.unwrap_or(c.border)),
+                col(
+                    "focus_border_color",
+                    "Focus Border",
+                    t.focus_border_color.unwrap_or(c.primary),
+                ),
+                col("text_color", "Text Ink", t.text_color.unwrap_or(c.text)),
+                col(
+                    "placeholder_color",
+                    "Placeholder",
+                    t.placeholder_color.unwrap_or(c.text_tertiary),
+                ),
+                col(
+                    "selection_color",
+                    "Selection Wash",
+                    t.selection_color.unwrap_or(c.selection),
+                ),
+                col(
+                    "cursor_color",
+                    "Caret Color",
+                    t.cursor_color.unwrap_or(c.primary),
+                ),
+                num(
+                    "corner_radius",
+                    "Corner Radius",
+                    t.corner_radius,
+                    0.0,
+                    24.0,
+                    0.5,
+                    1,
+                ),
+                num("height", "Height", t.height, 24.0, 52.0, 1.0, 0),
+                num(
+                    "border_width",
+                    "Border Width",
+                    t.border_width,
+                    0.0,
+                    4.0,
+                    0.5,
+                    1,
+                ),
+            ]
+        }
+        WidgetSection::Checkbox => {
+            let ch = &resolved.checkbox;
+            let chk = ch.checked_background.unwrap_or(c.primary);
+            vec![
+                col(
+                    "unchecked_background",
+                    "Unchecked Fill",
+                    ch.unchecked_background.unwrap_or(c.surface),
+                ),
+                col(
+                    "unchecked_border",
+                    "Unchecked Border",
+                    ch.unchecked_border.unwrap_or(c.text_secondary),
+                ),
+                col("checked_background", "Checked Fill", chk),
+                col(
+                    "check_color",
+                    "Checkmark Ink",
+                    ch.check_color.unwrap_or_else(|| best_ink(chk)),
+                ),
+                num("size", "Box Size", ch.size, 14.0, 28.0, 1.0, 0),
+                num(
+                    "corner_radius",
+                    "Corner Radius",
+                    ch.corner_radius,
+                    0.0,
+                    12.0,
+                    0.5,
+                    1,
+                ),
+            ]
+        }
+        WidgetSection::Toggle => {
+            let tg = &resolved.toggle;
+            vec![
+                col("on_color", "Track On", tg.on_color.unwrap_or(c.primary)),
+                col("off_color", "Track Off", tg.off_color.unwrap_or(c.disabled)),
+                col(
+                    "knob_color",
+                    "Knob Color",
+                    tg.knob_color.unwrap_or(Color::WHITE),
+                ),
+                col(
+                    "off_border_color",
+                    "Off Border",
+                    tg.off_border_color.unwrap_or(c.border),
+                ),
+                num(
+                    "track_width",
+                    "Track Width",
+                    tg.track_width,
+                    28.0,
+                    64.0,
+                    1.0,
+                    0,
+                ),
+                num(
+                    "track_height",
+                    "Track Height",
+                    tg.track_height,
+                    16.0,
+                    36.0,
+                    1.0,
+                    0,
+                ),
+            ]
+        }
+        WidgetSection::Slider => {
+            let sl = &resolved.slider;
+            vec![
+                col(
+                    "track_background",
+                    "Track Background",
+                    sl.track_background.unwrap_or(c.disabled),
+                ),
+                col(
+                    "track_fill",
+                    "Active Track Fill",
+                    sl.track_fill.unwrap_or(c.primary),
+                ),
+                num(
+                    "track_height",
+                    "Track Height",
+                    sl.track_height,
+                    2.0,
+                    12.0,
+                    0.5,
+                    1,
+                ),
+                num(
+                    "track_radius",
+                    "Track Radius",
+                    sl.track_radius,
+                    0.0,
+                    8.0,
+                    0.5,
+                    1,
+                ),
+            ]
+        }
+        WidgetSection::Panel => {
+            let p = &resolved.panel;
+            vec![
+                col(
+                    "background",
+                    "Background",
+                    p.background.unwrap_or(c.surface),
+                ),
+                col("border_color", "Border", p.border_color.unwrap_or(c.border)),
+                col(
+                    "shadow_color",
+                    "Shadow Color",
+                    p.shadow_color.unwrap_or(Color::BLACK.with_alpha(0.25)),
+                ),
+                num(
+                    "corner_radius",
+                    "Corner Radius",
+                    p.corner_radius,
+                    0.0,
+                    32.0,
+                    1.0,
+                    0,
+                ),
+                num(
+                    "border_width",
+                    "Border Width",
+                    p.border_width,
+                    0.0,
+                    4.0,
+                    0.5,
+                    1,
+                ),
+                num("padding", "Padding", p.padding, 0.0, 32.0, 1.0, 0),
+                num("glass_blur", "Glass Blur", p.glass_blur, 0.0, 40.0, 1.0, 0),
+                num("shadow", "Shadow Blur", p.shadow, 0.0, 36.0, 1.0, 0),
+            ]
+        }
+        WidgetSection::List => {
+            let l = &resolved.list;
+            let sbg = l.selected_background.unwrap_or(c.primary);
+            vec![
+                col(
+                    "hover_background",
+                    "Hover Fill",
+                    l.hover_background.unwrap_or(c.hover_overlay),
+                ),
+                col("selected_background", "Selected Fill", sbg),
+                col(
+                    "selected_text",
+                    "Selected Ink",
+                    l.selected_text.unwrap_or_else(|| best_ink(sbg)),
+                ),
+                col(
+                    "stripe_color",
+                    "Row Stripe",
+                    l.stripe_color.unwrap_or(c.row_stripe),
+                ),
+                num(
+                    "item_height",
+                    "Item Height",
+                    l.item_height,
+                    22.0,
+                    56.0,
+                    1.0,
+                    0,
+                ),
+                num(
+                    "item_radius",
+                    "Item Radius",
+                    l.item_radius,
+                    0.0,
+                    16.0,
+                    0.5,
+                    1,
+                ),
+                num(
+                    "highlight_inset",
+                    "Highlight Inset",
+                    l.highlight_inset,
+                    0.0,
+                    12.0,
+                    0.5,
+                    1,
+                ),
+            ]
+        }
+        WidgetSection::Menu => {
+            let m = &resolved.menu;
+            let sbg = m.selected_background.unwrap_or(c.primary);
+            vec![
+                col(
+                    "background",
+                    "Background",
+                    m.background.unwrap_or(c.surface_elevated),
+                ),
+                col("border_color", "Border", m.border_color.unwrap_or(c.border)),
+                col(
+                    "hover_background",
+                    "Hover Fill",
+                    m.hover_background.unwrap_or(sbg),
+                ),
+                col("selected_background", "Selected Fill", sbg),
+                col(
+                    "selected_text",
+                    "Selected Ink",
+                    m.selected_text.unwrap_or_else(|| best_ink(sbg)),
+                ),
+                col(
+                    "separator_color",
+                    "Separator",
+                    m.separator_color.unwrap_or(c.divider),
+                ),
+                col(
+                    "shortcut_color",
+                    "Shortcut Ink",
+                    m.shortcut_color.unwrap_or(c.text_secondary),
+                ),
+                num(
+                    "corner_radius",
+                    "Corner Radius",
+                    m.corner_radius,
+                    0.0,
+                    20.0,
+                    0.5,
+                    1,
+                ),
+                num(
+                    "item_radius",
+                    "Item Radius",
+                    m.item_radius,
+                    0.0,
+                    12.0,
+                    0.5,
+                    1,
+                ),
+                num("glass_blur", "Glass Blur", m.glass_blur, 0.0, 40.0, 1.0, 0),
+            ]
+        }
+        WidgetSection::Tabs => {
+            let tb = &resolved.tabs;
+            vec![
+                col(
+                    "indicator_color",
+                    "Indicator",
+                    tb.indicator_color.unwrap_or(c.primary),
+                ),
+                col(
+                    "active_text",
+                    "Active Ink",
+                    tb.active_text.unwrap_or(c.primary),
+                ),
+                col(
+                    "inactive_text",
+                    "Inactive Ink",
+                    tb.inactive_text.unwrap_or(c.text_secondary),
+                ),
+                col(
+                    "hover_background",
+                    "Hover Fill",
+                    tb.hover_background.unwrap_or(c.hover_overlay),
+                ),
+                num("height", "Height", tb.height, 26.0, 52.0, 1.0, 0),
+                num(
+                    "indicator_height",
+                    "Indicator Thickness",
+                    tb.indicator_height,
+                    1.0,
+                    6.0,
+                    0.5,
+                    1,
+                ),
+            ]
+        }
+        WidgetSection::Toast => {
+            let ts = &resolved.toast;
+            vec![
+                col(
+                    "background",
+                    "Background",
+                    ts.background.unwrap_or(c.surface_elevated),
+                ),
+                col("text_color", "Text Ink", ts.text_color.unwrap_or(c.text)),
+                col(
+                    "info_background",
+                    "Info Fill",
+                    ts.info_background.unwrap_or(c.primary),
+                ),
+                col(
+                    "success_background",
+                    "Success Fill",
+                    ts.success_background.unwrap_or(c.success),
+                ),
+                col(
+                    "warning_background",
+                    "Warning Fill",
+                    ts.warning_background.unwrap_or(c.warning),
+                ),
+                col(
+                    "error_background",
+                    "Error Fill",
+                    ts.error_background.unwrap_or(c.error),
+                ),
+                num(
+                    "corner_radius",
+                    "Corner Radius",
+                    ts.corner_radius,
+                    0.0,
+                    24.0,
+                    0.5,
+                    1,
+                ),
+            ]
+        }
+        WidgetSection::Table => {
+            let tbl = &resolved.table;
+            vec![
+                col(
+                    "header_background",
+                    "Header Fill",
+                    tbl.header_background.unwrap_or(c.surface),
+                ),
+                col(
+                    "header_text_color",
+                    "Header Ink",
+                    tbl.header_text_color.unwrap_or(c.text_secondary),
+                ),
+                col(
+                    "border_color",
+                    "Border",
+                    tbl.border_color.unwrap_or(c.divider),
+                ),
+                col(
+                    "stripe_color",
+                    "Stripe Fill",
+                    tbl.stripe_color.unwrap_or(c.row_stripe),
+                ),
+                col(
+                    "resize_handle_color",
+                    "Resize Handle",
+                    tbl.resize_handle_color.unwrap_or(c.primary),
+                ),
+                num(
+                    "header_height",
+                    "Header Height",
+                    tbl.header_height,
+                    24.0,
+                    52.0,
+                    1.0,
+                    0,
+                ),
+                num(
+                    "row_height",
+                    "Row Height",
+                    tbl.row_height,
+                    22.0,
+                    52.0,
+                    1.0,
+                    0,
+                ),
+            ]
+        }
+        WidgetSection::Dialog => {
+            let d = &resolved.dialog;
+            vec![
+                col(
+                    "background",
+                    "Background",
+                    d.background.unwrap_or(c.surface_elevated),
+                ),
+                col("border_color", "Border", d.border_color.unwrap_or(c.border)),
+                col("title_color", "Title Ink", d.title_color.unwrap_or(c.text)),
+                col(
+                    "body_color",
+                    "Body Ink",
+                    d.body_color.unwrap_or(c.text_secondary),
+                ),
+                num(
+                    "corner_radius",
+                    "Corner Radius",
+                    d.corner_radius,
+                    0.0,
+                    28.0,
+                    1.0,
+                    0,
+                ),
+                num("padding", "Padding", d.padding, 8.0, 40.0, 1.0, 0),
+            ]
+        }
+        WidgetSection::Tooltip => {
+            let tt = &resolved.tooltip;
+            vec![
+                col(
+                    "background",
+                    "Background",
+                    tt.background.unwrap_or(c.surface_elevated),
+                ),
+                col("text_color", "Text Ink", tt.text_color.unwrap_or(c.text)),
+                col(
+                    "border_color",
+                    "Border",
+                    tt.border_color.unwrap_or(c.border),
+                ),
+                num(
+                    "corner_radius",
+                    "Corner Radius",
+                    tt.corner_radius,
+                    0.0,
+                    16.0,
+                    0.5,
+                    1,
+                ),
+                num(
+                    "border_width",
+                    "Border Width",
+                    tt.border_width,
+                    0.0,
+                    3.0,
+                    0.5,
+                    1,
+                ),
+            ]
+        }
+        WidgetSection::Progress => {
+            let pr = &resolved.progress;
+            vec![
+                col(
+                    "track_color",
+                    "Track Fill",
+                    pr.track_color.unwrap_or(c.disabled),
+                ),
+                col("fill_color", "Bar Fill", pr.fill_color.unwrap_or(c.primary)),
+                col(
+                    "spinner_color",
+                    "Spinner Color",
+                    pr.spinner_color.unwrap_or(c.primary),
+                ),
+                num("bar_height", "Bar Height", pr.bar_height, 2.0, 16.0, 0.5, 1),
+                num("bar_radius", "Bar Radius", pr.bar_radius, 0.0, 8.0, 0.5, 1),
+            ]
+        }
+        WidgetSection::Toolbar => {
+            let tb = &resolved.toolbar;
+            vec![
+                col(
+                    "background",
+                    "Background",
+                    tb.background.unwrap_or(c.surface),
+                ),
+                col(
+                    "border_color",
+                    "Border",
+                    tb.border_color.unwrap_or(c.border),
+                ),
+                col(
+                    "separator_color",
+                    "Separator",
+                    tb.separator_color.unwrap_or(c.divider),
+                ),
+                col(
+                    "active_background",
+                    "Active Pill Fill",
+                    tb.active_background.unwrap_or(c.selection),
+                ),
+                col(
+                    "active_text",
+                    "Active Ink",
+                    tb.active_text.unwrap_or(c.primary),
+                ),
+                num("height", "Height", tb.height, 28.0, 56.0, 1.0, 0),
+                num(
+                    "item_radius",
+                    "Item Radius",
+                    tb.item_radius,
+                    0.0,
+                    14.0,
+                    0.5,
+                    1,
+                ),
+            ]
+        }
     }
 }
 
@@ -649,5 +1738,77 @@ mod tests {
         doc.reset_all_overrides();
         assert_eq!(doc.override_count(), 0);
         assert_eq!(doc.base, "frosted");
+    }
+
+    #[test]
+    fn palette_refs_and_material_bindings_roundtrip_and_prune() {
+        let mut doc = ThemeDocument::from_builtin("obsidian");
+        let key = doc
+            .set_palette_entry("Brand Gold", Color::hex(0xF1CF88))
+            .expect("normalized key");
+        assert_eq!(key, "brand_gold");
+        doc.set_color_palette_ref(ThemeColorRole::Primary, &key);
+        assert_eq!(
+            doc.color_palette_ref(ThemeColorRole::Primary),
+            Some("brand_gold")
+        );
+
+        let mut mats = BTreeMap::new();
+        let mut def = MaterialDef::default();
+        def.config.corner_smoothing = 0.65;
+        mats.insert("Panel Glass".to_string(), def);
+        doc.bind_widget_material(WidgetSection::Panel, Some("Panel Glass"), &mats);
+        assert_eq!(
+            doc.bound_widget_material(WidgetSection::Panel),
+            Some("Panel Glass")
+        );
+
+        let toml_src = doc.to_source().expect("serializes");
+        let reparsed =
+            ThemeDocument::from_source("Test", ThemeFileFormat::Toml, &toml_src).expect("parses");
+        let resolved = reparsed.resolve().expect("resolves");
+        assert_eq!(format_color_hex(resolved.colors.primary), "#F1CF88");
+        assert!(resolved.panel.material.is_some());
+
+        // Deleting palette entry replaces $ref with concrete hex so theme stays valid.
+        let mut doc2 = reparsed;
+        doc2.remove_palette_entry("brand_gold");
+        assert_eq!(doc2.color_palette_ref(ThemeColorRole::Primary), None);
+        assert_eq!(
+            format_color_hex(doc2.resolve().expect("still valid").colors.primary),
+            "#F1CF88"
+        );
+
+        // Unbinding material prunes unused [materials] entry.
+        doc2.bind_widget_material(WidgetSection::Panel, None, &mats);
+        assert!(doc2.materials.is_empty());
+    }
+
+    #[test]
+    fn diff_target_inverted_polarity_flips_light_dark() {
+        let doc = ThemeDocument::from_builtin("obsidian");
+        let resolved = doc.resolve().expect("resolves");
+        let (lbl, inverted) = doc.resolve_diff_reference(&DiffTarget::InvertedPolarity, &resolved);
+        assert_eq!(lbl, "Light Polarity");
+        assert!(inverted.colors.background.luminance() > 0.5);
+    }
+
+    #[test]
+    fn widget_section_specs_and_overrides_work() {
+        let mut doc = ThemeDocument::from_builtin("obsidian");
+        doc.set_widget_f32(WidgetSection::Button, "corner_radius", 14.0);
+        doc.set_widget_color(
+            WidgetSection::Button,
+            "primary_background",
+            Color::hex(0x22AA88),
+        );
+        assert_eq!(doc.section_override_count(WidgetSection::Button), 2);
+        let resolved = doc.resolve().expect("resolves");
+        assert_eq!(resolved.button.corner_radius, 14.0);
+        let specs = widget_section_specs(WidgetSection::Button, &resolved);
+        assert!(specs.len() >= 10);
+
+        doc.clear_section_overrides(WidgetSection::Button);
+        assert_eq!(doc.section_override_count(WidgetSection::Button), 0);
     }
 }
