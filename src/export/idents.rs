@@ -291,6 +291,34 @@ pub(super) fn field_ident(name: &str) -> String {
     ident
 }
 
+/// Cargo/Windows-reserved package names that Cargo rejects even though they are
+/// not Rust keywords.
+const RESERVED_CRATE_NAMES: &[&str] = &[
+    "test", "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7",
+    "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+];
+
+/// Converts a project display name to a valid kebab-case Cargo crate and binary
+/// name (`"Order History"` → `"order-history"`, empty → `"lumina-app"`).
+///
+/// Reuses [`to_pascal`] and [`to_snake`] so word boundaries match the rest of
+/// the code generator. Guarantees a leading ASCII letter and avoids Rust
+/// keywords and Windows/Cargo-reserved package names.
+pub fn crate_slug(name: &str) -> String {
+    let snake = to_snake(&to_pascal(name));
+    if snake.is_empty() {
+        return "lumina-app".to_string();
+    }
+    let slug = snake.replace('_', "-");
+    if slug.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        return format!("lumina-{slug}");
+    }
+    if KEYWORDS.contains(&snake.as_str()) || RESERVED_CRATE_NAMES.contains(&slug.as_str()) {
+        return format!("{slug}-app");
+    }
+    slug
+}
+
 /// Hands out unique identifiers: returns the requested base if free, otherwise
 /// appends the smallest numeric suffix that is (`base2`, `base3`, …, design §9).
 pub(super) struct Deduper {
@@ -473,5 +501,22 @@ mod tests {
         let map = IdentMap::build(&project);
         assert_eq!(map.handler_fn("Save Now"), Some("save_now"));
         assert_eq!(map.handler_fn("save-now"), Some("save_now2"));
+    }
+
+    #[test]
+    fn crate_slug_produces_valid_kebab_package_names() {
+        assert_eq!(crate_slug("Order History"), "order-history");
+        assert_eq!(crate_slug("Demo App"), "demo-app");
+        assert_eq!(crate_slug("Minimal"), "minimal");
+        assert_eq!(crate_slug("orderHistory"), "order-history");
+        assert_eq!(crate_slug("My_CoolApp2"), "my-cool-app2");
+        assert_eq!(crate_slug(""), "lumina-app");
+        assert_eq!(crate_slug("   ---   "), "lumina-app");
+        assert_eq!(crate_slug("日本"), "lumina-app");
+        assert_eq!(crate_slug("2nd App"), "lumina-2nd-app");
+        assert_eq!(crate_slug("match"), "match-app");
+        assert_eq!(crate_slug("self"), "self-app");
+        assert_eq!(crate_slug("test"), "test-app");
+        assert_eq!(crate_slug("CON"), "con-app");
     }
 }

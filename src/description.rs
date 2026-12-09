@@ -1473,6 +1473,26 @@ pub struct Project {
     /// The theme used to render canvas widgets (not the builder chrome).
     #[serde(default)]
     pub app_theme: AppTheme,
+
+    /// Remembered export settings (output crate directory).
+    #[serde(default, skip_serializing_if = "ExportSettings::is_empty")]
+    pub export: ExportSettings,
+}
+
+/// Persisted export configuration stored on a `.lumina` project file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportSettings {
+    /// Last exported Cargo crate directory. Stored relative to the `.lumina`
+    /// file's parent directory when underneath it, or absolute otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory: Option<String>,
+}
+
+impl ExportSettings {
+    /// Returns `true` when no export settings have been persisted yet.
+    pub fn is_empty(&self) -> bool {
+        self.directory.is_none()
+    }
 }
 
 /// Project metadata (name, description, authors, version).
@@ -1515,6 +1535,7 @@ impl Project {
             },
             screens: vec![Screen::start("Main")],
             app_theme: AppTheme::default(),
+            export: ExportSettings::default(),
         }
     }
 
@@ -2196,6 +2217,22 @@ mod tests {
         assert_eq!(p.screens.len(), 1);
         assert!(!p.screens[0].is_start); // default is false
         assert!(p.screens[0].root.children.is_empty());
+        assert!(p.export.is_empty());
+    }
+
+    #[test]
+    fn project_export_settings_omitted_when_empty_and_roundtrips_when_set() {
+        let mut project = Project::new("App");
+        let empty_json = serde_json::to_string(&project).unwrap();
+        assert!(
+            !empty_json.contains("\"export\""),
+            "empty export settings should be omitted from JSON"
+        );
+
+        project.export.directory = Some("export/app".to_string());
+        let json = serde_json::to_string_pretty(&project).unwrap();
+        let restored: Project = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.export.directory.as_deref(), Some("export/app"));
     }
 
     // ── Screens & Navigation ────────────────────────────────────────
@@ -2219,6 +2256,7 @@ mod tests {
             },
             screens: vec![Screen::new("Only")],
             app_theme: AppTheme::default(),
+            export: ExportSettings::default(),
         };
         // "Only" has is_start=false, but it's the first screen
         assert_eq!(project.start_screen().unwrap().name, "Only");

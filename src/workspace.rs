@@ -1575,6 +1575,7 @@ impl Workspace {
         self.canvas.selection.update(|s| s.clear());
         self.canvas.zoom_to_fit();
         self.undo.borrow_mut().clear();
+        self.export_dialog.reset_for_project();
         *self.file.borrow_mut() = new_file;
         self.file_revision.update(|r| *r += 1);
     }
@@ -1954,19 +1955,33 @@ impl Workspace {
         crate::keyboard_directory::build_keyboard_directory(&self.keyboard_directory)
     }
 
-    /// Opens the Export to Rust dialog, seeding a default output folder from
-    /// the current project's directory (or the user's configured default save
-    /// directory) when none has been chosen yet this session.
+    /// Opens the Export Crate dialog, seeding the output folder from the
+    /// project's remembered `export.directory` if set, otherwise from the
+    /// project's directory (or configured default save directory) plus the
+    /// crate slug.
     pub fn open_export(&self) {
         #[cfg(not(target_arch = "wasm32"))]
         let default_dir = {
-            let proj_name = sanitize_filename(&self.project.get_untracked().metadata.name);
-            self.last_used_directory().map(|base| {
-                base.join(&proj_name)
-                    .join("src")
-                    .to_string_lossy()
-                    .into_owned()
-            })
+            let project = self.project.get_untracked();
+            if let Some(stored) = project.export.directory.as_deref() {
+                let stored_path = std::path::Path::new(stored);
+                let resolved = if stored_path.is_relative() {
+                    self.file
+                        .borrow()
+                        .path
+                        .as_ref()
+                        .and_then(|p| p.parent())
+                        .map(|parent| parent.join(stored_path))
+                        .unwrap_or_else(|| stored_path.to_path_buf())
+                } else {
+                    stored_path.to_path_buf()
+                };
+                Some(resolved.to_string_lossy().into_owned())
+            } else {
+                let slug = crate::export::crate_slug(&project.metadata.name);
+                self.last_used_directory()
+                    .map(|base| base.join(&slug).to_string_lossy().into_owned())
+            }
         };
         #[cfg(target_arch = "wasm32")]
         let default_dir: Option<String> = None;
@@ -1974,12 +1989,45 @@ impl Workspace {
         self.export_dialog.open(default_dir.as_deref());
     }
 
-    /// Builds the Export to Rust modal overlay.
+    /// Persists the last exported crate directory on the project (relative to
+    /// the `.lumina` file's parent when underneath it, absolute otherwise).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn remember_export_directory(&self, exported_dir: &str) {
+        let exported_path = std::path::Path::new(exported_dir);
+        let stored = self
+            .file
+            .borrow()
+            .path
+            .as_ref()
+            .and_then(|p| p.parent())
+            .and_then(|parent| exported_path.strip_prefix(parent).ok())
+            .filter(|rel| !rel.as_os_str().is_empty())
+            .map(|rel| rel.to_string_lossy().into_owned())
+            .unwrap_or_else(|| exported_dir.to_string());
+
+        let unchanged =
+            self.project.get_untracked().export.directory.as_deref() == Some(stored.as_str());
+        if !unchanged {
+            self.project.update(|p| {
+                p.export.directory = Some(stored);
+            });
+            self.file_revision.update(|r| *r += 1);
+        }
+    }
+
+    /// Builds the Export Crate modal overlay.
     fn build_export_modal(&self) -> View {
         let proj = self.project.clone();
+        let ws = self.clone();
         crate::export_dialog::build_export_dialog(
             &self.export_dialog,
             Rc::new(move || proj.get_untracked()),
+            Rc::new(move |dir| {
+                #[cfg(not(target_arch = "wasm32"))]
+                ws.remember_export_directory(dir);
+                #[cfg(target_arch = "wasm32")]
+                let _ = (&ws, dir);
+            }),
         )
     }
 
@@ -3756,6 +3804,46 @@ mod tests {
             generated.app_rs.contains("pub fn create_task(")
                 && generated.app_rs.contains("pub fn save_settings("),
             "wired handlers should generate stubs in app.rs"
+        );
+        assert_eq!(generated.crate_name, "taskflow");
+        assert!(generated.cargo_toml.contains("name = \"taskflow\""));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn export_directory_remembers_relative_and_absolute_paths() {
+        let ws = test_workspace();
+        let project = Project::new("Order History");
+        let file = ProjectFile::loaded(
+            std::path::PathBuf::from("/tmp/studio/order-history.lumina"),
+            &project,
+        );
+        ws.replace_project(project, file);
+
+        // Exporting underneath the project file's parent stores a relative path.
+        ws.remember_export_directory("/tmp/studio/crates/order-history");
+        assert_eq!(
+            ws.project.get_untracked().export.directory.as_deref(),
+            Some("crates/order-history")
+        );
+        ws.export_dialog.reset_for_project();
+        ws.open_export();
+        assert_eq!(
+            ws.export_dialog.output_dir.get_untracked(),
+            "/tmp/studio/crates/order-history"
+        );
+
+        // Exporting outside the project file's parent stores the absolute path.
+        ws.remember_export_directory("/tmp/other-root/order-history");
+        assert_eq!(
+            ws.project.get_untracked().export.directory.as_deref(),
+            Some("/tmp/other-root/order-history")
+        );
+        ws.export_dialog.reset_for_project();
+        ws.open_export();
+        assert_eq!(
+            ws.export_dialog.output_dir.get_untracked(),
+            "/tmp/other-root/order-history"
         );
     }
 

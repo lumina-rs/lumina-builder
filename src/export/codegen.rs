@@ -27,21 +27,30 @@ use std::fmt::Write as _;
 use crate::description::{AppTheme, EventAction, NavMode, Project};
 
 use super::ExportError;
-use super::idents::IdentMap;
+use super::idents::{IdentMap, crate_slug};
 use super::tree::{LoweredTree, Lowerer, UiField};
 
-/// The three generated source files.
+/// The generated files that make up a standalone Cargo crate.
 pub(super) struct RenderedFiles {
+    pub(super) crate_name: String,
+    pub(super) cargo_toml: String,
+    pub(super) index_html: String,
+    pub(super) gitignore: String,
     pub(super) ui_rs: String,
     pub(super) app_rs: String,
     pub(super) main_rs: String,
 }
 
-/// Resolves every screen's events, then emits all three files. The single entry
-/// point [`super::generate`] calls.
+/// Resolves every screen's events, then emits every file of the exported crate.
+/// The single entry point [`super::generate`] calls.
 pub(super) fn render(project: &Project, idents: &IdentMap) -> Result<RenderedFiles, ExportError> {
     let resolved = resolve_screens(project, idents)?;
+    let crate_name = crate_slug(&project.metadata.name);
     Ok(RenderedFiles {
+        cargo_toml: cargo_toml(project, &crate_name),
+        index_html: index_html(project, &crate_name),
+        gitignore: gitignore(),
+        crate_name,
         ui_rs: ui_rs(&resolved),
         app_rs: app_rs(idents, !resolved.ui_fields.is_empty()),
         main_rs: main_rs(project),
@@ -518,6 +527,184 @@ fn window_size(project: &Project) -> (u32, u32) {
     }
 }
 
+// =============================================================================
+// Cargo.toml, index.html, .gitignore
+// =============================================================================
+
+/// Escapes a string for a TOML basic string (`"..."`). Preserves valid UTF-8
+/// directly and escapes quotes, backslashes, and control characters using TOML
+/// `\uXXXX` escapes.
+fn escape_toml_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => {
+                let _ = write!(out, "\\u{:04X}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Returns `version` trimmed if it is a valid Cargo SemVer string
+/// (`MAJOR.MINOR.PATCH` with optional `-pre` / `+build`), otherwise `"0.1.0"`.
+fn sanitize_semver(raw: &str) -> &str {
+    let s = raw.trim();
+    let (core, rest) = match s.find(['-', '+']) {
+        Some(idx) => (&s[..idx], &s[idx..]),
+        None => (s, ""),
+    };
+    let mut parts = core.split('.');
+    let valid_num = |p: Option<&str>| -> bool {
+        let Some(p) = p else { return false };
+        !p.is_empty()
+            && p.bytes().all(|b| b.is_ascii_digit())
+            && (p.len() == 1 || !p.starts_with('0'))
+    };
+    let core_ok = valid_num(parts.next())
+        && valid_num(parts.next())
+        && valid_num(parts.next())
+        && parts.next().is_none();
+    if !core_ok {
+        return "0.1.0";
+    }
+    // Validate optional `-prerelease` and `+build` segments so Cargo's manifest
+    // parser cannot reject the version.
+    if !rest.is_empty() {
+        let valid_ident = |seg: &str| {
+            !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        };
+        let (pre, build) = if let Some(after_dash) = rest.strip_prefix('-') {
+            match after_dash.split_once('+') {
+                Some((p, b)) => (Some(p), Some(b)),
+                None => (Some(after_dash), None),
+            }
+        } else if let Some(after_plus) = rest.strip_prefix('+') {
+            (None, Some(after_plus))
+        } else {
+            return "0.1.0";
+        };
+        if let Some(p) = pre
+            && !p.split('.').all(valid_ident)
+        {
+            return "0.1.0";
+        }
+        if let Some(b) = build
+            && !b.split('.').all(valid_ident)
+        {
+            return "0.1.0";
+        }
+    }
+    s
+}
+
+/// Emits `Cargo.toml` for the exported standalone crate (scaffolded once, then
+/// user-owned). Declares both `lumina` (`lumina-engine`) and `lumina-ui` as
+/// direct dependencies because `ui.rs` imports core types not re-exported by
+/// `lumina_ui::prelude`.
+fn cargo_toml(project: &Project, crate_name: &str) -> String {
+    let version = sanitize_semver(&project.metadata.app_version);
+    let mut out = String::new();
+    out.push_str("[package]\n");
+    let _ = writeln!(out, "name = \"{crate_name}\"");
+    let _ = writeln!(out, "version = \"{version}\"");
+    out.push_str("edition = \"2024\"\n");
+
+    let desc = project.metadata.description.trim();
+    if !desc.is_empty() {
+        let _ = writeln!(out, "description = \"{}\"", escape_toml_str(desc));
+    }
+
+    let authors: Vec<String> = project
+        .metadata
+        .authors
+        .iter()
+        .map(|a| a.trim())
+        .filter(|a| !a.is_empty())
+        .map(|a| format!("\"{}\"", escape_toml_str(a)))
+        .collect();
+    if !authors.is_empty() {
+        let _ = writeln!(out, "authors = [{}]", authors.join(", "));
+    }
+
+    out.push('\n');
+    out.push_str("# Standalone crate; prevents Cargo from joining an enclosing workspace.\n");
+    out.push_str("[workspace]\n\n");
+    out.push_str("[[bin]]\n");
+    let _ = writeln!(out, "name = \"{crate_name}\"");
+    out.push_str("path = \"src/main.rs\"\n\n");
+    out.push_str(
+        "# Lumina is not yet published to crates.io; path dependencies expect this crate\n",
+    );
+    out.push_str("# to sit beside the `lumina` and `lumina-ui` checkouts. Adjust these paths if\n");
+    out.push_str("# you exported elsewhere, or switch to version strings once published.\n");
+    out.push_str("[dependencies]\n");
+    out.push_str("lumina = { package = \"lumina-engine\", path = \"../lumina\" }\n");
+    out.push_str("lumina-ui = { path = \"../lumina-ui\" }\n");
+    out
+}
+
+/// Escapes text for HTML element content (`<title>...</title>`).
+fn escape_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Emits `index.html` — the Trunk shell for `trunk serve` / `trunk build`
+/// (wasm32 target). Background color matches the project's designed theme to
+/// avoid a flash before the canvas mounts.
+fn index_html(project: &Project, fallback_title: &str) -> String {
+    let raw_title = project.metadata.name.trim();
+    let title = escape_html(if raw_title.is_empty() {
+        fallback_title
+    } else {
+        raw_title
+    });
+    let bg = match project.app_theme {
+        AppTheme::Frosted => "#f5f5f7",
+        AppTheme::Obsidian => "#1a1a1a",
+        AppTheme::HighContrast => "#000000",
+    };
+    format!(
+        "<!DOCTYPE html>\n\
+         <html lang=\"en\">\n\
+         <head>\n\
+         \x20   <meta charset=\"utf-8\">\n\
+         \x20   <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n\
+         \x20   <title>{title}</title>\n\
+         \x20   <style>\n\
+         \x20       * {{ margin: 0; padding: 0; box-sizing: border-box; }}\n\
+         \x20       html, body {{ width: 100%; height: 100%; overflow: hidden; background: {bg}; }}\n\
+         \x20   </style>\n\
+         </head>\n\
+         <body>\n\
+         \x20   <link data-trunk rel=\"rust\" data-wasm-opt=\"z\" />\n\
+         </body>\n\
+         </html>\n"
+    )
+}
+
+/// Emits `.gitignore` for the exported crate.
+fn gitignore() -> String {
+    "/target\n/dist\n".to_string()
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -632,5 +819,46 @@ mod tests {
         s.height = 1000.0;
         project.screens = vec![s];
         assert_eq!(window_size(&project), (200, 1000));
+    }
+
+    #[test]
+    fn sanitize_semver_accepts_valid_and_falls_back_on_invalid() {
+        assert_eq!(sanitize_semver("0.1.0"), "0.1.0");
+        assert_eq!(
+            sanitize_semver(" 1.2.3-rc.1+build.4 "),
+            "1.2.3-rc.1+build.4"
+        );
+        assert_eq!(sanitize_semver(""), "0.1.0");
+        assert_eq!(sanitize_semver("1.0"), "0.1.0");
+        assert_eq!(sanitize_semver("01.2.3"), "0.1.0");
+        assert_eq!(sanitize_semver("1.2.3-"), "0.1.0");
+        assert_eq!(sanitize_semver("1.2.3+"), "0.1.0");
+        assert_eq!(sanitize_semver("v1.2.3"), "0.1.0");
+    }
+
+    #[test]
+    fn cargo_toml_includes_optional_metadata_when_present() {
+        let mut project = Project::new("Order History");
+        project.metadata.app_version = "1.4.2".to_string();
+        project.metadata.description = "Tracks \"all\" orders".to_string();
+        project.metadata.authors = vec!["Ada <ada@example.com>".to_string()];
+
+        let toml = cargo_toml(&project, "order-history");
+        assert!(toml.contains("name = \"order-history\""));
+        assert!(toml.contains("version = \"1.4.2\""));
+        assert!(toml.contains("description = \"Tracks \\\"all\\\" orders\""));
+        assert!(toml.contains("authors = [\"Ada <ada@example.com>\"]"));
+        assert!(toml.contains("[workspace]"));
+        assert!(toml.contains("lumina = { package = \"lumina-engine\", path = \"../lumina\" }"));
+        assert!(toml.contains("lumina-ui = { path = \"../lumina-ui\" }"));
+    }
+
+    #[test]
+    fn index_html_escapes_title_and_tracks_theme_background() {
+        let mut project = Project::new("A & B <App>");
+        project.app_theme = AppTheme::Obsidian;
+        let html = index_html(&project, "a-b-app");
+        assert!(html.contains("<title>A &amp; B &lt;App&gt;</title>"));
+        assert!(html.contains("background: #1a1a1a;"));
     }
 }

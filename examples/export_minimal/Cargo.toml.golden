@@ -1,0 +1,18 @@
+[package]
+name = "minimal"
+version = "0.1.0"
+edition = "2024"
+
+# Standalone crate; prevents Cargo from joining an enclosing workspace.
+[workspace]
+
+[[bin]]
+name = "minimal"
+path = "src/main.rs"
+
+# Lumina is not yet published to crates.io; path dependencies expect this crate
+# to sit beside the `lumina` and `lumina-ui` checkouts. Adjust these paths if
+# you exported elsewhere, or switch to version strings once published.
+[dependencies]
+lumina = { package = "lumina-engine", path = "../lumina" }
+lumina-ui = { path = "../lumina-ui" }

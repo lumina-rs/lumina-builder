@@ -1,22 +1,27 @@
 #![allow(dead_code)] // Public export API; wired into the workspace UI in a later slice.
 
-//! Export — Rust source generation from the description format.
+//! Export — standalone Cargo crate generation from the description format.
 //!
-//! [`generate`] turns a [`Project`](crate::description::Project) into the three
-//! source files of an exported app:
+//! [`generate`] turns a [`Project`](crate::description::Project) into every
+//! file of a compilable Cargo crate:
 //!
-//! - **`ui.rs`** — generated, overwritten every export: the `Screen` route enum,
-//!   the `UiState` holding the designed controls' values, and the `view` /
+//! - **`Cargo.toml`** — user-owned, scaffolded once: standalone `[workspace]`
+//!   crate declaring `lumina` (`lumina-engine`) and `lumina-ui`.
+//! - **`index.html`** — user-owned, scaffolded once: Trunk shell for web builds.
+//! - **`.gitignore`** — user-owned, scaffolded once (`/target`, `/dist`).
+//! - **`src/ui.rs`** — generated, overwritten every export: the `Screen` route
+//!   enum, the `UiState` holding the designed controls' values, and the `view` /
 //!   `screen_label` / per-screen functions, each a screen's widget tree.
-//! - **`app.rs`** — user-owned, scaffolded once: `AppState`, `AppState::new`
+//! - **`src/app.rs`** — user-owned, scaffolded once: `AppState`, `AppState::new`
 //!   (seeds the start screen and `UiState`), and one handler per named event.
-//! - **`main.rs`** — generated glue: the `app(..).build(..).run()` runner, the
-//!   designed theme installed before the first build, and Escape bound to back.
+//! - **`src/main.rs`** — generated glue: the `app(..).build(..).run()` runner,
+//!   the designed theme installed before the first build, and Escape bound to
+//!   back.
 //!
 //! The model is signal-native: a `NavigateTo` lowers to a direct `state.nav.push`
 //! / `replace_top` / `set_root` call (per [`NavMode`](crate::description::NavMode));
-//! a named event lowers to a call to a user-owned handler in `app.rs`. There is
-//! no message enum or dispatch loop — handlers mutate signals, the way every
+//! a named event lowers to a call to a user-owned handler in `src/app.rs`. There
+//! is no message enum or dispatch loop — handlers mutate signals, the way every
 //! lumina-ui app does. The full design is in `docs/completed/export-navigation-codegen.md`,
 //! and the widget-tree lowering in
 //! `docs/completed/export-widget-tree-codegen.md`.
@@ -30,7 +35,9 @@ mod idents;
 mod manifest;
 mod tree;
 
-#[allow(unused_imports)] // Public re-exports for callers; not yet used within this bin crate.
+#[allow(unused_imports)] // Public re-exports for callers; not yet used on wasm32.
+pub use idents::crate_slug;
+#[allow(unused_imports)] // Public re-exports for callers; not yet used on wasm32.
 pub use manifest::{ExportChange, ExportEvent, ExportManifest, diff};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -40,24 +47,74 @@ use idents::IdentMap;
 
 use crate::description::Project;
 
-/// Filename for the export manifest stored alongside exported Rust sources so
-/// subsequent re-exports can diff screens and event handlers.
+/// Filename for the export manifest stored at the crate root alongside exported
+/// files so subsequent re-exports can diff screens and event handlers.
 #[cfg(not(target_arch = "wasm32"))]
 pub const MANIFEST_FILENAME: &str = ".lumina-export-manifest.json";
 
-/// Summary returned after writing generated Rust files to disk.
+/// What [`write_to_dir`] did to a single file inside the exported crate.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileWriteAction {
+    /// File did not exist and was created.
+    Created,
+    /// Generated file already existed and was overwritten.
+    Overwritten,
+    /// User-owned file already existed and was preserved untouched.
+    Preserved,
+}
+
+/// Outcome for one file written or preserved by [`write_to_dir`].
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportFileOutcome {
+    /// Path relative to the crate root (e.g. `"Cargo.toml"`, `"src/ui.rs"`).
+    pub path: &'static str,
+    /// Whether the file was created, overwritten, or preserved.
+    pub action: FileWriteAction,
+}
+
+/// Summary returned after writing a generated Cargo crate to disk.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportWriteReport {
-    /// Directory where `ui.rs`, `main.rs`, and `app.rs` were written.
+    /// Root directory of the exported Cargo crate.
     pub output_dir: PathBuf,
-    /// `true` when `app.rs` was created (first export); `false` when an
-    /// existing user-owned `app.rs` was preserved untouched.
-    pub wrote_app: bool,
-    /// `true` if a prior export manifest or `app.rs` already existed.
+    /// Per-file outcomes in deterministic order.
+    pub files: Vec<ExportFileOutcome>,
+    /// `true` if a prior export manifest or any crate file already existed.
     pub is_reexport: bool,
     /// Structural changes relative to the previous export manifest, if any.
     pub changes: Vec<ExportChange>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ExportWriteReport {
+    /// Returns the recorded action for `rel_path` (e.g. `"src/app.rs"`).
+    pub fn action_for(&self, rel_path: &str) -> Option<FileWriteAction> {
+        self.files
+            .iter()
+            .find(|f| f.path == rel_path)
+            .map(|f| f.action)
+    }
+
+    /// Relative paths of files that were created or overwritten.
+    pub fn written_paths(&self) -> Vec<&'static str> {
+        self.files
+            .iter()
+            .filter(|f| f.action != FileWriteAction::Preserved)
+            .map(|f| f.path)
+            .collect()
+    }
+
+    /// Relative paths of user-owned files that already existed and were kept.
+    pub fn preserved_paths(&self) -> Vec<&'static str> {
+        self.files
+            .iter()
+            .filter(|f| f.action == FileWriteAction::Preserved)
+            .map(|f| f.path)
+            .collect()
+    }
 }
 
 /// Reads an existing export manifest from `dir`, returning `None` if this
@@ -68,32 +125,81 @@ pub fn read_manifest(dir: &Path) -> Option<ExportManifest> {
     serde_json::from_slice(&bytes).ok()
 }
 
-/// Writes generated Rust files into `dir`, creating it if necessary.
+/// Returns `true` when `dir` already exists, contains at least one entry, and
+/// does not hold a prior [`MANIFEST_FILENAME`]. Callers should confirm with the
+/// user before writing a crate into an unrelated non-empty directory.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn needs_overwrite_confirmation(dir: &Path) -> bool {
+    if !dir.is_dir() || dir.join(MANIFEST_FILENAME).exists() {
+        return false;
+    }
+    std::fs::read_dir(dir)
+        .ok()
+        .and_then(|mut entries| entries.next())
+        .is_some()
+}
+
+/// Writes a complete, compilable Cargo crate into `dir`, creating `dir` and
+/// `dir/src` if necessary.
 ///
-/// Always overwrites `ui.rs` and `main.rs`. Writes `app.rs` **only** if it does
-/// not already exist so user-written handler logic is never clobbered. Persists
-/// [`MANIFEST_FILENAME`] and returns the diff against any prior manifest.
+/// Always overwrites `src/ui.rs` and `src/main.rs`. Writes `src/app.rs`,
+/// `Cargo.toml`, `index.html`, and `.gitignore` **only** if absent so
+/// user-written logic, dependencies, and web shell customizations are never
+/// clobbered. Persists [`MANIFEST_FILENAME`] at the crate root and returns
+/// per-file outcomes plus the diff against any prior manifest.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_to_dir(
     dir: &Path,
     generated: &GeneratedProject,
 ) -> std::io::Result<ExportWriteReport> {
-    std::fs::create_dir_all(dir)?;
+    let src_dir = dir.join("src");
+    std::fs::create_dir_all(&src_dir)?;
 
     let prev_manifest = read_manifest(dir);
-    let app_path = dir.join("app.rs");
-    let app_existed = app_path.exists();
-    let is_reexport = prev_manifest.is_some() || app_existed;
 
-    std::fs::write(dir.join("ui.rs"), &generated.ui_rs)?;
-    std::fs::write(dir.join("main.rs"), &generated.main_rs)?;
+    let generated_files: [(&'static str, &str); 2] = [
+        ("src/ui.rs", &generated.ui_rs),
+        ("src/main.rs", &generated.main_rs),
+    ];
+    let user_owned_files: [(&'static str, &str); 4] = [
+        ("src/app.rs", &generated.app_rs),
+        ("Cargo.toml", &generated.cargo_toml),
+        ("index.html", &generated.index_html),
+        (".gitignore", &generated.gitignore),
+    ];
 
-    let wrote_app = if app_existed {
-        false
-    } else {
-        std::fs::write(&app_path, &generated.app_rs)?;
-        true
-    };
+    let any_existed = generated_files
+        .iter()
+        .chain(user_owned_files.iter())
+        .any(|(rel, _)| dir.join(rel).exists());
+    let is_reexport = prev_manifest.is_some() || any_existed;
+
+    let mut files = Vec::with_capacity(generated_files.len() + user_owned_files.len());
+
+    for (rel, content) in generated_files {
+        let path = dir.join(rel);
+        let existed = path.exists();
+        std::fs::write(&path, content)?;
+        files.push(ExportFileOutcome {
+            path: rel,
+            action: if existed {
+                FileWriteAction::Overwritten
+            } else {
+                FileWriteAction::Created
+            },
+        });
+    }
+
+    for (rel, content) in user_owned_files {
+        let path = dir.join(rel);
+        let action = if path.exists() {
+            FileWriteAction::Preserved
+        } else {
+            std::fs::write(&path, content)?;
+            FileWriteAction::Created
+        };
+        files.push(ExportFileOutcome { path: rel, action });
+    }
 
     let manifest_json =
         serde_json::to_string_pretty(&generated.manifest).map_err(std::io::Error::other)?;
@@ -106,21 +212,30 @@ pub fn write_to_dir(
 
     Ok(ExportWriteReport {
         output_dir: dir.to_path_buf(),
-        wrote_app,
+        files,
         is_reexport,
         changes,
     })
 }
 
-/// The generated source files for one export, plus the manifest describing what
-/// was generated (persist it to drive re-export diffing via [`diff`]).
+/// The generated files for one exported Cargo crate, plus the manifest
+/// describing what was generated (persist it to drive re-export diffing via
+/// [`diff`]).
 #[derive(Debug, Clone)]
 pub struct GeneratedProject {
-    /// `ui.rs` — always safe to overwrite.
+    /// Sanitized kebab-case Cargo package and binary name.
+    pub crate_name: String,
+    /// `Cargo.toml` — write only if absent (user-owned).
+    pub cargo_toml: String,
+    /// `index.html` — Trunk web shell; write only if absent (user-owned).
+    pub index_html: String,
+    /// `.gitignore` — write only if absent (user-owned).
+    pub gitignore: String,
+    /// `src/ui.rs` — always safe to overwrite.
     pub ui_rs: String,
-    /// `app.rs` — write only if it does not already exist (user-owned).
+    /// `src/app.rs` — write only if absent (user-owned).
     pub app_rs: String,
-    /// `main.rs` — regenerated glue.
+    /// `src/main.rs` — regenerated glue.
     pub main_rs: String,
     /// The manifest snapshot for this export.
     pub manifest: ExportManifest,
@@ -237,6 +352,10 @@ pub fn generate(project: &Project) -> Result<GeneratedProject, ExportError> {
     let manifest = ExportManifest::from_idents(&idents);
 
     Ok(GeneratedProject {
+        crate_name: files.crate_name,
+        cargo_toml: files.cargo_toml,
+        index_html: files.index_html,
+        gitignore: files.gitignore,
         ui_rs: files.ui_rs,
         app_rs: files.app_rs,
         main_rs: files.main_rs,
@@ -783,6 +902,12 @@ mod tests {
         check_golden("export_fixture/ui.rs", &generated.ui_rs);
         check_golden("export_fixture/app.rs", &generated.app_rs);
         check_golden("export_fixture/main.rs", &generated.main_rs);
+        // Non-Rust goldens carry a `.golden` suffix so Cargo does not treat
+        // `examples/export_fixture/` as a nested package and skip compiling
+        // the example target during `cargo check --all-targets`.
+        check_golden("export_fixture/Cargo.toml.golden", &generated.cargo_toml);
+        check_golden("export_fixture/index.html.golden", &generated.index_html);
+        check_golden("export_fixture/gitignore.golden", &generated.gitignore);
     }
 
     #[test]
@@ -791,6 +916,9 @@ mod tests {
         check_golden("export_minimal/ui.rs", &generated.ui_rs);
         check_golden("export_minimal/app.rs", &generated.app_rs);
         check_golden("export_minimal/main.rs", &generated.main_rs);
+        check_golden("export_minimal/Cargo.toml.golden", &generated.cargo_toml);
+        check_golden("export_minimal/index.html.golden", &generated.index_html);
+        check_golden("export_minimal/gitignore.golden", &generated.gitignore);
     }
 
     // ── Formatting ──────────────────────────────────────────────────────────
@@ -843,26 +971,46 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn write_to_dir_creates_files_and_preserves_app_rs_on_reexport() {
-        let dir =
-            std::env::temp_dir().join(format!("lumina-builder-export-test-{}", std::process::id()));
+    fn write_to_dir_creates_crate_and_preserves_user_owned_files_on_reexport() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumina-builder-export-crate-test-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
 
-        // First export: writes ui.rs, main.rs, app.rs, and manifest.
+        // First export: writes full crate layout and manifest.
         let mut project = minimal_project();
         let first_gen = generate(&project).unwrap();
         let first_report = write_to_dir(&dir, &first_gen).unwrap();
-        assert!(first_report.wrote_app);
         assert!(!first_report.is_reexport);
         assert!(first_report.changes.is_empty());
-        assert!(dir.join("ui.rs").exists());
-        assert!(dir.join("main.rs").exists());
-        assert!(dir.join("app.rs").exists());
+        for rel in [
+            "src/ui.rs",
+            "src/main.rs",
+            "src/app.rs",
+            "Cargo.toml",
+            "index.html",
+            ".gitignore",
+        ] {
+            assert_eq!(
+                first_report.action_for(rel),
+                Some(FileWriteAction::Created),
+                "{rel} should be created on first export"
+            );
+            assert!(dir.join(rel).exists(), "{rel} missing on disk");
+        }
         assert!(dir.join(MANIFEST_FILENAME).exists());
+        assert!(first_report.preserved_paths().is_empty());
 
-        // Simulate user edits to app.rs.
+        // Simulate user edits to every user-owned file.
         let custom_app = "// user-owned handler code\n";
-        std::fs::write(dir.join("app.rs"), custom_app).unwrap();
+        let custom_cargo = "# user-edited Cargo.toml\n";
+        let custom_html = "<!-- custom shell -->\n";
+        let custom_ignore = "/target\n/dist\n/.env\n";
+        std::fs::write(dir.join("src/app.rs"), custom_app).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), custom_cargo).unwrap();
+        std::fs::write(dir.join("index.html"), custom_html).unwrap();
+        std::fs::write(dir.join(".gitignore"), custom_ignore).unwrap();
 
         // Add a new screen and named event, then re-export.
         let mut second_screen = Screen::new("Settings");
@@ -874,11 +1022,31 @@ mod tests {
 
         let second_gen = generate(&project).unwrap();
         let second_report = write_to_dir(&dir, &second_gen).unwrap();
-        assert!(!second_report.wrote_app, "app.rs must not be overwritten");
         assert!(second_report.is_reexport);
         assert_eq!(
-            std::fs::read_to_string(dir.join("app.rs")).unwrap(),
-            custom_app
+            second_report.action_for("src/ui.rs"),
+            Some(FileWriteAction::Overwritten)
+        );
+        assert_eq!(
+            second_report.action_for("src/main.rs"),
+            Some(FileWriteAction::Overwritten)
+        );
+        for (rel, expected) in [
+            ("src/app.rs", custom_app),
+            ("Cargo.toml", custom_cargo),
+            ("index.html", custom_html),
+            (".gitignore", custom_ignore),
+        ] {
+            assert_eq!(
+                second_report.action_for(rel),
+                Some(FileWriteAction::Preserved),
+                "{rel} must not be overwritten"
+            );
+            assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), expected);
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.join("src/ui.rs")).unwrap(),
+            second_gen.ui_rs
         );
         assert!(
             second_report
@@ -891,5 +1059,126 @@ mod tests {
         )));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn needs_overwrite_confirmation_flags_unrelated_non_empty_dirs() {
+        let base = std::env::temp_dir().join(format!(
+            "lumina-builder-confirm-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+
+        // Non-existent directory: no confirmation needed.
+        assert!(!needs_overwrite_confirmation(&base));
+
+        // Empty directory: no confirmation needed.
+        std::fs::create_dir_all(&base).unwrap();
+        assert!(!needs_overwrite_confirmation(&base));
+
+        // Non-empty directory with no export manifest: confirm first.
+        std::fs::write(base.join("README.md"), "hello").unwrap();
+        assert!(needs_overwrite_confirmation(&base));
+
+        // Once exported (manifest present): re-exports do not re-prompt.
+        let generated = generate(&minimal_project()).unwrap();
+        write_to_dir(&base, &generated).unwrap();
+        assert!(!needs_overwrite_confirmation(&base));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// End-to-end verification that the emitted Cargo crate (manifest, layout,
+    /// and sources) resolves against sibling `lumina` / `lumina-ui` checkouts
+    /// and compiles cleanly with `-D warnings`. Marked `#[ignore]` so ordinary
+    /// `cargo test` stays fast; run with `cargo test exported_crates_compile -- --ignored`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore]
+    fn exported_crates_compile_cleanly() {
+        let workspace_parent = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("lumina-builder sits beside sibling checkouts");
+        let stage =
+            std::env::temp_dir().join(format!("lumina-builder-compile-e2e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&stage);
+        std::fs::create_dir_all(&stage).unwrap();
+
+        // Expose the real sibling repos beside the exported crate so the
+        // unmodified `path = "../lumina"` and `path = "../lumina-ui"` entries
+        // in the emitted Cargo.toml resolve identically to a real export.
+        #[cfg(unix)]
+        for sibling in ["lumina", "lumina-ui", "fontdf", "lumina-devtools"] {
+            let src = workspace_parent.join(sibling);
+            if src.exists() {
+                std::os::unix::fs::symlink(&src, stage.join(sibling)).unwrap();
+            }
+        }
+
+        let target_dir = stage.join("shared-target");
+        for (label, project) in [
+            ("fixture", fixture_project()),
+            ("minimal", minimal_project()),
+        ] {
+            let generated = generate(&project).unwrap();
+            let crate_dir = stage.join(&generated.crate_name);
+            write_to_dir(&crate_dir, &generated).unwrap();
+
+            let output = Command::new("cargo")
+                .arg("check")
+                .current_dir(&crate_dir)
+                .env("CARGO_TARGET_DIR", &target_dir)
+                .env("RUSTFLAGS", "-D warnings")
+                .output()
+                .expect("failed to invoke cargo");
+
+            assert!(
+                output.status.success(),
+                "exported {label} crate failed `cargo check`:\nstdout:\n{}\nstderr:\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
+
+        // Verify re-exporting over user edits preserves Cargo.toml and src/app.rs
+        // while keeping the crate compilable.
+        let mut edited = minimal_project();
+        edited.screens[0].root.children.push(node(Widget::Label {
+            text: "Updated screen".to_string(),
+        }));
+        let re_gen = generate(&edited).unwrap();
+        let minimal_dir = stage.join(&re_gen.crate_name);
+        let cargo_path = minimal_dir.join("Cargo.toml");
+        let mut custom_cargo = std::fs::read_to_string(&cargo_path).unwrap();
+        custom_cargo.push_str("\n# user comment preserved on re-export\n");
+        std::fs::write(&cargo_path, &custom_cargo).unwrap();
+
+        let report = write_to_dir(&minimal_dir, &re_gen).unwrap();
+        assert_eq!(
+            report.action_for("Cargo.toml"),
+            Some(FileWriteAction::Preserved)
+        );
+        assert_eq!(
+            report.action_for("src/ui.rs"),
+            Some(FileWriteAction::Overwritten)
+        );
+        assert_eq!(std::fs::read_to_string(&cargo_path).unwrap(), custom_cargo);
+
+        let recheck = Command::new("cargo")
+            .arg("check")
+            .current_dir(&minimal_dir)
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .env("RUSTFLAGS", "-D warnings")
+            .output()
+            .expect("failed to invoke cargo on re-export");
+        assert!(
+            recheck.status.success(),
+            "re-exported minimal crate failed `cargo check`:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&recheck.stdout),
+            String::from_utf8_lossy(&recheck.stderr),
+        );
+
+        let _ = std::fs::remove_dir_all(&stage);
     }
 }

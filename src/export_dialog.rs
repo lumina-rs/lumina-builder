@@ -1,11 +1,14 @@
-//! Export to Rust dialog — modal UI for inspecting generated code and writing
-//! `ui.rs`, `main.rs`, and (first-export only) `app.rs` to disk.
+//! Export to Rust dialog — modal UI for inspecting generated files and writing
+//! a standalone, compilable Cargo crate (`Cargo.toml`, `index.html`,
+//! `.gitignore`, `src/ui.rs`, `src/main.rs`, and first-export `src/app.rs`) to
+//! disk.
 //!
 //! Opened via File > Export… or Cmd+Shift+E. Uses [`crate::export::generate`]
 //! live so validation errors (broken navigation targets, duplicate screen names,
 //! unsupported events) surface before anything touches disk, and compares
-//! against any existing `.lumina-export-manifest.json` in the target folder so
-//! re-exports show exact `app.rs` action items without overwriting user code.
+//! against any existing `.lumina-export-manifest.json` in the crate root so
+//! re-exports show exact `src/app.rs` action items without overwriting
+//! user-owned files.
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
@@ -18,12 +21,17 @@ use lumina::{
 use lumina::{FileDialog, FileDialogConfig};
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeColors, ThemeContext};
-use lumina_ui::widgets::{self, ButtonVariant, TextFieldState, dialog_shell, scroll_view};
+#[cfg(not(target_arch = "wasm32"))]
+use lumina_ui::widgets::{self, ButtonVariant};
+use lumina_ui::widgets::{TextFieldState, dialog_shell, scroll_view};
 use lumina_ui::{Modal, ModalBackdrop, Radius, ScrollState};
 
 use crate::description::Project;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::export::{ExportChange, ExportWriteReport, diff, read_manifest, write_to_dir};
+use crate::export::{
+    ExportChange, ExportWriteReport, diff, needs_overwrite_confirmation, read_manifest,
+    write_to_dir,
+};
 use crate::export::{GeneratedProject, generate};
 
 // =============================================================================
@@ -35,9 +43,10 @@ use crate::export::{GeneratedProject, generate};
 pub struct ExportDialogState {
     /// Whether the modal is shown.
     pub visible: Signal<bool>,
-    /// Target directory path for exported `.rs` files.
+    /// Target crate root directory path.
     pub output_dir: TextFieldState,
-    /// Active code preview tab (0 = ui.rs, 1 = app.rs, 2 = main.rs).
+    /// Active code preview tab (0 = src/ui.rs, 1 = src/app.rs, 2 = src/main.rs,
+    /// 3 = Cargo.toml, 4 = index.html, 5 = .gitignore).
     preview_tab: Signal<usize>,
     /// Scroll state for the generated code preview pane.
     code_scroll: Signal<ScrollState>,
@@ -78,6 +87,19 @@ impl ExportDialogState {
         }
         self.visible.set(true);
     }
+
+    /// Clears project-specific export state when the workspace loads or creates
+    /// a different project so a previous project's path or report never leaks.
+    pub fn reset_for_project(&self) {
+        self.output_dir.set("");
+        self.preview_tab.set(0);
+        self.code_scroll.set(ScrollState::new());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.last_report.set(None);
+            self.last_io_error.set(None);
+        }
+    }
 }
 
 impl Default for ExportDialogState {
@@ -91,17 +113,20 @@ impl Default for ExportDialogState {
 // =============================================================================
 
 /// Builds the Export to Rust modal overlay. Reads the current project live via
-/// `get_project` whenever the modal opens or rebuilds.
+/// `get_project` whenever the modal opens or rebuilds. `on_exported` receives
+/// the written crate directory path after a successful export so the workspace
+/// can remember it on the project.
 pub fn build_export_dialog(
     state: &ExportDialogState,
     get_project: Rc<dyn Fn() -> Project>,
+    on_exported: Rc<dyn Fn(&str)>,
 ) -> View {
     let state = state.clone();
     Modal::new(&state.visible)
         .key("export-modal")
         .content(move || {
             let project = get_project();
-            build_dialog(&state, &project)
+            build_dialog(&state, &project, Rc::clone(&on_exported))
         })
         .backdrop(ModalBackdrop::Blur {
             radius: 4.0,
@@ -112,7 +137,11 @@ pub fn build_export_dialog(
         .build()
 }
 
-fn build_dialog(state: &ExportDialogState, project: &Project) -> View {
+fn build_dialog(
+    state: &ExportDialogState,
+    project: &Project,
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] on_exported: Rc<dyn Fn(&str)>,
+) -> View {
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
     let density = theme.density().scale;
@@ -126,8 +155,9 @@ fn build_dialog(state: &ExportDialogState, project: &Project) -> View {
             let s = gen_proj.manifest.screens.len();
             let e = gen_proj.manifest.events.len();
             format!(
-                "{}  \u{00B7}  {} screen{}  \u{00B7}  {} event handler{}",
+                "{}  \u{00B7}  crate {}  \u{00B7}  {} screen{}  \u{00B7}  {} event handler{}",
                 project.metadata.name,
+                gen_proj.crate_name,
                 s,
                 if s == 1 { "" } else { "s" },
                 e,
@@ -135,7 +165,7 @@ fn build_dialog(state: &ExportDialogState, project: &Project) -> View {
             )
         }
         Err(_) => format!(
-            "{}  \u{00B7}  fix export errors before writing files",
+            "{}  \u{00B7}  fix export errors before writing crate",
             project.metadata.name
         ),
     };
@@ -143,7 +173,7 @@ fn build_dialog(state: &ExportDialogState, project: &Project) -> View {
     // ── Body ────────────────────────────────────────────────────────────
     let mut body_items: Vec<View> = Vec::new();
 
-    // Target directory selector (desktop only)
+    // Target crate root directory selector (desktop only)
     #[cfg(not(target_arch = "wasm32"))]
     let raw_dir = state.output_dir.get();
     #[cfg(not(target_arch = "wasm32"))]
@@ -151,7 +181,7 @@ fn build_dialog(state: &ExportDialogState, project: &Project) -> View {
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let dir_label = label("Output directory")
+        let dir_label = label("Crate directory")
             .typography(small)
             .color(tc.text_secondary)
             .weight(FontWeight::Medium)
@@ -159,7 +189,7 @@ fn build_dialog(state: &ExportDialogState, project: &Project) -> View {
 
         let dir_input = widgets::text_input(&state.output_dir)
             .key("export-output-dir")
-            .placeholder("/path/to/my-app/src")
+            .placeholder("/path/to/my-app")
             .on_change({
                 let report = state.last_report.clone();
                 let err = state.last_io_error.clone();
@@ -179,7 +209,7 @@ fn build_dialog(state: &ExportDialogState, project: &Project) -> View {
                 let report = state.last_report.clone();
                 let err = state.last_io_error.clone();
                 move || {
-                    let mut config = FileDialogConfig::new().title("Choose Export Directory");
+                    let mut config = FileDialogConfig::new().title("Choose Export Crate Directory");
                     let cur = expand_tilde_path(&output_dir.get_untracked());
                     if let Some(existing) = existing_dir_or_parent(&cur) {
                         config = config.directory(existing);
@@ -198,8 +228,15 @@ fn build_dialog(state: &ExportDialogState, project: &Project) -> View {
             .build()
             .with_style(|s| s.width_percent(100.0));
 
+        let path_note = label(
+            "Writes Cargo.toml, index.html, .gitignore, and src/. Expects ../lumina and ../lumina-ui beside the export folder.",
+        )
+        .typography(small)
+        .color(tc.text_tertiary)
+        .build();
+
         body_items.push(
-            vstack(vec![dir_label, dir_row])
+            vstack(vec![dir_label, dir_row, path_note])
                 .gap(Space::Xs)
                 .build()
                 .with_style(|s| s.width_percent(100.0).flex_shrink(0.0)),
@@ -235,33 +272,34 @@ fn build_dialog(state: &ExportDialogState, project: &Project) -> View {
             // File plan pills + preflight re-export diff (desktop)
             #[cfg(not(target_arch = "wasm32"))]
             {
-                let app_exists = !raw_dir.trim().is_empty() && target_dir.join("app.rs").exists();
-                let ui_exists = !raw_dir.trim().is_empty() && target_dir.join("ui.rs").exists();
-                let main_exists = !raw_dir.trim().is_empty() && target_dir.join("main.rs").exists();
+                let has_dir = !raw_dir.trim().is_empty();
+                let exists = |rel: &str| has_dir && target_dir.join(rel).exists();
 
-                let pills = hstack(vec![
+                let gen_row = hstack(vec![
+                    label("Generated")
+                        .typography(small)
+                        .color(tc.text_tertiary)
+                        .build()
+                        .with_style(|s| s.width(74.0).flex_shrink(0.0)),
                     file_status_pill(
-                        "ui.rs",
-                        if ui_exists { "Overwrite" } else { "Create" },
-                        false,
-                        tc,
-                        small,
-                    ),
-                    file_status_pill(
-                        "main.rs",
-                        if main_exists { "Overwrite" } else { "Create" },
-                        false,
-                        tc,
-                        small,
-                    ),
-                    file_status_pill(
-                        "app.rs",
-                        if app_exists {
-                            "Preserve (user-owned)"
+                        "src/ui.rs",
+                        if exists("src/ui.rs") {
+                            "Overwrite"
                         } else {
-                            "Create scaffold"
+                            "Create"
                         },
-                        app_exists,
+                        false,
+                        tc,
+                        small,
+                    ),
+                    file_status_pill(
+                        "src/main.rs",
+                        if exists("src/main.rs") {
+                            "Overwrite"
+                        } else {
+                            "Create"
+                        },
+                        false,
                         tc,
                         small,
                     ),
@@ -270,7 +308,70 @@ fn build_dialog(state: &ExportDialogState, project: &Project) -> View {
                 .align(AlignItems::Center)
                 .build()
                 .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
-                body_items.push(pills);
+
+                let owned_row = hstack(vec![
+                    label("User-owned")
+                        .typography(small)
+                        .color(tc.text_tertiary)
+                        .build()
+                        .with_style(|s| s.width(74.0).flex_shrink(0.0)),
+                    file_status_pill(
+                        "src/app.rs",
+                        if exists("src/app.rs") {
+                            "Preserve"
+                        } else {
+                            "Create"
+                        },
+                        exists("src/app.rs"),
+                        tc,
+                        small,
+                    ),
+                    file_status_pill(
+                        "Cargo.toml",
+                        if exists("Cargo.toml") {
+                            "Preserve"
+                        } else {
+                            "Create"
+                        },
+                        exists("Cargo.toml"),
+                        tc,
+                        small,
+                    ),
+                    file_status_pill(
+                        "index.html",
+                        if exists("index.html") {
+                            "Preserve"
+                        } else {
+                            "Create"
+                        },
+                        exists("index.html"),
+                        tc,
+                        small,
+                    ),
+                    file_status_pill(
+                        ".gitignore",
+                        if exists(".gitignore") {
+                            "Preserve"
+                        } else {
+                            "Create"
+                        },
+                        exists(".gitignore"),
+                        tc,
+                        small,
+                    ),
+                ])
+                .gap(Space::Sm)
+                .align(AlignItems::Center)
+                .build()
+                .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
+
+                body_items.push(
+                    vstack(vec![gen_row, owned_row])
+                        .gap(Space::Xs)
+                        .build()
+                        .with_style(|s| s.width_percent(100.0).flex_shrink(0.0))
+                        .key("export-file-plan"),
+                );
 
                 // Show either the post-export report banner or preflight diff
                 if let Some(io_err) = state.last_io_error.get() {
@@ -289,10 +390,13 @@ fn build_dialog(state: &ExportDialogState, project: &Project) -> View {
                             }),
                     );
                 } else if let Some(report) = state.last_report.get() {
-                    body_items.push(build_report_banner(&report, tc, small));
-                } else if !raw_dir.trim().is_empty()
-                    && let Some(prev) = read_manifest(&target_dir)
-                {
+                    body_items.push(build_report_banner(
+                        &report,
+                        &generated.crate_name,
+                        tc,
+                        small,
+                    ));
+                } else if has_dir && let Some(prev) = read_manifest(&target_dir) {
                     let changes = diff(&prev, &generated.manifest);
                     if !changes.is_empty() {
                         body_items.push(build_changes_box(
@@ -319,16 +423,17 @@ fn build_dialog(state: &ExportDialogState, project: &Project) -> View {
     });
 
     // ── Footer ──────────────────────────────────────────────────────────
-    let foot_note = label("app.rs is preserved automatically on re-export.")
+    let foot_note = label("User-owned files are preserved automatically on re-export.")
         .typography(small)
         .color(tc.text_tertiary)
         .build();
 
     let visible_close = state.visible.clone();
-    let base_w = 720.0_f32.min(860.0 / density);
-    let base_h = 560.0_f32.min(660.0 / density);
+    let base_w = 740.0_f32.min(880.0 / density);
+    let base_h = 590.0_f32.min(680.0 / density);
 
-    let mut shell = dialog_shell("Export to Rust", body_view)
+    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+    let mut shell = dialog_shell("Export Crate", body_view)
         .subtitle(summary_text)
         .size(base_w, base_h)
         .footer_leading(foot_note)
@@ -341,7 +446,7 @@ fn build_dialog(state: &ExportDialogState, project: &Project) -> View {
         let btn_label = if state.last_report.get().is_some() {
             "Export Again"
         } else {
-            "Export Files"
+            "Export Crate"
         };
         shell = shell.confirm_label(btn_label).confirm_disabled(!can_export);
         if let Ok(generated) = generation
@@ -352,8 +457,23 @@ fn build_dialog(state: &ExportDialogState, project: &Project) -> View {
             let last_io_error = state.last_io_error.clone();
             shell = shell.on_confirm(move || {
                 let dir = expand_tilde_path(&output_dir.get_untracked());
+                if needs_overwrite_confirmation(&dir) {
+                    let confirmed = FileDialog::yes_no(
+                        "Export into Existing Directory?",
+                        &format!(
+                            "\"{}\" is not empty and does not contain a previous Lumina export.\n\n\
+                             Existing Cargo.toml, index.html, .gitignore, and src/app.rs will be \
+                             preserved, while src/ui.rs and src/main.rs will be overwritten. Continue?",
+                            dir.display()
+                        ),
+                    );
+                    if !confirmed {
+                        return;
+                    }
+                }
                 match write_to_dir(&dir, &generated) {
                     Ok(report) => {
+                        on_exported(&dir.to_string_lossy());
                         last_io_error.set(None);
                         last_report.set(Some(report));
                     }
@@ -407,18 +527,33 @@ fn file_status_pill(
 #[cfg(not(target_arch = "wasm32"))]
 fn build_report_banner(
     report: &ExportWriteReport,
+    crate_name: &str,
     tc: &ThemeColors,
     small: lumina_ui::theme::TextMetrics,
 ) -> View {
-    let headline = if report.wrote_app {
+    let headline = if report.is_reexport {
         format!(
-            "Exported ui.rs, main.rs, and app.rs to {}",
+            "Re-exported crate `{crate_name}` to {}",
             report.output_dir.display()
         )
     } else {
         format!(
-            "Re-exported ui.rs and main.rs to {} (preserved existing app.rs)",
+            "Exported crate `{crate_name}` to {}",
             report.output_dir.display()
+        )
+    };
+    let written = report.written_paths();
+    let preserved = report.preserved_paths();
+    let detail = if preserved.is_empty() {
+        format!(
+            "Created {}  \u{00B7}  run `cargo run` in that folder to launch.",
+            written.join(", ")
+        )
+    } else {
+        format!(
+            "Written: {}  \u{00B7}  Preserved: {}",
+            written.join(", "),
+            preserved.join(", ")
         )
     };
     let mut rows = vec![
@@ -426,6 +561,10 @@ fn build_report_banner(
             .typography(small)
             .color(tc.success)
             .weight(FontWeight::SemiBold)
+            .build(),
+        label(&detail)
+            .typography(small)
+            .color(tc.text_secondary)
             .build(),
     ];
     for change in report.changes.iter().take(4) {
@@ -510,12 +649,15 @@ fn build_code_preview(
     tc: &ThemeColors,
     small: lumina_ui::theme::TextMetrics,
 ) -> View {
-    let active_tab = state.preview_tab.get().min(2);
     let files = [
-        ("ui.rs", generated.ui_rs.as_str()),
-        ("app.rs", generated.app_rs.as_str()),
-        ("main.rs", generated.main_rs.as_str()),
+        ("src/ui.rs", generated.ui_rs.as_str()),
+        ("src/app.rs", generated.app_rs.as_str()),
+        ("src/main.rs", generated.main_rs.as_str()),
+        ("Cargo.toml", generated.cargo_toml.as_str()),
+        ("index.html", generated.index_html.as_str()),
+        (".gitignore", generated.gitignore.as_str()),
     ];
+    let active_tab = state.preview_tab.get().min(files.len() - 1);
 
     let tab_buttons: Vec<View> = files
         .iter()
@@ -659,9 +801,12 @@ mod tests {
     fn export_dialog_starts_hidden_and_seeds_default_dir_on_open() {
         let state = ExportDialogState::new();
         assert!(!state.visible.get_untracked());
-        state.open(Some("/tmp/demo/src"));
+        state.open(Some("/tmp/demo"));
         assert!(state.visible.get_untracked());
-        assert_eq!(state.output_dir.get_untracked(), "/tmp/demo/src");
+        assert_eq!(state.output_dir.get_untracked(), "/tmp/demo");
+
+        state.reset_for_project();
+        assert_eq!(state.output_dir.get_untracked(), "");
     }
 
     #[test]
@@ -670,7 +815,8 @@ mod tests {
         state.open(Some("/tmp/lumina-export-preview"));
         let project = Project::new("Demo App");
 
-        let mut tree = ViewTree::new(build_dialog(&state, &project)).expect("dialog");
+        let mut tree =
+            ViewTree::new(build_dialog(&state, &project, Rc::new(|_| {}))).expect("dialog");
         tree.compute_layout(1400.0, 900.0).expect("layout");
 
         let (_, top_sep) = tree.view_by_key("dialog-shell-top-sep").expect("top sep");
@@ -700,6 +846,18 @@ mod tests {
             preview.y + preview.height,
             footer.y
         );
+        assert!(
+            preview.height >= 120.0,
+            "preview viewport too cramped: {preview:?}"
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (_, plan) = tree.view_by_key("export-file-plan").expect("file plan");
+            assert!(
+                plan.x + plan.width <= footer.x + footer.width + 0.5,
+                "file plan overflowed dialog width: plan={plan:?}, footer={footer:?}"
+            );
+        }
     }
 
     #[test]
@@ -717,7 +875,7 @@ mod tests {
         );
         project.screens[0].root.children.push(btn);
 
-        let tree = ViewTree::new(build_dialog(&state, &project)).expect("dialog");
+        let tree = ViewTree::new(build_dialog(&state, &project, Rc::new(|_| {}))).expect("dialog");
         assert!(
             tree.find_view_by_key("export-error-banner").is_some(),
             "expected broken navigation error banner"
