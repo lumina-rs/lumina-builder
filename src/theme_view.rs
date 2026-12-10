@@ -1835,6 +1835,15 @@ impl ThemeViewState {
             .list()
             .selected_text
             .unwrap_or_else(|| best_ink(sel_bg));
+        let sidebar_outer_r = preview.panel().corner_radius;
+        let sidebar_bw = 1.0;
+        let sidebar_pad = preview.list().highlight_inset.max(6.0);
+        let sidebar_item_r = concentric_item_radius(
+            sidebar_outer_r,
+            sidebar_bw,
+            sidebar_pad,
+            preview.list().item_radius,
+        );
         let sidebar_items: Vec<View> = nav_rows
             .iter()
             .enumerate()
@@ -1845,7 +1854,7 @@ impl ThemeViewState {
                         Style::new()
                             .width_percent(100.0)
                             .padding_edges(Space::Xs, Space::Sm, Space::Xs, Space::Sm)
-                            .corner_radius(Radius::Px(preview.list().item_radius))
+                            .corner_radius(Radius::Px(sidebar_item_r))
                             .background(if active { sel_bg } else { Color::TRANSPARENT }),
                     )
                     .child(
@@ -1869,13 +1878,18 @@ impl ThemeViewState {
                     .flex_shrink(0.0)
                     .column()
                     .gap(Space::Px(2.0))
-                    .padding(Space::Xs)
+                    .padding(Space::Px(sidebar_pad))
                     .background(pc.surface)
-                    .border(1.0, pc.border)
-                    .corner_radius(Radius::Px(preview.panel().corner_radius)),
+                    .border(sidebar_bw, pc.border)
+                    .corner_radius(Radius::Px(sidebar_outer_r)),
             )
             .children(sidebar_items);
 
+        let menu_outer_r = preview.menu().corner_radius;
+        let menu_bw = preview.menu().border_width.max(1.0);
+        let menu_pad = preview.menu().padding.max(4.0);
+        let menu_item_r =
+            concentric_item_radius(menu_outer_r, menu_bw, menu_pad, preview.menu().item_radius);
         let elevated_menu = View::new()
             .style(
                 Style::new()
@@ -1883,13 +1897,10 @@ impl ThemeViewState {
                     .flex_shrink(0.0)
                     .column()
                     .gap(Space::Px(2.0))
-                    .padding(Space::Xs)
+                    .padding(Space::Px(menu_pad))
                     .background(preview.menu().background.unwrap_or(pc.surface_elevated))
-                    .border(
-                        preview.menu().border_width.max(1.0),
-                        preview.menu().border_color.unwrap_or(pc.border),
-                    )
-                    .corner_radius(Radius::Px(preview.menu().corner_radius))
+                    .border(menu_bw, preview.menu().border_color.unwrap_or(pc.border))
+                    .corner_radius(Radius::Px(menu_outer_r))
                     .box_shadow(vec![Shadow {
                         offset: [0.0, 4.0],
                         blur: 12.0,
@@ -1904,7 +1915,7 @@ impl ThemeViewState {
                         Style::new()
                             .width_percent(100.0)
                             .padding_edges(Space::Xs, Space::Sm, Space::Xs, Space::Sm)
-                            .corner_radius(Radius::Px(preview.menu().item_radius))
+                            .corner_radius(Radius::Px(menu_item_r))
                             .background(preview.menu().selected_background.unwrap_or(pc.primary)),
                     )
                     .child(
@@ -4153,6 +4164,18 @@ fn slider_num_row(
     .build()
 }
 
+/// Computes an inset row's corner radius so it never pokes past the curved
+/// inner border of its rounded container (`padding + item_radius >= inner_r`).
+fn concentric_item_radius(
+    outer_radius: f32,
+    border_width: f32,
+    padding: f32,
+    theme_item_radius: f32,
+) -> f32 {
+    let concentric = (outer_radius - border_width - padding).max(0.0);
+    theme_item_radius.max(concentric)
+}
+
 fn toggle_row(title: &str, checked: &Signal<bool>, on_change: impl Fn(bool) + 'static) -> View {
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
@@ -4855,6 +4878,71 @@ mod tests {
             ctx.is_selected(&harm_knob_key),
             initial_harm,
             "auto-harmonize knob must remain unaffected"
+        );
+    }
+
+    #[test]
+    fn specimen_list_and_menu_items_clear_rounded_container_borders() {
+        for &slug in BUILTIN_THEME_NAMES {
+            let cfg = ThemeConfig::from_builtin(slug).expect("builtin base");
+            let theme = cfg.to_theme();
+
+            let sidebar_pad = theme.list().highlight_inset.max(6.0);
+            let sidebar_r = concentric_item_radius(
+                theme.panel().corner_radius,
+                1.0,
+                sidebar_pad,
+                theme.list().item_radius,
+            );
+            let sidebar_inner = (theme.panel().corner_radius - 1.0).max(0.0);
+            assert!(
+                sidebar_pad + sidebar_r + 1e-4 >= sidebar_inner,
+                "{slug}: sidebar item (pad={sidebar_pad}, r={sidebar_r}) clips inner border (r={sidebar_inner})"
+            );
+
+            let menu_bw = theme.menu().border_width.max(1.0);
+            let menu_pad = theme.menu().padding.max(4.0);
+            let menu_r = concentric_item_radius(
+                theme.menu().corner_radius,
+                menu_bw,
+                menu_pad,
+                theme.menu().item_radius,
+            );
+            let menu_inner = (theme.menu().corner_radius - menu_bw).max(0.0);
+            assert!(
+                menu_pad + menu_r + 1e-4 >= menu_inner,
+                "{slug}: menu item (pad={menu_pad}, r={menu_r}) clips inner border (r={menu_inner})"
+            );
+        }
+
+        // Obsidian/Frosted rounded cards give the selected sidebar row a concentric pill radius.
+        let obsidian = ThemeConfig::from_builtin("obsidian")
+            .expect("obsidian")
+            .to_theme();
+        let obs_r = concentric_item_radius(
+            obsidian.panel().corner_radius,
+            1.0,
+            obsidian.list().highlight_inset.max(6.0),
+            obsidian.list().item_radius,
+        );
+        assert!(
+            obs_r >= 4.0,
+            "obsidian sidebar item radius should be rounded, got {obs_r}"
+        );
+
+        // Sharp Solstice stays sharp because its outer corner radius is already smaller than the inset.
+        let solstice = ThemeConfig::from_builtin("solstice")
+            .expect("solstice")
+            .to_theme();
+        let sol_r = concentric_item_radius(
+            solstice.panel().corner_radius,
+            1.0,
+            solstice.list().highlight_inset.max(6.0),
+            solstice.list().item_radius,
+        );
+        assert_eq!(
+            sol_r, 0.0,
+            "solstice sharp sidebar stays square inside its inset"
         );
     }
 }
