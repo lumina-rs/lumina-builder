@@ -14,7 +14,8 @@ use web_time::Instant;
 
 use lumina::{
     Color, ColorScheme, CursorStyle, Dimension, DragData, EventResult, FontWeight, GesturePhase,
-    Overflow, Signal, StrokePattern, Style, StyleOverride, View,
+    Overflow, OverlayFocus, OverlayLayer, Rect, Signal, StrokePattern, Style, StyleOverride,
+    Transition, View, ViewTransition, ViewTree,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
@@ -55,6 +56,21 @@ thread_local! {
 
 /// Selection highlight color (blue-500, #3B82F6).
 const SELECTION_COLOR: Color = Color::hex(0x3B82F6);
+
+/// Key for the canvas selection overlay layer.
+pub(crate) const SELECTION_OVERLAY_KEY: &str = "canvas-selection";
+
+/// Renders above the main tree so padded selection frames are never clipped by
+/// the artboard or scroll containers, and below standard overlays (`z_index = 0`:
+/// menus, popovers, modals) so chrome always paints above canvas selection.
+const SELECTION_OVERLAY_Z: i32 = -10;
+
+/// Clear gap in logical pixels between a selected widget's bounds and the inner
+/// edge of the selection border.
+pub(crate) const SELECTION_PADDING: f32 = 4.0;
+
+/// Stroke thickness of the selection rectangle in logical pixels.
+pub(crate) const SELECTION_BORDER_WIDTH: f32 = 2.0;
 
 /// Canvas background fallback (neutral gray — overridden by theme in build).
 #[allow(dead_code)]
@@ -393,6 +409,15 @@ impl MarqueeState {
     }
 }
 
+/// Cached geometry of the last emitted canvas selection overlay so frames with
+/// unchanged viewport and selected-node bounds skip rebuilding the overlay tree.
+#[derive(Clone, PartialEq)]
+struct SelectionOverlaySnapshot {
+    window_size: (f32, f32),
+    viewport: Rect,
+    rects: Vec<Rect>,
+}
+
 /// State for the canvas workspace.
 #[derive(Clone)]
 pub struct CanvasState {
@@ -463,6 +488,9 @@ pub struct CanvasState {
     /// Shared with `ThemeViewState::active_pole` so switching poles in either
     /// workspace keeps the Design canvas and Theme workspace in sync.
     pub preview_pole: Signal<crate::theme_editor::ThemePole>,
+
+    /// Last rendered selection overlay geometry for skipping redundant rebuilds.
+    selection_overlay_cache: Rc<RefCell<Option<SelectionOverlaySnapshot>>>,
 }
 
 impl CanvasState {
@@ -495,6 +523,7 @@ impl CanvasState {
             canvas_background: Signal::new(CanvasBackground::ThemeDefault),
             default_zoom: Signal::new(1.0),
             preview_pole: Signal::new(crate::theme_editor::ThemePole::Light),
+            selection_overlay_cache: Rc::new(RefCell::new(None)),
         }
     }
 
@@ -1659,14 +1688,114 @@ impl CanvasState {
         self.wrap_node_view(node, widget_view, is_root)
     }
 
+    /// Synchronizes the canvas selection overlay with the current laid-out bounds
+    /// of selected widgets.
+    ///
+    /// Called from the app's `after_layout` hook so the selection rectangle renders
+    /// outside the artboard and scroll-container clips (keeping full outward padding
+    /// around text areas and edge-flush widgets) while staying clipped to
+    /// `canvas-viewport` and ordered beneath menus, popovers, and modals.
+    pub fn sync_selection_overlay(&self, tree: &mut ViewTree) {
+        // Callers like `workspace.rs` wrap `canvas.build()` in `component("canvas", ...)`,
+        // which overwrites the root view's `"canvas-viewport"` key. Fall back to the
+        // parent of the inner `"canvas-surface"` child so we always find the viewport.
+        let Some(vp_id) = tree.find_view_by_key("canvas-viewport").or_else(|| {
+            tree.find_view_by_key("canvas-surface")
+                .and_then(|surface| tree.find_parent(surface))
+        }) else {
+            self.clear_selection_overlay(tree);
+            return;
+        };
+        let Some(viewport) = tree.get_rendered_bounds(vp_id) else {
+            self.clear_selection_overlay(tree);
+            return;
+        };
+
+        let sel = self.selection.get_untracked();
+        if sel.is_empty() {
+            self.clear_selection_overlay(tree);
+            return;
+        }
+
+        let mut ids: Vec<&String> = sel.iter().collect();
+        ids.sort_unstable();
+
+        let mut rects = Vec::with_capacity(ids.len());
+        for id in ids {
+            let key = canvas_node_key(id);
+            if let Some(view_id) = tree.find_view_by_key(&key)
+                && let Some(bounds) = tree.get_rendered_bounds(view_id)
+                && (bounds.width > 0.0 || bounds.height > 0.0)
+            {
+                rects.push(bounds);
+            }
+        }
+
+        if rects.is_empty() {
+            self.clear_selection_overlay(tree);
+            return;
+        }
+
+        let (vw, vh) = tree
+            .cached_bounds()
+            .map(|b| (b.width, b.height))
+            .unwrap_or((viewport.x + viewport.width, viewport.y + viewport.height));
+
+        let snapshot = SelectionOverlaySnapshot {
+            window_size: (vw, vh),
+            viewport,
+            rects,
+        };
+
+        if tree.overlay(SELECTION_OVERLAY_KEY).is_some()
+            && self.selection_overlay_cache.borrow().as_ref() == Some(&snapshot)
+        {
+            return;
+        }
+
+        let overlay_view = build_selection_overlay(snapshot.viewport, &snapshot.rects);
+        let Ok(mut overlay_tree) = ViewTree::new(overlay_view) else {
+            return;
+        };
+        if overlay_tree.compute_layout(vw, vh).is_err() {
+            return;
+        }
+
+        let identity = ViewTransition {
+            opacity: 1.0,
+            scale: 1.0,
+            scale_anchor: [0.5, 0.5],
+            offset: [0.0, 0.0],
+        };
+        let layer = OverlayLayer::new(SELECTION_OVERLAY_KEY, overlay_tree)
+            .blocks_pointer(false)
+            .hit_test_content(true)
+            .focus(OverlayFocus::Unreachable)
+            .layout_size(vw, vh)
+            .entry(identity)
+            .spring(Transition::INSTANT)
+            .initial_progress(1.0)
+            .z_index(SELECTION_OVERLAY_Z);
+
+        tree.set_overlay(layer);
+        *self.selection_overlay_cache.borrow_mut() = Some(snapshot);
+    }
+
+    fn clear_selection_overlay(&self, tree: &mut ViewTree) {
+        if tree.overlay(SELECTION_OVERLAY_KEY).is_some() {
+            tree.remove_overlay(SELECTION_OVERLAY_KEY);
+        }
+        self.selection_overlay_cache.borrow_mut().take();
+    }
+
     #[inline(never)]
     fn wrap_node_view(&self, node: &WidgetNode, widget_view: View, is_root: bool) -> View {
         let id = node.id.0.clone();
         let is_container = node.widget.is_container();
         let is_locked = node.locked;
-        let is_selected = self.selection.get_untracked().contains(&id);
 
         let mut wrapper = View::new()
+            .key(canvas_node_key(&id))
             .style(wrapper_layout_style(&node.widget, &node.style, is_root))
             .child(widget_view)
             .on_pointer_down({
@@ -1688,20 +1817,6 @@ impl CanvasState {
                     EventResult::Consume
                 }
             });
-
-        // Apply selection highlight and resize handles as inset overlays inside
-        // the wrapper bounds so `Overflow::Hidden` parents (ScrollView, artboard)
-        // never clip the left/top border or corner handles.
-        if is_selected {
-            wrapper = wrapper.child(build_selection_frame());
-
-            // Corner handles showing the selection boundary (single selection only)
-            if self.selection.get_untracked().len() == 1 {
-                for h in build_selection_handles() {
-                    wrapper = wrapper.child(h);
-                }
-            }
-        }
 
         if is_container {
             wrapper = self.attach_drop_zone(wrapper, id.clone());
@@ -2833,61 +2948,104 @@ fn collect_selectable_ids(node: &WidgetNode, ids: &mut Vec<String>) {
 }
 
 // =============================================================================
-// Selection Handles
+// Selection Overlay & Handles
 // =============================================================================
 
 /// Size of a selection handle in logical pixels.
 const HANDLE_SIZE: f32 = 6.0;
 
-/// Inset selection border overlay rendered inside the node's own bounding box
-/// so clipping containers (`ScrollView`, artboard) never slice off an edge.
-fn build_selection_frame() -> View {
-    View::new().key("selection-frame").style(
+fn canvas_node_key(id: &str) -> String {
+    format!("canvas-node-{id}")
+}
+
+/// Builds the viewport-clipped overlay tree containing padded selection frames
+/// (and corner handles for single selection) for all selected canvas nodes.
+fn build_selection_overlay(viewport: Rect, rects: &[Rect]) -> View {
+    let show_handles = rects.len() == 1;
+    let mut children = Vec::with_capacity(rects.len() + if show_handles { 4 } else { 0 });
+
+    for (i, rect) in rects.iter().enumerate() {
+        let rx = rect.x - viewport.x;
+        let ry = rect.y - viewport.y;
+        let key = if i == 0 {
+            "selection-frame".to_string()
+        } else {
+            format!("selection-frame-{i}")
+        };
+        children.push(build_selection_frame(key, rx, ry, rect.width, rect.height));
+        if show_handles {
+            children.extend(build_selection_handles(rx, ry, rect.width, rect.height));
+        }
+    }
+
+    let clip = View::new()
+        .key("canvas-selection-clip")
+        .style(
+            Style::new()
+                .absolute()
+                .left(viewport.x)
+                .top(viewport.y)
+                .width(viewport.width)
+                .height(viewport.height)
+                .overflow(Overflow::Hidden)
+                .pointer_events_none(),
+        )
+        .children(children);
+
+    View::new()
+        .key("canvas-selection-root")
+        .style(
+            Style::new()
+                .width_percent(100.0)
+                .height_percent(100.0)
+                .pointer_events_none(),
+        )
+        .child(clip)
+}
+
+/// Selection rectangle expanded outward by `SELECTION_PADDING + SELECTION_BORDER_WIDTH`
+/// so the inward-drawn border leaves a uniform `SELECTION_PADDING` gap around the content.
+fn build_selection_frame(key: String, x: f32, y: f32, width: f32, height: f32) -> View {
+    let outset = SELECTION_PADDING + SELECTION_BORDER_WIDTH;
+    View::new().key(key).style(
         Style::new()
             .absolute()
-            .left(0.0)
-            .top(0.0)
-            .right(0.0)
-            .bottom(0.0)
-            .border(2.0, SELECTION_COLOR)
+            .left(x - outset)
+            .top(y - outset)
+            .width(width + outset * 2.0)
+            .height(height + outset * 2.0)
+            .border(SELECTION_BORDER_WIDTH, SELECTION_COLOR)
             .pointer_events_none(),
     )
 }
 
-/// Builds visual selection handles at the four corners of a selected widget.
-/// Inset flush to the selection frame corners so clipping ancestors never cut
-/// off the outer half of a handle.
-fn build_selection_handles() -> Vec<View> {
-    let handle = |key: &'static str,
-                  left: Option<f32>,
-                  top: Option<f32>,
-                  right: Option<f32>,
-                  bottom: Option<f32>| {
-        let mut s = Style::new()
-            .absolute()
-            .size(HANDLE_SIZE, HANDLE_SIZE)
-            .background(SELECTION_COLOR)
-            .pointer_events_none();
-        if let Some(l) = left {
-            s = s.left(l);
-        }
-        if let Some(t) = top {
-            s = s.top(t);
-        }
-        if let Some(r) = right {
-            s = s.right(r);
-        }
-        if let Some(b) = bottom {
-            s = s.bottom(b);
-        }
-        View::new().key(key).style(s)
+/// Corner handles centered on the padded selection border's four corners so
+/// they stay clear of the widget content (single selection only).
+fn build_selection_handles(x: f32, y: f32, width: f32, height: f32) -> Vec<View> {
+    let stroke_center = SELECTION_PADDING + SELECTION_BORDER_WIDTH * 0.5;
+    let half = HANDLE_SIZE * 0.5;
+    let left = x - stroke_center - half;
+    let right = x + width + stroke_center - half;
+    let top = y - stroke_center - half;
+    let bottom = y + height + stroke_center - half;
+
+    let handle = |key: &'static str, hx: f32, hy: f32| {
+        View::new().key(key).style(
+            Style::new()
+                .absolute()
+                .left(hx)
+                .top(hy)
+                .size(HANDLE_SIZE, HANDLE_SIZE)
+                .background(SELECTION_COLOR)
+                .pointer_events_none(),
+        )
     };
 
     vec![
-        handle("handle-nw", Some(0.0), Some(0.0), None, None),
-        handle("handle-ne", None, Some(0.0), Some(0.0), None),
-        handle("handle-sw", Some(0.0), None, None, Some(0.0)),
-        handle("handle-se", None, None, Some(0.0), Some(0.0)),
+        handle("handle-nw", left, top),
+        handle("handle-ne", right, top),
+        handle("handle-sw", left, bottom),
+        handle("handle-se", right, bottom),
     ]
 }
 
@@ -4157,18 +4315,29 @@ mod tests {
 
         let canvas = test_canvas();
         canvas.selection.update(|s| {
-            s.insert(checkbox_id);
+            s.insert(checkbox_id.clone());
         });
         let theme = ObsidianTheme::new();
         let view = canvas.build(&root, 400.0, 300.0, &theme);
         let mut tree = ViewTree::new(view).expect("canvas tree");
         tree.compute_layout(600.0, 400.0).expect("layout");
+        canvas.sync_selection_overlay(&mut tree);
+
+        let layer = tree
+            .overlay(SELECTION_OVERLAY_KEY)
+            .expect("selection overlay layer");
+        assert!(
+            layer.z_index < 0,
+            "selection overlay must stay beneath standard overlays (menus/modals)"
+        );
+        assert!(!layer.blocks_pointer);
+        assert!(layer.hit_test_content);
 
         let mut frame_count = 0usize;
         let mut handle_count = 0usize;
-        tree.for_each_view(|v| {
+        layer.tree.for_each_view(|v| {
             if let Some(k) = v.get_key() {
-                if k == "selection-frame" {
+                if k == "selection-frame" || k.starts_with("selection-frame-") {
                     frame_count += 1;
                 } else if k.starts_with("handle-") {
                     handle_count += 1;
@@ -4184,16 +4353,214 @@ mod tests {
             "only the editable template row should render corner handles"
         );
 
-        let artboard_id = tree.find_view_by_key("artboard").expect("artboard");
-        let ab = tree.get_bounds(artboard_id).expect("artboard bounds");
-        let frame_id = tree
+        let node_id = tree
+            .find_view_by_key(&canvas_node_key(&checkbox_id))
+            .expect("selected node");
+        let nb = tree
+            .get_rendered_bounds(node_id)
+            .expect("selected node bounds");
+        let frame_id = layer
+            .tree
             .find_view_by_key("selection-frame")
             .expect("selection-frame");
-        let fb = tree.get_bounds(frame_id).expect("frame bounds");
+        let fb = layer.tree.get_bounds(frame_id).expect("frame bounds");
+        let expected_outset = SELECTION_PADDING + SELECTION_BORDER_WIDTH;
         assert!(
-            fb.x >= ab.x && fb.y >= ab.y,
-            "inset selection frame must not extend outside left/top clip bounds: frame={fb:?}, artboard={ab:?}"
+            (fb.x - (nb.x - expected_outset)).abs() < 0.01
+                && (fb.y - (nb.y - expected_outset)).abs() < 0.01,
+            "selection overlay frame must sit outset around edge-flush node without artboard/ScrollView clipping: frame={fb:?}, node={nb:?}"
         );
+    }
+
+    #[test]
+    fn selection_frame_adds_uniform_padding_around_text_area_and_handles_clear_content() {
+        use lumina::ViewTree;
+        use lumina_ui::theme::ObsidianTheme;
+
+        let text_area = WidgetNode::new(Widget::TextArea {
+            placeholder: "Notes".into(),
+            value: "Hello world".into(),
+            rows: Some(3),
+        });
+        let ta_id = text_area.id.0.clone();
+        let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) })
+            .with_style(NodeStyle {
+                padding: Some(crate::description::Edges::Uniform(16.0)),
+                ..Default::default()
+            })
+            .with_child(text_area);
+
+        let canvas = test_canvas();
+        canvas.pan_x.set(50.0);
+        canvas.pan_y.set(40.0);
+        canvas.selection.update(|s| {
+            s.insert(ta_id.clone());
+        });
+
+        let theme = ObsidianTheme::new();
+        let view = canvas.build(&root, 400.0, 300.0, &theme);
+        let mut tree = ViewTree::new(view).expect("canvas tree");
+        tree.compute_layout(600.0, 400.0).expect("layout");
+        canvas.sync_selection_overlay(&mut tree);
+
+        let node_bounds = tree
+            .get_rendered_bounds(
+                tree.find_view_by_key(&canvas_node_key(&ta_id))
+                    .expect("text area wrapper"),
+            )
+            .expect("text area bounds");
+        let layer = tree
+            .overlay(SELECTION_OVERLAY_KEY)
+            .expect("selection overlay");
+        let frame_bounds = layer
+            .tree
+            .get_bounds(
+                layer
+                    .tree
+                    .find_view_by_key("selection-frame")
+                    .expect("selection-frame"),
+            )
+            .expect("frame bounds");
+
+        // Inner edge of the 2px border must be SELECTION_PADDING clear of every edge.
+        let inner_left = frame_bounds.x + SELECTION_BORDER_WIDTH;
+        let inner_top = frame_bounds.y + SELECTION_BORDER_WIDTH;
+        let inner_right = frame_bounds.x + frame_bounds.width - SELECTION_BORDER_WIDTH;
+        let inner_bottom = frame_bounds.y + frame_bounds.height - SELECTION_BORDER_WIDTH;
+        assert!((node_bounds.x - inner_left - SELECTION_PADDING).abs() < 0.01);
+        assert!((node_bounds.y - inner_top - SELECTION_PADDING).abs() < 0.01);
+        assert!(
+            (inner_right - (node_bounds.x + node_bounds.width) - SELECTION_PADDING).abs() < 0.01
+        );
+        assert!(
+            (inner_bottom - (node_bounds.y + node_bounds.height) - SELECTION_PADDING).abs() < 0.01
+        );
+
+        // Corner handles must stay completely outside the widget's bounding box.
+        let nw = layer
+            .tree
+            .get_bounds(layer.tree.find_view_by_key("handle-nw").expect("nw"))
+            .expect("nw bounds");
+        let se = layer
+            .tree
+            .get_bounds(layer.tree.find_view_by_key("handle-se").expect("se"))
+            .expect("se bounds");
+        assert!(
+            nw.x + nw.width < node_bounds.x && nw.y + nw.height < node_bounds.y,
+            "nw handle must not overlap text area: nw={nw:?}, node={node_bounds:?}"
+        );
+        assert!(
+            se.x > node_bounds.x + node_bounds.width && se.y > node_bounds.y + node_bounds.height,
+            "se handle must not overlap text area: se={se:?}, node={node_bounds:?}"
+        );
+    }
+
+    #[test]
+    fn selection_overlay_tracks_zoom_viewport_clip_multi_select_and_clear() {
+        use lumina::ViewTree;
+        use lumina_ui::theme::ObsidianTheme;
+
+        let a = WidgetNode::new(Widget::Label { text: "A".into() });
+        let b = WidgetNode::new(Widget::Label { text: "B".into() });
+        let a_id = a.id.0.clone();
+        let b_id = b.id.0.clone();
+        let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) })
+            .with_child(a)
+            .with_child(b);
+
+        let canvas = test_canvas();
+        canvas.zoom.set(2.0);
+        canvas.pan_x.set(30.0);
+        canvas.pan_y.set(20.0);
+        canvas.selection.update(|s| {
+            s.insert(a_id.clone());
+        });
+
+        let theme = ObsidianTheme::new();
+        let sidebar = View::new().style(Style::new().width(180.0).height_percent(100.0));
+        // Overwrite the canvas root key to `"canvas"`, mirroring `workspace.rs`'s
+        // `component("canvas", ...)` wrapper so viewport fallback lookup is covered.
+        let canvas_view = canvas.build(&root, 300.0, 200.0, &theme).key("canvas");
+        let wrapped = View::new()
+            .style(
+                Style::new()
+                    .row()
+                    .width_percent(100.0)
+                    .height_percent(100.0),
+            )
+            .child(sidebar)
+            .child(canvas_view);
+        let mut tree = ViewTree::new(wrapped).expect("workspace tree");
+        tree.compute_layout(800.0, 500.0).expect("layout");
+        canvas.sync_selection_overlay(&mut tree);
+
+        let vp_bounds = tree
+            .get_rendered_bounds(tree.find_view_by_key("canvas").expect("viewport"))
+            .expect("viewport bounds");
+        let a_bounds = tree
+            .get_rendered_bounds(tree.find_view_by_key(&canvas_node_key(&a_id)).expect("a"))
+            .expect("a bounds");
+
+        let layer = tree
+            .overlay(SELECTION_OVERLAY_KEY)
+            .expect("selection overlay");
+        let clip_bounds = layer
+            .tree
+            .get_bounds(
+                layer
+                    .tree
+                    .find_view_by_key("canvas-selection-clip")
+                    .expect("clip"),
+            )
+            .expect("clip bounds");
+        assert!(
+            (clip_bounds.x - vp_bounds.x).abs() < 0.01
+                && (clip_bounds.width - vp_bounds.width).abs() < 0.01,
+            "selection clip container must match canvas-viewport: clip={clip_bounds:?}, vp={vp_bounds:?}"
+        );
+
+        let frame_bounds = layer
+            .tree
+            .get_bounds(
+                layer
+                    .tree
+                    .find_view_by_key("selection-frame")
+                    .expect("frame"),
+            )
+            .expect("frame bounds");
+        let expected_outset = SELECTION_PADDING + SELECTION_BORDER_WIDTH;
+        assert!(
+            (frame_bounds.x - (a_bounds.x - expected_outset)).abs() < 0.01
+                && (frame_bounds.width - (a_bounds.width + expected_outset * 2.0)).abs() < 0.01,
+            "selection padding stays constant in logical pixels under 2x zoom: frame={frame_bounds:?}, node={a_bounds:?}"
+        );
+
+        // Multi-select renders two frames and omits corner handles.
+        canvas.selection.update(|s| {
+            s.insert(b_id.clone());
+        });
+        canvas.sync_selection_overlay(&mut tree);
+        let layer = tree
+            .overlay(SELECTION_OVERLAY_KEY)
+            .expect("multi-select overlay");
+        let mut frames = 0usize;
+        let mut handles = 0usize;
+        layer.tree.for_each_view(|v| {
+            if let Some(k) = v.get_key() {
+                if k == "selection-frame" || k.starts_with("selection-frame-") {
+                    frames += 1;
+                } else if k.starts_with("handle-") {
+                    handles += 1;
+                }
+            }
+        });
+        assert_eq!(frames, 2);
+        assert_eq!(handles, 0);
+
+        // Clearing selection removes the overlay layer.
+        canvas.selection.update(|s| s.clear());
+        canvas.sync_selection_overlay(&mut tree);
+        assert!(tree.overlay(SELECTION_OVERLAY_KEY).is_none());
     }
 
     #[test]

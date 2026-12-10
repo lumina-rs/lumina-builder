@@ -538,6 +538,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                 ws.build()
             }
+        })
+        .after_layout({
+            let canvas = ws.canvas.clone();
+            move |tree| canvas.sync_selection_overlay(tree)
         });
 
     // Live-reload external `.theme.toml` / `.theme.json` files for both the
