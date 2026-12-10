@@ -3537,17 +3537,23 @@ impl Workspace {
     fn build_screen_list(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let body = theme.text_style(TextTier::Body);
         let proj = self.project.get();
         let active_idx = self.active_screen.get();
         let screen_count = proj.screens.len();
         let rename_target = self.screen_rename_target.get();
 
         let header = label("Screens")
-            .typography(body)
+            .typography(theme.text_style(TextTier::Subheading))
             .color(tc.text)
             .build()
-            .with_style(|s| s.flex_shrink(0.0))
+            .with_style(|s| {
+                s.flex_shrink(0.0).padding_edges(
+                    Space::Md,
+                    Space::Px(12.0),
+                    Space::Sm,
+                    Space::Px(12.0),
+                )
+            })
             .role(Role::Heading { level: 2 });
 
         let mut items: Vec<View> = Vec::new();
@@ -3573,6 +3579,14 @@ impl Workspace {
         let content = vstack(items)
             .gap(Space::Sm)
             .build()
+            .with_style(|s| {
+                s.width_percent(100.0).padding_edges(
+                    Space::Xs,
+                    Space::Sm,
+                    Space::Md,
+                    Space::Px(12.0),
+                )
+            })
             .role(Role::List)
             .label("Screens");
         let scrollable = scroll_view(content)
@@ -3612,6 +3626,8 @@ impl Workspace {
             * theme.density().scale;
         panel()
             .corner_radius(Radius::None)
+            .padding(Space::Px(0.0))
+            .gap(Space::Px(0.0))
             .build(vec![header, scrollable])
             .with_style(move |s| {
                 s.width_percent(100.0)

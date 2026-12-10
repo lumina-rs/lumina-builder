@@ -252,6 +252,14 @@ impl TreePanelState {
             .typography(theme.text_style(TextTier::Subheading))
             .color(tc.text)
             .build()
+            .with_style(|s| {
+                s.flex_shrink(0.0).padding_edges(
+                    Space::Md,
+                    Space::Px(12.0),
+                    Space::Sm,
+                    Space::Px(12.0),
+                )
+            })
             .role(Role::Heading { level: 2 });
 
         // Snapshot the current rename target so the row renderer below can
@@ -471,6 +479,8 @@ impl TreePanelState {
 
         panel()
             .corner_radius(Radius::None)
+            .padding(Space::Px(0.0))
+            .gap(Space::Px(0.0))
             .build(vec![header, scrollable])
             .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(60.0))
             .user_data(ctx_registration)

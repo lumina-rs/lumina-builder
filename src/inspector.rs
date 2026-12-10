@@ -460,15 +460,20 @@ fn section_disclosure(
 // =============================================================================
 
 fn build_panel(header: View, items: Vec<View>, scroll: &ScrollController) -> View {
-    let header = header.with_style(|s| s.flex_shrink(0.0));
+    let header = header.with_style(|s| {
+        s.flex_shrink(0.0)
+            .padding_edges(Space::Md, Space::Px(12.0), Space::Sm, Space::Px(12.0))
+    });
     let content = vstack(items).gap(Space::Sm).build().with_style(|s| {
         s.width_percent(100.0)
-            .padding_vh(Space::Px(4.0), Space::Px(8.0))
+            .padding_edges(Space::Sm, Space::Sm, Space::Md, Space::Px(12.0))
     });
     let scrollable = scroll_view(content).controller(scroll).build();
 
     panel()
         .corner_radius(Radius::None)
+        .padding(Space::Px(0.0))
+        .gap(Space::Px(0.0))
         .build(vec![header, scrollable])
         .with_style(|s| s.width_percent(100.0).height_percent(100.0))
         .role(Role::Group)
@@ -5310,5 +5315,51 @@ mod tests {
             !inspecting.inspector.sec_properties.get_untracked(),
             "clicking Properties disclosure header should collapse it"
         );
+    }
+
+    #[test]
+    fn inspector_scrollbar_sits_flush_at_panel_edge_without_overlapping_inputs() {
+        let inspecting = Inspecting::new(Widget::Label { text: "73%".into() });
+        // Prime selection cache (first build resets scroll on node change).
+        let _ = inspecting.inspector.build();
+        // Seed overflowing scroll bounds so the scrollbar is built and laid out.
+        inspecting.inspector.scroll.scroll_signal().update(|s| {
+            s.set_vertical_bounds(1200.0, 400.0);
+        });
+        inspecting.inspector.scroll.scrollbar_signal().update(|b| {
+            b.opacity = 1.0;
+        });
+
+        let root = View::new()
+            .style(Style::new().width(280.0).height(400.0))
+            .child(inspecting.inspector.build());
+        let mut tree = ViewTree::new(root).expect("inspector view");
+        tree.compute_layout_with_text(280.0, 400.0, &mut FlatMeasurer)
+            .expect("layout");
+
+        let (_, bar_rect) = tree
+            .view_by_key("inspector-scrollbar")
+            .expect("inspector scrollbar");
+        assert!(
+            (bar_rect.x + bar_rect.width - 280.0).abs() <= 2.0,
+            "scrollbar right ({}) should sit flush against the 280px panel edge",
+            bar_rect.x + bar_rect.width
+        );
+
+        let mut field_count = 0usize;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::TextField
+                && let Some(bounds) = tree.get_bounds(v.id())
+            {
+                field_count += 1;
+                assert!(
+                    bounds.x + bounds.width <= bar_rect.x + 0.5,
+                    "text field right ({}) must not overlap scrollbar left ({})",
+                    bounds.x + bounds.width,
+                    bar_rect.x
+                );
+            }
+        });
+        assert!(field_count >= 2, "expected Name and Text fields");
     }
 }

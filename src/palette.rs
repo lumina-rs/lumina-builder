@@ -371,7 +371,14 @@ impl PaletteState {
         let header_block = vstack(vec![header, search_bar])
             .gap(Space::Sm)
             .build()
-            .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
+            .with_style(|s| {
+                s.width_percent(100.0).flex_shrink(0.0).padding_edges(
+                    Space::Md,
+                    Space::Px(12.0),
+                    Space::Sm,
+                    Space::Px(12.0),
+                )
+            });
 
         let filter = search_text.trim().to_lowercase();
         let is_searching = !filter.is_empty();
@@ -436,13 +443,18 @@ impl PaletteState {
             );
         }
 
-        let content = vstack(items).gap(Space::Sm).build();
+        let content = vstack(items).gap(Space::Sm).build().with_style(|s| {
+            s.width_percent(100.0)
+                .padding_edges(Space::Sm, Space::Sm, Space::Md, Space::Px(12.0))
+        });
         let scrollable = scroll_view(content).controller(&self.scroll).build();
 
         // Shares the sidebar evenly with the layers panel; a percent height
         // here would claim the whole column.
         panel()
             .corner_radius(Radius::None)
+            .padding(Space::Px(0.0))
+            .gap(Space::Px(0.0))
             .build(vec![header_block, scrollable])
             .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0))
             .role(Role::Navigation)

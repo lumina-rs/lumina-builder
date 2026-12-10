@@ -1546,7 +1546,7 @@ impl MaterialsViewState {
         let scroll = scroll_view(
             vstack(sections)
                 .gap(Space::Sm)
-                .padding_edges(Space::Md, Space::Lg, Space::Md, Space::Md)
+                .padding_edges(Space::Md, Space::Sm, Space::Md, Space::Md)
                 .build(),
         )
         .controller(&self.right_scroll)
