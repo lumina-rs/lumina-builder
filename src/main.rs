@@ -4,7 +4,6 @@
 #![cfg_attr(not(test), deny(clippy::expect_used))]
 #![cfg_attr(not(test), deny(clippy::panic))]
 
-#[cfg(not(target_arch = "wasm32"))]
 mod autosave;
 mod canvas;
 mod description;
@@ -22,7 +21,6 @@ mod preferences;
 mod preferences_dialog;
 mod preview;
 mod project_file;
-#[cfg(not(target_arch = "wasm32"))]
 mod recovery_dialog;
 mod ship;
 mod shortcuts;
@@ -602,9 +600,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         move || ws.drain_build_runner()
     });
 
-    // Advance the autosave debounce/interval scheduler at 1 Hz. Changes to
-    // Preferences > Projects (enabled toggle or interval) apply immediately.
-    #[cfg(not(target_arch = "wasm32"))]
+    // Advance the autosave debounce/interval scheduler at 1 Hz on both desktop
+    // and web. Changes to Preferences > Projects apply immediately.
     let app = app.on_interval(std::time::Duration::from_secs(1), {
         let ws = ws.clone();
         move || ws.tick_autosave()

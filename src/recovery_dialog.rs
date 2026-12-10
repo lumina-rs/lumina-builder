@@ -2,11 +2,9 @@
 //! autosaved drafts left behind by previous interrupted sessions.
 //!
 //! Dismissing via "Later" or Escape is strictly non-destructive: it leaves all
-//! drafts intact on disk so the user can return to them via File > Recover
-//! Unsaved Work… or on the next launch. Only explicit "Discard Draft" or
-//! "Discard All" deletes recovery files.
-
-#![cfg(not(target_arch = "wasm32"))]
+//! drafts intact so the user can return to them via File > Recover Unsaved
+//! Work… or on the next launch. Only explicit "Discard Draft" or "Discard All"
+//! deletes recovery drafts.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -18,9 +16,10 @@ use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, dialog_shell, scroll_view};
 use lumina_ui::{Modal, ModalBackdrop, Radius, ScrollState};
 
-use crate::autosave::RecoveryEntry;
-use crate::version_history::{format_timestamp_label, format_unix_seconds};
-use crate::welcome::{format_relative_time, shorten_home_path};
+use crate::autosave::{RecoveryEntry, format_utc_timestamp};
+use crate::welcome::format_relative_time;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::welcome::shorten_home_path;
 
 // =============================================================================
 // State
@@ -291,7 +290,7 @@ fn draft_row(
 
     let relative = format_relative_time(entry.saved_at);
     let time_lbl = label(if relative.is_empty() {
-        format_timestamp_label(&format_unix_seconds(entry.saved_at))
+        format_utc_timestamp(entry.saved_at)
     } else {
         relative
     })
@@ -308,12 +307,7 @@ fn draft_row(
     .build()
     .with_style(|s| s.width_percent(100.0));
 
-    let location = entry
-        .original_path
-        .as_deref()
-        .and_then(|p| p.to_str())
-        .map(shorten_home_path)
-        .unwrap_or_else(|| "Untitled project (never saved)".to_string());
+    let location = format_draft_location(entry);
     let location_lbl = label(location)
         .typography(small)
         .color(tc.text_secondary)
@@ -364,13 +358,8 @@ fn build_details(
             .build();
         children.push(heading);
 
-        let source_value = entry
-            .original_path
-            .as_deref()
-            .and_then(|p| p.to_str())
-            .map(shorten_home_path)
-            .unwrap_or_else(|| "Untitled (never saved)".to_string());
-        let saved_label = format_timestamp_label(&format_unix_seconds(entry.saved_at));
+        let source_value = format_draft_location(entry);
+        let saved_label = format_utc_timestamp(entry.saved_at);
 
         children.push(detail_pair("Source", &source_value, tc, small));
         children.push(detail_pair("Autosaved (UTC)", &saved_label, tc, small));
@@ -410,7 +399,17 @@ fn build_details(
             children.push(warn);
         }
 
-        let note = label("Recovering opens the draft as unsaved changes without overwriting your .lumina file until you Save.")
+        let note_text = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                "Recovering opens the draft as unsaved changes without overwriting your .lumina file until you Save."
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                "Recovering restores this browser-saved draft into the workspace."
+            }
+        };
+        let note = label(note_text)
             .typography(small)
             .color(tc.text_tertiary)
             .wrap()
@@ -480,6 +479,23 @@ fn empty_state(tc: &ThemeColors, body: TextMetrics, small: TextMetrics) -> View 
                 .center()
                 .padding(Space::Px(24.0))
         })
+}
+
+fn format_draft_location(entry: &RecoveryEntry) -> String {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        entry
+            .original_path
+            .as_deref()
+            .and_then(|p| p.to_str())
+            .map(shorten_home_path)
+            .unwrap_or_else(|| "Untitled project (never saved)".to_string())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = entry;
+        "Browser draft (local storage)".to_string()
+    }
 }
 
 fn format_bytes(bytes: u64) -> String {

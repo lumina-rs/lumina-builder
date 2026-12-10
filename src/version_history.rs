@@ -226,7 +226,7 @@ fn current_timestamp() -> String {
 /// a Gregorian-calendar conversion that doesn't change. The algorithm is
 /// the standard "days since 1970" → year/month/day reduction (Howard
 /// Hinnant's date library uses the same approach).
-pub(crate) fn format_unix_seconds(secs: u64) -> String {
+fn format_unix_seconds(secs: u64) -> String {
     let days = (secs / 86_400) as i64;
     let time_of_day = secs % 86_400;
     let hours = time_of_day / 3600;

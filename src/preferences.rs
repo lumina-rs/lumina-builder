@@ -721,11 +721,22 @@ impl Default for EditorSettings {
 // =============================================================================
 
 impl Settings {
-    /// Load settings from disk. Returns defaults on any error (missing file,
-    /// parse error, permissions). On web, always returns defaults.
+    /// Load settings from disk (desktop) or browser `localStorage` (web).
+    /// Returns defaults on any error (missing storage, parse error, permissions).
     pub fn load() -> Self {
         #[cfg(target_arch = "wasm32")]
-        return Self::default();
+        {
+            let Some(window) = web_sys::window() else {
+                return Self::default();
+            };
+            let Ok(Some(storage)) = window.local_storage() else {
+                return Self::default();
+            };
+            let Ok(Some(json)) = storage.get_item(WEB_SETTINGS_KEY) else {
+                return Self::default();
+            };
+            serde_json::from_str(&json).unwrap_or_default()
+        }
 
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -738,11 +749,22 @@ impl Settings {
         }
     }
 
-    /// Save settings to disk. Creates the config directory if needed.
-    /// On web, this is a no-op.
+    /// Save settings to disk (desktop) or browser `localStorage` (web).
     pub fn save(&self) -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(target_arch = "wasm32")]
-        return Ok(());
+        {
+            let Some(window) = web_sys::window() else {
+                return Ok(());
+            };
+            let Ok(Some(storage)) = window.local_storage() else {
+                return Ok(());
+            };
+            let json = serde_json::to_string(self)?;
+            storage
+                .set_item(WEB_SETTINGS_KEY, &json)
+                .map_err(|e| format!("failed to persist settings to localStorage: {e:?}"))?;
+            Ok(())
+        }
 
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -756,6 +778,10 @@ impl Settings {
         }
     }
 }
+
+/// Key used to persist [`Settings`] in browser `localStorage` on `wasm32`.
+#[cfg(target_arch = "wasm32")]
+const WEB_SETTINGS_KEY: &str = "lumina_builder.settings.v1";
 
 /// Returns the path to `settings.json` inside the platform config directory.
 #[cfg(not(target_arch = "wasm32"))]

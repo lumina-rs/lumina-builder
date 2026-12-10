@@ -1219,23 +1219,20 @@ pub struct Workspace {
     #[cfg(not(target_arch = "wasm32"))]
     pub version_history: crate::version_history_dialog::VersionHistoryState,
 
-    /// Background autosave & crash recovery controller (desktop-only).
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Background autosave & crash recovery controller (desktop filesystem
+    /// or web `localStorage`).
     pub autosave: Rc<RefCell<crate::autosave::AutosaveController>>,
 
     /// Unix timestamp of the latest autosave draft written for the active
     /// dirty project (`None` when clean or not yet autosaved).
-    #[cfg(not(target_arch = "wasm32"))]
     pub autosave_saved_at: Signal<Option<u64>>,
 
     /// Crash recovery modal state. Shown on launch when interrupted-session
     /// drafts are discovered, or re-opened via File > Recover Unsaved Work….
-    #[cfg(not(target_arch = "wasm32"))]
     pub recovery_dialog: crate::recovery_dialog::RecoveryDialogState,
 
     /// Count of currently recoverable crashed-session drafts (drives the
     /// reactive File > Recover Unsaved Work… menu entry).
-    #[cfg(not(target_arch = "wasm32"))]
     pub recoverable_count: Signal<usize>,
 
     /// Scroll state for the screen list.
@@ -1273,23 +1270,15 @@ impl Workspace {
         keyboard_directory: KeyboardDirectoryState,
         settings: crate::preferences::Settings,
     ) -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            Self::new_with_recovery_store(
-                project,
-                prefs,
-                keyboard_directory,
-                settings,
-                crate::autosave::RecoveryStore::default_location(),
-            )
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            Self::new_inner(project, prefs, keyboard_directory, settings)
-        }
+        Self::new_with_recovery_store(
+            project,
+            prefs,
+            keyboard_directory,
+            settings,
+            crate::autosave::RecoveryStore::default_location(),
+        )
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn new_with_recovery_store(
         project: Project,
         prefs: PreferencesState,
@@ -1348,139 +1337,16 @@ impl Workspace {
             undo.clone(),
             toasts.clone(),
         );
+        #[cfg(not(target_arch = "wasm32"))]
         let build_runner = crate::ship::BuildRunner::new();
+        #[cfg(not(target_arch = "wasm32"))]
         let distribute_view = crate::ship::DistributeViewState::new(
             project.clone(),
             undo.clone(),
             toasts.clone(),
             build_runner.clone(),
         );
-        let inspector = InspectorState::new(
-            project.clone(),
-            active_screen.clone(),
-            canvas.selection.clone(),
-            undo.clone(),
-            toasts.clone(),
-        )
-        .with_edit_material({
-            let mv = materials_view.clone();
-            move |mat_ref, screen_idx, node_id| {
-                mv.open_for_ref(mat_ref, screen_idx, node_id);
-            }
-        });
-        let tree_panel = TreePanelState::new(canvas.clone());
-        let app_theme_idx = Signal::new(Some(project.get_untracked().app_theme.index()));
-        let theme_view = ThemeViewState::new(
-            project.clone(),
-            active_screen.clone(),
-            app_theme_idx.clone(),
-            undo.clone(),
-            toasts.clone(),
-            prefs.live().clone(),
-            prefs.shared_settings(),
-            prefs.settings_revision(),
-        )
-        .with_edit_material({
-            let mv = materials_view.clone();
-            move |mat_name| {
-                mv.open_for_ref(
-                    &crate::description::MaterialRef::Named(mat_name.to_string()),
-                    0,
-                    "",
-                );
-            }
-        });
-        let canvas = canvas.with_preview_pole(theme_view.active_pole.clone());
-        Self {
-            project,
-            active_screen,
-            canvas,
-            palette,
-            inspector,
-            tree_panel,
-            mode,
-            flow_view,
-            preview,
-            theme_view,
-            materials_view,
-            build_runner,
-            distribute_view,
-            outer_ratio: Signal::new(0.15),
-            inner_ratio: Signal::new(0.75),
-            app_theme_idx,
-            app_theme_open: Signal::new(false),
-            app_theme_file: Rc::new(RefCell::new(None)),
-            prefs,
-            keyboard_directory,
-            view_guide,
-            export_dialog: crate::export_dialog::ExportDialogState::new(),
-            undo,
-            toasts,
-            file,
-            file_revision: Signal::new(0),
-            settings,
-            settings_revision,
-            welcome,
-            version_history: crate::version_history_dialog::VersionHistoryState::new(),
-            autosave,
-            autosave_saved_at,
-            recovery_dialog,
-            recoverable_count,
-            screen_list_scroll: ScrollController::new(0.0, 0.0).key_prefix("screens"),
-            screen_ctx_visible: Signal::new(false),
-            screen_ctx_position: Signal::new((0.0, 0.0)),
-            screen_ctx_target: Signal::new(None),
-            screen_rename_target: Signal::new(None),
-            screen_rename_buffer: TextFieldState::new(""),
-            search_visible: Signal::new(false),
-            search_query: TextFieldState::new(""),
-            search_selected_idx: Signal::new(0),
-            search_results_scroll: ScrollController::new(0.0, 0.0).key_prefix("search-results"),
-        }
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn new_inner(
-        project: Project,
-        prefs: PreferencesState,
-        keyboard_directory: KeyboardDirectoryState,
-        _settings: crate::preferences::Settings,
-    ) -> Self {
-        let file = Rc::new(RefCell::new(ProjectFile::untitled(&project)));
-        let settings = prefs.shared_settings();
-        let settings_revision = prefs.settings_revision();
-        let view_guide = ViewGuideState::new(settings.clone(), settings_revision.clone());
-        let show_welcome = settings.borrow().project.show_welcome_on_startup;
-        let welcome = crate::welcome::WelcomeState::with_visible(show_welcome);
-        let project = Signal::new(project);
-        let active_screen = Signal::new(0);
-        let undo = Rc::new(RefCell::new(UndoStack::new()));
-        let toasts = ToastHost::new();
-        let canvas = CanvasState::new(
-            project.clone(),
-            active_screen.clone(),
-            undo.clone(),
-            toasts.clone(),
-        )
-        .with_live_appearance(prefs.live());
-        let palette = PaletteState::new(
-            project.clone(),
-            active_screen.clone(),
-            canvas.selection.clone(),
-            undo.clone(),
-            toasts.clone(),
-        );
-        let mode = Signal::new(WorkspaceMode::Screens);
-        let flow_view = FlowViewState::new(project.clone(), active_screen.clone(), undo.clone());
-        let preview = PreviewState::new(project.clone());
-        let materials_view = MaterialsViewState::new(
-            project.clone(),
-            active_screen.clone(),
-            mode.clone(),
-            canvas.selection.clone(),
-            undo.clone(),
-            toasts.clone(),
-        );
+        #[cfg(target_arch = "wasm32")]
         let distribute_view =
             crate::ship::DistributeViewState::new(project.clone(), undo.clone(), toasts.clone());
         let inspector = InspectorState::new(
@@ -1531,11 +1397,15 @@ impl Workspace {
             preview,
             theme_view,
             materials_view,
+            #[cfg(not(target_arch = "wasm32"))]
+            build_runner,
             distribute_view,
             outer_ratio: Signal::new(0.15),
             inner_ratio: Signal::new(0.75),
             app_theme_idx,
             app_theme_open: Signal::new(false),
+            #[cfg(not(target_arch = "wasm32"))]
+            app_theme_file: Rc::new(RefCell::new(None)),
             prefs,
             keyboard_directory,
             view_guide,
@@ -1547,6 +1417,12 @@ impl Workspace {
             settings,
             settings_revision,
             welcome,
+            #[cfg(not(target_arch = "wasm32"))]
+            version_history: crate::version_history_dialog::VersionHistoryState::new(),
+            autosave,
+            autosave_saved_at,
+            recovery_dialog,
+            recoverable_count,
             screen_list_scroll: ScrollController::new(0.0, 0.0).key_prefix("screens"),
             screen_ctx_visible: Signal::new(false),
             screen_ctx_position: Signal::new((0.0, 0.0)),
@@ -1839,7 +1715,6 @@ impl Workspace {
     }
 
     /// Shows an informational toast notification.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn show_info_toast(&self, msg: &str) {
         self.toasts.show(
             widgets::toast(msg).variant(widgets::ToastVariant::Info),
@@ -1848,7 +1723,6 @@ impl Workspace {
     }
 
     /// Shows an error toast notification.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn show_error_toast(&self, msg: &str) {
         self.toasts.show(
             widgets::toast(msg).variant(widgets::ToastVariant::Error),
@@ -2013,9 +1887,9 @@ impl Workspace {
         #[cfg(not(target_arch = "wasm32"))]
         {
             *self.app_theme_file.borrow_mut() = None;
-            self.autosave.borrow_mut().clear_current_draft();
-            self.autosave_saved_at.set(None);
         }
+        self.autosave.borrow_mut().clear_current_draft();
+        self.autosave_saved_at.set(None);
         *self.file.borrow_mut() = new_file;
         let resolved_export = self.resolve_export_directory_string();
         self.distribute_view
@@ -2259,15 +2133,12 @@ impl Workspace {
     /// Updates the `show_welcome_on_startup` preference and persists settings.
     fn set_show_welcome_on_startup(&self, show: bool) {
         self.settings.borrow_mut().project.show_welcome_on_startup = show;
-        #[cfg(not(target_arch = "wasm32"))]
         self.persist_settings();
         self.settings_revision.update(|r| *r += 1);
     }
 
-    /// Writes the current settings to disk. Failure is logged but
-    /// non-fatal — losing one recent-project bookkeeping write shouldn't
-    /// surface as an error to the user.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Writes the current settings to disk (desktop) or `localStorage` (web).
+    /// Failure is logged but non-fatal.
     fn persist_settings(&self) {
         #[cfg(not(test))]
         if let Err(e) = self.settings.borrow().save() {
@@ -2313,24 +2184,32 @@ impl Workspace {
         }
     }
 
+    /// Cross-platform yes/no confirmation (native dialog on desktop,
+    /// `window.confirm` on web).
+    fn confirm_yes_no(&self, title: &str, message: &str) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            FileDialog::yes_no(title, message)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = title;
+            web_sys::window()
+                .and_then(|w| w.confirm_with_message(message).ok())
+                .unwrap_or(false)
+        }
+    }
+
     /// If the project has unsaved changes, asks the user whether to discard
     /// them. Returns `true` if it's safe to proceed (clean, or user said yes).
-    #[cfg(not(target_arch = "wasm32"))]
     fn confirm_discard_unsaved(&self, action: &str) -> bool {
         if !self.is_dirty() {
             return true;
         }
-        FileDialog::yes_no(
+        self.confirm_yes_no(
             action,
             "You have unsaved changes that will be lost.\n\nDiscard them?",
         )
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn confirm_discard_unsaved(&self, _action: &str) -> bool {
-        // Without a real confirm dialog on wasm yet, err on the side of
-        // never discarding silently.
-        !self.is_dirty()
     }
 
     /// Switch the top-level workspace mode, syncing Distribute fields and host
@@ -2353,14 +2232,12 @@ impl Workspace {
     }
 
     /// Advances the autosave debounce/interval scheduler (called at 1 Hz from
-    /// `main.rs`).
-    #[cfg(not(target_arch = "wasm32"))]
+    /// `main.rs` on both desktop and web).
     pub fn tick_autosave(&self) {
-        self.tick_autosave_at(std::time::Instant::now());
+        self.tick_autosave_at(web_time::Instant::now());
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn tick_autosave_at(&self, now: std::time::Instant) {
+    pub(crate) fn tick_autosave_at(&self, now: web_time::Instant) {
         let (enabled, interval_secs) = {
             let settings = self.settings.borrow();
             (
@@ -2371,7 +2248,11 @@ impl Workspace {
         let project = self.project.get_untracked();
         let (is_dirty, original_path) = {
             let file = self.file.borrow();
-            (file.is_dirty(&project), file.path.clone())
+            #[cfg(not(target_arch = "wasm32"))]
+            let path = file.path.clone();
+            #[cfg(target_arch = "wasm32")]
+            let path: Option<std::path::PathBuf> = None;
+            (file.is_dirty(&project), path)
         };
         let outcome = self.autosave.borrow_mut().tick(
             now,
@@ -2455,8 +2336,7 @@ impl Workspace {
         }
     }
 
-    /// Re-scans the recovery directory and updates reactive recovery state.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Re-scans the recovery store and updates reactive recovery state.
     fn refresh_recoverable(&self) -> Vec<crate::autosave::RecoveryEntry> {
         let entries = self.autosave.borrow().store().list_recoverable();
         self.recoverable_count.set(entries.len());
@@ -2465,7 +2345,6 @@ impl Workspace {
     }
 
     /// Opens the crash recovery dialog populated with any available drafts.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn show_recovery_dialog(&self) {
         let entries = self.refresh_recoverable();
         if entries.is_empty() {
@@ -2477,7 +2356,6 @@ impl Workspace {
 
     /// Recovers a crashed session draft into the workspace, prompting first if
     /// the current workspace has unsaved edits.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn recover_entry(&self, entry: crate::autosave::RecoveryEntry) -> bool {
         if !self.confirm_discard_unsaved("Recover Unsaved Work") {
             return false;
@@ -2487,31 +2365,40 @@ impl Workspace {
 
     /// Loads `entry` into the workspace after any discard confirmation has
     /// passed, immediately re-protects it under the current session, and only
-    /// then removes the old crashed draft file.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// then removes the old crashed draft.
     pub(crate) fn recover_entry_confirmed(&self, entry: crate::autosave::RecoveryEntry) -> bool {
-        let envelope = match entry.load() {
+        let loaded = self.autosave.borrow().store().load_entry(&entry);
+        let envelope = match loaded {
             Ok(env) => env,
             Err(e) => {
+                #[cfg(not(target_arch = "wasm32"))]
                 FileDialog::error("Failed to Recover Draft", &e.to_string());
+                #[cfg(target_arch = "wasm32")]
+                self.show_error_toast(&format!("Failed to recover draft: {e}"));
                 return false;
             }
         };
 
-        let on_disk_baseline = envelope
-            .original_path
-            .as_deref()
-            .and_then(|p| project_file::read_project(p).ok());
-        let file = ProjectFile::recovered(
-            envelope.original_path.clone(),
-            on_disk_baseline,
-            &envelope.project,
-        );
+        #[cfg(not(target_arch = "wasm32"))]
+        let file = {
+            let on_disk_baseline = envelope
+                .original_path
+                .as_deref()
+                .and_then(|p| project_file::read_project(p).ok());
+            ProjectFile::recovered(
+                envelope.original_path.clone(),
+                on_disk_baseline,
+                &envelope.project,
+            )
+        };
+        #[cfg(target_arch = "wasm32")]
+        let file = ProjectFile::recovered(None, &envelope.project);
+
         self.replace_project(envelope.project.clone(), file);
 
         // Immediately write the recovered project under the active session so
-        // a second crash before Cmd+S cannot lose the recovered work. Only
-        // unlink the old crashed draft once the active session copy succeeds.
+        // a second crash/reload cannot lose the recovered work. Only unlink
+        // the old crashed draft once the active session copy succeeds.
         let reprotect = self
             .autosave
             .borrow_mut()
@@ -2527,6 +2414,7 @@ impl Workspace {
             }
         }
 
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(orig) = envelope.original_path.as_deref()
             && orig.exists()
         {
@@ -2541,7 +2429,6 @@ impl Workspace {
     }
 
     /// Permanently discards a single crashed draft and refreshes the modal.
-    #[cfg(not(target_arch = "wasm32"))]
     fn discard_recovery_entry(&self, entry: crate::autosave::RecoveryEntry) {
         self.autosave.borrow().store().discard_entry(&entry);
         let remaining = self.refresh_recoverable();
@@ -2554,13 +2441,12 @@ impl Workspace {
     }
 
     /// Permanently discards all crashed drafts after user confirmation.
-    #[cfg(not(target_arch = "wasm32"))]
     fn discard_all_recovery(&self) {
         let entries = self.recovery_dialog.entries.get_untracked();
         if entries.is_empty() {
             return;
         }
-        let confirmed = FileDialog::yes_no(
+        let confirmed = self.confirm_yes_no(
             "Discard All Recovery Drafts?",
             "Permanently delete all unsaved recovery drafts? This cannot be undone.",
         );
@@ -2576,7 +2462,6 @@ impl Workspace {
     }
 
     /// Builds the crash recovery modal overlay.
-    #[cfg(not(target_arch = "wasm32"))]
     fn build_recovery_modal(&self) -> View {
         use crate::recovery_dialog::{RecoveryDialogActions, build_recovery_dialog};
 
@@ -2783,7 +2668,6 @@ impl Workspace {
         let has_clipboard = !self.canvas.clipboard.get().nodes.is_empty();
         let _ = self.file_revision.get();
         let _ = self.settings_revision.get();
-        #[cfg(not(target_arch = "wasm32"))]
         let recoverable_count = self.recoverable_count.get();
 
         let mb = menu_bar(vec![
@@ -2865,7 +2749,6 @@ impl Workspace {
                             })
                             .into()
                     },
-                    #[cfg(not(target_arch = "wasm32"))]
                     {
                         let ws_recover = self.clone();
                         let recover_label = if recoverable_count > 0 {
@@ -3255,10 +3138,7 @@ impl Workspace {
 
         // Crash recovery modal (shown on launch if crashed drafts exist, or
         // opened via File > Recover Unsaved Work…)
-        #[cfg(not(target_arch = "wasm32"))]
         children.push(self.build_recovery_modal());
-        #[cfg(target_arch = "wasm32")]
-        children.push(View::new());
 
         // Version history modal (hidden until opened from File menu)
         #[cfg(not(target_arch = "wasm32"))]
@@ -3952,7 +3832,6 @@ impl Workspace {
                 .color(file_color)
                 .build(),
         ];
-        #[cfg(not(target_arch = "wasm32"))]
         if dirty && self.autosave_saved_at.get().is_some() {
             left_items.push(
                 label("Draft saved")
@@ -5394,7 +5273,7 @@ mod tests {
     #[test]
     fn autosave_tick_writes_after_debounce_and_clears_on_undo_to_clean() {
         let ws = test_workspace();
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
 
         // Mutate the project via an undoable edit.
         ws.do_action(|p| {

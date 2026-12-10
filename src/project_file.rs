@@ -213,21 +213,22 @@ impl ProjectFile {
     /// When `on_disk_baseline` is provided (the original `.lumina` file was
     /// readable on disk), dirty tracking compares against that baseline so
     /// Cmd+S saves over `path` and undoing back to the saved state clears the
-    /// dirty flag. Otherwise (untitled draft or missing original file), the
-    /// document stays dirty until the user explicitly saves it.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// dirty flag. Otherwise (untitled/web draft or missing original file),
+    /// the document stays dirty until explicitly saved.
     pub fn recovered(
-        path: Option<PathBuf>,
+        #[cfg(not(target_arch = "wasm32"))] path: Option<PathBuf>,
         on_disk_baseline: Option<Project>,
         current: &Project,
     ) -> Self {
         match on_disk_baseline {
             Some(baseline) => Self {
+                #[cfg(not(target_arch = "wasm32"))]
                 path,
                 clean_state: baseline,
                 force_dirty: false,
             },
             None => Self {
+                #[cfg(not(target_arch = "wasm32"))]
                 path,
                 clean_state: current.clone(),
                 force_dirty: true,

@@ -519,10 +519,9 @@ fn empty_recent_state(tc: &ThemeColors, body: TextMetrics, small: TextMetrics) -
 /// purpose — the welcome screen needs an at-a-glance recency cue, not
 /// minute-precision. "Today / Yesterday / 3 days ago / 2 weeks ago /
 /// N months ago / N years ago".
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn format_relative_time(unix_seconds: u64) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let now = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     if unix_seconds == 0 || unix_seconds > now {

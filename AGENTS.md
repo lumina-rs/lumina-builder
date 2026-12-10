@@ -92,7 +92,7 @@ The builder is a **consumer** of `lumina-ui`, not part of it. General-purpose wi
 | `preferences` + `preferences_dialog` | Shared `Settings` persistence (`Rc<RefCell<Settings>>`) and Preferences modal |
 | `welcome` | Welcome / startup dialog and recent project management |
 | `version_history` + `version_history_dialog` | Named snapshots, restore, and Version History modal |
-| `autosave` + `recovery_dialog` | Centralized crash-recovery drafts (5s debounce + configurable cap, OS session locks) and Recovery modal |
+| `autosave` + `recovery_dialog` | Cross-platform crash-recovery drafts (desktop app-data dir + OS locks, web `localStorage` + `sessionStorage` reload handoff) and Recovery modal |
 | `shortcuts` + `keyboard_directory` | Shortcut registry and Keyboard Shortcuts modal |
 | `view_guide` | Collapsible per-view explanatory guides (`Screens`, `Flow`, `Theme`, `Materials`, `Distribute`) |
 | `undo`, `edit`, `project_file`, `validation` | Undo/redo stack, tree edits, `.lumina` save/load, and document validation |

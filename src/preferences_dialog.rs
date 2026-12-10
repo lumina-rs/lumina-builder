@@ -765,6 +765,18 @@ impl PreferencesState {
             .color(tc.text_tertiary)
             .build();
 
+        let autosave_on = self.autosave_enabled.get();
+        let autosave_hint = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                "Drafts flush ~5 seconds after you pause and at least once per interval without overwriting your .lumina file."
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                "Drafts are saved to browser local storage ~5 seconds after you pause and at least once per interval."
+            }
+        };
+
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut items = vec![
             section_heading("Default Save Directory", tc.text, body),
@@ -776,20 +788,13 @@ impl PreferencesState {
                 "Show welcome screen on startup",
             )
             .build(),
-        ];
-
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let autosave_on = self.autosave_enabled.get();
-            items.push(section_heading("Autosave & Recovery", tc.text, body));
-            items.push(
-                widgets::toggle(
-                    &self.autosave_enabled,
-                    "Save automatic crash-recovery drafts",
-                )
-                .build(),
-            );
-            items.push(pref_row(
+            section_heading("Autosave & Recovery", tc.text, body),
+            widgets::toggle(
+                &self.autosave_enabled,
+                "Save automatic crash-recovery drafts",
+            )
+            .build(),
+            pref_row(
                 "Max interval (s)",
                 widgets::number_input(&self.autosave_interval_secs)
                     .key("prefs-autosave-interval")
@@ -806,15 +811,16 @@ impl PreferencesState {
                     tc.text_tertiary
                 },
                 small,
-            ));
-            items.push(
-                label("Drafts flush ~5 seconds after you pause and at least once per interval without overwriting your .lumina file.")
-                    .typography(small)
-                    .color(tc.text_tertiary)
-                    .wrap()
-                    .build(),
-            );
+            ),
+            label(autosave_hint)
+                .typography(small)
+                .color(tc.text_tertiary)
+                .wrap()
+                .build(),
+        ];
 
+        #[cfg(not(target_arch = "wasm32"))]
+        {
             let recent_count = self.shared_settings.borrow().project.recent_projects.len();
             let summary = match recent_count {
                 0 => "No recent projects stored.".to_string(),
