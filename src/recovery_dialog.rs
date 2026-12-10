@@ -524,7 +524,9 @@ mod tests {
     fn sample_entry(name: &str, newer_original: bool) -> RecoveryEntry {
         RecoveryEntry {
             session_id: format!("session-{name}"),
+            #[cfg(not(target_arch = "wasm32"))]
             path: PathBuf::from(format!("/tmp/{name}.recovery.json")),
+            #[cfg(not(target_arch = "wasm32"))]
             lock_path: PathBuf::from(format!("/tmp/{name}.lock")),
             original_path: Some(PathBuf::from(format!("/tmp/{name}.lumina"))),
             saved_at: 1_750_000_000,
