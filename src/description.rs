@@ -281,6 +281,11 @@ pub enum EventAction {
         #[serde(default, skip_serializing_if = "NavMode::is_push")]
         mode: NavMode,
     },
+
+    /// Toggles the exported app between its Light and Dark themes via
+    /// `lumina_ui::toggle_color_scheme()`. Only active when the project's
+    /// [`AppearanceMode`] is [`AppearanceMode::Adaptive`].
+    ToggleColorScheme,
 }
 
 impl EventAction {
@@ -308,6 +313,11 @@ impl EventAction {
             mode,
         }
     }
+
+    /// Convenience constructor for a Light/Dark scheme toggle action.
+    pub fn toggle_color_scheme() -> Self {
+        Self::ToggleColorScheme
+    }
 }
 
 impl std::fmt::Display for EventAction {
@@ -319,6 +329,7 @@ impl std::fmt::Display for EventAction {
                 NavMode::Replace => write!(f, "\u{2192} {screen} (replace)"),
                 NavMode::Reset => write!(f, "\u{2192} {screen} (reset)"),
             },
+            EventAction::ToggleColorScheme => write!(f, "Toggle Light / Dark"),
         }
     }
 }
@@ -1444,6 +1455,19 @@ pub enum AppTheme {
     Custom,
 }
 
+/// How the exported app responds to OS light/dark appearance preferences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppearanceMode {
+    /// Fixed to a single theme (ignores OS light/dark preference and pins the
+    /// renderer's `ColorScheme` override to match).
+    #[default]
+    Single,
+    /// Follows OS light/dark preference using paired Light and Dark themes
+    /// (`ThemeContext::new(light, dark)`).
+    Adaptive,
+}
+
 /// Serialization format of a custom theme file embedded in a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1610,6 +1634,38 @@ impl AppTheme {
             Self::from_index(i)
         }
     }
+
+    /// Natural dark-mode built-in companion for this theme.
+    pub fn default_dark_companion(&self) -> Self {
+        match self {
+            Self::BreezeLight => Self::BreezeDark,
+            Self::HighContrast => Self::HighContrastDark,
+            Self::Obsidian
+            | Self::Glass
+            | Self::Ember
+            | Self::Solstice
+            | Self::BreezeDark
+            | Self::HighContrastDark => self.clone(),
+            _ => Self::Obsidian,
+        }
+    }
+
+    /// Natural light-mode built-in companion for this theme.
+    pub fn default_light_companion(&self) -> Self {
+        match self {
+            Self::BreezeDark => Self::BreezeLight,
+            Self::HighContrastDark => Self::HighContrast,
+            Self::Frosted
+            | Self::Default
+            | Self::Aqua
+            | Self::AquaGraphite
+            | Self::Vista
+            | Self::VistaGraphite
+            | Self::BreezeLight
+            | Self::HighContrast => self.clone(),
+            _ => Self::Frosted,
+        }
+    }
 }
 
 // =============================================================================
@@ -1633,8 +1689,26 @@ pub struct Project {
     pub screens: Vec<Screen>,
 
     /// The theme used to render canvas widgets (not the builder chrome).
+    /// When [`appearance_mode`](Self::appearance_mode) is
+    /// [`AppearanceMode::Adaptive`] and this is a built-in theme, this is the
+    /// Light slot; [`dark_app_theme`](Self::dark_app_theme) holds the Dark slot.
     #[serde(default)]
     pub app_theme: AppTheme,
+
+    /// How the exported app responds to OS light/dark appearance.
+    ///
+    /// New projects start as [`AppearanceMode::Adaptive`] (`Frosted` +
+    /// `Obsidian`). Legacy `.lumina` files omitting this key deserialize as
+    /// [`AppearanceMode::Single`] (and `read_project` promotes legacy paired
+    /// custom themes with `dark_source: Some(...)` to `Adaptive`).
+    #[serde(default)]
+    pub appearance_mode: AppearanceMode,
+
+    /// Optional dark-mode built-in theme paired with [`app_theme`](Self::app_theme)
+    /// when [`appearance_mode`](Self::appearance_mode) is
+    /// [`AppearanceMode::Adaptive`] and `app_theme != AppTheme::Custom`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dark_app_theme: Option<AppTheme>,
 
     /// Optional custom `.theme.toml` / `.theme.json` theme bundled with the
     /// project. Active when [`app_theme`](Self::app_theme) is [`AppTheme::Custom`].
@@ -1797,6 +1871,9 @@ fn default_app_version() -> String {
 
 impl Project {
     /// Creates a new project with a single start screen.
+    ///
+    /// Starts in [`AppearanceMode::Adaptive`] (`Frosted` light + `Obsidian`
+    /// dark), matching `lumina_ui::ThemeContext::system()`.
     pub fn new(name: &str) -> Self {
         Self {
             version: SCHEMA_VERSION,
@@ -1807,7 +1884,9 @@ impl Project {
                 app_version: default_app_version(),
             },
             screens: vec![Screen::start("Main")],
-            app_theme: AppTheme::default(),
+            app_theme: AppTheme::Frosted,
+            appearance_mode: AppearanceMode::Adaptive,
+            dark_app_theme: Some(AppTheme::Obsidian),
             custom_theme: None,
             export: ExportSettings::default(),
             ship: ShipSettings::default(),
@@ -1815,16 +1894,27 @@ impl Project {
         }
     }
 
-    /// Effective light/dark color scheme for this project's active canvas theme.
-    ///
-    /// For [`AppTheme::Custom`], parses the embedded custom theme and classifies
-    /// its background luminance so scheme-aware materials adapt automatically.
-    pub fn active_color_scheme(&self) -> lumina::ColorScheme {
-        if self.app_theme == AppTheme::Custom
-            && let Some(ref ct) = self.custom_theme
-            && let Ok(theme) =
-                lumina_ui::CustomTheme::from_str_auto(&ct.source, Some(ct.format.ext()))
-        {
+    /// Returns `true` when the exported app adapts to OS light/dark appearance.
+    pub fn is_adaptive(&self) -> bool {
+        self.appearance_mode == AppearanceMode::Adaptive
+    }
+
+    /// Returns the effective built-in dark theme for [`AppearanceMode::Adaptive`]
+    /// when `app_theme != AppTheme::Custom` (never returns [`AppTheme::Custom`]).
+    pub fn effective_dark_app_theme(&self) -> AppTheme {
+        match &self.dark_app_theme {
+            Some(t) if *t != AppTheme::Custom => t.clone(),
+            _ => self.app_theme.default_dark_companion(),
+        }
+    }
+
+    /// Classifies a custom theme source string's background luminance as
+    /// Light or Dark.
+    pub fn classify_custom_source_scheme(
+        source: &str,
+        format: ThemeFileFormat,
+    ) -> lumina::ColorScheme {
+        if let Ok(theme) = lumina_ui::CustomTheme::from_str_auto(source, Some(format.ext())) {
             use lumina_ui::theme::Theme as _;
             let bg = theme.colors().background;
             let lum = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b;
@@ -1834,7 +1924,74 @@ impl Project {
                 lumina::ColorScheme::Light
             };
         }
+        lumina::ColorScheme::Light
+    }
+
+    /// Effective light/dark color scheme for this project's active canvas theme
+    /// (primary / light pole).
+    ///
+    /// For [`AppTheme::Custom`], parses the embedded custom theme and classifies
+    /// its background luminance so scheme-aware materials adapt automatically.
+    pub fn active_color_scheme(&self) -> lumina::ColorScheme {
+        self.color_scheme_for_preview(false)
+    }
+
+    /// Effective light/dark color scheme when previewing either the Light pole
+    /// (`preview_dark == false`) or Dark pole (`preview_dark == true`).
+    ///
+    /// In [`AppearanceMode::Single`], `preview_dark` is ignored and the single
+    /// active theme's scheme is always returned.
+    pub fn color_scheme_for_preview(&self, preview_dark: bool) -> lumina::ColorScheme {
+        let dark_pole = self.is_adaptive() && preview_dark;
+        if self.app_theme == AppTheme::Custom
+            && let Some(ref ct) = self.custom_theme
+        {
+            let src = if dark_pole {
+                ct.dark_source.as_deref().unwrap_or(&ct.source)
+            } else {
+                &ct.source
+            };
+            return Self::classify_custom_source_scheme(src, ct.format);
+        }
+        if dark_pole {
+            return self.effective_dark_app_theme().color_scheme();
+        }
         self.app_theme.color_scheme()
+    }
+
+    /// Concise human-readable appearance summary for status bars and dialogs
+    /// (e.g. `"Follows OS (Frosted / Obsidian)"`, `"Light only"`, `"Dark only"`).
+    pub fn appearance_summary(&self) -> String {
+        if self.is_adaptive() {
+            if self.app_theme == AppTheme::Custom {
+                let name = self
+                    .custom_theme
+                    .as_ref()
+                    .map(|ct| ct.name.as_str())
+                    .unwrap_or("Custom");
+                format!("Follows OS ({name} · Light + Dark)")
+            } else {
+                format!(
+                    "Follows OS ({} / {})",
+                    self.app_theme.name(),
+                    self.effective_dark_app_theme().name()
+                )
+            }
+        } else {
+            let polarity = match self.active_color_scheme() {
+                lumina::ColorScheme::Light => "Light only",
+                lumina::ColorScheme::Dark => "Dark only",
+            };
+            let name = if self.app_theme == AppTheme::Custom {
+                self.custom_theme
+                    .as_ref()
+                    .map(|ct| ct.name.as_str())
+                    .unwrap_or("Custom")
+            } else {
+                self.app_theme.name()
+            };
+            format!("{name} ({polarity})")
+        }
     }
 
     /// Returns the start screen (or the first screen as fallback).
@@ -1890,6 +2047,20 @@ impl Project {
             collect_broken_refs(&screen.name, &screen.root, &screen_names, &mut broken);
         }
         broken
+    }
+
+    /// Returns `(screen_name, node_name, event_name)` for any widget carrying
+    /// [`EventAction::ToggleColorScheme`] while the project is in
+    /// [`AppearanceMode::Single`] (where toggling has no effect).
+    pub fn inactive_color_scheme_toggles(&self) -> Vec<(String, String, String)> {
+        if self.is_adaptive() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for screen in &self.screens {
+            collect_color_scheme_toggles(&screen.name, &screen.root, &mut out);
+        }
+        out
     }
 
     /// Performs a case-insensitive substring search across every widget
@@ -2044,6 +2215,26 @@ fn collect_broken_refs(
     }
     for child in &node.children {
         collect_broken_refs(source_screen, child, valid_screens, broken);
+    }
+}
+
+/// Recursively collects widgets carrying [`EventAction::ToggleColorScheme`].
+fn collect_color_scheme_toggles(
+    source_screen: &str,
+    node: &WidgetNode,
+    out: &mut Vec<(String, String, String)>,
+) {
+    for (event_name, action) in &node.events {
+        if matches!(action, EventAction::ToggleColorScheme) {
+            out.push((
+                source_screen.to_string(),
+                node.display_name().to_string(),
+                event_name.clone(),
+            ));
+        }
+    }
+    for child in &node.children {
+        collect_color_scheme_toggles(source_screen, child, out);
     }
 }
 
@@ -2554,6 +2745,8 @@ mod tests {
             },
             screens: vec![Screen::new("Only")],
             app_theme: AppTheme::default(),
+            appearance_mode: AppearanceMode::Single,
+            dark_app_theme: None,
             custom_theme: None,
             export: ExportSettings::default(),
             ship: ShipSettings::default(),

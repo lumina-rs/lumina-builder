@@ -160,6 +160,26 @@ pub fn companion_dark_base(slug: &str) -> &'static str {
     }
 }
 
+/// Maps a dark built-in base slug to its natural light companion slug.
+pub fn companion_light_base(slug: &str) -> &'static str {
+    match slug {
+        "breeze_dark" => "breeze_light",
+        "high_contrast_dark" => "high_contrast",
+        "frosted" | "default" | "aqua" | "aqua_graphite" | "vista" | "vista_graphite"
+        | "breeze_light" | "high_contrast" => match slug {
+            "default" => "default",
+            "aqua" => "aqua",
+            "aqua_graphite" => "aqua_graphite",
+            "vista" => "vista",
+            "vista_graphite" => "vista_graphite",
+            "breeze_light" => "breeze_light",
+            "high_contrast" => "high_contrast",
+            _ => "frosted",
+        },
+        _ => "frosted",
+    }
+}
+
 /// Evaluates the active project theme (and its paired dark companion, when
 /// present) and returns the total number of failing WCAG contrast checks.
 pub fn project_contrast_warnings(project: &Project) -> usize {
@@ -205,42 +225,44 @@ impl ThemeDocument {
         }
     }
 
-    /// Loads the active theme document from `project` for the primary pole.
-    pub fn from_project(project: &Project) -> (Self, bool) {
-        let (doc, is_custom, _) = Self::from_project_pole(project, ThemePole::Light);
-        (doc, is_custom)
-    }
-
     /// Loads the active theme document from `project` for `pole`.
     ///
-    /// Returns `(doc, is_custom, is_paired)`. When `pole == ThemePole::Dark`
-    /// and `dark_source` is present, loads the companion dark document;
-    /// otherwise falls back to the primary document.
+    /// Returns `(doc, is_custom, is_adaptive)`. When `project.is_adaptive()`:
+    /// - For Custom themes, `ThemePole::Dark` loads `dark_source` (falling back
+    ///   to `source`) and `ThemePole::Light` loads `source`.
+    /// - For built-in themes, `ThemePole::Dark` loads
+    ///   `project.effective_dark_app_theme()` and `ThemePole::Light` loads
+    ///   `project.app_theme`.
     pub fn from_project_pole(project: &Project, pole: ThemePole) -> (Self, bool, bool) {
+        let is_adaptive = project.is_adaptive();
         if project.app_theme == AppTheme::Custom
             && let Some(ref ct) = project.custom_theme
         {
-            let is_paired = ct.dark_source.is_some();
-            let raw_src = match pole {
-                ThemePole::Dark => ct.dark_source.as_deref().unwrap_or(&ct.source),
-                ThemePole::Light => &ct.source,
+            let raw_src = match (is_adaptive, pole) {
+                (true, ThemePole::Dark) => ct.dark_source.as_deref().unwrap_or(&ct.source),
+                _ => &ct.source,
             };
             if let Ok(doc) = Self::from_source(&ct.name, ct.format, raw_src) {
-                return (doc, true, is_paired);
+                return (doc, true, is_adaptive);
             }
-            let mut doc = Self::from_builtin(if pole == ThemePole::Dark {
+            let mut doc = Self::from_builtin(if is_adaptive && pole == ThemePole::Dark {
                 "obsidian"
             } else {
                 "frosted"
             });
             doc.name = ct.name.clone();
             doc.format = ct.format;
-            return (doc, true, is_paired);
+            return (doc, true, is_adaptive);
         }
-        let slug = app_theme_to_base_name(&project.app_theme);
+        let app_theme = if is_adaptive && pole == ThemePole::Dark {
+            project.effective_dark_app_theme()
+        } else {
+            project.app_theme.clone()
+        };
+        let slug = app_theme_to_base_name(&app_theme);
         let mut doc = Self::from_builtin(slug);
         doc.name = builtin_display_name(slug).to_string();
-        (doc, false, false)
+        (doc, false, is_adaptive)
     }
 
     /// Synthesizes a harmonious Dark companion [`ThemeDocument`] from `self`,
@@ -255,6 +277,27 @@ impl ThemeDocument {
         Self {
             name: self.name.clone(),
             base: companion_dark_base(&self.base).to_string(),
+            format: self.format,
+            seed: Some(seed),
+            font_family: self.font_family.clone(),
+            palette: self.palette.clone(),
+            materials: self.materials.clone(),
+            overrides: serde_json::Map::new(),
+        }
+    }
+
+    /// Synthesizes a harmonious Light companion [`ThemeDocument`] from `self`,
+    /// preserving accent, neutral warmth, geometry/spacing scales, and font
+    /// family while flipping polarity to [`ThemePolarity::Light`].
+    pub fn synthesize_light_companion(&self, resolved: &ThemeConfig) -> Self {
+        let mut seed = self
+            .seed
+            .clone()
+            .unwrap_or_else(|| ThemeSeed::from_theme(&resolved.to_theme()));
+        seed.polarity = ThemePolarity::Light;
+        Self {
+            name: self.name.clone(),
+            base: companion_light_base(&self.base).to_string(),
             format: self.format,
             seed: Some(seed),
             font_family: self.font_family.clone(),

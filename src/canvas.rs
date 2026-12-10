@@ -85,11 +85,27 @@ pub(crate) fn resolve_app_theme(app_theme: &AppTheme) -> Rc<dyn Theme> {
 /// Resolves the active canvas theme for `project`, loading
 /// [`Project::custom_theme`] when [`AppTheme::Custom`] is selected.
 pub(crate) fn resolve_project_theme(project: &Project) -> Rc<dyn Theme> {
+    resolve_project_theme_for_pole(project, false)
+}
+
+/// Resolves the canvas theme for `project` in either the primary/Light pole
+/// (`dark == false`) or Dark pole (`dark == true`, when `project.is_adaptive()`).
+pub(crate) fn resolve_project_theme_for_pole(project: &Project, dark: bool) -> Rc<dyn Theme> {
+    let use_dark = project.is_adaptive() && dark;
     if project.app_theme == AppTheme::Custom
         && let Some(ref ct) = project.custom_theme
-        && let Ok(theme) = lumina_ui::CustomTheme::from_str_auto(&ct.source, Some(ct.format.ext()))
     {
-        return Rc::new(theme);
+        let src = if use_dark {
+            ct.dark_source.as_deref().unwrap_or(&ct.source)
+        } else {
+            &ct.source
+        };
+        if let Ok(theme) = lumina_ui::CustomTheme::from_str_auto(src, Some(ct.format.ext())) {
+            return Rc::new(theme);
+        }
+    }
+    if use_dark && project.app_theme != AppTheme::Custom {
+        return resolve_app_theme(&project.effective_dark_app_theme());
     }
     resolve_app_theme(&project.app_theme)
 }
@@ -442,6 +458,11 @@ pub struct CanvasState {
 
     /// Default canvas zoom factor (applied on startup and Zoom to Fit).
     pub default_zoom: Signal<f32>,
+
+    /// Preview pole (Light or Dark) when `project.is_adaptive()` is true.
+    /// Shared with `ThemeViewState::active_pole` so switching poles in either
+    /// workspace keeps the Design canvas and Theme workspace in sync.
+    pub preview_pole: Signal<crate::theme_editor::ThemePole>,
 }
 
 impl CanvasState {
@@ -473,7 +494,14 @@ impl CanvasState {
             toasts,
             canvas_background: Signal::new(CanvasBackground::ThemeDefault),
             default_zoom: Signal::new(1.0),
+            preview_pole: Signal::new(crate::theme_editor::ThemePole::Light),
         }
+    }
+
+    /// Shares the Light/Dark preview pole signal with the Theme workspace.
+    pub fn with_preview_pole(mut self, pole: Signal<crate::theme_editor::ThemePole>) -> Self {
+        self.preview_pole = pole;
+        self
     }
 
     /// Connects the canvas to live appearance preferences (pasteboard background
@@ -514,7 +542,8 @@ impl CanvasState {
         let Some(screen) = proj.screens.get(idx) else {
             return View::new();
         };
-        let app_theme = resolve_project_theme(&proj);
+        let preview_dark = self.preview_pole.get() == crate::theme_editor::ThemePole::Dark;
+        let app_theme = resolve_project_theme_for_pole(&proj, preview_dark);
         self.build(&screen.root, screen.width, screen.height, &*app_theme)
     }
 
@@ -1524,10 +1553,12 @@ impl CanvasState {
     /// Iterative post-order render of `root` and its descendants.
     fn render_subtree(&self, root: &WidgetNode, app_theme: &dyn Theme, root_is_root: bool) -> View {
         let project_snapshot = self.project.get_untracked();
+        let preview_dark =
+            self.preview_pole.get_untracked() == crate::theme_editor::ThemePole::Dark;
         let ctx = RenderContext {
             theme: app_theme,
             materials: &project_snapshot.materials,
-            scheme: project_snapshot.active_color_scheme(),
+            scheme: project_snapshot.color_scheme_for_preview(preview_dark),
         };
 
         struct Frame<'a> {
@@ -1592,10 +1623,12 @@ impl CanvasState {
     #[cfg(test)]
     fn render_children(&self, node: &WidgetNode, app_theme: &dyn Theme) -> Vec<View> {
         let project_snapshot = self.project.get_untracked();
+        let preview_dark =
+            self.preview_pole.get_untracked() == crate::theme_editor::ThemePole::Dark;
         let ctx = RenderContext {
             theme: app_theme,
             materials: &project_snapshot.materials,
-            scheme: project_snapshot.active_color_scheme(),
+            scheme: project_snapshot.color_scheme_for_preview(preview_dark),
         };
         let mut views: Vec<View> = node
             .children
@@ -3433,6 +3466,37 @@ mod tests {
         assert!((bg.r - studio.colors().background.r).abs() < 0.01);
         assert!((bg.g - studio.colors().background.g).abs() < 0.01);
         assert!((bg.b - studio.colors().background.b).abs() < 0.01);
+    }
+
+    #[test]
+    fn resolve_project_theme_for_pole_respects_appearance_mode() {
+        use crate::description::AppearanceMode;
+
+        // Default new project is Adaptive (Frosted + Obsidian).
+        let mut project = Project::new("AdaptiveCanvas");
+        assert!(project.is_adaptive());
+        let light = resolve_project_theme_for_pole(&project, false);
+        let dark = resolve_project_theme_for_pole(&project, true);
+        let lum = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+        assert!(lum(light.colors().background) > 0.25);
+        assert!(lum(dark.colors().background) < 0.25);
+        assert_eq!(
+            project.color_scheme_for_preview(false),
+            lumina::ColorScheme::Light
+        );
+        assert_eq!(
+            project.color_scheme_for_preview(true),
+            lumina::ColorScheme::Dark
+        );
+
+        // In Single mode, preview_dark is ignored and always resolves the primary theme.
+        project.appearance_mode = AppearanceMode::Single;
+        let locked = resolve_project_theme_for_pole(&project, true);
+        assert!(lum(locked.colors().background) > 0.25);
+        assert_eq!(
+            project.color_scheme_for_preview(true),
+            lumina::ColorScheme::Light
+        );
     }
 
     // ======================================================================

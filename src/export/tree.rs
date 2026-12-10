@@ -88,6 +88,7 @@ pub(super) struct Lowerer<'a> {
     /// spacing step that produced it.
     theme: std::rc::Rc<dyn lumina_ui::theme::Theme>,
     scheme: lumina::ColorScheme,
+    is_adaptive: bool,
     materials: &'a std::collections::BTreeMap<String, MaterialDef>,
     fields: Vec<UiField>,
     field_names: Deduper,
@@ -103,6 +104,7 @@ impl<'a> Lowerer<'a> {
             idents,
             theme: crate::canvas::resolve_project_theme(project),
             scheme: project.active_color_scheme(),
+            is_adaptive: project.is_adaptive(),
             materials: &project.materials,
             fields: Vec::new(),
             field_names: Deduper::new(),
@@ -166,12 +168,15 @@ impl<'a> Lowerer<'a> {
             .map(|c| self.node(c, ctx))
             .collect::<Result<_, _>>()?;
 
-        if !node.events.is_empty() {
-            // Every lowered event captures from `state`, whether it navigates
-            // or calls a handler.
+        if node
+            .events
+            .values()
+            .any(|a| !matches!(a, crate::description::EventAction::ToggleColorScheme))
+        {
+            // Every handler or navigation event captures from `state`.
             ctx.uses_state = true;
         }
-        let mut wired = WiredEvents::new(node, ctx.screen, self.idents)?;
+        let mut wired = WiredEvents::new(node, ctx.screen, self.idents, self.is_adaptive)?;
         let expr = self.widget(node, children, &mut wired, ctx)?;
         wired.finish()?;
 
@@ -283,46 +288,81 @@ impl<'a> Lowerer<'a> {
                 }
             }
             Widget::Checkbox { label, checked } => {
+                let is_scheme_toggle = self.is_adaptive
+                    && matches!(
+                        node.events.get("on_change"),
+                        Some(crate::description::EventAction::ToggleColorScheme)
+                    );
+                if is_scheme_toggle && let Some(event) = wired.take("on_change") {
+                    let mut e = Expr::call(
+                        "checkbox",
+                        vec![
+                            Expr::atom("preferences().color_scheme.is_dark()"),
+                            string(label),
+                        ],
+                    );
+                    if disabled {
+                        e = e.method("disabled", vec![Expr::atom("true")]);
+                    }
+                    e.method0("build")
+                        .method("on_click", vec![handler(&event, "move ||")])
+                } else {
+                    let field = self.claim(
+                        node,
+                        ctx,
+                        "Signal<bool>",
+                        &format!("Signal::new({checked})"),
+                    );
+                    let mut e = Expr::call(
+                        "checkbox",
+                        vec![Expr::atom(format!("{field}.get()")), string(label)],
+                    );
+                    if disabled {
+                        e = e.method("disabled", vec![Expr::atom("true")]);
+                    }
+                    // lumina-ui's checkbox reads a bool and leaves the write to the
+                    // caller, so the flip is ours to wire (its own doc example).
+                    let flip = "sig.update(|v| *v = !*v);".to_string();
+                    let mut stmts = vec![format!("let sig = {field}.clone();")];
+                    let body = match wired.take("on_change") {
+                        Some(event) => {
+                            if let Some(binding) = event.binding {
+                                stmts.push(binding);
+                            }
+                            Expr::Block {
+                                stmts: vec![flip],
+                                tail: Box::new(Expr::atom(event.call)),
+                            }
+                        }
+                        None => Expr::atom("sig.update(|v| *v = !*v)"),
+                    };
+                    e.method0("build").method(
+                        "on_click",
+                        vec![Expr::Block {
+                            stmts,
+                            tail: Box::new(Expr::Closure {
+                                params: "move ||".to_string(),
+                                body: Box::new(body),
+                            }),
+                        }],
+                    )
+                }
+            }
+            Widget::Toggle { label, on } => {
+                let is_scheme_toggle = self.is_adaptive
+                    && matches!(
+                        node.events.get("on_change"),
+                        Some(crate::description::EventAction::ToggleColorScheme)
+                    );
                 let field = self.claim(
                     node,
                     ctx,
                     "Signal<bool>",
-                    &format!("Signal::new({checked})"),
+                    &format!(
+                        "Signal::new({})",
+                        if is_scheme_toggle { false } else { *on }
+                    ),
                 );
-                let mut e = Expr::call(
-                    "checkbox",
-                    vec![Expr::atom(format!("{field}.get()")), string(label)],
-                );
-                if disabled {
-                    e = e.method("disabled", vec![Expr::atom("true")]);
-                }
-                // lumina-ui's checkbox reads a bool and leaves the write to the
-                // caller, so the flip is ours to wire (its own doc example).
-                let flip = "sig.update(|v| *v = !*v);".to_string();
-                let mut stmts = vec![format!("let sig = {field}.clone();")];
-                let body = match wired.take("on_change") {
-                    Some(event) => {
-                        stmts.push(event.binding);
-                        Expr::Block {
-                            stmts: vec![flip],
-                            tail: Box::new(Expr::atom(event.call)),
-                        }
-                    }
-                    None => Expr::atom("sig.update(|v| *v = !*v)"),
-                };
-                e.method0("build").method(
-                    "on_click",
-                    vec![Expr::Block {
-                        stmts,
-                        tail: Box::new(Expr::Closure {
-                            params: "move ||".to_string(),
-                            body: Box::new(body),
-                        }),
-                    }],
-                )
-            }
-            Widget::Toggle { label, on } => {
-                let field = self.claim(node, ctx, "Signal<bool>", &format!("Signal::new({on})"));
                 let mut e = Expr::call(
                     "toggle",
                     vec![Expr::atom(format!("&{field}")), string(label)],
@@ -333,7 +373,20 @@ impl<'a> Lowerer<'a> {
                 if let Some(event) = wired.take("on_change") {
                     e = e.method("on_change", vec![handler(&event, "move |_|")]);
                 }
-                e.method0("build")
+                let built = e.method0("build");
+                if is_scheme_toggle {
+                    Expr::Block {
+                        stmts: vec![
+                            "let is_dark = preferences().color_scheme.is_dark();".to_string(),
+                            format!(
+                                "if {field}.get_untracked() != is_dark {{\n    {field}.set(is_dark);\n}}"
+                            ),
+                        ],
+                        tail: Box::new(built),
+                    }
+                } else {
+                    built
+                }
             }
             Widget::RadioGroup { options, selected } => {
                 let field = self.claim(
@@ -965,10 +1018,14 @@ impl WiredEvents {
         node: &WidgetNode,
         screen: &str,
         idents: &super::idents::IdentMap,
+        is_adaptive: bool,
     ) -> Result<Self, ExportError> {
         let mut remaining = std::collections::BTreeMap::new();
         for (name, action) in &node.events {
-            remaining.insert(name.clone(), lower_event(action, screen, name, idents)?);
+            remaining.insert(
+                name.clone(),
+                lower_event(action, screen, name, idents, is_adaptive)?,
+            );
         }
         Ok(Self {
             remaining,
@@ -1033,12 +1090,16 @@ fn style_closure(stmts: &[String]) -> Option<Expr> {
 
 /// The capture block and closure an event lowers to.
 fn handler(event: &LoweredEvent, params: &str) -> Expr {
-    Expr::Block {
-        stmts: vec![event.binding.clone()],
-        tail: Box::new(Expr::Closure {
-            params: params.to_string(),
-            body: Box::new(Expr::atom(event.call.clone())),
-        }),
+    let closure = Expr::Closure {
+        params: params.to_string(),
+        body: Box::new(Expr::atom(event.call.clone())),
+    };
+    match &event.binding {
+        Some(binding) => Expr::Block {
+            stmts: vec![binding.clone()],
+            tail: Box::new(closure),
+        },
+        None => closure,
     }
 }
 

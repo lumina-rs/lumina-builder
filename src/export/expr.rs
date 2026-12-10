@@ -155,9 +155,11 @@ impl Expr {
                 let body = pad(indent + STEP);
                 let mut out = String::from("{\n");
                 for stmt in stmts {
-                    out.push_str(&body);
-                    out.push_str(stmt);
-                    out.push('\n');
+                    for line in stmt.lines() {
+                        out.push_str(&body);
+                        out.push_str(line);
+                        out.push('\n');
+                    }
                 }
                 out.push_str(&body);
                 out.push_str(&tail.render(indent + STEP));

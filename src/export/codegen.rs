@@ -52,9 +52,13 @@ pub(super) fn render(project: &Project, idents: &IdentMap) -> Result<RenderedFil
         match project.custom_theme.as_ref() {
             Some(ct) => (
                 Some((ct.format.export_rel_path().to_string(), ct.source.clone())),
-                ct.dark_source
-                    .as_ref()
-                    .map(|ds| (ct.format.dark_export_rel_path().to_string(), ds.clone())),
+                if project.is_adaptive() {
+                    ct.dark_source
+                        .as_ref()
+                        .map(|ds| (ct.format.dark_export_rel_path().to_string(), ds.clone()))
+                } else {
+                    None
+                },
             ),
             None => (None, None),
         }
@@ -81,8 +85,9 @@ pub(super) fn render(project: &Project, idents: &IdentMap) -> Result<RenderedFil
 /// capture line and the call they wrap.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct LoweredEvent {
-    /// The closure's capture line, e.g. `let nav = state.nav.clone();`.
-    pub(super) binding: String,
+    /// Optional closure capture line, e.g. `let nav = state.nav.clone();`.
+    /// `None` when the action needs no state capture (e.g. `ToggleColorScheme`).
+    pub(super) binding: Option<String>,
     /// The call the closure makes, e.g. `nav.push(Screen::Settings)`.
     pub(super) call: String,
 }
@@ -153,12 +158,15 @@ fn resolve_screens(project: &Project, idents: &IdentMap) -> Result<ResolvedProje
 /// Lowers one event action to its closure pieces (design §4.4).
 ///
 /// Navigation lowers to a direct `state.nav.*` call chosen by [`NavMode`]; a
-/// named event lowers to a call to its user-owned handler in `app.rs`.
+/// named event lowers to a call to its user-owned handler in `app.rs`;
+/// `ToggleColorScheme` lowers to `toggle_color_scheme()` in Adaptive mode (or a
+/// safe no-op in Single mode so locked preferences are never flipped).
 pub(super) fn lower_event(
     action: &EventAction,
     source_screen: &str,
     event_name: &str,
     idents: &IdentMap,
+    is_adaptive: bool,
 ) -> Result<LoweredEvent, ExportError> {
     match action {
         EventAction::NavigateTo { screen, mode } => {
@@ -175,7 +183,7 @@ pub(super) fn lower_event(
                 NavMode::Reset => "set_root",
             };
             Ok(LoweredEvent {
-                binding: "let nav = state.nav.clone();".to_string(),
+                binding: Some("let nav = state.nav.clone();".to_string()),
                 call: format!("nav.{method}(Screen::{target})"),
             })
         }
@@ -189,10 +197,18 @@ pub(super) fn lower_event(
                         action_name: name.clone(),
                     })?;
             Ok(LoweredEvent {
-                binding: "let state = state.clone();".to_string(),
+                binding: Some("let state = state.clone();".to_string()),
                 call: format!("crate::app::{handler}(&state)"),
             })
         }
+        EventAction::ToggleColorScheme => Ok(LoweredEvent {
+            binding: None,
+            call: if is_adaptive {
+                "toggle_color_scheme()".to_string()
+            } else {
+                "()".to_string()
+            },
+        }),
     }
 }
 
@@ -534,6 +550,15 @@ fn main_rs(project: &Project) -> String {
     let (width, height) = window_size(project);
     let theme_ctor = theme_constructor(&project.app_theme);
 
+    let is_adaptive_custom = project.is_adaptive()
+        && project.app_theme == AppTheme::Custom
+        && project
+            .custom_theme
+            .as_ref()
+            .is_some_and(|ct| ct.dark_source.is_some());
+    let is_adaptive_builtin = project.is_adaptive() && project.app_theme != AppTheme::Custom;
+    let is_locked_single = !(is_adaptive_custom || is_adaptive_builtin);
+
     let mut out = String::new();
     out.push_str("//! Generated entry point - do not edit.\n");
     out.push_str("//!\n");
@@ -541,6 +566,9 @@ fn main_rs(project: &Project) -> String {
     out.push_str("//! from the project; Escape is wired to navigation back.\n\n");
     out.push_str("mod app;\n");
     out.push_str("mod ui;\n\n");
+    if is_locked_single {
+        out.push_str("use lumina::{ColorScheme, PreferenceOverrides};\n");
+    }
     out.push_str("use lumina_ui::prelude::*;\n\n");
     out.push_str("use crate::app::AppState;\n");
     out.push_str("use crate::ui::view;\n\n");
@@ -556,7 +584,7 @@ fn main_rs(project: &Project) -> String {
             ThemeFileFormat::Json => "from_json",
         };
         let filename = ct.format.include_filename();
-        if ct.dark_source.is_some() {
+        if is_adaptive_custom {
             let dark_filename = ct.format.dark_include_filename();
             let _ = writeln!(
                 out,
@@ -576,9 +604,24 @@ fn main_rs(project: &Project) -> String {
                 "    ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));\n",
             );
         }
+    } else if is_adaptive_builtin {
+        let dark_ctor = theme_constructor(&project.effective_dark_app_theme());
+        let _ = writeln!(out, "    let light = {theme_ctor};");
+        let _ = writeln!(out, "    let dark = {dark_ctor};");
+        out.push_str("    ThemeContext::set_current(ThemeContext::new(light, dark));\n");
     } else {
         let _ = writeln!(out, "    let theme = {theme_ctor};");
         out.push_str("    ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));\n");
+    }
+    if is_locked_single {
+        let scheme = match project.active_color_scheme() {
+            lumina::ColorScheme::Dark => "ColorScheme::Dark",
+            lumina::ColorScheme::Light => "ColorScheme::Light",
+        };
+        out.push_str("    set_preference_overrides(PreferenceOverrides {\n");
+        let _ = writeln!(out, "        color_scheme: Some({scheme}),");
+        out.push_str("        ..Default::default()\n");
+        out.push_str("    });\n");
     }
     out.push_str("    let state = AppState::new();\n");
     let _ = writeln!(out, "    lumina_ui::app(\"{title}\")");
@@ -783,6 +826,24 @@ fn escape_html(s: &str) -> String {
     out
 }
 
+/// Fallback background hex for a built-in `AppTheme` used in `index.html`.
+fn app_theme_bg_hex(theme: &AppTheme) -> &'static str {
+    match theme {
+        AppTheme::Frosted | AppTheme::Custom => "#f5f5f7",
+        AppTheme::Obsidian => "#1a1a1a",
+        AppTheme::Glass => "#0e0e13",
+        AppTheme::Default => "#fafafa",
+        AppTheme::Ember => "#1a1614",
+        AppTheme::Solstice => "#0c0e1a",
+        AppTheme::Aqua | AppTheme::AquaGraphite => "#ececec",
+        AppTheme::Vista | AppTheme::VistaGraphite => "#f0f0f0",
+        AppTheme::BreezeLight => "#eff0f1",
+        AppTheme::BreezeDark => "#202326",
+        AppTheme::HighContrast => "#ffffff",
+        AppTheme::HighContrastDark => "#000000",
+    }
+}
+
 /// Emits `index.html` — the Trunk shell for `trunk serve` / `trunk build`
 /// (wasm32 target). Background color matches the project's designed theme to
 /// avoid a flash before the canvas mounts.
@@ -803,33 +864,31 @@ fn index_html(project: &Project, fallback_title: &str) -> String {
     } else {
         None
     };
-    let bg = custom_bg.as_deref().unwrap_or(match project.app_theme {
-        AppTheme::Frosted | AppTheme::Custom => "#f5f5f7",
-        AppTheme::Obsidian => "#1a1a1a",
-        AppTheme::Glass => "#0e0e13",
-        AppTheme::Default => "#fafafa",
-        AppTheme::Ember => "#1a1614",
-        AppTheme::Solstice => "#0c0e1a",
-        AppTheme::Aqua | AppTheme::AquaGraphite => "#ececec",
-        AppTheme::Vista | AppTheme::VistaGraphite => "#f0f0f0",
-        AppTheme::BreezeLight => "#eff0f1",
-        AppTheme::BreezeDark => "#202326",
-        AppTheme::HighContrast => "#ffffff",
-        AppTheme::HighContrastDark => "#000000",
-    });
-    let dark_bg_rule: String = if project.app_theme == AppTheme::Custom
-        && let Some(ref ct) = project.custom_theme
-        && let Some(ref dark_src) = ct.dark_source
-        && let Ok(dark_theme) =
-            lumina_ui::CustomTheme::from_str_auto(dark_src, Some(ct.format.ext()))
-    {
-        let s = dark_theme.config().colors.background.to_srgba();
-        let r = (s[0].clamp(0.0, 1.0) * 255.0).round() as u8;
-        let g = (s[1].clamp(0.0, 1.0) * 255.0).round() as u8;
-        let b = (s[2].clamp(0.0, 1.0) * 255.0).round() as u8;
-        format!(
-            "\n        @media (prefers-color-scheme: dark) {{ html, body {{ background: #{r:02x}{g:02x}{b:02x}; }} }}"
-        )
+    let bg = custom_bg
+        .as_deref()
+        .unwrap_or(app_theme_bg_hex(&project.app_theme));
+    let dark_bg_rule: String = if project.is_adaptive() {
+        if project.app_theme == AppTheme::Custom
+            && let Some(ref ct) = project.custom_theme
+            && let Some(ref dark_src) = ct.dark_source
+            && let Ok(dark_theme) =
+                lumina_ui::CustomTheme::from_str_auto(dark_src, Some(ct.format.ext()))
+        {
+            let s = dark_theme.config().colors.background.to_srgba();
+            let r = (s[0].clamp(0.0, 1.0) * 255.0).round() as u8;
+            let g = (s[1].clamp(0.0, 1.0) * 255.0).round() as u8;
+            let b = (s[2].clamp(0.0, 1.0) * 255.0).round() as u8;
+            format!(
+                "\n        @media (prefers-color-scheme: dark) {{ html, body {{ background: #{r:02x}{g:02x}{b:02x}; }} }}"
+            )
+        } else if project.app_theme != AppTheme::Custom {
+            let dark_hex = app_theme_bg_hex(&project.effective_dark_app_theme());
+            format!(
+                "\n        @media (prefers-color-scheme: dark) {{ html, body {{ background: {dark_hex}; }} }}"
+            )
+        } else {
+            String::new()
+        }
     } else {
         String::new()
     };
@@ -892,16 +951,21 @@ mod tests {
             "Home",
             "on_click",
             &idents,
+            true,
         )
         .unwrap();
         assert_eq!(push.call, "nav.push(Screen::Next)");
-        assert_eq!(push.binding, "let nav = state.nav.clone();");
+        assert_eq!(
+            push.binding.as_deref(),
+            Some("let nav = state.nav.clone();")
+        );
 
         let replace = lower_event(
             &EventAction::navigate_to_with_mode("Next", NavMode::Replace),
             "Home",
             "on_click",
             &idents,
+            true,
         )
         .unwrap();
         assert_eq!(replace.call, "nav.replace_top(Screen::Next)");
@@ -911,6 +975,7 @@ mod tests {
             "Home",
             "on_click",
             &idents,
+            true,
         )
         .unwrap();
         assert_eq!(reset.call, "nav.set_root(Screen::Next)");
@@ -926,10 +991,46 @@ mod tests {
         project.screens = vec![home];
         let idents = IdentMap::build(&project);
 
-        let handled =
-            lower_event(&EventAction::handler("Saved"), "Home", "on_click", &idents).unwrap();
-        assert_eq!(handled.binding, "let state = state.clone();");
+        let handled = lower_event(
+            &EventAction::handler("Saved"),
+            "Home",
+            "on_click",
+            &idents,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            handled.binding.as_deref(),
+            Some("let state = state.clone();")
+        );
         assert_eq!(handled.call, "crate::app::saved(&state)");
+    }
+
+    #[test]
+    fn lower_toggle_color_scheme_adapts_to_appearance_mode() {
+        let project = Project::new("T");
+        let idents = IdentMap::build(&project);
+        let adaptive = lower_event(
+            &EventAction::toggle_color_scheme(),
+            "Main",
+            "on_click",
+            &idents,
+            true,
+        )
+        .unwrap();
+        assert_eq!(adaptive.binding, None);
+        assert_eq!(adaptive.call, "toggle_color_scheme()");
+
+        let single = lower_event(
+            &EventAction::toggle_color_scheme(),
+            "Main",
+            "on_click",
+            &idents,
+            false,
+        )
+        .unwrap();
+        assert_eq!(single.binding, None);
+        assert_eq!(single.call, "()");
     }
 
     #[test]
@@ -942,6 +1043,7 @@ mod tests {
             "Home",
             "on_click",
             &idents,
+            true,
         )
         .unwrap_err();
         assert!(
@@ -958,8 +1060,14 @@ mod tests {
         let mut project = Project::new("T");
         project.screens = vec![Screen::new("Home")];
         let idents = IdentMap::build(&project);
-        let err =
-            lower_event(&EventAction::handler("Saved"), "Home", "on_click", &idents).unwrap_err();
+        let err = lower_event(
+            &EventAction::handler("Saved"),
+            "Home",
+            "on_click",
+            &idents,
+            true,
+        )
+        .unwrap_err();
         assert!(matches!(err, ExportError::UnresolvedHandler { .. }));
     }
 
@@ -1018,6 +1126,7 @@ mod tests {
     fn main_rs_and_index_html_cover_every_app_theme() {
         for theme in AppTheme::ALL {
             let mut project = Project::new("ThemeTest");
+            project.appearance_mode = crate::description::AppearanceMode::Single;
             project.app_theme = theme.clone();
             let main = main_rs(&project);
             let ctor = theme_constructor(theme);
@@ -1026,8 +1135,14 @@ mod tests {
                 "main.rs missing constructor for {}",
                 theme.name()
             );
+            assert!(
+                main.contains("set_preference_overrides(PreferenceOverrides {"),
+                "single-mode main.rs must pin renderer ColorScheme override for {}",
+                theme.name()
+            );
             let html = index_html(&project, "theme-test");
             assert!(html.contains("background: #"));
+            assert!(!html.contains("@media (prefers-color-scheme: dark)"));
         }
     }
 }

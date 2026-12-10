@@ -269,13 +269,56 @@ fn build_dialog(
             );
         }
         Ok(generated) => {
+            // Appearance mode summary + inactive toggle warning (if any)
+            let appearance_row = hstack(vec![
+                label("Appearance")
+                    .typography(small)
+                    .color(tc.text_tertiary)
+                    .build()
+                    .with_style(|s| s.width(74.0).flex_shrink(0.0)),
+                label(project.appearance_summary())
+                    .typography(small)
+                    .color(tc.text)
+                    .weight(FontWeight::Medium)
+                    .build(),
+            ])
+            .gap(Space::Sm)
+            .align(AlignItems::Center)
+            .build()
+            .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
+            body_items.push(appearance_row);
+
+            let inactive_toggles = project.inactive_color_scheme_toggles();
+            if !inactive_toggles.is_empty() {
+                let n = inactive_toggles.len();
+                let warn_msg = format!(
+                    "{n} widget{} ha{} a Toggle Light / Dark action, which is inactive in Single appearance mode.",
+                    if n == 1 { "" } else { "s" },
+                    if n == 1 { "s" } else { "ve" },
+                );
+                body_items.push(
+                    label(warn_msg)
+                        .typography(small)
+                        .color(tc.warning)
+                        .build()
+                        .with_style(|s| {
+                            s.width_percent(100.0)
+                                .padding_vh(Space::Px(6.0), Space::Px(10.0))
+                                .background(tc.warning.with_alpha(0.10))
+                                .border(1.0, tc.warning.with_alpha(0.4))
+                                .corner_radius(Radius::Px(6.0))
+                                .flex_shrink(0.0)
+                        }),
+                );
+            }
+
             // File plan pills + preflight re-export diff (desktop)
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let has_dir = !raw_dir.trim().is_empty();
                 let exists = |rel: &str| has_dir && target_dir.join(rel).exists();
 
-                let gen_row = hstack(vec![
+                let mut gen_pills = vec![
                     label("Generated")
                         .typography(small)
                         .color(tc.text_tertiary)
@@ -303,11 +346,30 @@ fn build_dialog(
                         tc,
                         small,
                     ),
-                ])
-                .gap(Space::Sm)
-                .align(AlignItems::Center)
-                .build()
-                .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
+                ];
+                if let Some((rel, _)) = &generated.theme_file {
+                    gen_pills.push(file_status_pill(
+                        rel,
+                        if exists(rel) { "Overwrite" } else { "Create" },
+                        false,
+                        tc,
+                        small,
+                    ));
+                }
+                if let Some((rel, _)) = &generated.dark_theme_file {
+                    gen_pills.push(file_status_pill(
+                        rel,
+                        if exists(rel) { "Overwrite" } else { "Create" },
+                        false,
+                        tc,
+                        small,
+                    ));
+                }
+                let gen_row = hstack(gen_pills)
+                    .gap(Space::Sm)
+                    .align(AlignItems::Center)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
 
                 let owned_row = hstack(vec![
                     label("User-owned")
@@ -655,6 +717,9 @@ fn build_code_preview(
         ("src/main.rs", generated.main_rs.as_str()),
     ];
     if let Some((rel, content)) = &generated.theme_file {
+        files.push((rel.as_str(), content.as_str()));
+    }
+    if let Some((rel, content)) = &generated.dark_theme_file {
         files.push((rel.as_str(), content.as_str()));
     }
     files.extend([

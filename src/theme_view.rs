@@ -30,7 +30,7 @@ use lumina_ui::{
     ThemeConfig, ThemePolarity, ThemeSeed, best_ink, contrast_ratio,
 };
 
-use crate::description::{AppTheme, Project, ThemeFileFormat};
+use crate::description::{AppTheme, AppearanceMode, Project, ThemeFileFormat};
 use crate::edit;
 use crate::preferences::{BuilderTheme, LiveAppearance, Settings};
 use crate::theme_editor::{
@@ -379,7 +379,9 @@ pub struct ThemeViewState {
 
     // Stage & right-rail UI state
     stage_mode: Signal<ThemeStageMode>,
-    active_pole: Signal<ThemePole>,
+    /// Shared Light/Dark preview & authoring pole (also read by the Design
+    /// canvas & status bar when `project.is_adaptive()`).
+    pub active_pole: Signal<ThemePole>,
     diff_target: Signal<DiffTarget>,
     preview_on_builder: Signal<bool>,
     right_tab: Signal<usize>,
@@ -483,54 +485,189 @@ impl ThemeViewState {
         self.stage_mode.set(ThemeStageMode::Specimen);
     }
 
-    /// Synthesizes a harmonious Dark companion theme and enables Light/Dark
-    /// paired authoring & `ThemeContext::new(light, dark)` export.
-    fn enable_dark_pair(&self) {
+    /// Switches the project between [`AppearanceMode::Single`] (fixed single
+    /// theme) and [`AppearanceMode::Adaptive`] (follows OS Light/Dark).
+    ///
+    /// Transitions are non-destructive:
+    /// - `Single → Adaptive` preserves the active theme in its natural pole
+    ///   (Light or Dark) and populates/synthesizes the opposite pole (reusing
+    ///   any cached companion when available).
+    /// - `Adaptive → Single` locks the app to whichever pole (`Light` or
+    ///   `Dark`) is currently selected while keeping the opposite pole cached
+    ///   so re-enabling `Follow OS` restores edits without loss.
+    pub fn set_appearance_mode(&self, target: AppearanceMode) {
         let project = self.project.get_untracked();
-        let (mut light_doc, is_custom, _) =
-            ThemeDocument::from_project_pole(&project, ThemePole::Light);
-        light_doc.sync_project_materials(&project.materials);
-        if !is_custom {
-            light_doc.name = format!("Custom {}", builtin_display_name(&light_doc.base));
-        }
-        let light_resolved = light_doc.resolve().unwrap_or_default();
-        let dark_doc = light_doc.synthesize_dark_companion(&light_resolved);
-        let Ok(dark_src) = dark_doc.to_source() else {
+        if project.appearance_mode == target {
             return;
-        };
-        if let Ok(custom) = light_doc.to_project_custom_theme_with_dark(Some(dark_src)) {
-            let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
-                p.custom_theme = Some(custom);
-                p.app_theme = AppTheme::Custom;
-            });
-            if committed {
-                self.app_theme_idx.set(Some(AppTheme::Custom.index()));
-                self.active_pole.set(ThemePole::Dark);
-                self.refresh_chrome_preview();
-                self.toasts.show(
-                    toast("Created paired Dark companion theme").variant(ToastVariant::Success),
-                    Duration::from_secs(3),
-                );
-            }
         }
-    }
+        let current_pole = self.active_pole.get_untracked();
 
-    /// Removes the paired Dark companion and returns to a single project theme.
-    fn disable_dark_pair(&self) {
-        let project = self.project.get_untracked();
-        let (light_doc, _, _) = ThemeDocument::from_project_pole(&project, ThemePole::Light);
-        if let Ok(custom) = light_doc.to_project_custom_theme_with_dark(None) {
-            let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
-                p.custom_theme = Some(custom);
-                p.app_theme = AppTheme::Custom;
-            });
-            if committed {
-                self.active_pole.set(ThemePole::Light);
-                self.refresh_chrome_preview();
-                self.toasts.show(
-                    toast("Unpaired Dark companion theme").variant(ToastVariant::Info),
-                    Duration::from_secs(2),
-                );
+        match target {
+            AppearanceMode::Adaptive => {
+                if project.app_theme == AppTheme::Custom {
+                    let Some(ct) = project.custom_theme.clone() else {
+                        return;
+                    };
+                    let primary_scheme =
+                        Project::classify_custom_source_scheme(&ct.source, ct.format);
+                    let cached_dark_scheme = ct
+                        .dark_source
+                        .as_deref()
+                        .map(|ds| Project::classify_custom_source_scheme(ds, ct.format));
+
+                    let (new_custom, next_pole) = if primary_scheme == lumina::ColorScheme::Dark {
+                        // Authored theme is Dark: place it in `dark_source` and
+                        // reuse a cached Light theme or synthesize a Light companion.
+                        let light_src = if cached_dark_scheme == Some(lumina::ColorScheme::Light) {
+                            ct.dark_source.clone().unwrap_or_default()
+                        } else {
+                            let (mut dark_doc, _, _) =
+                                ThemeDocument::from_project_pole(&project, ThemePole::Light);
+                            dark_doc.sync_project_materials(&project.materials);
+                            let dark_resolved = dark_doc.resolve().unwrap_or_default();
+                            let light_doc = dark_doc.synthesize_light_companion(&dark_resolved);
+                            match light_doc.to_source() {
+                                Ok(src) => src,
+                                Err(_) => return,
+                            }
+                        };
+                        let mut updated = ct.clone();
+                        updated.dark_source = Some(ct.source);
+                        updated.source = light_src;
+                        (updated, ThemePole::Dark)
+                    } else {
+                        // Authored theme is Light: keep it in `source` and reuse a
+                        // cached Dark theme or synthesize a Dark companion.
+                        let dark_src = if cached_dark_scheme == Some(lumina::ColorScheme::Dark) {
+                            ct.dark_source.clone().unwrap_or_default()
+                        } else {
+                            let (mut light_doc, _, _) =
+                                ThemeDocument::from_project_pole(&project, ThemePole::Light);
+                            light_doc.sync_project_materials(&project.materials);
+                            let light_resolved = light_doc.resolve().unwrap_or_default();
+                            let dark_doc = light_doc.synthesize_dark_companion(&light_resolved);
+                            match dark_doc.to_source() {
+                                Ok(src) => src,
+                                Err(_) => return,
+                            }
+                        };
+                        let mut updated = ct.clone();
+                        updated.dark_source = Some(dark_src);
+                        (updated, ThemePole::Light)
+                    };
+
+                    let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
+                        p.custom_theme = Some(new_custom);
+                        p.app_theme = AppTheme::Custom;
+                        p.appearance_mode = AppearanceMode::Adaptive;
+                    });
+                    if committed {
+                        self.app_theme_idx.set(Some(AppTheme::Custom.index()));
+                        self.active_pole.set(next_pole);
+                        self.refresh_chrome_preview();
+                        self.toasts.show(
+                            toast("Enabled Follow OS (Light + Dark)")
+                                .variant(ToastVariant::Success),
+                            Duration::from_secs(3),
+                        );
+                    }
+                } else {
+                    // Built-in theme: place light theme in `app_theme`, dark in `dark_app_theme`.
+                    let is_dark = project.app_theme.color_scheme() == lumina::ColorScheme::Dark;
+                    let (light_theme, dark_theme, next_pole) = if is_dark {
+                        (
+                            project.app_theme.default_light_companion(),
+                            project.app_theme.clone(),
+                            ThemePole::Dark,
+                        )
+                    } else {
+                        let dark = match &project.dark_app_theme {
+                            Some(t) if *t != AppTheme::Custom => t.clone(),
+                            _ => project.app_theme.default_dark_companion(),
+                        };
+                        (project.app_theme.clone(), dark, ThemePole::Light)
+                    };
+                    let light_idx = light_theme.index();
+                    let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
+                        p.app_theme = light_theme;
+                        p.dark_app_theme = Some(dark_theme);
+                        p.appearance_mode = AppearanceMode::Adaptive;
+                    });
+                    if committed {
+                        self.app_theme_idx.set(Some(light_idx));
+                        self.active_pole.set(next_pole);
+                        self.refresh_chrome_preview();
+                        self.toasts.show(
+                            toast("Enabled Follow OS (Light + Dark)")
+                                .variant(ToastVariant::Success),
+                            Duration::from_secs(3),
+                        );
+                    }
+                }
+            }
+            AppearanceMode::Single => {
+                if project.app_theme == AppTheme::Custom {
+                    let keep_dark = current_pole == ThemePole::Dark
+                        && project
+                            .custom_theme
+                            .as_ref()
+                            .is_some_and(|ct| ct.dark_source.is_some());
+                    let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
+                        if keep_dark
+                            && let Some(ref mut ct) = p.custom_theme
+                            && let Some(dark_src) = ct.dark_source.take()
+                        {
+                            let prev_light = std::mem::replace(&mut ct.source, dark_src);
+                            ct.dark_source = Some(prev_light);
+                        }
+                        p.appearance_mode = AppearanceMode::Single;
+                    });
+                    if committed {
+                        self.active_pole.set(ThemePole::Light);
+                        self.refresh_chrome_preview();
+                        let updated = self.project.get_untracked();
+                        let msg = match updated.active_color_scheme() {
+                            lumina::ColorScheme::Dark => {
+                                "Locked app to Dark only (ignores OS appearance)"
+                            }
+                            lumina::ColorScheme::Light => {
+                                "Locked app to Light only (ignores OS appearance)"
+                            }
+                        };
+                        self.toasts.show(
+                            toast(msg).variant(ToastVariant::Info),
+                            Duration::from_secs(3),
+                        );
+                    }
+                } else {
+                    let chosen = if current_pole == ThemePole::Dark {
+                        project.effective_dark_app_theme()
+                    } else {
+                        project.app_theme.clone()
+                    };
+                    let chosen_idx = chosen.index();
+                    let msg = match chosen.color_scheme() {
+                        lumina::ColorScheme::Dark => {
+                            "Locked app to Dark only (ignores OS appearance)"
+                        }
+                        lumina::ColorScheme::Light => {
+                            "Locked app to Light only (ignores OS appearance)"
+                        }
+                    };
+                    let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
+                        p.app_theme = chosen;
+                        p.appearance_mode = AppearanceMode::Single;
+                    });
+                    if committed {
+                        self.app_theme_idx.set(Some(chosen_idx));
+                        self.active_pole.set(ThemePole::Light);
+                        self.refresh_chrome_preview();
+                        self.toasts.show(
+                            toast(msg).variant(ToastVariant::Info),
+                            Duration::from_secs(3),
+                        );
+                    }
+                }
             }
         }
     }
@@ -563,7 +700,8 @@ impl ThemeViewState {
     /// applies it as the persisted builder chrome theme.
     fn apply_to_builder_chrome(&self) {
         let project = self.project.get_untracked();
-        let (mut doc, _) = ThemeDocument::from_project(&project);
+        let pole = self.active_pole.get_untracked();
+        let (mut doc, _, _) = ThemeDocument::from_project_pole(&project, pole);
         doc.sync_project_materials(&project.materials);
         let Ok(src) = doc.to_source() else {
             self.toasts.show(
@@ -672,10 +810,21 @@ impl ThemeViewState {
         let result = if is_paired && pole == ThemePole::Dark {
             let (mut light_doc, _, _) =
                 ThemeDocument::from_project_pole(&project, ThemePole::Light);
+            light_doc.sync_project_materials(&project.materials);
             light_doc.name = doc.name.clone();
             light_doc.format = doc.format;
             doc.to_source()
                 .and_then(|dark_src| light_doc.to_project_custom_theme_with_dark(Some(dark_src)))
+        } else if is_paired && !is_custom {
+            // Auto-forking a built-in Adaptive theme from the Light pole:
+            // preserve the paired built-in Dark theme as `dark_source` too.
+            let (mut dark_doc, _, _) = ThemeDocument::from_project_pole(&project, ThemePole::Dark);
+            dark_doc.sync_project_materials(&project.materials);
+            dark_doc.name = doc.name.clone();
+            dark_doc.format = doc.format;
+            dark_doc
+                .to_source()
+                .and_then(|dark_src| doc.to_project_custom_theme_with_dark(Some(dark_src)))
         } else {
             let existing_dark = project
                 .custom_theme
@@ -706,10 +855,30 @@ impl ThemeViewState {
 
     /// Selects a built-in theme directly on the project (read-only preview until
     /// edited, matching the Materials preset workflow).
+    ///
+    /// When the project is in [`AppearanceMode::Adaptive`] and the user is
+    /// currently on [`ThemePole::Dark`], updates `dark_app_theme` instead of
+    /// overwriting the Light slot.
     fn select_builtin(&self, slug: &str) {
         let Some(app_theme) = base_name_to_app_theme(slug) else {
             return;
         };
+        let project = self.project.get_untracked();
+        let pole = self.active_pole.get_untracked();
+        if project.is_adaptive() && pole == ThemePole::Dark {
+            let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
+                p.dark_app_theme = Some(app_theme.clone());
+                if p.app_theme == AppTheme::Custom {
+                    p.app_theme = app_theme.default_light_companion();
+                }
+            });
+            if committed {
+                let idx = self.project.get_untracked().app_theme.index();
+                self.app_theme_idx.set(Some(idx));
+                self.refresh_chrome_preview();
+            }
+            return;
+        }
         let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
             p.app_theme = app_theme.clone();
         });
@@ -753,7 +922,8 @@ impl ThemeViewState {
     /// Copies the sparse TOML or JSON source of the active theme to the clipboard.
     fn copy_source(&self) {
         let project = self.project.get_untracked();
-        let (doc, _) = ThemeDocument::from_project(&project);
+        let pole = self.active_pole.get_untracked();
+        let (doc, _, _) = ThemeDocument::from_project_pole(&project, pole);
         match doc.to_source() {
             Ok(src) => copy_text_to_clipboard(
                 &src,
@@ -824,7 +994,8 @@ impl ThemeViewState {
     #[cfg(not(target_arch = "wasm32"))]
     fn export_file(&self) {
         let project = self.project.get_untracked();
-        let (mut doc, _) = ThemeDocument::from_project(&project);
+        let pole = self.active_pole.get_untracked();
+        let (mut doc, _, is_adaptive) = ThemeDocument::from_project_pole(&project, pole);
         let slug: String = doc
             .name
             .to_ascii_lowercase()
@@ -833,9 +1004,14 @@ impl ThemeViewState {
             .collect();
         let slug = slug.trim_matches('-');
         let slug = if slug.is_empty() { "theme" } else { slug };
+        let suffix = if is_adaptive && pole == ThemePole::Dark {
+            "-dark"
+        } else {
+            ""
+        };
         let cfg = lumina::FileDialogConfig::new()
             .title("Export Theme")
-            .default_name(format!("{slug}.theme.{}", doc.format.ext()))
+            .default_name(format!("{slug}{suffix}.theme.{}", doc.format.ext()))
             .filter(lumina::FileFilter::new("TOML Theme", &["toml"]))
             .filter(lumina::FileFilter::new("JSON Theme", &["json"]));
         let Some(path) = lumina::FileDialog::save_file(cfg) else {
@@ -901,7 +1077,8 @@ impl ThemeViewState {
             companion_cfg.as_ref(),
             active_pole,
         );
-        let right_pane = self.build_right_pane(&project, &doc, &resolved, &audit);
+        let right_pane =
+            self.build_right_pane(&project, &doc, &resolved, &audit, is_paired, active_pole);
 
         let inner_split = split_view(center_stage, right_pane)
             .ratio(&self.inner_ratio)
@@ -975,11 +1152,147 @@ impl ThemeViewState {
 
         let mut items: Vec<View> = Vec::new();
 
+        // App Appearance Card (explicit Single vs Follow OS mode for both built-in and custom)
+        let mode_pill = |lbl: &str, mode: AppearanceMode| -> View {
+            let on = project.appearance_mode == mode;
+            let st = self.clone();
+            View::new()
+                .style(
+                    Style::new()
+                        .flex_grow(1.0)
+                        .padding_edges(Space::Xs, Space::Sm, Space::Xs, Space::Sm)
+                        .center()
+                        .corner_radius(Radius::Sm)
+                        .background(if on { tc.primary } else { tc.surface })
+                        .border(1.0, if on { tc.primary } else { tc.border })
+                        .cursor(CursorStyle::Pointer),
+                )
+                .child(
+                    label(lbl)
+                        .typography(caption)
+                        .weight(if on {
+                            FontWeight::SemiBold
+                        } else {
+                            FontWeight::Normal
+                        })
+                        .color(if on {
+                            best_ink(tc.primary)
+                        } else {
+                            tc.text_secondary
+                        })
+                        .build(),
+                )
+                .role(Role::Button)
+                .label(format!("App appearance: {lbl}"))
+                .on_click(move || st.set_appearance_mode(mode))
+        };
+
+        let mode_caption = if is_paired {
+            "Follows OS light & dark mode on export."
+        } else {
+            match project.active_color_scheme() {
+                lumina::ColorScheme::Dark => "Dark only \u{2014} ignores OS light mode.",
+                lumina::ColorScheme::Light => "Light only \u{2014} ignores OS dark mode.",
+            }
+        };
+
+        let mut appearance_rows: Vec<View> = vec![
+            label("APP APPEARANCE")
+                .typography(caption)
+                .color(tc.text_secondary)
+                .build(),
+            hstack([
+                mode_pill("Single", AppearanceMode::Single),
+                mode_pill("Follow OS", AppearanceMode::Adaptive),
+            ])
+            .gap(Space::Xs)
+            .align(AlignItems::Center)
+            .build(),
+            label(mode_caption)
+                .typography(caption)
+                .color(tc.text_secondary)
+                .build(),
+        ];
+
+        if is_paired {
+            let pole_pill = |lbl: &str, pole: ThemePole| -> View {
+                let on = active_pole == pole;
+                let st = self.clone();
+                View::new()
+                    .style(
+                        Style::new()
+                            .flex_grow(1.0)
+                            .padding_edges(Space::Xs, Space::Sm, Space::Xs, Space::Sm)
+                            .center()
+                            .corner_radius(Radius::Sm)
+                            .background(if on { tc.selection } else { tc.surface })
+                            .border(1.0, if on { tc.primary } else { tc.border })
+                            .cursor(CursorStyle::Pointer),
+                    )
+                    .child(
+                        label(lbl)
+                            .typography(caption)
+                            .weight(if on {
+                                FontWeight::SemiBold
+                            } else {
+                                FontWeight::Normal
+                            })
+                            .color(if on { tc.text } else { tc.text_secondary })
+                            .build(),
+                    )
+                    .role(Role::Button)
+                    .label(format!("Edit {lbl} pole"))
+                    .on_click(move || {
+                        st.active_pole.set(pole);
+                        st.refresh_chrome_preview();
+                    })
+            };
+            let light_lbl = if is_custom {
+                "Light".to_string()
+            } else {
+                format!("Light: {}", project.app_theme.name())
+            };
+            let dark_lbl = if is_custom {
+                "Dark".to_string()
+            } else {
+                format!("Dark: {}", project.effective_dark_app_theme().name())
+            };
+            appearance_rows.push(
+                hstack([
+                    pole_pill(&light_lbl, ThemePole::Light),
+                    pole_pill(&dark_lbl, ThemePole::Dark),
+                ])
+                .gap(Space::Xs)
+                .align(AlignItems::Center)
+                .build(),
+            );
+        }
+
+        items.push(
+            View::new()
+                .style(
+                    Style::new()
+                        .column()
+                        .gap(Space::Xs)
+                        .padding(Space::Sm)
+                        .margin(8.0)
+                        .background(tc.surface_elevated)
+                        .border(1.0, tc.border)
+                        .corner_radius(Radius::Md),
+                )
+                .children(appearance_rows),
+        );
+
         // Active Theme Card
         let override_count = doc.override_count();
         let mut active_rows: Vec<View> = vec![
             label(if is_custom {
                 "PROJECT CUSTOM THEME"
+            } else if is_paired {
+                match active_pole {
+                    ThemePole::Light => "LIGHT SLOT (BUILT-IN)",
+                    ThemePole::Dark => "DARK SLOT (BUILT-IN)",
+                }
             } else {
                 "ACTIVE BUILT-IN THEME"
             })
@@ -1051,68 +1364,6 @@ impl ThemeViewState {
                     .align(AlignItems::Center)
                     .build(),
             );
-
-            // Light/Dark pair controls
-            if is_paired {
-                let pole_pill = |lbl: &str, pole: ThemePole| -> View {
-                    let on = active_pole == pole;
-                    let st = self.clone();
-                    View::new()
-                        .style(
-                            Style::new()
-                                .flex_grow(1.0)
-                                .padding_edges(Space::Xs, Space::Sm, Space::Xs, Space::Sm)
-                                .center()
-                                .corner_radius(Radius::Sm)
-                                .background(if on { tc.primary } else { tc.surface })
-                                .border(1.0, if on { tc.primary } else { tc.border })
-                                .cursor(CursorStyle::Pointer),
-                        )
-                        .child(
-                            label(lbl)
-                                .typography(caption)
-                                .weight(if on {
-                                    FontWeight::SemiBold
-                                } else {
-                                    FontWeight::Normal
-                                })
-                                .color(if on {
-                                    best_ink(tc.primary)
-                                } else {
-                                    tc.text_secondary
-                                })
-                                .build(),
-                        )
-                        .role(Role::Button)
-                        .label(format!("Edit {lbl} pole"))
-                        .on_click(move || {
-                            st.active_pole.set(pole);
-                            st.refresh_chrome_preview();
-                        })
-                };
-                let st_unpair = self.clone();
-                active_rows.push(
-                    hstack([
-                        pole_pill("Light", ThemePole::Light),
-                        pole_pill("Dark", ThemePole::Dark),
-                        widgets::button("Unpair")
-                            .variant(ButtonVariant::Ghost)
-                            .build()
-                            .on_click(move || st_unpair.disable_dark_pair()),
-                    ])
-                    .gap(Space::Xs)
-                    .align(AlignItems::Center)
-                    .build(),
-                );
-            } else {
-                let st_pair = self.clone();
-                active_rows.push(
-                    widgets::button("+ Add Dark Pair")
-                        .variant(ButtonVariant::Secondary)
-                        .build()
-                        .on_click(move || st_pair.enable_dark_pair()),
-                );
-            }
         } else {
             active_rows.push(
                 label(&doc.name)
@@ -1157,20 +1408,33 @@ impl ThemeViewState {
         );
 
         // Built-in Bases Browser
+        let bases_heading = if is_paired && !is_custom {
+            match active_pole {
+                ThemePole::Light => "BUILT-IN BASES (LIGHT SLOT)",
+                ThemePole::Dark => "BUILT-IN BASES (DARK SLOT)",
+            }
+        } else {
+            "BUILT-IN BASES"
+        };
         items.push(
-            label("BUILT-IN BASES")
+            label(bases_heading)
                 .typography(caption)
                 .color(tc.text_secondary)
                 .build()
                 .with_style(|s| s.padding_edges(Space::Sm, Space::Md, Space::Xs, Space::Md)),
         );
 
+        let active_builtin_for_slot = if is_paired && active_pole == ThemePole::Dark {
+            project.effective_dark_app_theme()
+        } else {
+            project.app_theme.clone()
+        };
         for &slug in BUILTIN_THEME_NAMES {
             let swatches = builtin_preview_swatches(slug);
             let is_active = if is_custom {
                 doc.base == slug
             } else {
-                base_name_to_app_theme(slug).as_ref() == Some(&project.app_theme)
+                base_name_to_app_theme(slug).as_ref() == Some(&active_builtin_for_slot)
             };
 
             let dots: Vec<View> = swatches
@@ -2549,6 +2813,8 @@ impl ThemeViewState {
         doc: &ThemeDocument,
         resolved: &ThemeConfig,
         audit: &ContrastAudit,
+        is_adaptive: bool,
+        active_pole: ThemePole,
     ) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
@@ -2563,7 +2829,7 @@ impl ThemeViewState {
 
         let active_tab = self.right_tab.get();
         let body = match active_tab {
-            0 => self.build_dna_tab(doc, resolved),
+            0 => self.build_dna_tab(doc, resolved, is_adaptive, active_pole),
             1 => self.build_tokens_tab(doc, resolved),
             _ => self.build_widgets_tab(project, doc, resolved),
         };
@@ -2834,7 +3100,13 @@ impl ThemeViewState {
 
     // ── Right Pane Tab 1: DNA (Macro Perceptual Controls) ───────────────────
 
-    fn build_dna_tab(&self, _doc: &ThemeDocument, resolved: &ThemeConfig) -> View {
+    fn build_dna_tab(
+        &self,
+        _doc: &ThemeDocument,
+        resolved: &ThemeConfig,
+        is_adaptive: bool,
+        active_pole: ThemePole,
+    ) -> View {
         let mut sections: Vec<View> = Vec::new();
 
         // 1. Polarity & Neutrals
@@ -2842,7 +3114,7 @@ impl ThemeViewState {
         let accent_hue = Oklch::from_color(resolved.colors.primary).h;
         sections.push(
             disclosure_group("Polarity & Neutrals", &self.sec_polarity, move || {
-                st_pol.build_polarity_controls(accent_hue)
+                st_pol.build_polarity_controls(accent_hue, is_adaptive, active_pole)
             })
             .build(),
         );
@@ -2890,24 +3162,54 @@ impl ThemeViewState {
             .with_style(|s| s.width_percent(100.0))
     }
 
-    fn build_polarity_controls(&self, accent_hue: f32) -> View {
+    fn build_polarity_controls(
+        &self,
+        accent_hue: f32,
+        is_adaptive: bool,
+        active_pole: ThemePole,
+    ) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
         let caption = theme.text_style(TextTier::Caption);
 
-        let dark_toggle = toggle_row("Dark mode", &self.controls.is_dark, {
-            let st = self.clone();
-            move |dark| {
-                st.edit_doc(|doc, res| {
-                    let seed = doc.ensure_seed(res);
-                    seed.polarity = if dark {
-                        ThemePolarity::Dark
-                    } else {
-                        ThemePolarity::Light
-                    };
-                });
-            }
-        });
+        let dark_toggle = if is_adaptive {
+            let pole_badge = match active_pole {
+                ThemePole::Light => "Light pole",
+                ThemePole::Dark => "Dark pole",
+            };
+            vstack([
+                hstack([
+                    label("Surface polarity")
+                        .typography(caption)
+                        .color(tc.text)
+                        .build()
+                        .with_style(|s| s.flex_grow(1.0)),
+                    badge(pole_badge).variant(BadgeVariant::Default).build(),
+                ])
+                .align(AlignItems::Center)
+                .build(),
+                label("Controlled by the Light / Dark pole selector in Follow OS mode.")
+                    .typography(caption)
+                    .color(tc.text_tertiary)
+                    .build(),
+            ])
+            .gap(Space::Px(2.0))
+            .build()
+        } else {
+            toggle_row("Dark surface", &self.controls.is_dark, {
+                let st = self.clone();
+                move |dark| {
+                    st.edit_doc(|doc, res| {
+                        let seed = doc.ensure_seed(res);
+                        seed.polarity = if dark {
+                            ThemePolarity::Dark
+                        } else {
+                            ThemePolarity::Light
+                        };
+                    });
+                }
+            })
+        };
 
         let preset_btn = |lbl: &str, hue: f32, chroma: f32| -> View {
             let st = self.clone();
@@ -4629,33 +4931,28 @@ mod tests {
     }
 
     #[test]
-    fn paired_light_dark_poles_edit_independently_and_unpair_cleanly() {
+    fn paired_light_dark_poles_edit_independently_and_switch_to_single_cleanly() {
         let st = test_state();
+        // Start in Single mode to test Single → Adaptive pairing cleanly.
+        st.set_appearance_mode(AppearanceMode::Single);
         // Fork Light theme with indigo accent.
         st.edit_doc(|doc, _| {
             doc.set_color_override(ThemeColorRole::Primary, Color::hex(0x4F46E5));
         });
-        assert!(
-            st.project
-                .get_untracked()
-                .custom_theme
-                .as_ref()
-                .expect("custom")
-                .dark_source
-                .is_none()
-        );
+        assert!(!st.project.get_untracked().is_adaptive());
 
-        // Pair a Dark companion and edit the Dark pole's accent independently.
-        st.enable_dark_pair();
-        assert_eq!(st.active_pole.get_untracked(), ThemePole::Dark);
+        // Enable Follow OS (synthesizes Dark companion) and edit Dark pole independently.
+        st.set_appearance_mode(AppearanceMode::Adaptive);
+        assert!(st.project.get_untracked().is_adaptive());
+        st.active_pole.set(ThemePole::Dark);
         st.edit_doc(|doc, _| {
             doc.set_color_override(ThemeColorRole::Primary, Color::hex(0xF1CF88));
         });
 
         let proj = st.project.get_untracked();
-        let (light_doc, _, is_paired) = ThemeDocument::from_project_pole(&proj, ThemePole::Light);
+        let (light_doc, _, is_adaptive) = ThemeDocument::from_project_pole(&proj, ThemePole::Light);
         let (dark_doc, _, _) = ThemeDocument::from_project_pole(&proj, ThemePole::Dark);
-        assert!(is_paired);
+        assert!(is_adaptive);
         assert_eq!(
             format_color_hex(light_doc.resolve().expect("light").colors.primary),
             "#4F46E5"
@@ -4677,16 +4974,53 @@ mod tests {
         let mut tree = lumina::ViewTree::new(root).expect("view tree");
         tree.compute_layout(1280.0, 800.0).expect("layout");
 
-        st.disable_dark_pair();
+        // Switching to Single while on Dark locks app to Dark-only non-destructively.
+        st.set_appearance_mode(AppearanceMode::Single);
+        let locked_dark = st.project.get_untracked();
+        assert!(!locked_dark.is_adaptive());
+        assert_eq!(locked_dark.active_color_scheme(), lumina::ColorScheme::Dark);
         assert_eq!(st.active_pole.get_untracked(), ThemePole::Light);
-        assert!(
-            st.project
-                .get_untracked()
-                .custom_theme
-                .as_ref()
-                .expect("custom")
-                .dark_source
-                .is_none()
+
+        // Switching back to Follow OS restores both poles without losing edits.
+        st.set_appearance_mode(AppearanceMode::Adaptive);
+        let restored = st.project.get_untracked();
+        assert!(restored.is_adaptive());
+        let (r_light, _, _) = ThemeDocument::from_project_pole(&restored, ThemePole::Light);
+        let (r_dark, _, _) = ThemeDocument::from_project_pole(&restored, ThemePole::Dark);
+        assert_eq!(
+            format_color_hex(r_light.resolve().expect("light").colors.primary),
+            "#4F46E5"
+        );
+        assert_eq!(
+            format_color_hex(r_dark.resolve().expect("dark").colors.primary),
+            "#F1CF88"
+        );
+    }
+
+    #[test]
+    fn dark_first_custom_theme_synthesizes_light_companion_when_enabling_follow_os() {
+        let st = test_state();
+        st.set_appearance_mode(AppearanceMode::Single);
+        st.select_builtin("obsidian");
+        st.edit_doc(|doc, _| {
+            doc.set_color_override(ThemeColorRole::Primary, Color::hex(0x38BDF8));
+        });
+        assert_eq!(
+            st.project.get_untracked().active_color_scheme(),
+            lumina::ColorScheme::Dark
+        );
+
+        st.set_appearance_mode(AppearanceMode::Adaptive);
+        let proj = st.project.get_untracked();
+        assert!(proj.is_adaptive());
+        assert_eq!(st.active_pole.get_untracked(), ThemePole::Dark);
+        assert_eq!(
+            proj.color_scheme_for_preview(false),
+            lumina::ColorScheme::Light
+        );
+        assert_eq!(
+            proj.color_scheme_for_preview(true),
+            lumina::ColorScheme::Dark
         );
     }
 
@@ -4828,12 +5162,13 @@ mod tests {
         }
 
         let st = test_state();
+        st.set_appearance_mode(AppearanceMode::Single);
         let mut ctx = InteractionContext::new();
         lumina_ui::run_post_build(&mut ctx);
         lumina_ui::reset_build_ids();
 
         let initial_view = st.build();
-        let dark_sw = find_switch(&initial_view, "Dark mode").expect("Dark mode switch");
+        let dark_sw = find_switch(&initial_view, "Dark surface").expect("Dark surface switch");
         let harm_sw = find_switch(&initial_view, "Auto-harmonize semantics")
             .expect("Auto-harmonize semantics switch");
         let dark_knob_key = dark_sw.child_views()[0].child_views()[0]
@@ -4863,19 +5198,19 @@ mod tests {
             "initial auto-harmonize knob position must match signal"
         );
 
-        // Click the Dark mode switch and rebuild.
+        // Click the Dark surface switch and rebuild.
         let dark_id = dark_sw.id();
         let mut tree = lumina::ViewTree::new(initial_view).expect("tree");
         tree.dispatch_click(dark_id);
         assert_eq!(
             st.controls.is_dark.get_untracked(),
             !initial_dark,
-            "clicking Dark mode flips signal"
+            "clicking Dark surface flips signal"
         );
 
         lumina_ui::reset_build_ids();
         let rebuilt = st.build();
-        let rebuilt_dark_sw = find_switch(&rebuilt, "Dark mode").expect("Dark mode switch");
+        let rebuilt_dark_sw = find_switch(&rebuilt, "Dark surface").expect("Dark surface switch");
         let rebuilt_dark_knob_key = rebuilt_dark_sw.child_views()[0].child_views()[0]
             .get_key()
             .expect("rebuilt dark knob key");

@@ -339,6 +339,7 @@ impl InspectorState {
                 &node.widget,
                 &screen_names,
                 idx,
+                proj.is_adaptive(),
                 &*theme,
             );
             sections.push(divider().build());
@@ -4184,6 +4185,7 @@ fn build_event_editors(
     widget: &Widget,
     screen_names: &[String],
     active_screen_idx: usize,
+    is_adaptive: bool,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
     let body = theme.text_style(TextTier::Body);
@@ -4235,10 +4237,11 @@ fn build_event_editors(
         .with_style(|s| s.width_percent(100.0).align(AlignItems::Center));
         card_children.push(header_row);
 
-        // Action kind selector: Handler vs Navigate
+        // Action kind selector: Handler vs Navigate vs Toggle Light / Dark
         let kind_idx = match action {
             EventAction::Handler { .. } => 0usize,
             EventAction::NavigateTo { .. } => 1,
+            EventAction::ToggleColorScheme => 2,
         };
         let kind_sig = cache
             .borrow_mut()
@@ -4246,7 +4249,7 @@ fn build_event_editors(
         let kind_open = cache
             .borrow_mut()
             .bool_signal(&format!("__ev_kind_open_{event_name}__"), false);
-        let kind_options = vec![
+        let mut kind_options = vec![
             select_option("Handler").on_select({
                 let doc = doc.clone();
                 let id = node_id.to_string();
@@ -4276,6 +4279,21 @@ fn build_event_editors(
                 }
             }),
         ];
+        if is_adaptive || matches!(action, EventAction::ToggleColorScheme) {
+            kind_options.push(select_option("Toggle Light / Dark").on_select({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                let ev = event_name.clone();
+                move || {
+                    let ev = ev.clone();
+                    doc.update_node(&id, move |node| {
+                        if !matches!(node.events.get(&ev), Some(EventAction::ToggleColorScheme)) {
+                            node.events.insert(ev, EventAction::toggle_color_scheme());
+                        }
+                    });
+                }
+            }));
+        }
         card_children.push(
             select_items(&kind_options, &kind_sig, &kind_open)
                 .theme(theme)
@@ -4410,6 +4428,23 @@ fn build_event_editors(
                     .gap(Space::Px(2.0))
                     .build(),
                 );
+            }
+            EventAction::ToggleColorScheme => {
+                if is_adaptive {
+                    card_children.push(
+                        label("Flips Light / Dark at runtime via toggle_color_scheme().")
+                            .typography(small)
+                            .color(tc.text_secondary)
+                            .build(),
+                    );
+                } else {
+                    card_children.push(
+                        label("Inactive in Single appearance mode — switch Theme to Follow OS.")
+                            .typography(small)
+                            .color(tc.warning)
+                            .build(),
+                    );
+                }
             }
         }
 

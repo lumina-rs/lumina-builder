@@ -12,8 +12,9 @@ use crate::app::AppState;
 use crate::ui::view;
 
 fn main() {
-    let theme = FrostedTheme::new();
-    ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));
+    let light = FrostedTheme::new();
+    let dark = ObsidianTheme::new();
+    ThemeContext::set_current(ThemeContext::new(light, dark));
     let state = AppState::new();
     lumina_ui::app("Demo App")
         .size(480, 720)

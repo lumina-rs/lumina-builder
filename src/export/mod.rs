@@ -1657,4 +1657,167 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
+
+    #[test]
+    fn builtin_adaptive_exports_light_dark_pair_and_media_query() {
+        use crate::description::{AppTheme, AppearanceMode};
+
+        let mut project = minimal_project();
+        project.appearance_mode = AppearanceMode::Adaptive;
+        project.app_theme = AppTheme::BreezeLight;
+        project.dark_app_theme = Some(AppTheme::BreezeDark);
+
+        let generated = generate(&project).expect("builtin adaptive export succeeds");
+        assert!(generated.theme_file.is_none());
+        assert!(generated.dark_theme_file.is_none());
+        assert!(
+            generated
+                .main_rs
+                .contains("let light = lumina_ui::theme::BreezeTheme::new();")
+        );
+        assert!(
+            generated
+                .main_rs
+                .contains("let dark = lumina_ui::theme::BreezeTheme::dark();")
+        );
+        assert!(
+            generated
+                .main_rs
+                .contains("ThemeContext::set_current(ThemeContext::new(light, dark));")
+        );
+        assert!(!generated.main_rs.contains("set_preference_overrides"));
+        assert!(generated.index_html.contains("background: #eff0f1;"));
+        assert!(
+            generated
+                .index_html
+                .contains("@media (prefers-color-scheme: dark)")
+        );
+        assert!(generated.index_html.contains("background: #202326;"));
+
+        if let Some(formatted) = rustfmt(&generated.main_rs) {
+            assert_eq!(
+                generated.main_rs, formatted,
+                "builtin adaptive main.rs must be rustfmt-clean"
+            );
+        }
+    }
+
+    #[test]
+    fn single_mode_pins_color_scheme_and_suppresses_cached_dark_source() {
+        use crate::description::{AppTheme, AppearanceMode, ProjectCustomTheme, ThemeFileFormat};
+
+        let light_toml =
+            "name = \"Brand\"\nbase = \"frosted\"\n[colors]\nbackground = \"#F7F7FA\"\n";
+        let dark_toml =
+            "name = \"Brand\"\nbase = \"obsidian\"\n[colors]\nbackground = \"#12131A\"\n";
+
+        let mut project = minimal_project();
+        project.appearance_mode = AppearanceMode::Single;
+        project.app_theme = AppTheme::Custom;
+        project.custom_theme = Some(ProjectCustomTheme {
+            name: "Brand".to_string(),
+            format: ThemeFileFormat::Toml,
+            source: light_toml.to_string(),
+            // Non-destructively cached dark pole must NOT be exported in Single mode.
+            dark_source: Some(dark_toml.to_string()),
+        });
+
+        let generated = generate(&project).expect("single mode export succeeds");
+        assert!(generated.theme_file.is_some());
+        assert!(generated.dark_theme_file.is_none());
+        assert!(
+            generated
+                .main_rs
+                .contains("ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));")
+        );
+        assert!(
+            generated
+                .main_rs
+                .contains("color_scheme: Some(ColorScheme::Light),")
+        );
+        assert!(
+            !generated
+                .index_html
+                .contains("@media (prefers-color-scheme: dark)")
+        );
+
+        if let Some(formatted) = rustfmt(&generated.main_rs) {
+            assert_eq!(
+                generated.main_rs, formatted,
+                "single-mode main.rs must be rustfmt-clean"
+            );
+        }
+    }
+
+    #[test]
+    fn toggle_color_scheme_action_exports_cleanly_on_button_checkbox_and_toggle() {
+        use crate::description::{AppearanceMode, EventAction, Widget, WidgetNode};
+
+        let mut project = minimal_project();
+        project.appearance_mode = AppearanceMode::Adaptive;
+
+        let mut btn = WidgetNode::new(Widget::Button {
+            text: "Theme".to_string(),
+            variant: Default::default(),
+        });
+        btn.events
+            .insert("on_click".to_string(), EventAction::toggle_color_scheme());
+
+        let mut cb = WidgetNode::new(Widget::Checkbox {
+            label: "Dark".to_string(),
+            checked: false,
+        });
+        cb.events
+            .insert("on_change".to_string(), EventAction::toggle_color_scheme());
+
+        let mut sw = WidgetNode::new(Widget::Toggle {
+            label: "Dark Mode".to_string(),
+            on: false,
+        });
+        sw.events
+            .insert("on_change".to_string(), EventAction::toggle_color_scheme());
+
+        project.screens[0].root.children = vec![btn, cb, sw];
+        assert!(project.inactive_color_scheme_toggles().is_empty());
+
+        let generated = generate(&project).expect("toggle action export succeeds");
+        assert!(
+            generated
+                .ui_rs
+                .contains(".on_click(move || toggle_color_scheme())")
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("checkbox(preferences().color_scheme.is_dark(), \"Dark\")")
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("let is_dark = preferences().color_scheme.is_dark();")
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains(".on_change(move |_| toggle_color_scheme())")
+        );
+        if let Some(formatted) = rustfmt(&generated.ui_rs) {
+            assert_eq!(
+                generated.ui_rs, formatted,
+                "toggle_color_scheme ui.rs must be rustfmt-clean"
+            );
+        }
+
+        // Switching to Single mode flags the leftover toggles and lowers them to no-ops.
+        project.appearance_mode = AppearanceMode::Single;
+        assert_eq!(project.inactive_color_scheme_toggles().len(), 3);
+        let single_gen = generate(&project).expect("single mode export with leftover toggles");
+        assert!(!single_gen.ui_rs.contains("toggle_color_scheme()"));
+        if let Some(formatted) = rustfmt(&single_gen.ui_rs) {
+            assert_eq!(
+                single_gen.ui_rs, formatted,
+                "single-mode fallback ui.rs must be rustfmt-clean"
+            );
+        }
+    }
 }

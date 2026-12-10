@@ -97,7 +97,22 @@ impl From<InvalidProject> for ProjectFileError {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn read_project(path: &Path) -> Result<Project, ProjectFileError> {
     let bytes = std::fs::read(path)?;
-    let project: Project = serde_json::from_slice(&bytes)?;
+    let mut project: Project = serde_json::from_slice(&bytes)?;
+    // Legacy `.lumina` files that predate `appearance_mode` stored pairing
+    // solely via `custom_theme.dark_source`. Promote those to Adaptive so
+    // existing paired projects keep following OS appearance on open.
+    if project.appearance_mode == crate::description::AppearanceMode::Single
+        && project.app_theme == crate::description::AppTheme::Custom
+        && project
+            .custom_theme
+            .as_ref()
+            .is_some_and(|ct| ct.dark_source.is_some())
+        && let Ok(serde_json::Value::Object(map)) =
+            serde_json::from_slice::<serde_json::Value>(&bytes)
+        && !map.contains_key("appearance_mode")
+    {
+        project.appearance_mode = crate::description::AppearanceMode::Adaptive;
+    }
     validate(&project)?;
     Ok(project)
 }
@@ -459,5 +474,47 @@ mod tests {
         let project = Project::new("Untitled Project");
         let file = ProjectFile::untitled(&project);
         assert_eq!(file.display_name(&project), "Untitled Project");
+    }
+
+    #[test]
+    fn legacy_project_without_appearance_mode_migrates_cleanly() {
+        use crate::description::{AppTheme, AppearanceMode, ProjectCustomTheme, ThemeFileFormat};
+
+        // 1. Legacy single-theme file (no appearance_mode, no dark_source) stays Single.
+        let mut legacy_single = Project::new("LegacySingle");
+        legacy_single.app_theme = AppTheme::Frosted;
+        let mut val = serde_json::to_value(&legacy_single).unwrap();
+        val.as_object_mut().unwrap().remove("appearance_mode");
+        let path1 = temp_path("legacy_single");
+        std::fs::write(&path1, serde_json::to_vec_pretty(&val).unwrap()).unwrap();
+        let loaded1 = read_project(&path1).unwrap();
+        assert_eq!(loaded1.appearance_mode, AppearanceMode::Single);
+        cleanup(&path1);
+
+        // 2. Legacy paired custom file (no appearance_mode, dark_source present) promotes to Adaptive.
+        let mut legacy_paired = Project::new("LegacyPaired");
+        legacy_paired.app_theme = AppTheme::Custom;
+        legacy_paired.custom_theme = Some(ProjectCustomTheme {
+            name: "Paired".to_string(),
+            format: ThemeFileFormat::Toml,
+            source: "name = \"Paired\"\nbase = \"frosted\"\n".to_string(),
+            dark_source: Some("name = \"Paired\"\nbase = \"obsidian\"\n".to_string()),
+        });
+        let mut val2 = serde_json::to_value(&legacy_paired).unwrap();
+        val2.as_object_mut().unwrap().remove("appearance_mode");
+        let path2 = temp_path("legacy_paired");
+        std::fs::write(&path2, serde_json::to_vec_pretty(&val2).unwrap()).unwrap();
+        let loaded2 = read_project(&path2).unwrap();
+        assert_eq!(loaded2.appearance_mode, AppearanceMode::Adaptive);
+        cleanup(&path2);
+
+        // 3. Explicit Single with cached dark_source stays Single on reload.
+        legacy_paired.appearance_mode = AppearanceMode::Single;
+        let path3 = temp_path("explicit_single_cached");
+        write_project(&path3, &legacy_paired).unwrap();
+        let loaded3 = read_project(&path3).unwrap();
+        assert_eq!(loaded3.appearance_mode, AppearanceMode::Single);
+        assert!(loaded3.custom_theme.as_ref().unwrap().dark_source.is_some());
+        cleanup(&path3);
     }
 }

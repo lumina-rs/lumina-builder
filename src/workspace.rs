@@ -94,6 +94,7 @@ pub fn sample_project() -> Project {
     let mut project = Project::new("Taskflow");
     project.metadata.description = "Sample multi-screen task manager for Lumina Builder.".into();
     project.app_theme = AppTheme::Obsidian;
+    project.appearance_mode = crate::description::AppearanceMode::Single;
 
     project.screens[0].name = "Dashboard".into();
     project.screens[0].is_start = true;
@@ -1317,6 +1318,7 @@ impl Workspace {
                 );
             }
         });
+        let canvas = canvas.with_preview_pole(theme_view.active_pole.clone());
         Self {
             project,
             active_screen,
@@ -3218,6 +3220,63 @@ impl Workspace {
                     }),
             );
         }
+        // Appearance mode badge + Design canvas Light/Dark preview toggle.
+        let appearance_pill = if proj.is_adaptive() {
+            let pole = self.theme_view.active_pole.get();
+            let is_dark = pole == crate::theme_editor::ThemePole::Dark;
+            let pill_text = if is_dark {
+                "Follow OS: Dark"
+            } else {
+                "Follow OS: Light"
+            };
+            let next_pole = if is_dark {
+                crate::theme_editor::ThemePole::Light
+            } else {
+                crate::theme_editor::ThemePole::Dark
+            };
+            let pole_sig = self.theme_view.active_pole.clone();
+            label(pill_text)
+                .typography(small)
+                .color(tc.primary)
+                .weight(lumina::FontWeight::Medium)
+                .build()
+                .with_style(|s| {
+                    s.padding_vh(Space::Px(1.0), Space::Px(6.0))
+                        .background(tc.primary.with_alpha(0.12))
+                        .corner_radius(Radius::Px(4.0))
+                        .cursor(CursorStyle::Pointer)
+                })
+                .hover_style(StyleOverride::new().background(tc.primary.with_alpha(0.20)))
+                .role(Role::Button)
+                .label(if is_dark {
+                    "Preview Light mode on canvas"
+                } else {
+                    "Preview Dark mode on canvas"
+                })
+                .on_click(move || pole_sig.set(next_pole))
+        } else {
+            let pill_text = match proj.active_color_scheme() {
+                lumina::ColorScheme::Dark => "Dark only",
+                lumina::ColorScheme::Light => "Light only",
+            };
+            let ws_theme = self.clone();
+            label(pill_text)
+                .typography(small)
+                .color(tc.text_secondary)
+                .build()
+                .with_style(|s| {
+                    s.padding_vh(Space::Px(1.0), Space::Px(6.0))
+                        .background(tc.surface_elevated)
+                        .border(0.75, tc.border)
+                        .corner_radius(Radius::Px(4.0))
+                        .cursor(CursorStyle::Pointer)
+                })
+                .hover_style(StyleOverride::new().background(tc.hover_overlay))
+                .role(Role::Button)
+                .label("Open Theme workspace to configure app appearance")
+                .on_click(move || ws_theme.switch_mode(WorkspaceMode::Theme))
+        };
+        right_items.push(appearance_pill);
         right_items.push(theme_select);
         right_items.push(zoom_readout);
 
