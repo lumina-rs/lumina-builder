@@ -27,7 +27,7 @@ use crate::description::{
 use crate::materials::emit_material_expr;
 
 use super::ExportError;
-use super::codegen::{LoweredEvent, escape_str, lower_event};
+use super::codegen::{LoweredEvent, TransitionPlan, escape_str, lower_event};
 use super::expr::Expr;
 use super::idents::{Deduper, field_ident};
 
@@ -89,6 +89,7 @@ pub(super) struct Lowerer<'a> {
     theme: std::rc::Rc<dyn lumina_ui::theme::Theme>,
     scheme: lumina::ColorScheme,
     is_adaptive: bool,
+    transitions: &'a TransitionPlan,
     materials: &'a std::collections::BTreeMap<String, MaterialDef>,
     fields: Vec<UiField>,
     field_names: Deduper,
@@ -99,12 +100,14 @@ impl<'a> Lowerer<'a> {
     pub(super) fn new(
         project: &'a crate::description::Project,
         idents: &'a super::idents::IdentMap,
+        transitions: &'a TransitionPlan,
     ) -> Self {
         Self {
             idents,
             theme: crate::canvas::resolve_project_theme(project),
             scheme: project.active_color_scheme(),
             is_adaptive: project.is_adaptive(),
+            transitions,
             materials: &project.materials,
             fields: Vec::new(),
             field_names: Deduper::new(),
@@ -176,7 +179,13 @@ impl<'a> Lowerer<'a> {
             // Every handler or navigation event captures from `state`.
             ctx.uses_state = true;
         }
-        let mut wired = WiredEvents::new(node, ctx.screen, self.idents, self.is_adaptive)?;
+        let mut wired = WiredEvents::new(
+            node,
+            ctx.screen,
+            self.idents,
+            self.is_adaptive,
+            self.transitions,
+        )?;
         let expr = self.widget(node, children, &mut wired, ctx)?;
         wired.finish()?;
 
@@ -1019,12 +1028,13 @@ impl WiredEvents {
         screen: &str,
         idents: &super::idents::IdentMap,
         is_adaptive: bool,
+        transitions: &TransitionPlan,
     ) -> Result<Self, ExportError> {
         let mut remaining = std::collections::BTreeMap::new();
         for (name, action) in &node.events {
             remaining.insert(
                 name.clone(),
-                lower_event(action, screen, name, idents, is_adaptive)?,
+                lower_event(action, screen, name, idents, is_adaptive, transitions)?,
             );
         }
         Ok(Self {
@@ -1330,7 +1340,8 @@ mod tests {
         screen.root.children = children;
         project.screens = vec![screen];
         let idents = IdentMap::build(&project);
-        let mut lowerer = Lowerer::new(&project, &idents);
+        let transitions = TransitionPlan::build(&project, &idents);
+        let mut lowerer = Lowerer::new(&project, &idents, &transitions);
         let tree = lowerer
             .screen(&project.screens[0])
             .expect("the fixture lowers");
@@ -1590,7 +1601,8 @@ mod tests {
         screen.root.children = vec![node];
         project.screens = vec![screen];
         let idents = IdentMap::build(&project);
-        let err = Lowerer::new(&project, &idents)
+        let transitions = TransitionPlan::build(&project, &idents);
+        let err = Lowerer::new(&project, &idents, &transitions)
             .screen(&project.screens[0])
             .unwrap_err();
         assert!(

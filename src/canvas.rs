@@ -2688,7 +2688,7 @@ const PLACEHOLDER_BORDER_COLOR: Color = Color::hex(0x888888);
 /// The node's text style when it names a ramp tier: the tier resolved
 /// through the designed app's theme, rescaled to an explicit `font_size` if
 /// one is set so the override keeps the tier's leading ratio.
-fn resolved_text(style: &NodeStyle, theme: &dyn Theme) -> Option<TextMetrics> {
+pub(crate) fn resolved_text(style: &NodeStyle, theme: &dyn Theme) -> Option<TextMetrics> {
     let tier = style.text_tier?;
     let ts = theme.text_style(tier.into());
     Some(style.font_size.map_or(ts, |size| ts.with_size(size)))
@@ -2732,7 +2732,11 @@ fn build_empty_container_placeholder(type_name: &str, theme: &dyn Theme) -> View
 /// via [`wrapper_layout_style`] so widgets participate in flex containers
 /// identically to exported apps without double margins or nested percentages.
 #[inline(never)]
-fn apply_node_style(view: View, style: &NodeStyle, material: Option<lumina::Material>) -> View {
+pub(crate) fn apply_node_style(
+    view: View,
+    style: &NodeStyle,
+    material: Option<lumina::Material>,
+) -> View {
     if style.is_empty() && material.is_none() {
         return view;
     }

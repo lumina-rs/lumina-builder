@@ -116,6 +116,7 @@ fn shortcut_categories() -> Vec<ShortcutCategory> {
                 entry(shortcuts::zoom_in(), "Zoom in"),
                 entry(shortcuts::zoom_out(), "Zoom out"),
                 entry(shortcuts::zoom_to_fit(), "Zoom to fit"),
+                entry(shortcuts::preview(), "Toggle live preview"),
                 entry(shortcuts::zoom_to_selection(), "Zoom to selection"),
                 entry(shortcuts::increase_ui_size(), "Increase UI size"),
                 entry(shortcuts::decrease_ui_size(), "Decrease UI size"),

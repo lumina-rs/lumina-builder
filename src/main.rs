@@ -9,6 +9,7 @@ mod description;
 mod edit;
 mod export;
 mod export_dialog;
+mod flow_view;
 mod icons;
 mod inspector;
 mod keyboard_directory;
@@ -17,6 +18,7 @@ mod materials_view;
 mod palette;
 mod preferences;
 mod preferences_dialog;
+mod preview;
 mod project_file;
 mod ship;
 mod shortcuts;
@@ -408,13 +410,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let canvas = ws.canvas.clone();
             move || canvas.zoom_to_selection()
         })
-        // ── Search ─────────────────────────────────────────────────────
+        // ── Search & Preview ───────────────────────────────────────────
         .shortcut(shortcuts::search_project(), "Search project", {
             let ws = ws.clone();
             move || ws.toggle_search()
         })
+        .shortcut(shortcuts::preview(), "Toggle live preview", {
+            let ws = ws.clone();
+            move || ws.toggle_preview()
+        })
         // ── Escape (global — fires even when a text input has focus) ──
-        // Priority: search palette > screen rename > tree panel rename.
+        // Priority: search palette > live preview > screen rename > tree panel rename.
         // Each check is gated so Escape is a no-op when nothing dismissable
         // is open, allowing the key to propagate normally.
         .global_shortcut(shortcuts::dismiss(), "Dismiss", {
@@ -422,6 +428,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             move || {
                 if ws.search_visible.get_untracked() {
                     ws.close_search();
+                } else if ws.preview.active.get_untracked() {
+                    ws.preview.handle_escape();
                 } else if ws.screen_rename_target.get_untracked().is_some() {
                     ws.cancel_screen_rename();
                 } else if ws.tree_panel.rename_target.get_untracked().is_some() {

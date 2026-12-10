@@ -58,6 +58,8 @@ pub enum WorkspaceMode {
     /// Design screens, layout trees, and widget properties.
     #[default]
     Screens,
+    /// Visualize and configure screen-to-screen navigation flows and transitions.
+    Flow,
     /// Design and audit the project's theme visually (DNA, semantic tokens, specimen).
     Theme,
     /// Author reusable optical materials on an interactive stage.

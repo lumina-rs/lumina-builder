@@ -33,18 +33,20 @@ use lumina_ui::widgets::{
 use crate::canvas::{AlignAction, CanvasState, ToolMode};
 use crate::description::{
     AlignItems, AppTheme, BadgeVariant, ButtonVariant, Dimension, Edges, EventAction, FontWeight,
-    NavMode, NodeStyle, Project, RepeaterBinding, Screen, TextTier as DescTextTier, Widget,
-    WidgetNode,
+    NavMode, NavTransitionKind, NodeStyle, Project, RepeaterBinding, Screen,
+    TextTier as DescTextTier, Widget, WidgetNode,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::description::{ProjectCustomTheme, ThemeFileFormat};
 use crate::edit;
+use crate::flow_view::{FlowActions, FlowViewState};
 use crate::icons::ToolbarIcons;
 use crate::inspector::InspectorState;
 use crate::keyboard_directory::KeyboardDirectoryState;
 use crate::materials_view::{MaterialsViewState, WorkspaceMode};
 use crate::palette::PaletteState;
 use crate::preferences_dialog::PreferencesState;
+use crate::preview::PreviewState;
 use crate::project_file::ProjectFile;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::project_file::{self, FILE_EXTENSION, FILE_FILTER};
@@ -123,9 +125,14 @@ pub fn sample_project() -> Project {
 // dragging widgets onto the canvas and setting properties in the inspector.
 
 fn with_nav(mut node: WidgetNode, event: &str, screen: &str, mode: NavMode) -> WidgetNode {
+    // Sidebar tab resets cross-fade rather than sliding, showcasing per-edge transitions.
+    let transition = match mode {
+        NavMode::Reset => Some(NavTransitionKind::Fade),
+        NavMode::Push | NavMode::Replace => None,
+    };
     node.events.insert(
         event.to_string(),
-        EventAction::navigate_to_with_mode(screen, mode),
+        EventAction::navigate_to_configured(screen, mode, transition),
     );
     node
 }
@@ -1122,8 +1129,14 @@ pub struct Workspace {
     /// Layers tree panel state.
     pub tree_panel: TreePanelState,
 
-    /// Top-level workspace mode (Screens, Theme, Materials, or Distribute).
+    /// Top-level workspace mode (Screens, Flow, Theme, Materials, or Distribute).
     pub mode: Signal<WorkspaceMode>,
+
+    /// Dedicated visual Screen Flow workspace view state.
+    pub flow_view: FlowViewState,
+
+    /// Artboard-framed interactive Live Preview state.
+    pub preview: PreviewState,
 
     /// Dedicated Theme Editor workspace view state.
     pub theme_view: ThemeViewState,
@@ -1263,6 +1276,8 @@ impl Workspace {
             toasts.clone(),
         );
         let mode = Signal::new(WorkspaceMode::Screens);
+        let flow_view = FlowViewState::new(project.clone(), active_screen.clone(), undo.clone());
+        let preview = PreviewState::new(project.clone());
         let materials_view = MaterialsViewState::new(
             project.clone(),
             active_screen.clone(),
@@ -1327,6 +1342,8 @@ impl Workspace {
             inspector,
             tree_panel,
             mode,
+            flow_view,
+            preview,
             theme_view,
             materials_view,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1811,6 +1828,8 @@ impl Workspace {
         self.canvas.zoom_to_fit();
         self.undo.borrow_mut().clear();
         self.export_dialog.reset_for_project();
+        self.flow_view.reset_for_project();
+        self.preview.close();
         #[cfg(not(target_arch = "wasm32"))]
         {
             *self.app_theme_file.borrow_mut() = None;
@@ -2529,15 +2548,21 @@ impl Workspace {
                 let c_fit = self.canvas.clone();
                 let c_sel = self.canvas.clone();
                 let ws_screens = self.clone();
+                let ws_flow = self.clone();
                 let ws_theme = self.clone();
                 let ws_materials = self.clone();
                 let ws_distribute = self.clone();
+                let ws_preview = self.clone();
                 let active_mode = self.mode.get();
                 let not_screens = active_mode != WorkspaceMode::Screens;
                 vec![
                     menu_item("Screens Workspace")
                         .disabled(active_mode == WorkspaceMode::Screens)
                         .action(move || ws_screens.switch_mode(WorkspaceMode::Screens))
+                        .into(),
+                    menu_item("Flow Workspace")
+                        .disabled(active_mode == WorkspaceMode::Flow)
+                        .action(move || ws_flow.switch_mode(WorkspaceMode::Flow))
                         .into(),
                     menu_item("Theme Workspace")
                         .disabled(active_mode == WorkspaceMode::Theme)
@@ -2550,6 +2575,11 @@ impl Workspace {
                     menu_item("Distribute Workspace")
                         .disabled(active_mode == WorkspaceMode::Distribute)
                         .action(move || ws_distribute.switch_mode(WorkspaceMode::Distribute))
+                        .into(),
+                    menu_separator(),
+                    menu_item("Live Preview")
+                        .shortcut(shortcuts::preview())
+                        .action(move || ws_preview.toggle_preview())
                         .into(),
                     menu_separator(),
                     menu_item("Zoom In")
@@ -2599,7 +2629,22 @@ impl Workspace {
     /// the root `Vec<View>` so unoptimized debug builds do not hold every
     /// top-level panel's `View` local on the stack at once while building the
     /// canvas.
+    pub fn toggle_preview(&self) {
+        let active = self.active_screen.get_untracked();
+        self.preview.toggle(Some(active));
+    }
+
     pub fn build(&self) -> View {
+        // When Live Preview is active, replace design chrome with the bounded
+        // interactive preview stage and minimal HUD; exiting restores the exact
+        // prior workspace mode, selection, and canvas pan/zoom.
+        if self.preview.active.get() {
+            return component("live_preview", {
+                let preview = self.preview.clone();
+                move || preview.build()
+            });
+        }
+
         let mut children = Vec::with_capacity(10);
 
         // ── Menu bar (reactive component so Edit/View enabled states stay live)
@@ -2628,6 +2673,49 @@ impl Workspace {
         // components after a mode toggle.
         match self.mode.get() {
             WorkspaceMode::Screens => children.push(self.build_main_area()),
+            WorkspaceMode::Flow => {
+                let actions = FlowActions {
+                    edit_screen: {
+                        let ws = self.clone();
+                        Rc::new(move |idx: usize| {
+                            ws.active_screen.set(idx);
+                            ws.canvas.selection.update(|s| s.clear());
+                            ws.switch_mode(WorkspaceMode::Screens);
+                        })
+                    },
+                    jump_to_widget: {
+                        let ws = self.clone();
+                        Rc::new(move |idx: usize, node_id: String| {
+                            ws.active_screen.set(idx);
+                            ws.canvas.selection.update(|s| {
+                                s.clear();
+                                s.insert(node_id.clone());
+                            });
+                            ws.switch_mode(WorkspaceMode::Screens);
+                        })
+                    },
+                    add_screen: {
+                        let ws = self.clone();
+                        Rc::new(move || ws.add_screen())
+                    },
+                    preview_screen: {
+                        let preview = self.preview.clone();
+                        Rc::new(move |idx: usize| preview.open_at(Some(idx)))
+                    },
+                    preview_edge: {
+                        let preview = self.preview.clone();
+                        Rc::new(
+                            move |src: usize, dst: usize, mode: NavMode, tr: NavTransitionKind| {
+                                preview.open_edge_preview(src, dst, mode, tr);
+                            },
+                        )
+                    },
+                };
+                children.push(component("flow_view", {
+                    let fv = self.flow_view.clone();
+                    move || fv.build(&actions)
+                }));
+            }
             WorkspaceMode::Theme => {
                 children.push(component("theme_view", {
                     let tv = self.theme_view.clone();
@@ -2915,6 +3003,7 @@ impl Workspace {
         let mode_switcher = ToolbarItem::custom(
             lumina_ui::layout::hstack([
                 mode_pill("Screens", WorkspaceMode::Screens),
+                mode_pill("Flow", WorkspaceMode::Flow),
                 mode_pill("Theme", WorkspaceMode::Theme),
                 mode_pill("Materials", WorkspaceMode::Materials),
                 mode_pill("Distribute", WorkspaceMode::Distribute),
@@ -2924,8 +3013,18 @@ impl Workspace {
             .build(),
         );
 
+        let preview_btn = ToolbarItem::custom(
+            widgets::button("\u{25B6} Preview")
+                .variant(widgets::ButtonVariant::Secondary)
+                .build()
+                .on_click({
+                    let ws = self.clone();
+                    move || ws.toggle_preview()
+                }),
+        );
+
         if active_ws_mode != WorkspaceMode::Screens {
-            return toolbar(vec![mode_switcher]).build();
+            return toolbar(vec![mode_switcher, ToolbarItem::Spacer, preview_btn]).build();
         }
 
         // ── Zoom controls ───────────────────────────────────────────────
@@ -3055,6 +3154,9 @@ impl Workspace {
                 AlignAction::DistributeV,
             ));
         }
+
+        items.push(ToolbarItem::Spacer);
+        items.push(preview_btn);
 
         toolbar(items).build()
     }

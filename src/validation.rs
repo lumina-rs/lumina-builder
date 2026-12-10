@@ -134,6 +134,9 @@ pub const UNIT: Bounds = Bounds::new(0.0, 1.0);
 /// [`MAX_MAGNITUDE`] at the canvas's highest zoom.
 pub const SCREEN_SIZE: Bounds = Bounds::new(1.0, MAX_MAGNITUDE / MAX_ZOOM);
 
+/// Flow-graph card coordinate bounds (x or y in Flow canvas space).
+const FLOW_COORD: Bounds = Bounds::new(-100_000.0, 100_000.0);
+
 /// A font size in logical pixels. Text shaping panics on a size of zero and
 /// does not return for a negative one, and below one pixel there is nothing
 /// to draw. lumina's glyph atlases are at most 4096 pixels on a side, so
@@ -278,6 +281,10 @@ fn check_screen<'a>(screen: &'a Screen, ids: &mut HashSet<&'a str>, problems: &m
     };
     on_screen.number("width", screen.width, SCREEN_SIZE);
     on_screen.number("height", screen.height, SCREEN_SIZE);
+    if let Some([fx, fy]) = screen.flow_position {
+        on_screen.number("flow_position.x", fx, FLOW_COORD);
+        on_screen.number("flow_position.y", fy, FLOW_COORD);
+    }
 
     // The walk keeps its own stack: a tree being checked may be deeper than
     // the limit it is checked against.

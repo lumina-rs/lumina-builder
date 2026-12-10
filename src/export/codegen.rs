@@ -22,9 +22,12 @@
 //! over it. All generated string literals are ASCII (non-ASCII is
 //! `\u{..}`-escaped), and generated comments are user-facing.
 
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 
-use crate::description::{AppTheme, EventAction, NavMode, Project, ThemeFileFormat};
+use crate::description::{
+    AppTheme, EventAction, NavMode, NavTransitionKind, Project, ThemeFileFormat, WidgetNode,
+};
 
 use super::ExportError;
 use super::idents::{IdentMap, crate_slug};
@@ -113,6 +116,88 @@ struct ResolvedMaterial {
     expr: String,
 }
 
+/// Transition lowering plan for a project.
+///
+/// Unambiguous non-default `(from_screen, to_screen)` pairs lower cleanly into
+/// `NavigationStack::transition_for(...)` so widget closures stay terse
+/// (`nav.push(Screen::Target)`). Pairs where two visible widgets on the same
+/// screen navigate to the same target with *different* transitions go in
+/// `colliding_pairs` and emit per-call `*_with_transition` calls instead.
+pub(super) struct TransitionPlan {
+    pub(super) default: NavTransitionKind,
+    /// `(source_variant, target_variant) -> transition` for `.transition_for`.
+    pub(super) pair_overrides: Vec<(String, String, NavTransitionKind)>,
+    /// `(source_screen_name, target_screen_name)` pairs that must emit per-call
+    /// `*_with_transition` because multiple bindings on the same pair disagree.
+    pub(super) colliding_pairs: HashSet<(String, String)>,
+}
+
+impl TransitionPlan {
+    pub(super) fn build(project: &Project, idents: &IdentMap) -> Self {
+        let mut by_pair: BTreeMap<(String, String), Vec<NavTransitionKind>> = BTreeMap::new();
+        for screen in &project.screens {
+            collect_visible_nav_transitions(
+                &screen.name,
+                &screen.root,
+                project.default_transition,
+                &mut by_pair,
+            );
+        }
+
+        let mut pair_overrides = Vec::new();
+        let mut colliding_pairs = HashSet::new();
+        for ((from, to), kinds) in by_pair {
+            let Some(&first) = kinds.first() else {
+                continue;
+            };
+            let all_same = kinds.iter().all(|&k| k == first);
+            if !all_same {
+                colliding_pairs.insert((from, to));
+            } else if first != project.default_transition
+                && let (Some(from_var), Some(to_var)) =
+                    (idents.route_variant(&from), idents.route_variant(&to))
+            {
+                pair_overrides.push((from_var.to_string(), to_var.to_string(), first));
+            }
+        }
+
+        Self {
+            default: project.default_transition,
+            pair_overrides,
+            colliding_pairs,
+        }
+    }
+
+    pub(super) fn is_colliding(&self, from: &str, to: &str) -> bool {
+        self.colliding_pairs
+            .contains(&(from.to_string(), to.to_string()))
+    }
+}
+
+fn collect_visible_nav_transitions(
+    source_screen: &str,
+    node: &WidgetNode,
+    default_transition: NavTransitionKind,
+    out: &mut BTreeMap<(String, String), Vec<NavTransitionKind>>,
+) {
+    if node.hidden {
+        return;
+    }
+    for action in node.events.values() {
+        if let EventAction::NavigateTo {
+            screen, transition, ..
+        } = action
+        {
+            out.entry((source_screen.to_string(), screen.clone()))
+                .or_default()
+                .push(transition.unwrap_or(default_transition));
+        }
+    }
+    for child in &node.children {
+        collect_visible_nav_transitions(source_screen, child, default_transition, out);
+    }
+}
+
 /// Every screen resolved, plus the `UiState` the stateful widgets among them
 /// claimed, and any named project materials.
 struct ResolvedProject {
@@ -121,13 +206,15 @@ struct ResolvedProject {
     materials: Vec<ResolvedMaterial>,
     /// Whether any widget lowered to a stand-in (design §8).
     placeholders: bool,
+    transitions: TransitionPlan,
 }
 
 /// Lowers every screen's widget tree, in project order. Fails on the first
 /// broken navigation reference, unregistered handler, or event the widget has
 /// nowhere to attach (each carries the source screen for a clear diagnostic).
 fn resolve_screens(project: &Project, idents: &IdentMap) -> Result<ResolvedProject, ExportError> {
-    let mut lowerer = Lowerer::new(project, idents);
+    let transitions = TransitionPlan::build(project, idents);
+    let mut lowerer = Lowerer::new(project, idents, &transitions);
     let mut screens = Vec::with_capacity(project.screens.len());
     for (screen, ident) in project.screens.iter().zip(idents.screens()) {
         screens.push(ResolvedScreen {
@@ -152,6 +239,7 @@ fn resolve_screens(project: &Project, idents: &IdentMap) -> Result<ResolvedProje
         ui_fields: lowerer.fields().to_vec(),
         materials,
         placeholders: lowerer.has_placeholders(),
+        transitions,
     })
 }
 
@@ -167,9 +255,14 @@ pub(super) fn lower_event(
     event_name: &str,
     idents: &IdentMap,
     is_adaptive: bool,
+    transitions: &TransitionPlan,
 ) -> Result<LoweredEvent, ExportError> {
     match action {
-        EventAction::NavigateTo { screen, mode } => {
+        EventAction::NavigateTo {
+            screen,
+            mode,
+            transition,
+        } => {
             let target = idents
                 .route_variant(screen)
                 .ok_or_else(|| ExportError::BrokenNavRef {
@@ -177,14 +270,25 @@ pub(super) fn lower_event(
                     event_name: event_name.to_string(),
                     target_screen: screen.clone(),
                 })?;
-            let method = match mode {
-                NavMode::Push => "push",
-                NavMode::Replace => "replace_top",
-                NavMode::Reset => "set_root",
+            let call = if transitions.is_colliding(source_screen, screen) {
+                let effective = transition.unwrap_or(transitions.default);
+                let method = match mode {
+                    NavMode::Push => "push_with_transition",
+                    NavMode::Replace => "replace_top_with_transition",
+                    NavMode::Reset => "set_root_with_transition",
+                };
+                format!("nav.{method}(Screen::{target}, {})", effective.rust_expr())
+            } else {
+                let method = match mode {
+                    NavMode::Push => "push",
+                    NavMode::Replace => "replace_top",
+                    NavMode::Reset => "set_root",
+                };
+                format!("nav.{method}(Screen::{target})")
             };
             Ok(LoweredEvent {
                 binding: Some("let nav = state.nav.clone();".to_string()),
-                call: format!("nav.{method}(Screen::{target})"),
+                call,
             })
         }
         EventAction::Handler { name } => {
@@ -354,6 +458,28 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
     }
     out.push_str("            }\n");
     out.push_str("        })\n");
+    if !resolved.transitions.pair_overrides.is_empty() {
+        out.push_str("        .transition_for(|from, to| match (from, to) {\n");
+        for (from_var, to_var, kind) in &resolved.transitions.pair_overrides {
+            let _ = writeln!(
+                out,
+                "            (Screen::{from_var}, Screen::{to_var}) => {},",
+                kind.rust_expr()
+            );
+        }
+        let _ = writeln!(
+            out,
+            "            _ => {},",
+            resolved.transitions.default.rust_expr()
+        );
+        out.push_str("        })\n");
+    } else if !resolved.transitions.default.is_default() {
+        let _ = writeln!(
+            out,
+            "        .transition({})",
+            resolved.transitions.default.rust_expr()
+        );
+    }
     out.push_str("        .screen_label(screen_label)\n");
     out.push_str("        .build()\n");
     out.push_str("    // Overlay presentations (sheets, drawers, modals) attach here when you\n");
@@ -945,6 +1071,7 @@ mod tests {
         let mut project = Project::new("T");
         project.screens = vec![Screen::new("Home"), Screen::new("Next")];
         let idents = IdentMap::build(&project);
+        let transitions = TransitionPlan::build(&project, &idents);
 
         let push = lower_event(
             &EventAction::navigate_to("Next"),
@@ -952,6 +1079,7 @@ mod tests {
             "on_click",
             &idents,
             true,
+            &transitions,
         )
         .unwrap();
         assert_eq!(push.call, "nav.push(Screen::Next)");
@@ -966,6 +1094,7 @@ mod tests {
             "on_click",
             &idents,
             true,
+            &transitions,
         )
         .unwrap();
         assert_eq!(replace.call, "nav.replace_top(Screen::Next)");
@@ -976,6 +1105,7 @@ mod tests {
             "on_click",
             &idents,
             true,
+            &transitions,
         )
         .unwrap();
         assert_eq!(reset.call, "nav.set_root(Screen::Next)");
@@ -990,6 +1120,7 @@ mod tests {
             .push(button_node("a", "on_click", EventAction::handler("Saved")));
         project.screens = vec![home];
         let idents = IdentMap::build(&project);
+        let transitions = TransitionPlan::build(&project, &idents);
 
         let handled = lower_event(
             &EventAction::handler("Saved"),
@@ -997,6 +1128,7 @@ mod tests {
             "on_click",
             &idents,
             true,
+            &transitions,
         )
         .unwrap();
         assert_eq!(
@@ -1010,12 +1142,14 @@ mod tests {
     fn lower_toggle_color_scheme_adapts_to_appearance_mode() {
         let project = Project::new("T");
         let idents = IdentMap::build(&project);
+        let transitions = TransitionPlan::build(&project, &idents);
         let adaptive = lower_event(
             &EventAction::toggle_color_scheme(),
             "Main",
             "on_click",
             &idents,
             true,
+            &transitions,
         )
         .unwrap();
         assert_eq!(adaptive.binding, None);
@@ -1027,6 +1161,7 @@ mod tests {
             "on_click",
             &idents,
             false,
+            &transitions,
         )
         .unwrap();
         assert_eq!(single.binding, None);
@@ -1038,12 +1173,14 @@ mod tests {
         let mut project = Project::new("T");
         project.screens = vec![Screen::new("Home")];
         let idents = IdentMap::build(&project);
+        let transitions = TransitionPlan::build(&project, &idents);
         let err = lower_event(
             &EventAction::navigate_to("Ghost"),
             "Home",
             "on_click",
             &idents,
             true,
+            &transitions,
         )
         .unwrap_err();
         assert!(
@@ -1060,15 +1197,89 @@ mod tests {
         let mut project = Project::new("T");
         project.screens = vec![Screen::new("Home")];
         let idents = IdentMap::build(&project);
+        let transitions = TransitionPlan::build(&project, &idents);
         let err = lower_event(
             &EventAction::handler("Saved"),
             "Home",
             "on_click",
             &idents,
             true,
+            &transitions,
         )
         .unwrap_err();
         assert!(matches!(err, ExportError::UnresolvedHandler { .. }));
+    }
+
+    #[test]
+    fn transition_lowering_handles_default_pair_and_colliding_overrides() {
+        // 1. Project default Fade emits `.transition(NavTransition::Fade)`.
+        let mut proj = Project::new("App");
+        proj.default_transition = NavTransitionKind::Fade;
+        proj.screens = vec![Screen::start("Home"), Screen::new("Next")];
+        let files = render(&proj, &IdentMap::build(&proj)).unwrap();
+        assert!(files.ui_rs.contains(".transition(NavTransition::Fade)"));
+        assert!(!files.ui_rs.contains(".transition_for("));
+
+        // 2. Unambiguous pair override lowers cleanly into `.transition_for(...)`.
+        let mut proj = Project::new("App");
+        let mut home = Screen::start("Home");
+        home.root.children.push(button_node(
+            "Go",
+            "on_click",
+            EventAction::navigate_to_configured(
+                "Settings",
+                NavMode::Reset,
+                Some(NavTransitionKind::Fade),
+            ),
+        ));
+        proj.screens = vec![home, Screen::new("Settings")];
+        let files = render(&proj, &IdentMap::build(&proj)).unwrap();
+        assert!(
+            files
+                .ui_rs
+                .contains(".transition_for(|from, to| match (from, to) {")
+        );
+        assert!(
+            files
+                .ui_rs
+                .contains("(Screen::Home, Screen::Settings) => NavTransition::Fade,")
+        );
+        assert!(files.ui_rs.contains("nav.set_root(Screen::Settings)"));
+
+        // 3. Colliding pair overrides lower to per-call `*_with_transition`.
+        let mut proj = Project::new("App");
+        let mut home = Screen::start("Home");
+        home.root.children.push(button_node(
+            "Slide",
+            "on_click",
+            EventAction::navigate_to_configured(
+                "Detail",
+                NavMode::Push,
+                Some(NavTransitionKind::SlidePush),
+            ),
+        ));
+        home.root.children.push(button_node(
+            "Fade",
+            "on_click",
+            EventAction::navigate_to_configured(
+                "Detail",
+                NavMode::Replace,
+                Some(NavTransitionKind::Fade),
+            ),
+        ));
+        proj.screens = vec![home, Screen::new("Detail")];
+        let files = render(&proj, &IdentMap::build(&proj)).unwrap();
+        assert!(!files.ui_rs.contains(".transition_for("));
+        assert!(
+            files
+                .ui_rs
+                .contains("nav.push_with_transition(Screen::Detail, NavTransition::SlidePush)")
+        );
+        assert!(
+            files
+                .ui_rs
+                .contains("nav.replace_top_with_transition(Screen::Detail, NavTransition::Fade)")
+        );
     }
 
     #[test]

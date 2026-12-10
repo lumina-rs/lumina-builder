@@ -1,0 +1,1862 @@
+//! Visual Screen Flow View (`WorkspaceMode::Flow`).
+//!
+//! Projects the project's screens and `EventAction::NavigateTo` bindings onto a
+//! pannable, zoomable directed graph alongside a focused Flow Inspector so users
+//! can see every screen-to-screen transition at once, rearrange cards, edit
+//! target/mode/transition settings, jump straight to trigger widgets, or launch
+//! Live Preview on a screen or specific transition edge.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::rc::Rc;
+
+use lumina::{
+    AlignItems, CapStyle, Color, CursorStyle, EventResult, FontWeight, Overflow, PointerEvent,
+    Role, Shape, Signal, StrokePattern, Style, StyleOverride, View,
+};
+use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
+use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
+use lumina_ui::widgets::{
+    self, ButtonVariant, SelectOption, scroll_view, select_items, select_option,
+};
+use lumina_ui::{Radius, ScrollController, ScrollState};
+
+use crate::description::{
+    EventAction, NavEdge, NavMode, NavTransitionKind, Project, Screen, WidgetNode,
+};
+use crate::undo::UndoStack;
+
+// =============================================================================
+// Geometry Constants
+// =============================================================================
+
+const CARD_W: f32 = 220.0;
+const CARD_H: f32 = 148.0;
+const COL_GAP: f32 = 150.0;
+const ROW_GAP: f32 = 56.0;
+const ORIGIN_X: f32 = 64.0;
+const ORIGIN_Y: f32 = 64.0;
+const INSPECTOR_W: f32 = 288.0;
+const TOOLBAR_H: f32 = 40.0;
+const MIN_ZOOM: f32 = 0.35;
+const MAX_ZOOM: f32 = 2.0;
+const PARALLEL_FAN_STEP: f32 = 28.0;
+const DRAG_COMMIT_THRESHOLD: f32 = 3.0;
+
+// =============================================================================
+// Selection & Actions
+// =============================================================================
+
+/// Currently selected item in the Flow graph view.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum FlowSelection {
+    #[default]
+    None,
+    Screen(usize),
+    Edge {
+        source_screen_idx: usize,
+        source_node_id: String,
+        event_name: String,
+    },
+}
+
+/// Workspace-owned callbacks invoked by Flow View controls.
+#[derive(Clone)]
+pub struct FlowActions {
+    /// Switch to `WorkspaceMode::Screens` focused on the given screen index.
+    pub edit_screen: Rc<dyn Fn(usize)>,
+    /// Switch to `WorkspaceMode::Screens`, activate screen, and select node.
+    pub jump_to_widget: Rc<dyn Fn(usize, String)>,
+    /// Append a new screen to the project (undoable).
+    pub add_screen: Rc<dyn Fn()>,
+    /// Launch Live Preview starting at the given screen index.
+    pub preview_screen: Rc<dyn Fn(usize)>,
+    /// Launch Live Preview at `source_idx` and play the transition to `target_idx`.
+    pub preview_edge: Rc<dyn Fn(usize, usize, NavMode, NavTransitionKind)>,
+}
+
+// =============================================================================
+// Internal Drag & Dropdown Cache State
+// =============================================================================
+
+#[derive(Clone, Copy)]
+struct CardDrag {
+    screen_idx: usize,
+    start_pointer: (f32, f32),
+    start_world: [f32; 2],
+    current_world: [f32; 2],
+    moved: bool,
+}
+
+#[derive(Clone, Copy)]
+struct PanDrag {
+    start_pointer: (f32, f32),
+    start_pan: (f32, f32),
+}
+
+#[derive(Default)]
+struct FlowEditorCache {
+    selection_key: Option<String>,
+    enums: HashMap<String, Signal<Option<usize>>>,
+    bools: HashMap<String, Signal<bool>>,
+}
+
+impl FlowEditorCache {
+    fn ensure_for(&mut self, key: &str) {
+        if self.selection_key.as_deref() != Some(key) {
+            self.selection_key = Some(key.to_string());
+            self.enums.clear();
+            self.bools.clear();
+        }
+    }
+
+    fn enum_signal(&mut self, key: &str, value: Option<usize>) -> Signal<Option<usize>> {
+        let sig = self
+            .enums
+            .entry(key.to_string())
+            .or_insert_with(|| Signal::new(value));
+        if sig.get_untracked() != value {
+            sig.set(value);
+        }
+        sig.clone()
+    }
+
+    fn bool_signal(&mut self, key: &str, default: bool) -> Signal<bool> {
+        self.bools
+            .entry(key.to_string())
+            .or_insert_with(|| Signal::new(default))
+            .clone()
+    }
+}
+
+// =============================================================================
+// FlowViewState
+// =============================================================================
+
+/// Reactive state for the visual Screen Flow workspace view.
+#[derive(Clone)]
+pub struct FlowViewState {
+    pub project: Signal<Project>,
+    pub active_screen: Signal<usize>,
+    pub undo: Rc<RefCell<UndoStack>>,
+    pub selection: Signal<FlowSelection>,
+    pub pan: Signal<(f32, f32)>,
+    pub zoom: Signal<f32>,
+    /// Live preview override while dragging a card (avoids flooding UndoStack).
+    drag_preview: Signal<Option<(usize, [f32; 2])>>,
+    dragging_card: Rc<RefCell<Option<CardDrag>>>,
+    panning: Rc<RefCell<Option<PanDrag>>>,
+    last_click: Rc<RefCell<Option<(usize, web_time::Instant)>>>,
+    inspector_scroll: ScrollController,
+    cache: Rc<RefCell<FlowEditorCache>>,
+}
+
+impl FlowViewState {
+    pub fn new(
+        project: Signal<Project>,
+        active_screen: Signal<usize>,
+        undo: Rc<RefCell<UndoStack>>,
+    ) -> Self {
+        Self {
+            project,
+            active_screen,
+            undo,
+            selection: Signal::new(FlowSelection::None),
+            pan: Signal::new((24.0, 24.0)),
+            zoom: Signal::new(1.0),
+            drag_preview: Signal::new(None),
+            dragging_card: Rc::new(RefCell::new(None)),
+            panning: Rc::new(RefCell::new(None)),
+            last_click: Rc::new(RefCell::new(None)),
+            inspector_scroll: ScrollController::new(0.0, 0.0).key_prefix("flow-inspector"),
+            cache: Rc::new(RefCell::new(FlowEditorCache::default())),
+        }
+    }
+
+    pub fn reset_for_project(&self) {
+        self.selection.set(FlowSelection::None);
+        self.pan.set((24.0, 24.0));
+        self.zoom.set(1.0);
+        self.drag_preview.set(None);
+        *self.dragging_card.borrow_mut() = None;
+        *self.panning.borrow_mut() = None;
+        self.inspector_scroll
+            .scroll_signal()
+            .set(ScrollState::new());
+    }
+
+    fn update_project<F: FnOnce(&mut Project)>(&self, f: F) {
+        let before = self.project.get_untracked();
+        self.undo.borrow_mut().push(before);
+        self.project.update(f);
+    }
+
+    fn zoom_in(&self) {
+        let z = (self.zoom.get_untracked() * 1.15).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.zoom.set(z);
+    }
+
+    fn zoom_out(&self) {
+        let z = (self.zoom.get_untracked() / 1.15).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.zoom.set(z);
+    }
+
+    fn fit_view(&self) {
+        self.zoom.set(1.0);
+        self.pan.set((24.0, 24.0));
+    }
+
+    fn reset_layout(&self) {
+        let has_manual = self
+            .project
+            .get_untracked()
+            .screens
+            .iter()
+            .any(|s| s.flow_position.is_some());
+        if has_manual {
+            self.update_project(|proj| {
+                for s in &mut proj.screens {
+                    s.flow_position = None;
+                }
+            });
+        }
+        self.fit_view();
+    }
+
+    /// Builds the full-width Flow View: sub-toolbar + (pannable graph | 1px divider | Flow Inspector).
+    pub fn build(&self, actions: &FlowActions) -> View {
+        let theme = ThemeContext::current_theme();
+        let tc = theme.colors();
+        let proj = self.project.get();
+        let selection = self.selection.get();
+        let pan = self.pan.get();
+        let zoom = self.zoom.get();
+        let drag_preview = self.drag_preview.get();
+
+        let edges = proj.nav_edges();
+        let mut positions = compute_card_positions(&proj, &edges);
+        if let Some((drag_idx, pos)) = drag_preview
+            && let Some(slot) = positions.get_mut(drag_idx)
+        {
+            *slot = pos;
+        }
+
+        let top_bar = self.build_top_bar(&proj, &edges, zoom, actions, &*theme);
+        let canvas = self.build_graph_canvas(
+            &proj, &edges, &positions, &selection, pan, zoom, actions, &*theme,
+        );
+        let inspector = self.build_flow_inspector(&proj, &edges, &selection, actions, &*theme);
+
+        let body = View::new()
+            .style(
+                Style::new()
+                    .row()
+                    .width_percent(100.0)
+                    .flex_grow(1.0)
+                    .min_height(0.0)
+                    .background(tc.background),
+            )
+            .children(vec![
+                canvas,
+                View::new().key("flow-v-sep").style(
+                    Style::new()
+                        .width(1.0)
+                        .height_percent(100.0)
+                        .flex_shrink(0.0)
+                        .background(tc.border),
+                ),
+                inspector,
+            ]);
+
+        View::new()
+            .style(
+                Style::new()
+                    .column()
+                    .width_percent(100.0)
+                    .flex_grow(1.0)
+                    .min_height(0.0)
+                    .background(tc.background),
+            )
+            .children(vec![
+                top_bar,
+                View::new().key("flow-h-sep").style(
+                    Style::new()
+                        .width_percent(100.0)
+                        .height(1.0)
+                        .flex_shrink(0.0)
+                        .background(tc.border),
+                ),
+                body,
+            ])
+    }
+
+    fn build_top_bar(
+        &self,
+        proj: &Project,
+        edges: &[NavEdge],
+        zoom: f32,
+        actions: &FlowActions,
+        theme: &dyn lumina_ui::theme::Theme,
+    ) -> View {
+        let tc = theme.colors();
+        let small = theme.text_style(TextTier::Caption);
+        let broken = edges
+            .iter()
+            .filter(|e| e.target_screen_idx.is_none())
+            .count();
+
+        let summary_text = if broken > 0 {
+            format!(
+                "{} screen{} \u{00B7} {} transition{} \u{00B7} {} broken",
+                proj.screens.len(),
+                if proj.screens.len() == 1 { "" } else { "s" },
+                edges.len(),
+                if edges.len() == 1 { "" } else { "s" },
+                broken
+            )
+        } else {
+            format!(
+                "{} screen{} \u{00B7} {} transition{} \u{00B7} Default: {}",
+                proj.screens.len(),
+                if proj.screens.len() == 1 { "" } else { "s" },
+                edges.len(),
+                if edges.len() == 1 { "" } else { "s" },
+                proj.default_transition.short_label(),
+            )
+        };
+
+        let bar_items: Vec<View> = vec![
+            label("Screen Flow")
+                .typography(theme.text_style(TextTier::Body))
+                .color(tc.text)
+                .weight(FontWeight::SemiBold)
+                .build(),
+            label(summary_text)
+                .typography(small)
+                .color(if broken > 0 {
+                    tc.error
+                } else {
+                    tc.text_secondary
+                })
+                .build(),
+            spacer().into(),
+            widgets::button("-")
+                .variant(ButtonVariant::Ghost)
+                .build()
+                .on_click({
+                    let st = self.clone();
+                    move || st.zoom_out()
+                }),
+            label(format!("{}%", (zoom * 100.0).round() as i32))
+                .typography(small)
+                .color(tc.text_secondary)
+                .build(),
+            widgets::button("+")
+                .variant(ButtonVariant::Ghost)
+                .build()
+                .on_click({
+                    let st = self.clone();
+                    move || st.zoom_in()
+                }),
+            widgets::button("Fit")
+                .variant(ButtonVariant::Ghost)
+                .build()
+                .on_click({
+                    let st = self.clone();
+                    move || st.fit_view()
+                }),
+            widgets::button("Reset Layout")
+                .variant(ButtonVariant::Ghost)
+                .build()
+                .on_click({
+                    let st = self.clone();
+                    move || st.reset_layout()
+                }),
+            widgets::button("+ Screen")
+                .variant(ButtonVariant::Secondary)
+                .build()
+                .on_click({
+                    let add = Rc::clone(&actions.add_screen);
+                    move || add()
+                }),
+        ];
+
+        View::new()
+            .key("flow-top-bar")
+            .style(
+                Style::new()
+                    .row()
+                    .width_percent(100.0)
+                    .height(TOOLBAR_H)
+                    .flex_shrink(0.0)
+                    .align(AlignItems::Center)
+                    .gap(Space::Sm)
+                    .padding_vh(Space::Px(0.0), Space::Md)
+                    .background(tc.surface),
+            )
+            .children(bar_items)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_graph_canvas(
+        &self,
+        proj: &Project,
+        edges: &[NavEdge],
+        positions: &[[f32; 2]],
+        selection: &FlowSelection,
+        pan: (f32, f32),
+        zoom: f32,
+        actions: &FlowActions,
+        theme: &dyn lumina_ui::theme::Theme,
+    ) -> View {
+        let tc = theme.colors();
+        let mut world_children: Vec<View> = Vec::new();
+
+        // Count parallel edges per unordered screen pair so forward and reverse
+        // connectors between the same two screens fan apart without overlapping.
+        let pair_key = |src: usize, dst: Option<usize>| match dst {
+            Some(t) => (src.min(t), Some(src.max(t))),
+            None => (src, None),
+        };
+        let mut pair_totals: HashMap<(usize, Option<usize>), usize> = HashMap::new();
+        for edge in edges {
+            *pair_totals
+                .entry(pair_key(edge.source_screen_idx, edge.target_screen_idx))
+                .or_insert(0) += 1;
+        }
+        let mut pair_seen: HashMap<(usize, Option<usize>), usize> = HashMap::new();
+
+        // 1. Edges layer (lines, arrowheads, clickable midpoint pills).
+        for edge in edges {
+            let key = pair_key(edge.source_screen_idx, edge.target_screen_idx);
+            let total = pair_totals.get(&key).copied().unwrap_or(1);
+            let slot = pair_seen.entry(key).or_insert(0);
+            let index_in_pair = *slot;
+            *slot += 1;
+
+            let is_selected = matches!(
+                selection,
+                FlowSelection::Edge {
+                    source_screen_idx,
+                    source_node_id,
+                    event_name,
+                } if *source_screen_idx == edge.source_screen_idx
+                    && *source_node_id == edge.source_node_id
+                    && *event_name == edge.event_name
+            );
+
+            let Some(&src_pos) = positions.get(edge.source_screen_idx) else {
+                continue;
+            };
+            let target_pos = edge
+                .target_screen_idx
+                .and_then(|idx| positions.get(idx).copied());
+
+            let edge_views = self.build_edge_views(
+                edge,
+                src_pos,
+                target_pos,
+                index_in_pair,
+                total,
+                pan,
+                zoom,
+                is_selected,
+                theme,
+            );
+            world_children.extend(edge_views);
+        }
+
+        // 2. Screen cards layer (on top of lines so connectors terminate cleanly at card edges).
+        for (idx, screen) in proj.screens.iter().enumerate() {
+            let Some(&pos) = positions.get(idx) else {
+                continue;
+            };
+            let is_selected = matches!(selection, FlowSelection::Screen(i) if *i == idx);
+            let outgoing = edges.iter().filter(|e| e.source_screen_idx == idx).count();
+            let incoming = edges
+                .iter()
+                .filter(|e| e.target_screen_idx == Some(idx))
+                .count();
+            world_children.push(self.build_screen_card(
+                idx,
+                screen,
+                pos,
+                outgoing,
+                incoming,
+                pan,
+                zoom,
+                is_selected,
+                actions,
+                theme,
+            ));
+        }
+
+        // Empty-canvas hint if no navigation edges exist yet.
+        if edges.is_empty() {
+            world_children.push(
+                View::new()
+                    .style(
+                        Style::new()
+                            .absolute()
+                            .left(24.0)
+                            .bottom(20.0)
+                            .padding_vh(Space::Px(8.0), Space::Px(12.0))
+                            .corner_radius(Radius::Px(6.0))
+                            .background(tc.surface.with_alpha(0.92))
+                            .border(1.0, tc.border)
+                            .pointer_events_none(),
+                    )
+                    .child(
+                        label(
+                            "No screen transitions yet — select a button in Screens mode and add a Navigate to Screen event.",
+                        )
+                        .typography(theme.text_style(TextTier::Caption))
+                        .color(tc.text_secondary)
+                        .build(),
+                    ),
+            );
+        }
+
+        let st_down = self.clone();
+        let st_move = self.clone();
+        let st_up = self.clone();
+        let st_wheel = self.clone();
+
+        View::new()
+            .key("flow-canvas")
+            .style(
+                Style::new()
+                    .flex_grow(1.0)
+                    .min_width(0.0)
+                    .height_percent(100.0)
+                    .overflow(Overflow::Hidden)
+                    .background(tc.background)
+                    .cursor(CursorStyle::Grab),
+            )
+            .role(Role::Group)
+            .label("Screen flow canvas")
+            .on_pointer_down(move |e: &PointerEvent| {
+                st_down.selection.set(FlowSelection::None);
+                let start_pan = st_down.pan.get_untracked();
+                *st_down.panning.borrow_mut() = Some(PanDrag {
+                    start_pointer: (e.x, e.y),
+                    start_pan,
+                });
+                EventResult::ConsumeAndCapture
+            })
+            .on_pointer_move(move |e: &PointerEvent| {
+                if let Some(drag) = *st_move.panning.borrow() {
+                    let dx = e.x - drag.start_pointer.0;
+                    let dy = e.y - drag.start_pointer.1;
+                    st_move
+                        .pan
+                        .set((drag.start_pan.0 + dx, drag.start_pan.1 + dy));
+                    return EventResult::Consume;
+                }
+                EventResult::Propagate
+            })
+            .on_pointer_up(move |_e: &PointerEvent| {
+                if st_up.panning.borrow_mut().take().is_some() {
+                    return EventResult::Release;
+                }
+                EventResult::Propagate
+            })
+            .on_scroll(move |e| {
+                let factor = if e.delta_y > 0.0 { 1.08 } else { 1.0 / 1.08 };
+                let next = (st_wheel.zoom.get_untracked() * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+                st_wheel.zoom.set(next);
+                EventResult::Consume
+            })
+            .children(world_children)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_edge_views(
+        &self,
+        edge: &NavEdge,
+        src_pos: [f32; 2],
+        target_pos: Option<[f32; 2]>,
+        index_in_pair: usize,
+        total_in_pair: usize,
+        pan: (f32, f32),
+        zoom: f32,
+        is_selected: bool,
+        theme: &dyn lumina_ui::theme::Theme,
+    ) -> Vec<View> {
+        let tc = theme.colors();
+        let small = theme.text_style(TextTier::Caption);
+        let is_broken = target_pos.is_none();
+        let is_self_loop = edge.target_screen_idx == Some(edge.source_screen_idx);
+
+        let line_color = if is_selected {
+            tc.primary
+        } else if is_broken {
+            tc.error
+        } else {
+            tc.text_secondary.with_alpha(0.7)
+        };
+        let thickness = if is_selected { 2.5 } else { 1.75 };
+        let dashed = !matches!(edge.mode, NavMode::Push) || is_broken;
+
+        let fan_offset = (index_in_pair as f32 - (total_in_pair.saturating_sub(1) as f32) * 0.5)
+            * PARALLEL_FAN_STEP;
+
+        let to_screen = |wx: f32, wy: f32| (wx * zoom + pan.0, wy * zoom + pan.1);
+
+        let (p0, p1, label_pos) = if is_self_loop {
+            let x0 = src_pos[0] + CARD_W * 0.35;
+            let x1 = src_pos[0] + CARD_W * 0.65;
+            let y_top = src_pos[1] - 36.0 - index_in_pair as f32 * 26.0;
+            let s0 = to_screen(x0, src_pos[1]);
+            let s1 = to_screen(x1, src_pos[1]);
+            let mid = to_screen((x0 + x1) * 0.5, y_top);
+            (s0, s1, mid)
+        } else if let Some(dst_pos) = target_pos {
+            let (sx, sy, ex, ey) = edge_anchors(src_pos, dst_pos, fan_offset);
+            let s0 = to_screen(sx, sy);
+            let s1 = to_screen(ex, ey);
+            let mid = ((s0.0 + s1.0) * 0.5, (s0.1 + s1.1) * 0.5);
+            (s0, s1, mid)
+        } else {
+            // Broken target stub extending to the right of the source card.
+            let sx = src_pos[0] + CARD_W;
+            let sy = src_pos[1] + CARD_H * 0.5 + fan_offset;
+            let ex = sx + 96.0;
+            let s0 = to_screen(sx, sy);
+            let s1 = to_screen(ex, sy);
+            (s0, s1, s1)
+        };
+
+        let mut views = Vec::with_capacity(4);
+        if is_self_loop {
+            // Three-segment loop above the card.
+            let c0 = (p0.0, label_pos.1);
+            let c1 = (p1.0, label_pos.1);
+            views.push(line_segment_view(p0, c0, thickness, line_color, dashed));
+            views.push(line_segment_view(c0, c1, thickness, line_color, dashed));
+            views.push(line_segment_view(c1, p1, thickness, line_color, dashed));
+            views.push(arrowhead_view(c1, p1, line_color));
+        } else {
+            views.push(line_segment_view(p0, p1, thickness, line_color, dashed));
+            views.push(arrowhead_view(p0, p1, line_color));
+        }
+
+        // Clickable midpoint pill badge.
+        let pill_text = if is_broken {
+            format!("Missing: {}", edge.target_screen_name)
+        } else {
+            match edge.mode {
+                NavMode::Push => edge.effective_transition.short_label().to_string(),
+                NavMode::Replace => format!(
+                    "Replace \u{00B7} {}",
+                    edge.effective_transition.short_label()
+                ),
+                NavMode::Reset => {
+                    format!("Reset \u{00B7} {}", edge.effective_transition.short_label())
+                }
+            }
+        };
+
+        let pill_bg = if is_selected {
+            tc.primary
+        } else if is_broken {
+            tc.error.with_alpha(0.18)
+        } else {
+            tc.surface
+        };
+        let pill_fg = if is_selected {
+            Color::WHITE
+        } else if is_broken {
+            tc.error
+        } else {
+            tc.text
+        };
+        let pill_border = if is_selected {
+            tc.primary
+        } else if is_broken {
+            tc.error
+        } else {
+            tc.border
+        };
+
+        let sel_sig = self.selection.clone();
+        let src_idx = edge.source_screen_idx;
+        let node_id = edge.source_node_id.clone();
+        let ev_name = edge.event_name.clone();
+        let pill_w_approx = (pill_text.len() as f32 * 6.5 + 18.0).max(52.0);
+        let pill = View::new()
+            .style(
+                Style::new()
+                    .absolute()
+                    .left(label_pos.0 - pill_w_approx * 0.5)
+                    .top(label_pos.1 - 12.0)
+                    .padding_vh(Space::Px(3.0), Space::Px(8.0))
+                    .corner_radius(Radius::Full)
+                    .background(pill_bg)
+                    .border(1.0, pill_border)
+                    .cursor(CursorStyle::Pointer),
+            )
+            .role(Role::Button)
+            .label(format!(
+                "{} to {} ({})",
+                edge.source_screen_name, edge.target_screen_name, pill_text
+            ))
+            .on_click_event(move |_| {
+                sel_sig.set(FlowSelection::Edge {
+                    source_screen_idx: src_idx,
+                    source_node_id: node_id.clone(),
+                    event_name: ev_name.clone(),
+                });
+                EventResult::Consume
+            })
+            .child(
+                label(pill_text)
+                    .font_size((small.size - 0.5).max(10.0))
+                    .color(pill_fg)
+                    .weight(if is_selected {
+                        FontWeight::SemiBold
+                    } else {
+                        FontWeight::Medium
+                    })
+                    .build(),
+            );
+        views.push(pill);
+        views
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_screen_card(
+        &self,
+        idx: usize,
+        screen: &Screen,
+        pos: [f32; 2],
+        outgoing: usize,
+        incoming: usize,
+        pan: (f32, f32),
+        zoom: f32,
+        is_selected: bool,
+        actions: &FlowActions,
+        theme: &dyn lumina_ui::theme::Theme,
+    ) -> View {
+        let tc = theme.colors();
+        let body = theme.text_style(TextTier::Body);
+        let small = theme.text_style(TextTier::Caption);
+
+        let sx = pos[0] * zoom + pan.0;
+        let sy = pos[1] * zoom + pan.1;
+        let w = (CARD_W * zoom).max(120.0);
+        let h = (CARD_H * zoom).max(88.0);
+
+        let border_color = if is_selected {
+            tc.primary
+        } else if screen.is_start {
+            tc.primary.with_alpha(0.55)
+        } else {
+            tc.border
+        };
+        let border_w = if is_selected { 2.0 } else { 1.0 };
+
+        let mut header_children: Vec<View> = vec![
+            label(&screen.name)
+                .typography(body)
+                .color(tc.text)
+                .weight(FontWeight::SemiBold)
+                .truncate()
+                .build()
+                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+        ];
+        if screen.is_start {
+            header_children.push(
+                View::new()
+                    .style(
+                        Style::new()
+                            .padding_vh(Space::Px(1.0), Space::Px(6.0))
+                            .corner_radius(Radius::Px(4.0))
+                            .background(tc.primary.with_alpha(0.18))
+                            .flex_shrink(0.0),
+                    )
+                    .child(
+                        label("Start")
+                            .font_size((small.size - 1.0).max(9.0))
+                            .color(tc.primary)
+                            .weight(FontWeight::SemiBold)
+                            .build(),
+                    ),
+            );
+        }
+
+        let header = hstack(header_children)
+            .gap(Space::Xs)
+            .align(AlignItems::Center)
+            .build()
+            .with_style(|s| s.width_percent(100.0));
+
+        // Miniature wireframe preview of the screen's top-level children.
+        let mut preview_bars: Vec<View> = Vec::new();
+        for child in screen.root.children.iter().take(3) {
+            let child_label = child.display_name();
+            preview_bars.push(
+                View::new()
+                    .style(
+                        Style::new()
+                            .width_percent(100.0)
+                            .padding_vh(Space::Px(2.0), Space::Px(6.0))
+                            .corner_radius(Radius::Px(3.0))
+                            .background(tc.background.with_alpha(0.75)),
+                    )
+                    .child(
+                        label(child_label)
+                            .font_size((small.size - 1.5).max(9.0))
+                            .color(tc.text_secondary)
+                            .truncate()
+                            .build(),
+                    ),
+            );
+        }
+        if preview_bars.is_empty() {
+            preview_bars.push(
+                label("Empty screen")
+                    .font_size((small.size - 1.0).max(9.0))
+                    .color(tc.text_secondary.with_alpha(0.6))
+                    .build(),
+            );
+        }
+        let wireframe = View::new()
+            .style(
+                Style::new()
+                    .column()
+                    .width_percent(100.0)
+                    .flex_grow(1.0)
+                    .min_height(0.0)
+                    .gap(Space::Px(3.0))
+                    .padding(Space::Px(6.0))
+                    .corner_radius(Radius::Px(5.0))
+                    .background(tc.background.with_alpha(0.5))
+                    .overflow(Overflow::Hidden),
+            )
+            .children(preview_bars);
+
+        let footer = hstack(vec![
+            label(format!(
+                "{}\u{00D7}{}",
+                screen.width.round() as i32,
+                screen.height.round() as i32
+            ))
+            .font_size((small.size - 1.0).max(9.0))
+            .color(tc.text_secondary)
+            .build(),
+            spacer().into(),
+            label(format!("{outgoing} out \u{00B7} {incoming} in"))
+                .font_size((small.size - 1.0).max(9.0))
+                .color(tc.text_secondary)
+                .build(),
+        ])
+        .align(AlignItems::Center)
+        .build()
+        .with_style(|s| s.width_percent(100.0));
+
+        let st_down = self.clone();
+        let st_move = self.clone();
+        let st_up = self.clone();
+        let edit_screen = Rc::clone(&actions.edit_screen);
+
+        View::new()
+            .style(
+                Style::new()
+                    .absolute()
+                    .left(sx)
+                    .top(sy)
+                    .width(w)
+                    .height(h)
+                    .column()
+                    .gap(Space::Px(6.0))
+                    .padding(Space::Px(10.0))
+                    .corner_radius(Radius::Px(10.0))
+                    .background(tc.surface)
+                    .border(border_w, border_color)
+                    .overflow(Overflow::Hidden)
+                    .cursor(CursorStyle::Pointer),
+            )
+            .role(Role::Button)
+            .label(format!("Screen {}", screen.name))
+            .on_pointer_down(move |e: &PointerEvent| {
+                st_down.selection.set(FlowSelection::Screen(idx));
+                st_down.active_screen.set(idx);
+                *st_down.dragging_card.borrow_mut() = Some(CardDrag {
+                    screen_idx: idx,
+                    start_pointer: (e.x, e.y),
+                    start_world: pos,
+                    current_world: pos,
+                    moved: false,
+                });
+                EventResult::ConsumeAndCapture
+            })
+            .on_pointer_move(move |e: &PointerEvent| {
+                let mut guard = st_move.dragging_card.borrow_mut();
+                if let Some(drag) = guard.as_mut()
+                    && drag.screen_idx == idx
+                {
+                    let z = st_move.zoom.get_untracked().max(MIN_ZOOM);
+                    let dx = (e.x - drag.start_pointer.0) / z;
+                    let dy = (e.y - drag.start_pointer.1) / z;
+                    if dx.hypot(dy) >= DRAG_COMMIT_THRESHOLD {
+                        drag.moved = true;
+                    }
+                    if drag.moved {
+                        let next = [drag.start_world[0] + dx, drag.start_world[1] + dy];
+                        drag.current_world = next;
+                        st_move.drag_preview.set(Some((idx, next)));
+                    }
+                    return EventResult::Consume;
+                }
+                EventResult::Propagate
+            })
+            .on_pointer_up(move |_e: &PointerEvent| {
+                let finished = st_up.dragging_card.borrow_mut().take();
+                st_up.drag_preview.set(None);
+                if let Some(drag) = finished {
+                    if drag.moved {
+                        let final_pos = drag.current_world;
+                        st_up.update_project(move |proj| {
+                            if let Some(s) = proj.screens.get_mut(drag.screen_idx) {
+                                s.flow_position = Some(final_pos);
+                            }
+                        });
+                    } else {
+                        // Double-click detection: opens the screen in Screens mode.
+                        let now = web_time::Instant::now();
+                        let mut last = st_up.last_click.borrow_mut();
+                        let is_double = matches!(
+                            *last,
+                            Some((prev_idx, prev_t))
+                                if prev_idx == idx
+                                    && now.duration_since(prev_t).as_millis() <= 400
+                        );
+                        if is_double {
+                            *last = None;
+                            edit_screen(idx);
+                        } else {
+                            *last = Some((idx, now));
+                        }
+                    }
+                    return EventResult::Release;
+                }
+                EventResult::Propagate
+            })
+            .children(vec![header, wireframe, footer])
+    }
+
+    fn build_flow_inspector(
+        &self,
+        proj: &Project,
+        edges: &[NavEdge],
+        selection: &FlowSelection,
+        actions: &FlowActions,
+        theme: &dyn lumina_ui::theme::Theme,
+    ) -> View {
+        let tc = theme.colors();
+        let heading = theme.text_style(TextTier::Subheading);
+        let body = theme.text_style(TextTier::Body);
+        let small = theme.text_style(TextTier::Caption);
+
+        let cache_key = match selection {
+            FlowSelection::None => "none".to_string(),
+            FlowSelection::Screen(i) => format!("screen:{i}"),
+            FlowSelection::Edge {
+                source_screen_idx,
+                source_node_id,
+                event_name,
+            } => format!("edge:{source_screen_idx}:{source_node_id}:{event_name}"),
+        };
+        self.cache.borrow_mut().ensure_for(&cache_key);
+
+        let mut items: Vec<View> = Vec::new();
+
+        match selection {
+            FlowSelection::Edge {
+                source_screen_idx,
+                source_node_id,
+                event_name,
+            } => {
+                if let Some(edge) = edges.iter().find(|e| {
+                    e.source_screen_idx == *source_screen_idx
+                        && e.source_node_id == *source_node_id
+                        && e.event_name == *event_name
+                }) {
+                    items.extend(self.build_edge_inspector(proj, edge, actions, theme));
+                } else {
+                    items.push(
+                        label("Transition no longer exists.")
+                            .typography(small)
+                            .color(tc.text_secondary)
+                            .build(),
+                    );
+                }
+            }
+            FlowSelection::Screen(idx) => {
+                if let Some(screen) = proj.screens.get(*idx) {
+                    items.extend(
+                        self.build_screen_flow_inspector(proj, *idx, screen, edges, actions, theme),
+                    );
+                }
+            }
+            FlowSelection::None => {
+                items.extend(self.build_project_flow_inspector(proj, edges, theme));
+            }
+        }
+
+        let header = View::new()
+            .style(
+                Style::new()
+                    .width_percent(100.0)
+                    .padding_vh(Space::Px(10.0), Space::Px(12.0))
+                    .flex_shrink(0.0),
+            )
+            .child(
+                label("Flow Inspector")
+                    .typography(heading)
+                    .color(tc.text)
+                    .weight(FontWeight::SemiBold)
+                    .build(),
+            );
+
+        let content = vstack(items)
+            .gap(Space::Md)
+            .build()
+            .with_style(|s| s.width_percent(100.0).padding(Space::Px(12.0)));
+
+        let body_scroll = scroll_view(content)
+            .controller(&self.inspector_scroll)
+            .build()
+            .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0));
+
+        // Suppress unused `body` warning if any branch doesn't read it.
+        let _ = body;
+
+        View::new()
+            .key("flow-inspector")
+            .style(
+                Style::new()
+                    .column()
+                    .width(INSPECTOR_W)
+                    .flex_shrink(0.0)
+                    .height_percent(100.0)
+                    .background(tc.surface),
+            )
+            .role(Role::Group)
+            .label("Flow inspector")
+            .children(vec![
+                header,
+                View::new().style(
+                    Style::new()
+                        .width_percent(100.0)
+                        .height(1.0)
+                        .flex_shrink(0.0)
+                        .background(tc.border),
+                ),
+                body_scroll,
+            ])
+    }
+
+    fn build_default_transition_picker(
+        &self,
+        proj: &Project,
+        theme: &dyn lumina_ui::theme::Theme,
+    ) -> View {
+        let tc = theme.colors();
+        let small = theme.text_style(TextTier::Caption);
+
+        let sig = self
+            .cache
+            .borrow_mut()
+            .enum_signal("proj_default_tr", Some(proj.default_transition.index()));
+        let open = self
+            .cache
+            .borrow_mut()
+            .bool_signal("proj_default_tr_open", false);
+        let options: Vec<SelectOption> = NavTransitionKind::ALL
+            .iter()
+            .copied()
+            .map(|kind| {
+                let st = self.clone();
+                select_option(kind.label()).on_select(move || {
+                    st.update_project(move |p| p.default_transition = kind);
+                })
+            })
+            .collect();
+
+        vstack(vec![
+            label("Default Transition")
+                .typography(small)
+                .color(tc.text_secondary)
+                .build(),
+            select_items(&options, &sig, &open)
+                .theme(theme)
+                .build()
+                .with_style(|s| s.width_percent(100.0)),
+        ])
+        .gap(Space::Px(4.0))
+        .build()
+    }
+
+    fn build_project_flow_inspector(
+        &self,
+        proj: &Project,
+        edges: &[NavEdge],
+        theme: &dyn lumina_ui::theme::Theme,
+    ) -> Vec<View> {
+        let tc = theme.colors();
+        let small = theme.text_style(TextTier::Caption);
+        let mut items = vec![
+            self.build_default_transition_picker(proj, theme),
+            divider().build(),
+        ];
+
+        items.push(
+            label(format!("Transitions ({})", edges.len()))
+                .typography(small)
+                .color(tc.text_secondary)
+                .weight(FontWeight::SemiBold)
+                .build(),
+        );
+        if edges.is_empty() {
+            items.push(
+                label("No navigation bindings yet.")
+                    .typography(small)
+                    .color(tc.text_secondary)
+                    .build(),
+            );
+        } else {
+            let mut rows = Vec::new();
+            for edge in edges {
+                rows.push(self.edge_list_row(edge, theme));
+            }
+            items.push(vstack(rows).gap(Space::Xs).build());
+        }
+
+        items
+    }
+
+    fn build_screen_flow_inspector(
+        &self,
+        proj: &Project,
+        screen_idx: usize,
+        screen: &Screen,
+        edges: &[NavEdge],
+        actions: &FlowActions,
+        theme: &dyn lumina_ui::theme::Theme,
+    ) -> Vec<View> {
+        let tc = theme.colors();
+        let body = theme.text_style(TextTier::Body);
+        let small = theme.text_style(TextTier::Caption);
+
+        let mut items = Vec::new();
+        items.push(
+            vstack(vec![
+                label(&screen.name)
+                    .typography(body)
+                    .color(tc.text)
+                    .weight(FontWeight::Bold)
+                    .build(),
+                label(format!(
+                    "{}\u{00D7}{} {}",
+                    screen.width.round() as i32,
+                    screen.height.round() as i32,
+                    if screen.is_start {
+                        "\u{00B7} Start screen"
+                    } else {
+                        ""
+                    }
+                ))
+                .typography(small)
+                .color(tc.text_secondary)
+                .build(),
+            ])
+            .gap(Space::Px(2.0))
+            .build(),
+        );
+
+        items.push(
+            hstack(vec![
+                widgets::button("Edit Screen")
+                    .variant(ButtonVariant::Secondary)
+                    .build()
+                    .on_click({
+                        let edit = Rc::clone(&actions.edit_screen);
+                        move || edit(screen_idx)
+                    }),
+                widgets::button("\u{25B6} Preview Here")
+                    .variant(ButtonVariant::Primary)
+                    .build()
+                    .on_click({
+                        let preview = Rc::clone(&actions.preview_screen);
+                        move || preview(screen_idx)
+                    }),
+            ])
+            .gap(Space::Xs)
+            .build(),
+        );
+
+        items.push(divider().build());
+
+        let outgoing: Vec<&NavEdge> = edges
+            .iter()
+            .filter(|e| e.source_screen_idx == screen_idx)
+            .collect();
+        items.push(
+            label(format!("Outgoing ({})", outgoing.len()))
+                .typography(small)
+                .color(tc.text_secondary)
+                .weight(FontWeight::SemiBold)
+                .build(),
+        );
+        if outgoing.is_empty() {
+            items.push(
+                label("None")
+                    .typography(small)
+                    .color(tc.text_secondary)
+                    .build(),
+            );
+        } else {
+            let rows: Vec<View> = outgoing
+                .into_iter()
+                .map(|e| self.edge_list_row(e, theme))
+                .collect();
+            items.push(vstack(rows).gap(Space::Xs).build());
+        }
+
+        let incoming: Vec<&NavEdge> = edges
+            .iter()
+            .filter(|e| e.target_screen_idx == Some(screen_idx))
+            .collect();
+        items.push(
+            label(format!("Incoming ({})", incoming.len()))
+                .typography(small)
+                .color(tc.text_secondary)
+                .weight(FontWeight::SemiBold)
+                .build(),
+        );
+        if incoming.is_empty() {
+            items.push(
+                label("None")
+                    .typography(small)
+                    .color(tc.text_secondary)
+                    .build(),
+            );
+        } else {
+            let rows: Vec<View> = incoming
+                .into_iter()
+                .map(|e| self.edge_list_row(e, theme))
+                .collect();
+            items.push(vstack(rows).gap(Space::Xs).build());
+        }
+
+        items.push(divider().build());
+        items.push(self.build_default_transition_picker(proj, theme));
+        items
+    }
+
+    fn build_edge_inspector(
+        &self,
+        proj: &Project,
+        edge: &NavEdge,
+        actions: &FlowActions,
+        theme: &dyn lumina_ui::theme::Theme,
+    ) -> Vec<View> {
+        let tc = theme.colors();
+        let body = theme.text_style(TextTier::Body);
+        let small = theme.text_style(TextTier::Caption);
+
+        let src_idx = edge.source_screen_idx;
+        let node_id = edge.source_node_id.clone();
+        let ev_name = edge.event_name.clone();
+        let current_target = edge.target_screen_name.clone();
+        let current_mode = edge.mode;
+        let current_tr = edge.transition_override;
+
+        let mut items = Vec::new();
+        items.push(
+            vstack(vec![
+                label(format!(
+                    "{} \u{2192} {}",
+                    edge.source_screen_name, edge.target_screen_name
+                ))
+                .typography(body)
+                .color(if edge.target_screen_idx.is_none() {
+                    tc.error
+                } else {
+                    tc.text
+                })
+                .weight(FontWeight::Bold)
+                .build(),
+                label(format!(
+                    "{} \u{00B7} {}",
+                    edge.source_widget_label, edge.event_name
+                ))
+                .typography(small)
+                .color(tc.text_secondary)
+                .build(),
+            ])
+            .gap(Space::Px(2.0))
+            .build(),
+        );
+
+        let mut action_btns: Vec<View> = vec![
+            widgets::button("Jump to Widget")
+                .variant(ButtonVariant::Secondary)
+                .build()
+                .on_click({
+                    let jump = Rc::clone(&actions.jump_to_widget);
+                    let id = node_id.clone();
+                    move || jump(src_idx, id.clone())
+                }),
+        ];
+        if let Some(target_idx) = edge.target_screen_idx {
+            let preview_edge = Rc::clone(&actions.preview_edge);
+            let mode = edge.mode;
+            let eff_tr = edge.effective_transition;
+            action_btns.push(
+                widgets::button("\u{25B6} Preview")
+                    .variant(ButtonVariant::Primary)
+                    .build()
+                    .on_click(move || preview_edge(src_idx, target_idx, mode, eff_tr)),
+            );
+        }
+        items.push(hstack(action_btns).gap(Space::Xs).build());
+        items.push(divider().build());
+
+        // Target Screen picker
+        let target_sig = self
+            .cache
+            .borrow_mut()
+            .enum_signal("edge_target", edge.target_screen_idx);
+        let target_open = self
+            .cache
+            .borrow_mut()
+            .bool_signal("edge_target_open", false);
+        let target_options: Vec<SelectOption> = proj
+            .screens
+            .iter()
+            .map(|s| {
+                let st = self.clone();
+                let new_target = s.name.clone();
+                let id = node_id.clone();
+                let ev = ev_name.clone();
+                select_option(&s.name).on_select(move || {
+                    let target = new_target.clone();
+                    let id = id.clone();
+                    let ev = ev.clone();
+                    st.update_project(move |p| {
+                        if let Some(scr) = p.screens.get_mut(src_idx)
+                            && let Some(node) = scr.root.find_node_mut(&id)
+                        {
+                            node.events.insert(
+                                ev,
+                                EventAction::navigate_to_configured(
+                                    &target,
+                                    current_mode,
+                                    current_tr,
+                                ),
+                            );
+                        }
+                    });
+                })
+            })
+            .collect();
+        items.push(
+            vstack(vec![
+                label("Target Screen")
+                    .typography(small)
+                    .color(tc.text_secondary)
+                    .build(),
+                select_items(&target_options, &target_sig, &target_open)
+                    .placeholder(format!("Missing: {}", edge.target_screen_name))
+                    .theme(theme)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0)),
+            ])
+            .gap(Space::Px(4.0))
+            .build(),
+        );
+
+        // Mode picker
+        let mode_idx = match current_mode {
+            NavMode::Push => 0,
+            NavMode::Replace => 1,
+            NavMode::Reset => 2,
+        };
+        let mode_sig = self
+            .cache
+            .borrow_mut()
+            .enum_signal("edge_mode", Some(mode_idx));
+        let mode_open = self.cache.borrow_mut().bool_signal("edge_mode_open", false);
+        let make_mode = |lbl: &str, nav_mode: NavMode| -> SelectOption {
+            let st = self.clone();
+            let target = current_target.clone();
+            let id = node_id.clone();
+            let ev = ev_name.clone();
+            select_option(lbl).on_select(move || {
+                let target = target.clone();
+                let id = id.clone();
+                let ev = ev.clone();
+                st.update_project(move |p| {
+                    if let Some(scr) = p.screens.get_mut(src_idx)
+                        && let Some(node) = scr.root.find_node_mut(&id)
+                    {
+                        node.events.insert(
+                            ev,
+                            EventAction::navigate_to_configured(&target, nav_mode, current_tr),
+                        );
+                    }
+                });
+            })
+        };
+        let mode_options = vec![
+            make_mode("Push (keep back)", NavMode::Push),
+            make_mode("Replace (swap)", NavMode::Replace),
+            make_mode("Reset (clear history)", NavMode::Reset),
+        ];
+        items.push(
+            vstack(vec![
+                label("Mode")
+                    .typography(small)
+                    .color(tc.text_secondary)
+                    .build(),
+                select_items(&mode_options, &mode_sig, &mode_open)
+                    .theme(theme)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0)),
+            ])
+            .gap(Space::Px(4.0))
+            .build(),
+        );
+
+        // Transition picker
+        let tr_idx = match current_tr {
+            None => 0,
+            Some(NavTransitionKind::SlidePush) => 1,
+            Some(NavTransitionKind::Fade) => 2,
+            Some(NavTransitionKind::None) => 3,
+        };
+        let tr_sig = self.cache.borrow_mut().enum_signal("edge_tr", Some(tr_idx));
+        let tr_open = self.cache.borrow_mut().bool_signal("edge_tr_open", false);
+        let make_tr = |lbl: String, tr_ov: Option<NavTransitionKind>| -> SelectOption {
+            let st = self.clone();
+            let target = current_target.clone();
+            let id = node_id.clone();
+            let ev = ev_name.clone();
+            select_option(lbl).on_select(move || {
+                let target = target.clone();
+                let id = id.clone();
+                let ev = ev.clone();
+                st.update_project(move |p| {
+                    if let Some(scr) = p.screens.get_mut(src_idx)
+                        && let Some(node) = scr.root.find_node_mut(&id)
+                    {
+                        node.events.insert(
+                            ev,
+                            EventAction::navigate_to_configured(&target, current_mode, tr_ov),
+                        );
+                    }
+                });
+            })
+        };
+        let tr_options = vec![
+            make_tr(
+                format!(
+                    "Project default ({})",
+                    proj.default_transition.short_label()
+                ),
+                None,
+            ),
+            make_tr(
+                NavTransitionKind::SlidePush.label().to_string(),
+                Some(NavTransitionKind::SlidePush),
+            ),
+            make_tr(
+                NavTransitionKind::Fade.label().to_string(),
+                Some(NavTransitionKind::Fade),
+            ),
+            make_tr(
+                NavTransitionKind::None.label().to_string(),
+                Some(NavTransitionKind::None),
+            ),
+        ];
+        items.push(
+            vstack(vec![
+                label("Transition")
+                    .typography(small)
+                    .color(tc.text_secondary)
+                    .build(),
+                select_items(&tr_options, &tr_sig, &tr_open)
+                    .theme(theme)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0)),
+            ])
+            .gap(Space::Px(4.0))
+            .build(),
+        );
+
+        items.push(divider().build());
+        items.push(
+            widgets::button("Remove Binding")
+                .variant(ButtonVariant::Danger)
+                .build()
+                .on_click({
+                    let st = self.clone();
+                    move || {
+                        let id = node_id.clone();
+                        let ev = ev_name.clone();
+                        st.update_project(move |p| {
+                            if let Some(scr) = p.screens.get_mut(src_idx)
+                                && let Some(node) = scr.root.find_node_mut(&id)
+                            {
+                                node.events.remove(&ev);
+                            }
+                        });
+                        st.selection.set(FlowSelection::None);
+                    }
+                }),
+        );
+
+        items
+    }
+
+    fn edge_list_row(&self, edge: &NavEdge, theme: &dyn lumina_ui::theme::Theme) -> View {
+        let tc = theme.colors();
+        let small = theme.text_style(TextTier::Caption);
+        let is_broken = edge.target_screen_idx.is_none();
+
+        let sel = self.selection.clone();
+        let src_idx = edge.source_screen_idx;
+        let node_id = edge.source_node_id.clone();
+        let ev_name = edge.event_name.clone();
+
+        View::new()
+            .style(
+                Style::new()
+                    .column()
+                    .width_percent(100.0)
+                    .gap(Space::Px(2.0))
+                    .padding(Space::Px(8.0))
+                    .corner_radius(Radius::Px(6.0))
+                    .background(tc.background)
+                    .border(1.0, if is_broken { tc.error } else { tc.border })
+                    .cursor(CursorStyle::Pointer),
+            )
+            .hover_style(StyleOverride::new().border(1.0, tc.primary))
+            .role(Role::Button)
+            .on_click_event(move |_| {
+                sel.set(FlowSelection::Edge {
+                    source_screen_idx: src_idx,
+                    source_node_id: node_id.clone(),
+                    event_name: ev_name.clone(),
+                });
+                EventResult::Consume
+            })
+            .children(vec![
+                hstack(vec![
+                    label(format!(
+                        "{} \u{2192} {}",
+                        edge.source_screen_name, edge.target_screen_name
+                    ))
+                    .typography(small)
+                    .color(if is_broken { tc.error } else { tc.text })
+                    .weight(FontWeight::Medium)
+                    .truncate()
+                    .build()
+                    .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                    label(edge.effective_transition.short_label())
+                        .font_size((small.size - 1.0).max(9.0))
+                        .color(tc.primary)
+                        .build(),
+                ])
+                .gap(Space::Xs)
+                .align(AlignItems::Center)
+                .build()
+                .with_style(|s| s.width_percent(100.0)),
+                label(format!(
+                    "{} \u{00B7} {}",
+                    edge.source_widget_label, edge.event_name
+                ))
+                .font_size((small.size - 1.0).max(9.0))
+                .color(tc.text_secondary)
+                .truncate()
+                .build(),
+            ])
+    }
+}
+
+// =============================================================================
+// Pure Layout & Geometry Helpers
+// =============================================================================
+
+/// Computes Flow canvas world positions `[x, y]` for every screen.
+///
+/// Screens with an explicit `Screen::flow_position` keep that position; all
+/// other screens are arranged deterministically in BFS hop columns starting
+/// from the project's Start screen.
+pub fn compute_card_positions(project: &Project, edges: &[NavEdge]) -> Vec<[f32; 2]> {
+    let n = project.screens.len();
+    if n == 0 {
+        return Vec::new();
+    }
+
+    let start_idx = project.screens.iter().position(|s| s.is_start).unwrap_or(0);
+
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for edge in edges {
+        if let Some(target) = edge.target_screen_idx
+            && edge.source_screen_idx < n
+            && target < n
+            && target != edge.source_screen_idx
+            && !adj[edge.source_screen_idx].contains(&target)
+        {
+            adj[edge.source_screen_idx].push(target);
+        }
+    }
+
+    let mut depth: Vec<Option<usize>> = vec![None; n];
+    let mut queue = VecDeque::new();
+    depth[start_idx] = Some(0);
+    queue.push_back(start_idx);
+    while let Some(u) = queue.pop_front() {
+        let d = depth[u].unwrap_or(0);
+        for &v in &adj[u] {
+            if depth[v].is_none() {
+                depth[v] = Some(d + 1);
+                queue.push_back(v);
+            }
+        }
+    }
+
+    let max_depth = depth.iter().flatten().copied().max().unwrap_or(0);
+    let mut columns: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (idx, d) in depth.iter().enumerate() {
+        let col = d.unwrap_or(max_depth + 1);
+        columns.entry(col).or_default().push(idx);
+    }
+
+    let mut out = vec![[ORIGIN_X, ORIGIN_Y]; n];
+    for (col_idx, members) in columns {
+        let x = ORIGIN_X + col_idx as f32 * (CARD_W + COL_GAP);
+        for (row_idx, screen_idx) in members.into_iter().enumerate() {
+            let y = ORIGIN_Y + row_idx as f32 * (CARD_H + ROW_GAP);
+            out[screen_idx] = project
+                .screens
+                .get(screen_idx)
+                .and_then(|s| s.flow_position)
+                .unwrap_or([x, y]);
+        }
+    }
+    out
+}
+
+/// Computes source and target anchor points on the facing card edges, offset
+/// orthogonally by `fan_offset` so parallel connectors never stack on top of
+/// each other.
+fn edge_anchors(src: [f32; 2], dst: [f32; 2], fan_offset: f32) -> (f32, f32, f32, f32) {
+    let scx = src[0] + CARD_W * 0.5;
+    let scy = src[1] + CARD_H * 0.5;
+    let dcx = dst[0] + CARD_W * 0.5;
+    let dcy = dst[1] + CARD_H * 0.5;
+    let dx = dcx - scx;
+    let dy = dcy - scy;
+    let clamp_v = fan_offset.clamp(-CARD_H * 0.35, CARD_H * 0.35);
+    let clamp_h = fan_offset.clamp(-CARD_W * 0.35, CARD_W * 0.35);
+
+    if dx.abs() >= dy.abs() {
+        if dx >= 0.0 {
+            (src[0] + CARD_W, scy + clamp_v, dst[0], dcy + clamp_v)
+        } else {
+            (src[0], scy + clamp_v, dst[0] + CARD_W, dcy + clamp_v)
+        }
+    } else if dy >= 0.0 {
+        (scx + clamp_h, src[1] + CARD_H, dcx + clamp_h, dst[1])
+    } else {
+        (scx + clamp_h, src[1], dcx + clamp_h, dst[1] + CARD_H)
+    }
+}
+
+/// Renders one GPU-SDF line segment between two viewport-space points.
+fn line_segment_view(
+    p0: (f32, f32),
+    p1: (f32, f32),
+    thickness: f32,
+    color: Color,
+    dashed: bool,
+) -> View {
+    const PAD: f32 = 8.0;
+    let min_x = p0.0.min(p1.0) - PAD;
+    let min_y = p0.1.min(p1.1) - PAD;
+    let max_x = p0.0.max(p1.0) + PAD;
+    let max_y = p0.1.max(p1.1) + PAD;
+    let w = (max_x - min_x).max(PAD * 2.0);
+    let h = (max_y - min_y).max(PAD * 2.0);
+    let start = ((p0.0 - min_x) / w, (p0.1 - min_y) / h);
+    let end = ((p1.0 - min_x) / w, (p1.1 - min_y) / h);
+
+    let mut style = Style::new()
+        .absolute()
+        .left(min_x)
+        .top(min_y)
+        .width(w)
+        .height(h)
+        .shape(Shape::Line {
+            start,
+            end,
+            cap: CapStyle::Round,
+            thickness,
+        })
+        .background(color)
+        .pointer_events_none();
+    if dashed {
+        style = style.stroke_pattern(StrokePattern::dashed(6.0, 4.0));
+    }
+    View::new().style(style)
+}
+
+/// Renders a crisp filled triangle arrowhead pointing along `p0 -> p1` at `p1`.
+fn arrowhead_view(p0: (f32, f32), p1: (f32, f32), color: Color) -> View {
+    let dx = p1.0 - p0.0;
+    let dy = p1.1 - p0.1;
+    let len = dx.hypot(dy);
+    if len < 1.0 {
+        return View::new().style(Style::new().pointer_events_none());
+    }
+    let ux = dx / len;
+    let uy = dy / len;
+    let px = -uy;
+    let py = ux;
+
+    const ARROW_LEN: f32 = 10.0;
+    const ARROW_HALF_W: f32 = 5.0;
+    const BOX: f32 = 24.0;
+    let half = BOX * 0.5;
+    let tip = (p1.0, p1.1);
+    let left_base = (
+        p1.0 - ux * ARROW_LEN + px * ARROW_HALF_W,
+        p1.1 - uy * ARROW_LEN + py * ARROW_HALF_W,
+    );
+    let right_base = (
+        p1.0 - ux * ARROW_LEN - px * ARROW_HALF_W,
+        p1.1 - uy * ARROW_LEN - py * ARROW_HALF_W,
+    );
+
+    let ox = tip.0 - half;
+    let oy = tip.1 - half;
+    let norm = |(x, y): (f32, f32)| ((x - ox) / BOX, (y - oy) / BOX);
+    let verts = [norm(tip), norm(left_base), norm(right_base)];
+    let Ok(shape) = Shape::polygon(&verts) else {
+        return View::new().style(Style::new().pointer_events_none());
+    };
+
+    View::new().style(
+        Style::new()
+            .absolute()
+            .left(ox)
+            .top(oy)
+            .width(BOX)
+            .height(BOX)
+            .shape(shape)
+            .background(color)
+            .pointer_events_none(),
+    )
+}
+
+// Keep WidgetNode import used in future extensions / tests without dead warnings.
+const _: fn(&WidgetNode) = |_| {};
+
+// =============================================================================
+// Tests
+// =============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::description::Widget;
+    use lumina::ViewTree;
+
+    fn test_actions() -> FlowActions {
+        FlowActions {
+            edit_screen: Rc::new(|_| {}),
+            jump_to_widget: Rc::new(|_, _| {}),
+            add_screen: Rc::new(|| {}),
+            preview_screen: Rc::new(|_| {}),
+            preview_edge: Rc::new(|_, _, _, _| {}),
+        }
+    }
+
+    #[test]
+    fn bfs_auto_layout_places_screens_by_hop_distance_and_honors_manual_positions() {
+        let mut proj = Project::new("App");
+        let mut home = Screen::start("Home");
+        home.root.children.push(
+            WidgetNode::new(Widget::Button {
+                text: "Go".into(),
+                variant: crate::description::ButtonVariant::Primary,
+            })
+            .with_navigation("on_click", "List"),
+        );
+        let mut list = Screen::new("List");
+        list.root.children.push(
+            WidgetNode::new(Widget::Button {
+                text: "Open".into(),
+                variant: crate::description::ButtonVariant::Primary,
+            })
+            .with_navigation("on_click", "Detail"),
+        );
+        let mut detail = Screen::new("Detail");
+        detail.flow_position = Some([900.0, 250.0]);
+        let orphan = Screen::new("About");
+
+        proj.screens = vec![home, list, detail, orphan];
+        let edges = proj.nav_edges();
+        let pos = compute_card_positions(&proj, &edges);
+
+        assert_eq!(pos.len(), 4);
+        assert!(pos[0][0] < pos[1][0], "List sits to the right of Home");
+        assert_eq!(pos[2], [900.0, 250.0], "manual flow_position is preserved");
+        assert!(
+            pos[3][0] > pos[1][0],
+            "unreachable screen sits in last column"
+        );
+    }
+
+    #[test]
+    fn flow_view_layout_has_non_overlapping_regions_and_1px_separators() {
+        let proj = crate::workspace::sample_project();
+        let state = FlowViewState::new(
+            Signal::new(proj),
+            Signal::new(0),
+            Rc::new(RefCell::new(UndoStack::new())),
+        );
+        let root = state.build(&test_actions());
+        let mut tree = ViewTree::new(root).expect("flow view tree");
+        tree.compute_layout(1280.0, 800.0).expect("layout");
+
+        let bar_id = tree.find_view_by_key("flow-top-bar").expect("bar");
+        let hsep_id = tree.find_view_by_key("flow-h-sep").expect("hsep");
+        let canvas_id = tree.find_view_by_key("flow-canvas").expect("canvas");
+        let vsep_id = tree.find_view_by_key("flow-v-sep").expect("vsep");
+        let insp_id = tree.find_view_by_key("flow-inspector").expect("inspector");
+
+        let bar_b = tree.get_bounds(bar_id).expect("bar bounds");
+        let hsep_b = tree.get_bounds(hsep_id).expect("hsep bounds");
+        let canvas_b = tree.get_bounds(canvas_id).expect("canvas bounds");
+        let vsep_b = tree.get_bounds(vsep_id).expect("vsep bounds");
+        let insp_b = tree.get_bounds(insp_id).expect("inspector bounds");
+
+        assert!((bar_b.height - TOOLBAR_H).abs() < 1.0);
+        assert!(
+            (hsep_b.height - 1.0).abs() < 0.1,
+            "horizontal 1px separator"
+        );
+        assert!(canvas_b.y >= hsep_b.bottom() - 0.5);
+        assert!((vsep_b.width - 1.0).abs() < 0.1, "vertical 1px separator");
+        assert!((insp_b.width - INSPECTOR_W).abs() < 1.0);
+        assert!(canvas_b.width > 500.0);
+        assert!(canvas_b.right() <= vsep_b.x + 0.5);
+        assert!(vsep_b.right() <= insp_b.x + 0.5);
+    }
+}

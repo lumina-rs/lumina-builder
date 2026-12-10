@@ -1,0 +1,1253 @@
+//! Artboard-Framed Live Preview (§1.11).
+//!
+//! Runs the project's screens inside a real `lumina_ui::NavigationStack` with
+//! `.clip_to_bounds(true)`, interactive widget state, and real `NavMode` /
+//! `NavTransition` animations clipped cleanly inside the artboard frame.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use lumina::{
+    AlignItems, Color, ColorScheme, Dimension, EventResult, FontWeight, JustifyContent, Overflow,
+    Role, Signal, Style, View,
+};
+use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
+use lumina_ui::theme::{Space, StyledText, TextTier, Theme, ThemeContext};
+use lumina_ui::widgets::{
+    self, ButtonVariant as UiButtonVariant, NumberInputState, SelectOption, TextFieldState,
+    ToastHost, scroll_view, select_items, select_option,
+};
+use lumina_ui::{NavPath, NavTransition, NavigationStack, Radius, ScrollController, ToastLayerExt};
+
+use crate::canvas::{apply_node_style, resolve_project_theme_for_pole, resolved_text};
+use crate::description::{
+    BadgeVariant, ButtonVariant, EventAction, FontWeight as DescFontWeight, NavMode,
+    NavTransitionKind, NodeStyle, Project, TextTier as DescTextTier, Widget, WidgetNode,
+};
+
+const HUD_H: f32 = 44.0;
+
+// =============================================================================
+// Runtime State
+// =============================================================================
+
+#[derive(Clone, Copy, Debug)]
+struct EdgeReplay {
+    source_idx: usize,
+    target_idx: usize,
+    mode: NavMode,
+    transition: NavTransitionKind,
+}
+
+#[derive(Default)]
+struct PreviewWidgetState {
+    bools: HashMap<String, Signal<bool>>,
+    indices: HashMap<String, Signal<usize>>,
+    opt_indices: HashMap<String, Signal<Option<usize>>>,
+    floats: HashMap<String, Signal<f32>>,
+    texts: HashMap<String, TextFieldState>,
+    numbers: HashMap<String, NumberInputState>,
+    scrolls: HashMap<String, ScrollController>,
+}
+
+impl PreviewWidgetState {
+    fn clear(&mut self) {
+        self.bools.clear();
+        self.indices.clear();
+        self.opt_indices.clear();
+        self.floats.clear();
+        self.texts.clear();
+        self.numbers.clear();
+        self.scrolls.clear();
+    }
+
+    fn bool_sig(&mut self, key: &str, initial: bool) -> Signal<bool> {
+        self.bools
+            .entry(key.to_string())
+            .or_insert_with(|| Signal::new(initial))
+            .clone()
+    }
+
+    fn index_sig(&mut self, key: &str, initial: usize) -> Signal<usize> {
+        self.indices
+            .entry(key.to_string())
+            .or_insert_with(|| Signal::new(initial))
+            .clone()
+    }
+
+    fn opt_index_sig(&mut self, key: &str, initial: Option<usize>) -> Signal<Option<usize>> {
+        self.opt_indices
+            .entry(key.to_string())
+            .or_insert_with(|| Signal::new(initial))
+            .clone()
+    }
+
+    fn float_sig(&mut self, key: &str, initial: f32) -> Signal<f32> {
+        self.floats
+            .entry(key.to_string())
+            .or_insert_with(|| Signal::new(initial))
+            .clone()
+    }
+
+    fn text_state(&mut self, key: &str, initial: &str) -> TextFieldState {
+        self.texts
+            .entry(key.to_string())
+            .or_insert_with(|| TextFieldState::new(initial))
+            .clone()
+    }
+
+    fn number_state(&mut self, key: &str, initial: f32) -> NumberInputState {
+        self.numbers
+            .entry(key.to_string())
+            .or_insert_with(|| NumberInputState::new(initial))
+            .clone()
+    }
+
+    fn scroll_controller(&mut self, key: &str) -> ScrollController {
+        let prefix = format!("preview-{key}");
+        self.scrolls
+            .entry(key.to_string())
+            .or_insert_with(|| ScrollController::new(0.0, 0.0).key_prefix(prefix))
+            .clone()
+    }
+}
+
+/// Reactive state for the builder's interactive Live Preview.
+#[derive(Clone)]
+pub struct PreviewState {
+    pub active: Signal<bool>,
+    pub project: Signal<Project>,
+    nav: NavPath<usize>,
+    start_screen: Rc<Cell<usize>>,
+    edge_replay: Rc<RefCell<Option<EdgeReplay>>>,
+    pending_edge_fire: Rc<Cell<bool>>,
+    widget_state: Rc<RefCell<PreviewWidgetState>>,
+    dark_mode: Signal<bool>,
+    toasts: ToastHost,
+}
+
+impl PreviewState {
+    pub fn new(project: Signal<Project>) -> Self {
+        Self {
+            active: Signal::new(false),
+            project,
+            nav: NavPath::new(0),
+            start_screen: Rc::new(Cell::new(0)),
+            edge_replay: Rc::new(RefCell::new(None)),
+            pending_edge_fire: Rc::new(Cell::new(false)),
+            widget_state: Rc::new(RefCell::new(PreviewWidgetState::default())),
+            dark_mode: Signal::new(false),
+            toasts: ToastHost::new(),
+        }
+    }
+
+    /// Opens Live Preview starting at `screen_idx` (or the start screen when `None`).
+    pub fn open_at(&self, screen_idx: Option<usize>) {
+        let proj = self.project.get_untracked();
+        let idx = screen_idx
+            .filter(|&i| i < proj.screens.len())
+            .unwrap_or_else(|| proj.screens.iter().position(|s| s.is_start).unwrap_or(0));
+        self.start_screen.set(idx);
+        *self.edge_replay.borrow_mut() = None;
+        self.pending_edge_fire.set(false);
+        self.widget_state.borrow_mut().clear();
+        self.dark_mode
+            .set(proj.active_color_scheme() == ColorScheme::Dark);
+        self.nav.set_root_with_transition(idx, NavTransition::None);
+        self.active.set(true);
+    }
+
+    /// Opens Live Preview at `source_idx` and plays the configured transition
+    /// to `target_idx` on the first frame after mount.
+    pub fn open_edge_preview(
+        &self,
+        source_idx: usize,
+        target_idx: usize,
+        mode: NavMode,
+        transition: NavTransitionKind,
+    ) {
+        let proj = self.project.get_untracked();
+        if source_idx >= proj.screens.len() || target_idx >= proj.screens.len() {
+            self.open_at(None);
+            return;
+        }
+        self.start_screen.set(source_idx);
+        *self.edge_replay.borrow_mut() = Some(EdgeReplay {
+            source_idx,
+            target_idx,
+            mode,
+            transition,
+        });
+        self.pending_edge_fire.set(true);
+        self.widget_state.borrow_mut().clear();
+        self.dark_mode
+            .set(proj.active_color_scheme() == ColorScheme::Dark);
+        self.nav
+            .set_root_with_transition(source_idx, NavTransition::None);
+        self.active.set(true);
+    }
+
+    /// Replays the active edge preview from `source_idx` → `target_idx`.
+    pub fn replay_edge(&self) {
+        let Some(replay) = *self.edge_replay.borrow() else {
+            return;
+        };
+        self.widget_state.borrow_mut().clear();
+        self.pending_edge_fire.set(true);
+        self.nav
+            .set_root_with_transition(replay.source_idx, NavTransition::None);
+    }
+
+    /// Resets widget runtime state and returns to the initial preview screen.
+    pub fn restart(&self) {
+        self.widget_state.borrow_mut().clear();
+        self.pending_edge_fire.set(false);
+        self.nav
+            .set_root_with_transition(self.start_screen.get(), NavTransition::None);
+    }
+
+    /// Exits Live Preview back to the prior workspace mode.
+    pub fn close(&self) {
+        self.pending_edge_fire.set(false);
+        self.active.set(false);
+    }
+
+    /// Toggles Live Preview on/off (starting at `fallback_screen` when opening).
+    pub fn toggle(&self, fallback_screen: Option<usize>) {
+        if self.active.get_untracked() {
+            self.close();
+        } else {
+            self.open_at(fallback_screen);
+        }
+    }
+
+    /// Escape inside Preview pops the navigation stack when possible, or exits
+    /// Preview when already at the root screen.
+    pub fn handle_escape(&self) {
+        if self.nav.can_pop() {
+            self.nav.system_back();
+        } else {
+            self.close();
+        }
+    }
+
+    /// Current top screen index in the preview stack (primarily for tests/HUD).
+    #[cfg(test)]
+    pub fn current_screen(&self) -> Option<usize> {
+        self.nav.top()
+    }
+
+    /// Current navigation stack depth (primarily for tests/HUD).
+    #[cfg(test)]
+    pub fn stack_depth(&self) -> usize {
+        self.nav.depth()
+    }
+
+    fn trigger_nav(
+        &self,
+        target_name: &str,
+        mode: NavMode,
+        transition_override: Option<NavTransitionKind>,
+    ) {
+        let proj = self.project.get_untracked();
+        let Some(target_idx) = proj.screens.iter().position(|s| s.name == target_name) else {
+            self.toasts.show(
+                widgets::toast(format!("Missing target screen: {target_name}"))
+                    .variant(widgets::ToastVariant::Warning),
+                std::time::Duration::from_secs(3),
+            );
+            return;
+        };
+        apply_nav_op(&self.nav, target_idx, mode, transition_override);
+    }
+
+    /// Builds the full Live Preview view: minimal HUD bar + centered artboard frame.
+    pub fn build(&self) -> View {
+        let studio = ThemeContext::current_theme();
+        let stc = studio.colors();
+        let proj = self.project.get();
+        let dark = self.dark_mode.get();
+        let app_theme = resolve_project_theme_for_pole(&proj, dark);
+        let app_scheme = if dark {
+            ColorScheme::Dark
+        } else {
+            ColorScheme::Light
+        };
+
+        // Observe nav stack for HUD breadcrumb & artboard sizing.
+        let routes = self.nav.routes();
+        let current_idx = routes
+            .last()
+            .copied()
+            .filter(|&i| i < proj.screens.len())
+            .unwrap_or(0);
+        let can_pop = routes.len() > 1;
+        let (artboard_w, artboard_h) = proj
+            .screens
+            .get(current_idx)
+            .map(|s| (s.width, s.height))
+            .unwrap_or((480.0, 720.0));
+
+        // ── Top HUD Bar ─────────────────────────────────────────────────
+        let trail: String = routes
+            .iter()
+            .filter_map(|&i| proj.screens.get(i).map(|s| s.name.as_str()))
+            .collect::<Vec<_>>()
+            .join(" \u{203A} ");
+
+        let mut hud_items: Vec<View> = vec![
+            widgets::button("\u{2190} Back")
+                .variant(UiButtonVariant::Secondary)
+                .disabled(!can_pop)
+                .build()
+                .on_click({
+                    let nav = self.nav.clone();
+                    move || {
+                        nav.back();
+                    }
+                }),
+            label(if trail.is_empty() {
+                "Preview".to_string()
+            } else {
+                trail
+            })
+            .typography(studio.text_style(TextTier::Body))
+            .color(stc.text)
+            .weight(FontWeight::SemiBold)
+            .build(),
+            label(format!(
+                "{}\u{00D7}{} \u{00B7} Default: {}",
+                artboard_w.round() as i32,
+                artboard_h.round() as i32,
+                proj.default_transition.short_label(),
+            ))
+            .typography(studio.text_style(TextTier::Caption))
+            .color(stc.text_secondary)
+            .build(),
+            spacer().into(),
+        ];
+
+        if self.edge_replay.borrow().is_some() {
+            hud_items.push(
+                widgets::button("\u{21BB} Replay Transition")
+                    .variant(UiButtonVariant::Secondary)
+                    .build()
+                    .on_click({
+                        let st = self.clone();
+                        move || st.replay_edge()
+                    }),
+            );
+        }
+
+        hud_items.push(
+            widgets::button("Restart")
+                .variant(UiButtonVariant::Ghost)
+                .build()
+                .on_click({
+                    let st = self.clone();
+                    move || st.restart()
+                }),
+        );
+        hud_items.push(
+            widgets::button("Exit Preview")
+                .variant(UiButtonVariant::Primary)
+                .build()
+                .on_click({
+                    let st = self.clone();
+                    move || st.close()
+                }),
+        );
+
+        let hud = View::new()
+            .key("preview-hud")
+            .style(
+                Style::new()
+                    .row()
+                    .width_percent(100.0)
+                    .height(HUD_H)
+                    .flex_shrink(0.0)
+                    .align(AlignItems::Center)
+                    .gap(Space::Sm)
+                    .padding_vh(Space::Px(0.0), Space::Md)
+                    .background(stc.surface),
+            )
+            .role(Role::Toolbar)
+            .label("Preview controls")
+            .children(hud_items);
+
+        // ── Real NavigationStack inside the bounded Artboard Frame ──────
+        let nav_stack = {
+            let preview_state = self.clone();
+            let proj_for_dest = proj.clone();
+            let theme_for_dest = Rc::clone(&app_theme);
+            let screen_names: Vec<String> = proj.screens.iter().map(|s| s.name.clone()).collect();
+            NavigationStack::new(&self.nav)
+                .clip_to_bounds(true)
+                .transition(proj.default_transition.to_nav_transition())
+                .destination(move |&route_idx, _scope| {
+                    let Some(screen) = proj_for_dest.screens.get(route_idx) else {
+                        return View::new().style(
+                            Style::new()
+                                .fill()
+                                .background(theme_for_dest.colors().background),
+                        );
+                    };
+                    let body = preview_state.render_interactive_node(
+                        &screen.root,
+                        true,
+                        &proj_for_dest,
+                        &*theme_for_dest,
+                        app_scheme,
+                    );
+                    View::new()
+                        .style(
+                            Style::new()
+                                .column()
+                                .fill()
+                                .background(theme_for_dest.colors().background)
+                                .overflow(Overflow::Hidden),
+                        )
+                        .child(body)
+                })
+                .screen_label(move |&route_idx| {
+                    screen_names
+                        .get(route_idx)
+                        .cloned()
+                        .unwrap_or_else(|| "Screen".to_string())
+                })
+                .build()
+        };
+
+        // If launched via Flow view's "Preview Transition", fire the edge once
+        // the source screen has committed so the real transition animates.
+        if self.pending_edge_fire.replace(false)
+            && let Some(replay) = *self.edge_replay.borrow()
+        {
+            let nav = self.nav.clone();
+            lumina_ui::register_post_build(move |_| {
+                apply_nav_op(
+                    &nav,
+                    replay.target_idx,
+                    replay.mode,
+                    Some(replay.transition),
+                );
+            });
+        }
+
+        let mut frame_style = Style::new()
+            .width(artboard_w)
+            .height(artboard_h)
+            .corner_radius(Radius::Px(10.0))
+            .border(1.0, stc.border)
+            .overflow(Overflow::Hidden)
+            .background(app_theme.colors().background);
+        frame_style.max_width = Dimension::Percent(96.0);
+        frame_style.max_height = Dimension::Percent(94.0);
+
+        let artboard_frame = View::new()
+            .key("preview-artboard")
+            .style(frame_style)
+            .role(Role::Group)
+            .label("Preview artboard")
+            .child(nav_stack);
+
+        let stage = View::new()
+            .key("preview-stage")
+            .style(
+                Style::new()
+                    .width_percent(100.0)
+                    .flex_grow(1.0)
+                    .min_height(0.0)
+                    .center()
+                    .padding(Space::Lg)
+                    .background(stc.background)
+                    .overflow(Overflow::Hidden),
+            )
+            .child(artboard_frame);
+
+        let root = View::new()
+            .style(
+                Style::new()
+                    .column()
+                    .width_percent(100.0)
+                    .flex_grow(1.0)
+                    .min_height(0.0)
+                    .background(stc.background),
+            )
+            .children(vec![
+                hud,
+                View::new().key("preview-sep").style(
+                    Style::new()
+                        .width_percent(100.0)
+                        .height(1.0)
+                        .flex_shrink(0.0)
+                        .background(stc.border),
+                ),
+                stage,
+            ]);
+
+        root.toasts(&self.toasts)
+    }
+
+    // =========================================================================
+    // Interactive Widget Rendering
+    // =========================================================================
+
+    fn fire_action(&self, action: &EventAction) {
+        match action {
+            EventAction::NavigateTo {
+                screen,
+                mode,
+                transition,
+            } => {
+                self.trigger_nav(screen, *mode, *transition);
+            }
+            EventAction::Handler { name } => {
+                self.toasts.show(
+                    widgets::toast(format!("Event fired: {name}"))
+                        .variant(widgets::ToastVariant::Info),
+                    std::time::Duration::from_secs(3),
+                );
+            }
+            EventAction::ToggleColorScheme => {
+                if self.project.get_untracked().is_adaptive() {
+                    let next = !self.dark_mode.get_untracked();
+                    self.dark_mode.set(next);
+                }
+            }
+        }
+    }
+
+    fn make_event_callback(&self, node: &WidgetNode, event_name: &str) -> Option<Rc<dyn Fn()>> {
+        let action = node.events.get(event_name)?.clone();
+        let st = self.clone();
+        Some(Rc::new(move || st.fire_action(&action)))
+    }
+
+    #[inline(never)]
+    fn render_interactive_node(
+        &self,
+        node: &WidgetNode,
+        is_root: bool,
+        proj: &Project,
+        theme: &dyn Theme,
+        scheme: ColorScheme,
+    ) -> View {
+        if node.hidden {
+            return View::new();
+        }
+
+        let children: Vec<View> = if let Some(rep) = &node.repeater {
+            let count = rep.sample_count.clamp(1, 20);
+            let mut out = Vec::with_capacity(node.children.len() * count);
+            for _ in 0..count {
+                for child in &node.children {
+                    if !child.hidden {
+                        out.push(self.render_interactive_node(child, false, proj, theme, scheme));
+                    }
+                }
+            }
+            out
+        } else {
+            node.children
+                .iter()
+                .filter(|c| !c.hidden)
+                .map(|c| self.render_interactive_node(c, false, proj, theme, scheme))
+                .collect()
+        };
+
+        let resolved_material = node
+            .style
+            .material
+            .as_ref()
+            .and_then(|r| r.resolve(&proj.materials, scheme));
+
+        let view = self.render_widget(node, children, theme, resolved_material.as_ref());
+
+        let apply_material = if matches!(node.widget, Widget::Panel { .. }) {
+            None
+        } else {
+            resolved_material
+        };
+        let view = apply_node_style(view, &node.style, apply_material);
+        apply_outer_layout_style(view, &node.widget, &node.style, is_root)
+    }
+
+    #[inline(never)]
+    fn render_widget(
+        &self,
+        node: &WidgetNode,
+        children: Vec<View>,
+        theme: &dyn Theme,
+        material: Option<&lumina::Material>,
+    ) -> View {
+        let id = &node.id.0;
+        let style = &node.style;
+        let tc = theme.colors();
+
+        match &node.widget {
+            // ── Layout ──────────────────────────────────────────────────
+            Widget::VStack { gap } => {
+                let mut s = vstack(children);
+                if let Some(g) = gap {
+                    s = s.gap(Space::Px(*g));
+                }
+                s.build()
+            }
+            Widget::HStack { gap } => {
+                let mut s = hstack(children);
+                if let Some(g) = gap {
+                    s = s.gap(Space::Px(*g));
+                }
+                s.build()
+            }
+            Widget::ZStack => zstack(children).build(),
+            Widget::Spacer { min_size } => match min_size {
+                Some(min) => spacer().min(*min).into(),
+                None => spacer().into(),
+            },
+            Widget::Divider {
+                vertical,
+                thickness,
+                color,
+            } => {
+                let mut d = if *vertical {
+                    lumina_ui::layout::Divider::vertical()
+                } else {
+                    divider()
+                };
+                if let Some(t) = thickness {
+                    d = d.thickness(*t);
+                }
+                if let Some(c) = color.as_ref().and_then(|cv| cv.to_color()) {
+                    d = d.color(c);
+                }
+                d.build()
+            }
+            Widget::ScrollView => {
+                let ctrl = self.widget_state.borrow_mut().scroll_controller(id);
+                let inner = vstack(children).build();
+                scroll_view(inner).controller(&ctrl).build()
+            }
+            Widget::SplitView { vertical, .. } => {
+                if *vertical {
+                    vstack(children).build()
+                } else {
+                    hstack(children).build()
+                }
+            }
+            Widget::Panel { glass } => {
+                let mut p = widgets::panel().theme(theme);
+                if let Some(mat) = material {
+                    p = p.material(mat.clone());
+                } else if let Some(blur) = glass {
+                    p = p.glass(*blur);
+                }
+                p.build(children)
+            }
+            Widget::Toolbar => hstack(children).gap(Space::Sm).build(),
+            Widget::StatusBar => hstack(children).gap(Space::Md).build(),
+
+            // ── Interactive Input & Action Controls ─────────────────────
+            Widget::Button { text, variant } => {
+                let ui_variant = match variant {
+                    ButtonVariant::Primary => UiButtonVariant::Primary,
+                    ButtonVariant::Secondary => UiButtonVariant::Secondary,
+                    ButtonVariant::Ghost => UiButtonVariant::Ghost,
+                    ButtonVariant::Danger => UiButtonVariant::Danger,
+                };
+                let mut b = widgets::button(text).variant(ui_variant).theme(theme);
+                if let Some(ts) = resolved_text(style, theme) {
+                    b = b.font_size(ts.size).font_weight(ts.weight);
+                } else if let Some(size) = style.font_size {
+                    b = b.font_size(size);
+                }
+                if let Some(DescFontWeight::Bold) = style.font_weight {
+                    b = b.font_weight(FontWeight::Bold);
+                }
+                if matches!(style.disabled, Some(true)) {
+                    b = b.disabled(true);
+                }
+                let v = b.build();
+                if let Some(cb) = self.make_event_callback(node, "on_click") {
+                    v.on_click(move || cb())
+                } else {
+                    v
+                }
+            }
+            Widget::IconButton {
+                icon: icon_name,
+                label: lbl,
+                size,
+            } => {
+                let source =
+                    widgets::IconSource::glyph(icon_name.chars().next().unwrap_or('\u{2022}'));
+                let mut ib = widgets::icon_button(source, lbl).theme(theme);
+                if let Some(sz) = size {
+                    ib = ib.size(*sz);
+                }
+                let v = ib.build();
+                if matches!(style.disabled, Some(true)) {
+                    v
+                } else if let Some(cb) = self.make_event_callback(node, "on_click") {
+                    v.on_click(move || cb())
+                } else {
+                    v
+                }
+            }
+            Widget::Chip { text, selected } => {
+                let mut c = widgets::chip(text).selected(*selected).theme(theme).build();
+                if let Some(cb) = self.make_event_callback(node, "on_click") {
+                    c = c.on_click_event(move |_| {
+                        cb();
+                        EventResult::Consume
+                    });
+                }
+                c
+            }
+            Widget::Checkbox {
+                label: lbl,
+                checked,
+            } => {
+                let sig = self.widget_state.borrow_mut().bool_sig(id, *checked);
+                let is_checked = sig.get();
+                let cb = self.make_event_callback(node, "on_change");
+                widgets::checkbox(is_checked, lbl)
+                    .theme(theme)
+                    .build()
+                    .on_click_event(move |_| {
+                        sig.set(!sig.get_untracked());
+                        if let Some(ref f) = cb {
+                            f();
+                        }
+                        EventResult::Consume
+                    })
+            }
+            Widget::Toggle { label: lbl, on } => {
+                let sig = self.widget_state.borrow_mut().bool_sig(id, *on);
+                let cb = self.make_event_callback(node, "on_change");
+                let mut t = widgets::toggle(&sig, lbl).theme(theme);
+                if let Some(f) = cb {
+                    t = t.on_change(move |_| f());
+                }
+                t.build()
+            }
+            Widget::RadioGroup { options, selected } => {
+                let sig = self.widget_state.borrow_mut().index_sig(id, *selected);
+                let cb = self.make_event_callback(node, "on_change");
+                let refs: Vec<&str> = options.iter().map(|s| s.as_str()).collect();
+                let mut rg = widgets::radio_group(&refs, &sig).theme(theme);
+                if let Some(f) = cb {
+                    rg = rg.on_change(move |_| f());
+                }
+                rg.build()
+            }
+            Widget::Slider {
+                min,
+                max,
+                value,
+                step,
+            } => {
+                let sig = self.widget_state.borrow_mut().float_sig(id, *value);
+                let cb = self.make_event_callback(node, "on_change");
+                let mut s = widgets::slider(&sig).range(*min, *max).theme(theme);
+                if let Some(st) = step {
+                    s = s.step(*st);
+                }
+                if let Some(f) = cb {
+                    s = s.on_change(move |_| f());
+                }
+                s.build()
+            }
+            Widget::TextInput { placeholder, value } => {
+                let state = self.widget_state.borrow_mut().text_state(id, value);
+                let mut ti = widgets::text_input(&state).theme(theme);
+                if !placeholder.is_empty() {
+                    ti = ti.placeholder(placeholder);
+                }
+                if let Some(f) = self.make_event_callback(node, "on_change") {
+                    ti = ti.on_change(move |_: &str| f());
+                }
+                if let Some(f) = self.make_event_callback(node, "on_submit") {
+                    ti = ti.on_submit(move |_: &str| f());
+                }
+                ti.build()
+            }
+            Widget::TextArea {
+                placeholder,
+                value,
+                rows,
+            } => {
+                let state = self.widget_state.borrow_mut().text_state(id, value);
+                let mut ta = widgets::text_area(&state).theme(theme);
+                if !placeholder.is_empty() {
+                    ta = ta.placeholder(placeholder);
+                }
+                if let Some(r) = rows {
+                    ta = ta.rows(*r);
+                }
+                if let Some(f) = self.make_event_callback(node, "on_change") {
+                    ta = ta.on_change(move |_: &str| f());
+                }
+                ta.build()
+            }
+            Widget::NumberInput {
+                value,
+                min,
+                max,
+                step,
+                precision,
+            } => {
+                let state = self.widget_state.borrow_mut().number_state(id, *value);
+                let mut ni = widgets::number_input(&state).theme(theme);
+                if let (Some(lo), Some(hi)) = (min, max) {
+                    ni = ni.range(*lo, *hi);
+                }
+                if let Some(st) = step {
+                    ni = ni.step(*st);
+                }
+                if let Some(p) = precision {
+                    ni = ni.precision(*p);
+                }
+                if let Some(f) = self.make_event_callback(node, "on_change") {
+                    ni = ni.on_change(move |_: f32| f());
+                }
+                ni.build()
+            }
+            Widget::Select {
+                options,
+                selected,
+                placeholder,
+            } => {
+                let sig = self.widget_state.borrow_mut().opt_index_sig(id, *selected);
+                let open = self
+                    .widget_state
+                    .borrow_mut()
+                    .bool_sig(&format!("{id}:open"), false);
+                let cb = self.make_event_callback(node, "on_change");
+                let opts: Vec<SelectOption> = options
+                    .iter()
+                    .map(|opt| {
+                        let cb = cb.clone();
+                        let mut so = select_option(opt);
+                        if let Some(f) = cb {
+                            so = so.on_select(move || f());
+                        }
+                        so
+                    })
+                    .collect();
+                let mut sel = select_items(&opts, &sig, &open).theme(theme);
+                if !placeholder.is_empty() {
+                    sel = sel.placeholder(placeholder);
+                }
+                sel.build()
+            }
+            Widget::Tabs { labels, active } => {
+                let sig = self.widget_state.borrow_mut().index_sig(id, *active);
+                let cb = self.make_event_callback(node, "on_change");
+                let refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
+                let mut t = widgets::tabs(&refs, &sig).theme(theme);
+                if let Some(f) = cb {
+                    t = t.on_tab_change(move |_| f());
+                }
+                t.build()
+            }
+            Widget::Breadcrumb { segments, .. } => {
+                let refs: Vec<&str> = segments.iter().map(|s| s.as_str()).collect();
+                let cb = self.make_event_callback(node, "on_navigate");
+                let mut bc = widgets::breadcrumb(&refs).theme(theme);
+                if let Some(f) = cb {
+                    bc = bc.on_navigate(move |_| f());
+                }
+                bc.build()
+            }
+
+            // ── Display & Data ──────────────────────────────────────────
+            Widget::Label { text } => {
+                let tier = match style.text_tier {
+                    Some(DescTextTier::Display) => TextTier::Display,
+                    Some(DescTextTier::Title) => TextTier::Title,
+                    Some(DescTextTier::Subtitle) => TextTier::Subtitle,
+                    Some(DescTextTier::Heading) => TextTier::Heading,
+                    Some(DescTextTier::Subheading) => TextTier::Subheading,
+                    Some(DescTextTier::Control) => TextTier::Control,
+                    Some(DescTextTier::Callout) => TextTier::Callout,
+                    Some(DescTextTier::Caption) => TextTier::Caption,
+                    Some(DescTextTier::Footnote) => TextTier::Footnote,
+                    Some(DescTextTier::Body) | None => TextTier::Body,
+                };
+                let mut l = label(text)
+                    .typography(theme.text_style(tier))
+                    .color(tc.text);
+                if let Some(size) = style.font_size {
+                    l = l.font_size(size);
+                }
+                if let Some(w) = style.font_weight {
+                    l = l.weight(match w {
+                        DescFontWeight::Normal => FontWeight::Normal,
+                        DescFontWeight::Bold => FontWeight::Bold,
+                    });
+                }
+                if let Some(c) = style.text_color.as_ref().and_then(|cv| cv.to_color()) {
+                    l = l.color(c);
+                }
+                l.build()
+            }
+            Widget::Badge { text, variant } => {
+                let ui_var = match variant {
+                    BadgeVariant::Default => widgets::BadgeVariant::Default,
+                    BadgeVariant::Success => widgets::BadgeVariant::Success,
+                    BadgeVariant::Warning => widgets::BadgeVariant::Warning,
+                    BadgeVariant::Error => widgets::BadgeVariant::Error,
+                };
+                widgets::badge(text).variant(ui_var).theme(theme).build()
+            }
+            Widget::ProgressBar { value, .. } => widgets::progress_bar(*value).theme(theme).build(),
+            Widget::Spinner { label: lbl, size } => {
+                let mut sp = widgets::spinner().theme(theme);
+                if let Some(sz) = size {
+                    sp = sp.size(*sz);
+                }
+                if let Some(l) = lbl {
+                    sp = sp.label(l);
+                }
+                sp.build()
+            }
+            Widget::RichLabel { text } => {
+                let rt = lumina::RichText::new().text(text);
+                widgets::rich_label(rt).theme(theme).build()
+            }
+            Widget::Image { source, alt, .. } => placeholder_box(
+                if !alt.is_empty() {
+                    alt
+                } else if !source.is_empty() {
+                    source
+                } else {
+                    "Image"
+                },
+                theme,
+            ),
+            Widget::Icon { name, .. } => placeholder_box(name, theme),
+            Widget::ColorPicker => placeholder_box("Color Picker", theme),
+            Widget::Menu { items } => placeholder_box(&format!("Menu ({})", items.len()), theme),
+            Widget::MenuBar { labels } => hstack(
+                labels
+                    .iter()
+                    .map(|m| {
+                        label(m)
+                            .typography(theme.text_style(TextTier::Caption))
+                            .color(tc.text)
+                            .build()
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .gap(Space::Md)
+            .build(),
+            Widget::Custom { type_name, .. } => placeholder_box(type_name, theme),
+            Widget::ListView { items } => {
+                let cb = self.make_event_callback(node, "on_select");
+                let rows: Vec<View> = items
+                    .iter()
+                    .map(|item| {
+                        let cb = cb.clone();
+                        View::new()
+                            .style(
+                                Style::new()
+                                    .width_percent(100.0)
+                                    .padding_vh(Space::Px(6.0), Space::Px(10.0))
+                                    .corner_radius(Radius::Px(4.0))
+                                    .background(tc.surface),
+                            )
+                            .on_click_event(move |_| {
+                                if let Some(ref f) = cb {
+                                    f();
+                                }
+                                EventResult::Consume
+                            })
+                            .child(
+                                label(item)
+                                    .typography(theme.text_style(TextTier::Body))
+                                    .color(tc.text)
+                                    .build(),
+                            )
+                    })
+                    .collect();
+                vstack(rows).gap(Space::Xs).build()
+            }
+            Widget::TreeView { items } => {
+                let cb = self.make_event_callback(node, "on_select");
+                let rows: Vec<View> = items
+                    .iter()
+                    .map(|item| {
+                        let cb = cb.clone();
+                        View::new()
+                            .style(
+                                Style::new()
+                                    .width_percent(100.0)
+                                    .padding_vh(Space::Px(4.0), Space::Px(8.0)),
+                            )
+                            .on_click_event(move |_| {
+                                if let Some(ref f) = cb {
+                                    f();
+                                }
+                                EventResult::Consume
+                            })
+                            .child(
+                                label(item)
+                                    .typography(theme.text_style(TextTier::Body))
+                                    .color(tc.text)
+                                    .build(),
+                            )
+                    })
+                    .collect();
+                vstack(rows).gap(Space::Px(2.0)).build()
+            }
+            Widget::Table { columns, row_count } => {
+                let header = hstack(
+                    columns
+                        .iter()
+                        .map(|c| {
+                            label(&c.header)
+                                .typography(theme.text_style(TextTier::Caption))
+                                .color(tc.text_secondary)
+                                .weight(FontWeight::SemiBold)
+                                .build()
+                                .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+                        })
+                        .collect::<Vec<_>>(),
+                )
+                .gap(Space::Sm)
+                .build()
+                .with_style(|s| s.width_percent(100.0).padding(Space::Px(6.0)));
+
+                let cb = self.make_event_callback(node, "on_select");
+                let mut rows = vec![header, divider().build()];
+                for r in 0..(*row_count).min(8) {
+                    let cb = cb.clone();
+                    let row = hstack(
+                        columns
+                            .iter()
+                            .map(|c| {
+                                label(format!("{} {}", c.header, r + 1))
+                                    .typography(theme.text_style(TextTier::Caption))
+                                    .color(tc.text)
+                                    .build()
+                                    .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                    .gap(Space::Sm)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0).padding(Space::Px(6.0)))
+                    .on_click_event(move |_| {
+                        if let Some(ref f) = cb {
+                            f();
+                        }
+                        EventResult::Consume
+                    });
+                    rows.push(row);
+                }
+                vstack(rows).build().with_style(|s| {
+                    s.width_percent(100.0)
+                        .corner_radius(Radius::Px(6.0))
+                        .border(1.0, tc.border)
+                        .background(tc.surface)
+                })
+            }
+        }
+    }
+}
+
+fn apply_nav_op(
+    nav: &NavPath<usize>,
+    target_idx: usize,
+    mode: NavMode,
+    transition_override: Option<NavTransitionKind>,
+) {
+    match (mode, transition_override) {
+        (NavMode::Push, Some(tr)) => nav.push_with_transition(target_idx, tr.to_nav_transition()),
+        (NavMode::Push, None) => nav.push(target_idx),
+        (NavMode::Replace, Some(tr)) => {
+            nav.replace_top_with_transition(target_idx, tr.to_nav_transition())
+        }
+        (NavMode::Replace, None) => nav.replace_top(target_idx),
+        (NavMode::Reset, Some(tr)) => {
+            nav.set_root_with_transition(target_idx, tr.to_nav_transition())
+        }
+        (NavMode::Reset, None) => nav.set_root(target_idx),
+    }
+}
+
+fn apply_outer_layout_style(view: View, widget: &Widget, style: &NodeStyle, is_root: bool) -> View {
+    let w = style.width;
+    let h = style.height;
+    let min_w = style.min_width;
+    let min_h = style.min_height;
+    let max_w = style.max_width;
+    let max_h = style.max_height;
+    let fg = style.flex_grow;
+    let fs = style.flex_shrink;
+    let margin = style.margin.as_ref().map(|m| m.to_array());
+    let fill_width = matches!(
+        widget,
+        Widget::ProgressBar { .. } | Widget::Slider { .. } | Widget::Table { .. }
+    );
+    let is_scroll = matches!(widget, Widget::ScrollView);
+    let has_outer = is_root
+        || fill_width
+        || is_scroll
+        || w.is_some()
+        || h.is_some()
+        || min_w.is_some()
+        || min_h.is_some()
+        || max_w.is_some()
+        || max_h.is_some()
+        || fg.is_some()
+        || fs.is_some()
+        || margin.is_some();
+    if !has_outer {
+        return view;
+    }
+    view.with_style(move |mut s| {
+        if is_root {
+            s.width = Dimension::Percent(100.0);
+            s.height = Dimension::Percent(100.0);
+        }
+        if fill_width {
+            s.width = Dimension::Percent(100.0);
+        }
+        if is_scroll {
+            s.min_height = Dimension::Px(0.0);
+        }
+        if let Some(v) = w {
+            s.width = v;
+        }
+        if let Some(v) = h {
+            s.height = v;
+        }
+        if let Some(v) = min_w {
+            s.min_width = v;
+        }
+        if let Some(v) = min_h {
+            s.min_height = v;
+        }
+        if let Some(v) = max_w {
+            s.max_width = v;
+        }
+        if let Some(v) = max_h {
+            s.max_height = v;
+        }
+        if let Some([top, right, bottom, left]) = margin {
+            s = s.margin_edges(top, right, bottom, left);
+        }
+        if let Some(v) = fg {
+            s.flex_grow = v;
+        }
+        if let Some(v) = fs {
+            s.flex_shrink = v;
+        }
+        s
+    })
+}
+
+fn placeholder_box(title: &str, theme: &dyn Theme) -> View {
+    let tc = theme.colors();
+    View::new()
+        .style(
+            Style::new()
+                .padding_vh(Space::Px(6.0), Space::Px(10.0))
+                .corner_radius(Radius::Px(6.0))
+                .background(tc.surface)
+                .border(1.0, tc.border)
+                .justify(JustifyContent::Center)
+                .align(AlignItems::Center),
+        )
+        .child(
+            label(title)
+                .typography(theme.text_style(TextTier::Caption))
+                .color(tc.text_secondary)
+                .build(),
+        )
+}
+
+// Suppress unused imports in minimal configurations.
+const _: fn(Color, &NodeStyle) = |_, _| {};
+
+// =============================================================================
+// Tests
+// =============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::description::Screen;
+    use lumina::ViewTree;
+
+    #[test]
+    fn preview_navigation_push_replace_reset_and_escape_work() {
+        let mut proj = Project::new("App");
+        proj.screens = vec![
+            Screen::start("Home"),
+            Screen::new("Tasks"),
+            Screen::new("Settings"),
+        ];
+        let preview = PreviewState::new(Signal::new(proj));
+        preview.open_at(Some(0));
+        assert!(preview.active.get_untracked());
+        assert_eq!(preview.current_screen(), Some(0));
+        assert_eq!(preview.stack_depth(), 1);
+
+        preview.fire_action(&EventAction::navigate_to_configured(
+            "Tasks",
+            NavMode::Push,
+            Some(NavTransitionKind::Fade),
+        ));
+        assert_eq!(preview.current_screen(), Some(1));
+        assert_eq!(preview.stack_depth(), 2);
+
+        preview.fire_action(&EventAction::navigate_to_with_mode(
+            "Settings",
+            NavMode::Replace,
+        ));
+        assert_eq!(preview.current_screen(), Some(2));
+        assert_eq!(preview.stack_depth(), 2);
+
+        // Escape pops back to Home.
+        preview.handle_escape();
+        assert_eq!(preview.current_screen(), Some(0));
+        assert_eq!(preview.stack_depth(), 1);
+        assert!(preview.active.get_untracked());
+
+        // Escape at root exits Preview.
+        preview.handle_escape();
+        assert!(!preview.active.get_untracked());
+    }
+
+    #[test]
+    fn preview_layout_has_hud_1px_divider_and_bounded_artboard() {
+        let proj = crate::workspace::sample_project();
+        let preview = PreviewState::new(Signal::new(proj));
+        preview.open_at(Some(0));
+        let root = preview.build();
+
+        let mut tree = ViewTree::new(root).expect("preview tree");
+        tree.compute_layout(1280.0, 800.0).expect("layout");
+
+        let hud_id = tree.find_view_by_key("preview-hud").expect("hud");
+        let sep_id = tree.find_view_by_key("preview-sep").expect("sep");
+        let stage_id = tree.find_view_by_key("preview-stage").expect("stage");
+        let artboard_id = tree.find_view_by_key("preview-artboard").expect("artboard");
+
+        let hud_b = tree.get_bounds(hud_id).expect("hud bounds");
+        let sep_b = tree.get_bounds(sep_id).expect("sep bounds");
+        let stage_b = tree.get_bounds(stage_id).expect("stage bounds");
+        let artboard_b = tree.get_bounds(artboard_id).expect("artboard bounds");
+
+        assert!((hud_b.height - HUD_H).abs() < 1.0);
+        assert!((sep_b.height - 1.0).abs() < 0.1);
+        assert!(stage_b.y >= sep_b.bottom() - 0.5);
+        assert!(artboard_b.width > 300.0 && artboard_b.width <= stage_b.width);
+        assert!(artboard_b.height > 300.0 && artboard_b.height <= stage_b.height);
+    }
+}

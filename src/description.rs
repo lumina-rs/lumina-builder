@@ -257,6 +257,77 @@ impl NavMode {
     }
 }
 
+/// Visual animation style between screens on navigation.
+///
+/// Maps 1:1 to `lumina_ui::NavTransition` in both live preview and exported
+/// Rust code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NavTransitionKind {
+    /// Incoming slides in from the trailing edge; outgoing parallaxes out (default).
+    #[default]
+    SlidePush,
+    /// Cross-fade between screens.
+    Fade,
+    /// Instant swap with no animation.
+    None,
+}
+
+impl NavTransitionKind {
+    /// All selectable transition styles in UI order.
+    pub const ALL: &'static [Self] = &[Self::SlidePush, Self::Fade, Self::None];
+
+    /// Whether this is the default [`SlidePush`](Self::SlidePush) transition.
+    pub fn is_default(&self) -> bool {
+        matches!(self, Self::SlidePush)
+    }
+
+    /// Descriptive label for dropdowns.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SlidePush => "Slide",
+            Self::Fade => "Fade",
+            Self::None => "None (instant)",
+        }
+    }
+
+    /// Concise label for pills and summary badges.
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::SlidePush => "Slide",
+            Self::Fade => "Fade",
+            Self::None => "None",
+        }
+    }
+
+    /// Index into [`ALL`](Self::ALL).
+    pub fn index(self) -> usize {
+        match self {
+            Self::SlidePush => 0,
+            Self::Fade => 1,
+            Self::None => 2,
+        }
+    }
+
+    /// Converts to `lumina_ui::NavTransition` for live preview.
+    pub fn to_nav_transition(self) -> lumina_ui::NavTransition {
+        match self {
+            Self::SlidePush => lumina_ui::NavTransition::SlidePush,
+            Self::Fade => lumina_ui::NavTransition::Fade,
+            Self::None => lumina_ui::NavTransition::None,
+        }
+    }
+
+    /// Rust source expression emitted by export codegen.
+    pub fn rust_expr(self) -> &'static str {
+        match self {
+            Self::SlidePush => "NavTransition::SlidePush",
+            Self::Fade => "NavTransition::Fade",
+            Self::None => "NavTransition::None",
+        }
+    }
+}
+
 /// What happens when a widget event fires.
 ///
 /// Each widget can bind events (e.g., `on_click`) to either a **named handler**
@@ -280,6 +351,8 @@ pub enum EventAction {
         screen: String,
         #[serde(default, skip_serializing_if = "NavMode::is_push")]
         mode: NavMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transition: Option<NavTransitionKind>,
     },
 
     /// Toggles the exported app between its Light and Dark themes via
@@ -302,6 +375,7 @@ impl EventAction {
         Self::NavigateTo {
             screen: screen.to_string(),
             mode: NavMode::Push,
+            transition: None,
         }
     }
 
@@ -311,6 +385,21 @@ impl EventAction {
         Self::NavigateTo {
             screen: screen.to_string(),
             mode,
+            transition: None,
+        }
+    }
+
+    /// Convenience constructor for a navigation event with explicit [`NavMode`]
+    /// and optional per-binding [`NavTransitionKind`] override.
+    pub fn navigate_to_configured(
+        screen: &str,
+        mode: NavMode,
+        transition: Option<NavTransitionKind>,
+    ) -> Self {
+        Self::NavigateTo {
+            screen: screen.to_string(),
+            mode,
+            transition,
         }
     }
 
@@ -324,11 +413,30 @@ impl std::fmt::Display for EventAction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             EventAction::Handler { name } => write!(f, "{name}"),
-            EventAction::NavigateTo { screen, mode } => match mode {
-                NavMode::Push => write!(f, "\u{2192} {screen}"),
-                NavMode::Replace => write!(f, "\u{2192} {screen} (replace)"),
-                NavMode::Reset => write!(f, "\u{2192} {screen} (reset)"),
-            },
+            EventAction::NavigateTo {
+                screen,
+                mode,
+                transition,
+            } => {
+                let mut qualifiers: Vec<&str> = Vec::new();
+                match mode {
+                    NavMode::Push => {}
+                    NavMode::Replace => qualifiers.push("replace"),
+                    NavMode::Reset => qualifiers.push("reset"),
+                }
+                if let Some(t) = transition {
+                    qualifiers.push(match t {
+                        NavTransitionKind::SlidePush => "slide",
+                        NavTransitionKind::Fade => "fade",
+                        NavTransitionKind::None => "none",
+                    });
+                }
+                if qualifiers.is_empty() {
+                    write!(f, "\u{2192} {screen}")
+                } else {
+                    write!(f, "\u{2192} {screen} ({})", qualifiers.join(", "))
+                }
+            }
             EventAction::ToggleColorScheme => write!(f, "Toggle Light / Dark"),
         }
     }
@@ -1379,6 +1487,11 @@ pub struct Screen {
     /// Viewport height in logical pixels.
     #[serde(default = "default_screen_height")]
     pub height: f32,
+
+    /// Optional manually dragged card position `[x, y]` in the Flow graph view.
+    /// `None` uses the deterministic BFS auto-layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow_position: Option<[f32; 2]>,
 }
 
 fn default_screen_width() -> f32 {
@@ -1398,6 +1511,7 @@ impl Screen {
             is_start: false,
             width: default_screen_width(),
             height: default_screen_height(),
+            flow_position: None,
         }
     }
 
@@ -1726,6 +1840,12 @@ pub struct Project {
     /// Reusable named materials authored in the Materials view.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub materials: BTreeMap<String, MaterialDef>,
+
+    /// Default screen-to-screen transition animation for the app's
+    /// `NavigationStack`. Per-binding `NavigateTo::transition` overrides take
+    /// precedence.
+    #[serde(default, skip_serializing_if = "NavTransitionKind::is_default")]
+    pub default_transition: NavTransitionKind,
 }
 
 /// Persisted Build & Distribute configuration stored on a `.lumina` project file.
@@ -1891,6 +2011,7 @@ impl Project {
             export: ExportSettings::default(),
             ship: ShipSettings::default(),
             materials: BTreeMap::new(),
+            default_transition: NavTransitionKind::SlidePush,
         }
     }
 
@@ -2081,6 +2202,90 @@ impl Project {
             collect_hits(&needle, screen_idx, &screen.name, &screen.root, &mut hits);
         }
         hits
+    }
+
+    /// Collects every `EventAction::NavigateTo` binding across all screens in
+    /// deterministic tree order. Shared by the Inspector, Flow view, Live
+    /// Preview, and export codegen.
+    pub fn nav_edges(&self) -> Vec<NavEdge> {
+        let mut edges = Vec::new();
+        for (screen_idx, screen) in self.screens.iter().enumerate() {
+            collect_nav_edges(
+                screen_idx,
+                &screen.name,
+                &screen.root,
+                &self.screens,
+                self.default_transition,
+                &mut edges,
+            );
+        }
+        edges
+    }
+}
+
+/// One `EventAction::NavigateTo` binding projected as a directed screen edge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NavEdge {
+    pub source_screen_idx: usize,
+    pub source_screen_name: String,
+    pub source_node_id: String,
+    pub source_widget_label: String,
+    pub event_name: String,
+    pub target_screen_name: String,
+    pub target_screen_idx: Option<usize>,
+    pub mode: NavMode,
+    pub transition_override: Option<NavTransitionKind>,
+    pub effective_transition: NavTransitionKind,
+}
+
+fn collect_nav_edges(
+    source_screen_idx: usize,
+    source_screen_name: &str,
+    node: &WidgetNode,
+    screens: &[Screen],
+    default_transition: NavTransitionKind,
+    out: &mut Vec<NavEdge>,
+) {
+    for (event_name, action) in &node.events {
+        if let EventAction::NavigateTo {
+            screen,
+            mode,
+            transition,
+        } = action
+        {
+            let target_screen_idx = screens.iter().position(|s| s.name == *screen);
+            let searchable = node.widget.searchable_text();
+            let widget_label = node
+                .name
+                .clone()
+                .or_else(|| {
+                    let t = searchable.trim();
+                    (!t.is_empty()).then(|| t.to_string())
+                })
+                .unwrap_or_else(|| node.widget.type_name().to_string());
+            out.push(NavEdge {
+                source_screen_idx,
+                source_screen_name: source_screen_name.to_string(),
+                source_node_id: node.id.0.clone(),
+                source_widget_label: widget_label,
+                event_name: event_name.clone(),
+                target_screen_name: screen.clone(),
+                target_screen_idx,
+                mode: *mode,
+                transition_override: *transition,
+                effective_transition: transition.unwrap_or(default_transition),
+            });
+        }
+    }
+    for child in &node.children {
+        collect_nav_edges(
+            source_screen_idx,
+            source_screen_name,
+            child,
+            screens,
+            default_transition,
+            out,
+        );
     }
 }
 
@@ -2751,6 +2956,7 @@ mod tests {
             export: ExportSettings::default(),
             ship: ShipSettings::default(),
             materials: BTreeMap::new(),
+            default_transition: NavTransitionKind::SlidePush,
         };
         // "Only" has is_start=false, but it's the first screen
         assert_eq!(project.start_screen().unwrap().name, "Only");

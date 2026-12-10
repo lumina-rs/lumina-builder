@@ -24,8 +24,8 @@ use lumina_ui::{Radius, ScrollController, ScrollState};
 use crate::description::{
     AlignItems, BadgeVariant, ButtonVariant, ColorValue, Dimension, Edges, EventAction,
     FontWeight as DescFontWeight, ImageFit, JustifyContent, MaterialDef, MaterialPreset,
-    MaterialRef, NavMode, NodeStyle, Project, RepeaterBinding, Screen, TableColumnDef,
-    TextTier as DescTextTier, Widget, WidgetNode,
+    MaterialRef, NavMode, NavTransitionKind, NodeStyle, Project, RepeaterBinding, Screen,
+    TableColumnDef, TextTier as DescTextTier, Widget, WidgetNode,
 };
 use crate::edit;
 use crate::materials::unique_material_name;
@@ -226,7 +226,8 @@ impl InspectorState {
                     self.scroll.scroll_signal().set(ScrollState::new());
                 }
             }
-            let screen_items = build_screen_inspector(&edits, &self.cache, idx, screen, &*theme);
+            let screen_items =
+                build_screen_inspector(&edits, &self.cache, idx, screen, &proj, &*theme);
             return build_panel(header, screen_items, &self.scroll);
         }
 
@@ -340,6 +341,7 @@ impl InspectorState {
                 &screen_names,
                 idx,
                 proj.is_adaptive(),
+                proj.default_transition,
                 &*theme,
             );
             sections.push(divider().build());
@@ -439,6 +441,7 @@ fn build_screen_inspector(
     cache: &Rc<RefCell<EditorCache>>,
     screen_idx: usize,
     screen: &Screen,
+    proj: &Project,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
     let tc = theme.colors();
@@ -652,6 +655,53 @@ fn build_screen_inspector(
         .build()
         .with_style(|s| s.width_percent(100.0));
 
+    // Project-wide default screen transition + connection counts
+    let def_tr_sig = cache.borrow_mut().enum_signal(
+        "__project_default_transition__",
+        proj.default_transition.index(),
+    );
+    let def_tr_open = cache
+        .borrow_mut()
+        .bool_signal("__project_default_transition_open__", false);
+    let def_tr_options: Vec<SelectOption> = NavTransitionKind::ALL
+        .iter()
+        .copied()
+        .map(|kind| {
+            let doc = doc.clone();
+            select_option(kind.label()).on_select(move || {
+                doc.update_project(move |p| {
+                    p.default_transition = kind;
+                });
+            })
+        })
+        .collect();
+    let default_transition_field = vstack(vec![
+        label("Default Transition")
+            .typography(body)
+            .color(tc.text_secondary)
+            .build(),
+        select_items(&def_tr_options, &def_tr_sig, &def_tr_open)
+            .theme(theme)
+            .build()
+            .with_style(|s| s.width_percent(100.0)),
+    ])
+    .gap(Space::Xs)
+    .build();
+
+    let edges = proj.nav_edges();
+    let outgoing = edges
+        .iter()
+        .filter(|e| e.source_screen_idx == screen_idx)
+        .count();
+    let incoming = edges
+        .iter()
+        .filter(|e| e.target_screen_idx == Some(screen_idx))
+        .count();
+    let links_summary = label(format!("{outgoing} outgoing \u{00B7} {incoming} incoming"))
+        .typography(small)
+        .color(tc.text_secondary)
+        .build();
+
     let hint = label("Select a widget on the canvas or Layers panel to edit its properties.")
         .typography(small)
         .color(tc.text_secondary)
@@ -663,6 +713,12 @@ fn build_screen_inspector(
         section_group(
             "Artboard",
             vec![dims_row, presets_block, start_toggle],
+            theme,
+        ),
+        divider().build(),
+        section_group(
+            "Navigation",
+            vec![default_transition_field, links_summary],
             theme,
         ),
         divider().build(),
@@ -4186,6 +4242,7 @@ fn build_event_editors(
     screen_names: &[String],
     active_screen_idx: usize,
     is_adaptive: bool,
+    default_transition: NavTransitionKind,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
     let body = theme.text_style(TextTier::Body);
@@ -4325,8 +4382,13 @@ fn build_event_editors(
                         .build(),
                 );
             }
-            EventAction::NavigateTo { screen, mode } => {
+            EventAction::NavigateTo {
+                screen,
+                mode,
+                transition,
+            } => {
                 let current_mode = *mode;
+                let current_transition = *transition;
                 let screen_idx = screen_names.iter().position(|s| s == screen);
                 let screen_sig = {
                     let mut c = cache.borrow_mut();
@@ -4355,7 +4417,11 @@ fn build_event_editors(
                             doc.update_node(&id, move |node| {
                                 node.events.insert(
                                     ev,
-                                    EventAction::navigate_to_with_mode(&target, current_mode),
+                                    EventAction::navigate_to_configured(
+                                        &target,
+                                        current_mode,
+                                        current_transition,
+                                    ),
                                 );
                             });
                         })
@@ -4383,7 +4449,7 @@ fn build_event_editors(
                     .build(),
                 );
 
-                // Transition mode selector: Push / Replace / Reset
+                // History mode selector: Push / Replace / Reset
                 let mode_idx = match current_mode {
                     NavMode::Push => 0usize,
                     NavMode::Replace => 1,
@@ -4404,8 +4470,14 @@ fn build_event_editors(
                         let ev = ev.clone();
                         let target = target.clone();
                         doc.update_node(&id, move |node| {
-                            node.events
-                                .insert(ev, EventAction::navigate_to_with_mode(&target, nav_mode));
+                            node.events.insert(
+                                ev,
+                                EventAction::navigate_to_configured(
+                                    &target,
+                                    nav_mode,
+                                    current_transition,
+                                ),
+                            );
                         });
                     })
                 };
@@ -4421,6 +4493,73 @@ fn build_event_editors(
                             .color(tc.text_secondary)
                             .build(),
                         select_items(&mode_options, &mode_sig, &mode_open)
+                            .theme(theme)
+                            .build()
+                            .with_style(|s| s.width_percent(100.0)),
+                    ])
+                    .gap(Space::Px(2.0))
+                    .build(),
+                );
+
+                // Visual transition selector: Project default / Slide / Fade / None
+                let tr_idx = match current_transition {
+                    None => 0usize,
+                    Some(NavTransitionKind::SlidePush) => 1,
+                    Some(NavTransitionKind::Fade) => 2,
+                    Some(NavTransitionKind::None) => 3,
+                };
+                let tr_sig = cache
+                    .borrow_mut()
+                    .enum_signal(&format!("__ev_transition_{event_name}__"), tr_idx);
+                let tr_open = cache
+                    .borrow_mut()
+                    .bool_signal(&format!("__ev_transition_open_{event_name}__"), false);
+                let make_tr_opt =
+                    |opt_label: String, tr_override: Option<NavTransitionKind>| -> SelectOption {
+                        let doc = doc.clone();
+                        let id = node_id.to_string();
+                        let ev = event_name.clone();
+                        let target = screen.clone();
+                        select_option(opt_label).on_select(move || {
+                            let ev = ev.clone();
+                            let target = target.clone();
+                            doc.update_node(&id, move |node| {
+                                node.events.insert(
+                                    ev,
+                                    EventAction::navigate_to_configured(
+                                        &target,
+                                        current_mode,
+                                        tr_override,
+                                    ),
+                                );
+                            });
+                        })
+                    };
+                let tr_options = vec![
+                    make_tr_opt(
+                        format!("Project default ({})", default_transition.short_label()),
+                        None,
+                    ),
+                    make_tr_opt(
+                        NavTransitionKind::SlidePush.label().to_string(),
+                        Some(NavTransitionKind::SlidePush),
+                    ),
+                    make_tr_opt(
+                        NavTransitionKind::Fade.label().to_string(),
+                        Some(NavTransitionKind::Fade),
+                    ),
+                    make_tr_opt(
+                        NavTransitionKind::None.label().to_string(),
+                        Some(NavTransitionKind::None),
+                    ),
+                ];
+                card_children.push(
+                    vstack(vec![
+                        label("Transition")
+                            .typography(small)
+                            .color(tc.text_secondary)
+                            .build(),
+                        select_items(&tr_options, &tr_sig, &tr_open)
                             .theme(theme)
                             .build()
                             .with_style(|s| s.width_percent(100.0)),

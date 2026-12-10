@@ -90,6 +90,10 @@ pub fn search_project() -> Shortcut {
     primary(Key::F)
 }
 
+pub fn preview() -> Shortcut {
+    primary(Key::P)
+}
+
 pub fn dismiss() -> Shortcut {
     Shortcut::key_only(Key::Escape)
 }
