@@ -18,12 +18,16 @@ use lumina_ui::widgets::{
     self, ButtonVariant as UiButtonVariant, ControlSize, NumberInputState, SelectOption,
     TextFieldState, ToastHost, scroll_view, select_items, select_option,
 };
-use lumina_ui::{NavPath, NavTransition, NavigationStack, Radius, ScrollController, ToastLayerExt};
+use lumina_ui::{
+    FieldRule, NavPath, NavTransition, NavigationStack, Radius, ScrollController, ToastLayerExt,
+    Tooltip, ValidationState,
+};
 
 use crate::canvas::{apply_node_style, resolve_project_theme_for_pole, resolved_text};
 use crate::description::{
     BadgeVariant, ButtonVariant, EventAction, FontWeight as DescFontWeight, NavMode,
-    NavTransitionKind, NodeStyle, Project, TextTier as DescTextTier, Widget, WidgetNode,
+    NavTransitionKind, NodeStyle, Project, TextTier as DescTextTier, ValidationRule, Widget,
+    WidgetNode,
 };
 
 const HUD_H: f32 = 44.0;
@@ -123,6 +127,7 @@ pub struct PreviewState {
     edge_replay: Rc<RefCell<Option<EdgeReplay>>>,
     pending_edge_fire: Rc<Cell<bool>>,
     widget_state: Rc<RefCell<PreviewWidgetState>>,
+    validation: ValidationState,
     dark_mode: Signal<bool>,
     toasts: ToastHost,
 }
@@ -137,6 +142,7 @@ impl PreviewState {
             edge_replay: Rc::new(RefCell::new(None)),
             pending_edge_fire: Rc::new(Cell::new(false)),
             widget_state: Rc::new(RefCell::new(PreviewWidgetState::default())),
+            validation: ValidationState::new(),
             dark_mode: Signal::new(false),
             toasts: ToastHost::new(),
         }
@@ -152,6 +158,7 @@ impl PreviewState {
         *self.edge_replay.borrow_mut() = None;
         self.pending_edge_fire.set(false);
         self.widget_state.borrow_mut().clear();
+        self.validation.clear();
         self.dark_mode
             .set(proj.active_color_scheme() == ColorScheme::Dark);
         self.nav.set_root_with_transition(idx, NavTransition::None);
@@ -181,6 +188,7 @@ impl PreviewState {
         });
         self.pending_edge_fire.set(true);
         self.widget_state.borrow_mut().clear();
+        self.validation.clear();
         self.dark_mode
             .set(proj.active_color_scheme() == ColorScheme::Dark);
         self.nav
@@ -194,6 +202,7 @@ impl PreviewState {
             return;
         };
         self.widget_state.borrow_mut().clear();
+        self.validation.clear();
         self.pending_edge_fire.set(true);
         self.nav
             .set_root_with_transition(replay.source_idx, NavTransition::None);
@@ -202,6 +211,7 @@ impl PreviewState {
     /// Resets widget runtime state and returns to the initial preview screen.
     pub fn restart(&self) {
         self.widget_state.borrow_mut().clear();
+        self.validation.clear();
         self.pending_edge_fire.set(false);
         self.nav
             .set_root_with_transition(self.start_screen.get(), NavTransition::None);
@@ -328,6 +338,42 @@ impl PreviewState {
             .build(),
             spacer().into(),
         ];
+
+        let current_has_validation = proj
+            .screens
+            .get(current_idx)
+            .is_some_and(|s| subtree_has_validation(&s.root));
+
+        if current_has_validation {
+            hud_items.push(
+                widgets::button("Validate Form")
+                    .variant(UiButtonVariant::Secondary)
+                    .size(ControlSize::Small)
+                    .build()
+                    .on_click({
+                        let st = self.clone();
+                        move || {
+                            let (ok, errors) = st.validate_current_screen();
+                            if ok {
+                                st.toasts.show(
+                                    widgets::toast("All fields are valid")
+                                        .variant(widgets::ToastVariant::Success),
+                                    std::time::Duration::from_secs(3),
+                                );
+                            } else {
+                                st.toasts.show(
+                                    widgets::toast(format!(
+                                        "{errors} validation error{} found",
+                                        if errors == 1 { "" } else { "s" }
+                                    ))
+                                    .variant(widgets::ToastVariant::Error),
+                                    std::time::Duration::from_secs(3),
+                                );
+                            }
+                        }
+                    }),
+            );
+        }
 
         if self.edge_replay.borrow().is_some() {
             hud_items.push(
@@ -523,6 +569,74 @@ impl PreviewState {
         }
     }
 
+    /// Runs all validation rules across visible input widgets on the active
+    /// preview screen. Returns `(all_valid, error_count)`.
+    pub fn validate_current_screen(&self) -> (bool, usize) {
+        let proj = self.project.get_untracked();
+        let Some(screen_idx) = self.nav.top() else {
+            return (true, 0);
+        };
+        let Some(screen) = proj.screens.get(screen_idx) else {
+            return (true, 0);
+        };
+        let mut errors = 0usize;
+        self.validate_subtree(&screen.root, &mut errors);
+        (errors == 0, errors)
+    }
+
+    fn validate_subtree(&self, node: &WidgetNode, errors: &mut usize) {
+        if node.hidden {
+            return;
+        }
+        if node.has_validation() {
+            let value = self.current_input_value(node);
+            let rules: Vec<FieldRule> = node
+                .validation
+                .iter()
+                .map(ValidationRule::to_field_rule)
+                .collect();
+            if !self.validation.validate_field(&node.id.0, &value, &rules) {
+                *errors += 1;
+            }
+        }
+        for child in &node.children {
+            self.validate_subtree(child, errors);
+        }
+    }
+
+    fn current_input_value(&self, node: &WidgetNode) -> String {
+        let id = &node.id.0;
+        let ws = self.widget_state.borrow();
+        match &node.widget {
+            Widget::TextInput { value, .. } | Widget::TextArea { value, .. } => ws
+                .texts
+                .get(id)
+                .map(|s| s.get_untracked())
+                .unwrap_or_else(|| value.clone()),
+            Widget::NumberInput { value, .. } => {
+                let v = ws
+                    .numbers
+                    .get(id)
+                    .map(|s| s.get_untracked())
+                    .unwrap_or(*value);
+                v.to_string()
+            }
+            Widget::Select {
+                options, selected, ..
+            } => {
+                let idx = ws
+                    .opt_indices
+                    .get(id)
+                    .map(|s| s.get_untracked())
+                    .unwrap_or(*selected);
+                idx.and_then(|i| options.get(i))
+                    .cloned()
+                    .unwrap_or_default()
+            }
+            _ => String::new(),
+        }
+    }
+
     fn make_event_callback(&self, node: &WidgetNode, event_name: &str) -> Option<Rc<dyn Fn()>> {
         let action = node.events.get(event_name)?.clone();
         let st = self.clone();
@@ -575,7 +689,19 @@ impl PreviewState {
             resolved_material
         };
         let view = apply_node_style(view, &node.style, apply_material);
-        apply_outer_layout_style(view, &node.widget, &node.style, is_root)
+        let view = apply_outer_layout_style(view, &node.widget, &node.style, is_root);
+        if let Some(cfg) = node.tooltip.as_ref().filter(|t| t.is_active()) {
+            let mut tt = Tooltip::new(&cfg.text)
+                .key(format!("preview-tooltip-{}", node.id.0))
+                .placement(cfg.placement.to_alignment())
+                .trigger(view);
+            if let Some(sc) = cfg.shortcut.as_deref().filter(|s| !s.is_empty()) {
+                tt = tt.shortcut(sc);
+            }
+            tt.build()
+        } else {
+            view
+        }
     }
 
     #[inline(never)]
@@ -675,7 +801,31 @@ impl PreviewState {
                 }
                 let v = b.build();
                 if let Some(cb) = self.make_event_callback(node, "on_click") {
-                    v.on_click(move || cb())
+                    let is_primary_handler = matches!(variant, ButtonVariant::Primary)
+                        && matches!(
+                            node.events.get("on_click"),
+                            Some(EventAction::Handler { .. })
+                        );
+                    if is_primary_handler {
+                        let st = self.clone();
+                        v.on_click(move || {
+                            let (ok, errors) = st.validate_current_screen();
+                            if ok {
+                                cb();
+                            } else {
+                                st.toasts.show(
+                                    widgets::toast(format!(
+                                        "Fix {errors} validation error{} before submitting",
+                                        if errors == 1 { "" } else { "s" }
+                                    ))
+                                    .variant(widgets::ToastVariant::Error),
+                                    std::time::Duration::from_secs(3),
+                                );
+                            }
+                        })
+                    } else {
+                        v.on_click(move || cb())
+                    }
                 } else {
                     v
                 }
@@ -770,11 +920,56 @@ impl PreviewState {
                 if !placeholder.is_empty() {
                     ti = ti.placeholder(placeholder);
                 }
-                if let Some(f) = self.make_event_callback(node, "on_change") {
-                    ti = ti.on_change(move |_: &str| f());
+                let has_val = node.has_validation();
+                let rules: Rc<Vec<FieldRule>> = Rc::new(
+                    node.validation
+                        .iter()
+                        .map(ValidationRule::to_field_rule)
+                        .collect(),
+                );
+                let trigger = node.validation_trigger.to_ui();
+                if has_val {
+                    ti = ti.validation(self.validation.result(id));
                 }
-                if let Some(f) = self.make_event_callback(node, "on_submit") {
-                    ti = ti.on_submit(move |_: &str| f());
+                let change_cb = self.make_event_callback(node, "on_change");
+                if has_val || change_cb.is_some() {
+                    let val_state = self.validation.clone();
+                    let fid = id.clone();
+                    let rules = rules.clone();
+                    ti = ti.on_change(move |v: &str| {
+                        if has_val {
+                            val_state.on_change(&fid, trigger, v, &rules);
+                        }
+                        if let Some(ref f) = change_cb {
+                            f();
+                        }
+                    });
+                }
+                if has_val {
+                    let val_state = self.validation.clone();
+                    let fid = id.clone();
+                    let rules = rules.clone();
+                    let st = state.clone();
+                    ti = ti.on_blur(move || {
+                        let current = st.get_untracked();
+                        val_state.on_blur(&fid, trigger, &current, &rules);
+                    });
+                }
+                let submit_cb = self.make_event_callback(node, "on_submit");
+                if has_val || submit_cb.is_some() {
+                    let val_state = self.validation.clone();
+                    let fid = id.clone();
+                    let rules = rules.clone();
+                    ti = ti.on_submit(move |v: &str| {
+                        let ok = if has_val {
+                            val_state.validate_field(&fid, v, &rules)
+                        } else {
+                            true
+                        };
+                        if ok && let Some(ref f) = submit_cb {
+                            f();
+                        }
+                    });
                 }
                 ti.build()
             }
@@ -791,8 +986,40 @@ impl PreviewState {
                 if let Some(r) = rows {
                     ta = ta.rows(*r);
                 }
-                if let Some(f) = self.make_event_callback(node, "on_change") {
-                    ta = ta.on_change(move |_: &str| f());
+                let has_val = node.has_validation();
+                let rules: Rc<Vec<FieldRule>> = Rc::new(
+                    node.validation
+                        .iter()
+                        .map(ValidationRule::to_field_rule)
+                        .collect(),
+                );
+                let trigger = node.validation_trigger.to_ui();
+                if has_val {
+                    ta = ta.validation(self.validation.result(id));
+                }
+                let change_cb = self.make_event_callback(node, "on_change");
+                if has_val || change_cb.is_some() {
+                    let val_state = self.validation.clone();
+                    let fid = id.clone();
+                    let rules = rules.clone();
+                    ta = ta.on_change(move |v: &str| {
+                        if has_val {
+                            val_state.on_change(&fid, trigger, v, &rules);
+                        }
+                        if let Some(ref f) = change_cb {
+                            f();
+                        }
+                    });
+                }
+                if has_val {
+                    let val_state = self.validation.clone();
+                    let fid = id.clone();
+                    let rules = rules.clone();
+                    let st = state.clone();
+                    ta = ta.on_blur(move || {
+                        let current = st.get_untracked();
+                        val_state.on_blur(&fid, trigger, &current, &rules);
+                    });
                 }
                 ta.build()
             }
@@ -814,8 +1041,40 @@ impl PreviewState {
                 if let Some(p) = precision {
                     ni = ni.precision(*p);
                 }
-                if let Some(f) = self.make_event_callback(node, "on_change") {
-                    ni = ni.on_change(move |_: f32| f());
+                let has_val = node.has_validation();
+                let rules: Rc<Vec<FieldRule>> = Rc::new(
+                    node.validation
+                        .iter()
+                        .map(ValidationRule::to_field_rule)
+                        .collect(),
+                );
+                let trigger = node.validation_trigger.to_ui();
+                if has_val {
+                    ni = ni.validation(self.validation.result(id));
+                }
+                let change_cb = self.make_event_callback(node, "on_change");
+                if has_val || change_cb.is_some() {
+                    let val_state = self.validation.clone();
+                    let fid = id.clone();
+                    let rules = rules.clone();
+                    ni = ni.on_change(move |v: f32| {
+                        if has_val {
+                            val_state.on_change(&fid, trigger, &v.to_string(), &rules);
+                        }
+                        if let Some(ref f) = change_cb {
+                            f();
+                        }
+                    });
+                }
+                if has_val {
+                    let val_state = self.validation.clone();
+                    let fid = id.clone();
+                    let rules = rules.clone();
+                    let st = state.clone();
+                    ni = ni.on_blur(move || {
+                        let current = st.get_untracked().to_string();
+                        val_state.on_blur(&fid, trigger, &current, &rules);
+                    });
                 }
                 ni.build()
             }
@@ -830,13 +1089,32 @@ impl PreviewState {
                     .borrow_mut()
                     .bool_sig(&format!("{id}:open"), false);
                 let cb = self.make_event_callback(node, "on_change");
+                let has_val = node.has_validation();
+                let rules: Rc<Vec<FieldRule>> = Rc::new(
+                    node.validation
+                        .iter()
+                        .map(ValidationRule::to_field_rule)
+                        .collect(),
+                );
+                let trigger = node.validation_trigger.to_ui();
                 let opts: Vec<SelectOption> = options
                     .iter()
                     .map(|opt| {
                         let cb = cb.clone();
+                        let val_state = self.validation.clone();
+                        let fid = id.clone();
+                        let rules = rules.clone();
+                        let opt_text = opt.clone();
                         let mut so = select_option(opt);
-                        if let Some(f) = cb {
-                            so = so.on_select(move || f());
+                        if has_val || cb.is_some() {
+                            so = so.on_select(move || {
+                                if has_val {
+                                    val_state.on_change(&fid, trigger, &opt_text, &rules);
+                                }
+                                if let Some(ref f) = cb {
+                                    f();
+                                }
+                            });
                         }
                         so
                     })
@@ -844,6 +1122,22 @@ impl PreviewState {
                 let mut sel = select_items(&opts, &sig, &open).theme(theme);
                 if !placeholder.is_empty() {
                     sel = sel.placeholder(placeholder);
+                }
+                if has_val {
+                    sel = sel.validation(self.validation.result(id));
+                    let val_state = self.validation.clone();
+                    let fid = id.clone();
+                    let rules = rules.clone();
+                    let sig_blur = sig.clone();
+                    let options_blur = options.clone();
+                    sel = sel.on_blur(move || {
+                        let current = sig_blur
+                            .get_untracked()
+                            .and_then(|i| options_blur.get(i))
+                            .map(String::as_str)
+                            .unwrap_or("");
+                        val_state.on_blur(&fid, trigger, current, &rules);
+                    });
                 }
                 sel.build()
             }
@@ -1063,6 +1357,13 @@ impl PreviewState {
     }
 }
 
+fn subtree_has_validation(node: &WidgetNode) -> bool {
+    if node.hidden {
+        return false;
+    }
+    node.has_validation() || node.children.iter().any(subtree_has_validation)
+}
+
 fn apply_nav_op(
     nav: &NavPath<usize>,
     target_idx: usize,
@@ -1253,5 +1554,77 @@ mod tests {
         assert!(stage_b.y >= sep_b.bottom() - 0.5);
         assert!(artboard_b.width > 300.0 && artboard_b.width <= stage_b.width);
         assert!(artboard_b.height > 300.0 && artboard_b.height <= stage_b.height);
+    }
+
+    #[test]
+    fn preview_attaches_tooltips_and_runs_form_validation() {
+        use crate::description::{
+            TooltipConfig, TooltipPlacement, ValidationRule, ValidationTrigger, ValidationType,
+        };
+
+        let email = WidgetNode::new(Widget::TextInput {
+            placeholder: "you@example.com".into(),
+            value: "bad".into(),
+        })
+        .with_tooltip(TooltipConfig {
+            text: "Work email".into(),
+            shortcut: Some("\u{2318}E".into()),
+            placement: TooltipPlacement::Below,
+        })
+        .with_validation(vec![
+            ValidationRule::new(ValidationType::Required, "Email required"),
+            ValidationRule::new(ValidationType::Email, "Enter a valid email"),
+        ])
+        .with_validation_trigger(ValidationTrigger::OnBlur);
+        let email_id = email.id.0.clone();
+
+        let mut proj = Project::new("FormApp");
+        proj.screens[0].root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(email);
+
+        let preview = PreviewState::new(Signal::new(proj));
+        preview.open_at(Some(0));
+
+        // Build tree and confirm tooltip registration is attached in Preview mode.
+        let tree = ViewTree::new(preview.build()).expect("preview tree");
+        let tt_reg = tree
+            .query_user_data::<lumina_ui::overlay::OverlayRegistration>()
+            .find_map(|(_, _, r, _)| match r {
+                lumina_ui::overlay::OverlayRegistration::Tooltip(t) => Some(t.clone()),
+                _ => None,
+            })
+            .expect("tooltip registration should be present in preview");
+        assert_eq!(tt_reg.shortcut.as_deref(), Some("\u{2318}E"));
+        assert_eq!(tt_reg.placement, lumina_ui::overlay::Alignment::Bottom);
+
+        // Validate screen fails on invalid email and surfaces error text on rebuild.
+        let (ok, count) = preview.validate_current_screen();
+        assert!(!ok);
+        assert_eq!(count, 1);
+        assert_eq!(
+            preview.validation.result_untracked(&email_id).message(),
+            Some("Enter a valid email")
+        );
+
+        let err_tree = ViewTree::new(preview.build()).expect("err preview tree");
+        let mut saw_error = false;
+        err_tree.for_each_view(|v| {
+            if v.text_content()
+                .is_some_and(|t| t.text == "Enter a valid email")
+            {
+                saw_error = true;
+            }
+        });
+        assert!(saw_error, "preview should render validation error message");
+
+        // Fixing the field value and re-validating clears the error.
+        preview
+            .widget_state
+            .borrow_mut()
+            .text_state(&email_id, "")
+            .set("alice@example.com");
+        let (ok2, count2) = preview.validate_current_screen();
+        assert!(ok2);
+        assert_eq!(count2, 0);
+        assert!(preview.validation.result_untracked(&email_id).is_valid());
     }
 }

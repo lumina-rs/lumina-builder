@@ -790,7 +790,22 @@ mod tests {
                         placeholder: "Search".to_string(),
                         value: "draft".to_string(),
                     },
-                ),
+                )
+                .with_tooltip(crate::description::TooltipConfig {
+                    text: "Filter settings".to_string(),
+                    shortcut: Some("/".to_string()),
+                    placement: crate::description::TooltipPlacement::Above,
+                })
+                .with_validation(vec![
+                    crate::description::ValidationRule::new(
+                        crate::description::ValidationType::Required,
+                        "Query is required",
+                    ),
+                    crate::description::ValidationRule::new(
+                        crate::description::ValidationType::MinLength { min: 2 },
+                        "At least 2 characters",
+                    ),
+                ]),
                 "on_submit",
                 EventAction::handler("Saved"),
             ),
@@ -802,7 +817,12 @@ mod tests {
                     value: String::new(),
                     rows: Some(4),
                 },
-            ),
+            )
+            .with_validation(vec![crate::description::ValidationRule::new(
+                crate::description::ValidationType::MaxLength { max: 200 },
+                "Keep notes concise",
+            )])
+            .with_validation_trigger(crate::description::ValidationTrigger::OnChange),
             named(
                 "Retries",
                 Widget::NumberInput {
@@ -812,7 +832,15 @@ mod tests {
                     step: Some(1.0),
                     precision: Some(0),
                 },
-            ),
+            )
+            .with_validation(vec![crate::description::ValidationRule::new(
+                crate::description::ValidationType::Range {
+                    min: 0.0,
+                    max: 10.0,
+                },
+                "Must be 0 to 10",
+            )])
+            .with_validation_trigger(crate::description::ValidationTrigger::OnSubmit),
             named("Accent", Widget::ColorPicker),
             wired(
                 named(
@@ -822,7 +850,16 @@ mod tests {
                         selected: Some(0),
                         placeholder: "Pick one".to_string(),
                     },
-                ),
+                )
+                .with_tooltip(crate::description::TooltipConfig {
+                    text: "Hosting region".to_string(),
+                    shortcut: None,
+                    placement: crate::description::TooltipPlacement::Below,
+                })
+                .with_validation(vec![crate::description::ValidationRule::new(
+                    crate::description::ValidationType::Required,
+                    "Choose a region",
+                )]),
                 "on_change",
                 EventAction::handler("Saved"),
             ),
@@ -1817,6 +1854,80 @@ mod tests {
             assert_eq!(
                 single_gen.ui_rs, formatted,
                 "single-mode fallback ui.rs must be rustfmt-clean"
+            );
+        }
+    }
+
+    #[test]
+    fn tooltips_and_form_validation_export_rustfmt_clean() {
+        use crate::description::{
+            TooltipConfig, TooltipPlacement, ValidationRule, ValidationTrigger, ValidationType,
+        };
+
+        let mut project = Project::new("Signup");
+        project.screens[0].root = parent(
+            node(Widget::VStack { gap: Some(8.0) }),
+            vec![
+                named(
+                    "Email",
+                    Widget::TextInput {
+                        placeholder: "you@example.com".into(),
+                        value: String::new(),
+                    },
+                )
+                .with_tooltip(TooltipConfig {
+                    text: "Work email".into(),
+                    shortcut: Some("E".into()),
+                    placement: TooltipPlacement::Right,
+                })
+                .with_validation(vec![
+                    ValidationRule::new(ValidationType::Required, "Email is required"),
+                    ValidationRule::new(ValidationType::Email, "Enter a valid email"),
+                    ValidationRule::new(
+                        ValidationType::Pattern {
+                            pattern: r"@acme\.com$".into(),
+                        },
+                        "Acme only",
+                    ),
+                ])
+                .with_validation_trigger(ValidationTrigger::OnBlur),
+                named(
+                    "Website",
+                    Widget::TextInput {
+                        placeholder: "https://".into(),
+                        value: String::new(),
+                    },
+                )
+                .with_validation(vec![ValidationRule::new(
+                    ValidationType::Url,
+                    "Invalid URL",
+                )])
+                .with_validation_trigger(ValidationTrigger::OnChange),
+            ],
+        );
+
+        let generated = generate(&project).expect("export");
+        assert!(generated.ui_rs.contains("pub validation: ValidationState,"));
+        assert!(generated.ui_rs.contains("Tooltip::new(\"Work email\")"));
+        assert!(generated.ui_rs.contains(".shortcut(\"E\")"));
+        assert!(generated.ui_rs.contains(".placement(Alignment::End)"));
+        assert!(
+            generated
+                .ui_rs
+                .contains("pub fn validate_main(state: &AppState) -> bool")
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("FieldRule::email(\"Enter a valid email\")")
+        );
+        assert!(generated.ui_rs.contains("FieldRule::url(\"Invalid URL\")"));
+        assert!(generated.ui_rs.contains("ValidationTrigger::OnBlur"));
+        assert!(generated.ui_rs.contains("ValidationTrigger::OnChange"));
+        if let Some(formatted) = rustfmt(&generated.ui_rs) {
+            assert_eq!(
+                generated.ui_rs, formatted,
+                "tooltips + validation ui.rs must be rustfmt-clean"
             );
         }
     }

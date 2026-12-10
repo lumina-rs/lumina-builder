@@ -35,6 +35,7 @@ pub struct UiState {
     pub settings_size: Signal<usize>,
     pub settings_volume: Signal<f32>,
     pub settings_search: TextFieldState,
+    pub validation: ValidationState,
     pub settings_api_key: TextFieldState,
     pub settings_notes: TextFieldState,
     pub settings_retries: NumberInputState,
@@ -56,6 +57,7 @@ impl UiState {
             settings_size: Signal::new(1),
             settings_volume: Signal::new(7.5),
             settings_search: TextFieldState::new("draft"),
+            validation: ValidationState::new(),
             settings_api_key: TextFieldState::new(""),
             settings_notes: TextFieldState::new(""),
             settings_retries: NumberInputState::new(3.0),
@@ -217,12 +219,26 @@ fn settings_view(state: &AppState) -> View {
                 move |_| crate::app::saved(&state)
             })
             .build(),
-        text_input(&state.ui.settings_search)
-            .placeholder("Search")
-            .on_submit({
-                let state = state.clone();
-                move |_| crate::app::saved(&state)
-            })
+        Tooltip::new("Filter settings")
+            .shortcut("/")
+            .trigger(
+                text_input(&state.ui.settings_search)
+                    .placeholder("Search")
+                    .validation(state.ui.validation.result("settings_search"))
+                    .on_change({
+                        let state = state.clone();
+                        move |v| validate_settings_search_change(&state, v)
+                    })
+                    .on_blur({
+                        let state = state.clone();
+                        move || validate_settings_search_blur(&state)
+                    })
+                    .on_submit({
+                        let state = state.clone();
+                        move |_| crate::app::saved(&state)
+                    })
+                    .build(),
+            )
             .build(),
         text_input(&state.ui.settings_api_key)
             .placeholder("sk-\u{2026}")
@@ -231,24 +247,40 @@ fn settings_view(state: &AppState) -> View {
         text_area(&state.ui.settings_notes)
             .placeholder("Anything else?")
             .rows(4)
+            .validation(state.ui.validation.result("settings_notes"))
+            .on_change({
+                let state = state.clone();
+                move |v| validate_settings_notes_change(&state, v)
+            })
             .build(),
         number_input(&state.ui.settings_retries)
             .range(0.0, 10.0)
             .step(1.0)
             .precision(0)
+            .validation(state.ui.validation.result("settings_retries"))
             .build(),
         color_picker(&state.ui.settings_accent).build(),
-        select(
-            &["EU", "US"],
-            &state.ui.settings_region,
-            &state.ui.settings_region_open,
-        )
-        .placeholder("Pick one")
-        .on_change({
-            let state = state.clone();
-            move |_, _| crate::app::saved(&state)
-        })
-        .build(),
+        Tooltip::new("Hosting region")
+            .placement(Alignment::Bottom)
+            .trigger(
+                select(
+                    &["EU", "US"],
+                    &state.ui.settings_region,
+                    &state.ui.settings_region_open,
+                )
+                .placeholder("Pick one")
+                .validation(state.ui.validation.result("settings_region"))
+                .on_change({
+                    let state = state.clone();
+                    move |_, v| validate_settings_region_change(&state, v)
+                })
+                .on_blur({
+                    let state = state.clone();
+                    move || validate_settings_region_blur(&state)
+                })
+                .build(),
+            )
+            .build(),
         tabs(&["General", "Advanced"], &state.ui.settings_section).build(),
         button("x")
             .variant(ButtonVariant::Primary)
@@ -361,4 +393,111 @@ fn profile_view(state: &AppState) -> View {
     ])
     .gap(Space::Md)
     .build()
+}
+
+/// Validates every input on the `Settings` screen and returns `true` when all pass.
+#[allow(dead_code)]
+pub fn validate_settings(state: &AppState) -> bool {
+    let validation = &state.ui.validation;
+    let mut valid = true;
+    let settings_search_val = state.ui.settings_search.get_untracked();
+    valid &= validation.validate_field(
+        "settings_search",
+        &settings_search_val,
+        &settings_search_rules(),
+    );
+    let settings_notes_val = state.ui.settings_notes.get_untracked();
+    valid &= validation.validate_field(
+        "settings_notes",
+        &settings_notes_val,
+        &settings_notes_rules(),
+    );
+    let settings_retries_val = state.ui.settings_retries.get_untracked().to_string();
+    valid &= validation.validate_field(
+        "settings_retries",
+        &settings_retries_val,
+        &settings_retries_rules(),
+    );
+    let settings_region_val_opts = &["EU", "US"];
+    let settings_region_val_idx = state.ui.settings_region.get_untracked();
+    let settings_region_val = settings_region_val_idx
+        .and_then(|i| settings_region_val_opts.get(i).copied())
+        .unwrap_or("");
+    valid &= validation.validate_field(
+        "settings_region",
+        settings_region_val,
+        &settings_region_rules(),
+    );
+    valid
+}
+
+fn settings_search_rules() -> Vec<FieldRule> {
+    vec![
+        FieldRule::required("Query is required"),
+        FieldRule::min_length(2, "At least 2 characters"),
+    ]
+}
+
+fn validate_settings_search_change(state: &AppState, value: &str) {
+    state.ui.validation.on_change(
+        "settings_search",
+        ValidationTrigger::OnBlur,
+        value,
+        &settings_search_rules(),
+    );
+}
+
+fn validate_settings_search_blur(state: &AppState) {
+    let value = state.ui.settings_search.get_untracked();
+    state.ui.validation.on_blur(
+        "settings_search",
+        ValidationTrigger::OnBlur,
+        &value,
+        &settings_search_rules(),
+    );
+}
+
+fn settings_notes_rules() -> Vec<FieldRule> {
+    vec![FieldRule::max_length(200, "Keep notes concise")]
+}
+
+fn validate_settings_notes_change(state: &AppState, value: &str) {
+    state.ui.validation.on_change(
+        "settings_notes",
+        ValidationTrigger::OnChange,
+        value,
+        &settings_notes_rules(),
+    );
+}
+
+fn settings_retries_rules() -> Vec<FieldRule> {
+    vec![FieldRule::range(0.0, 10.0, "Must be 0 to 10")]
+}
+
+fn settings_region_rules() -> Vec<FieldRule> {
+    vec![FieldRule::required("Choose a region")]
+}
+
+fn validate_settings_region_change(state: &AppState, value: &str) {
+    state.ui.validation.on_change(
+        "settings_region",
+        ValidationTrigger::OnBlur,
+        value,
+        &settings_region_rules(),
+    );
+    crate::app::saved(state);
+}
+
+fn validate_settings_region_blur(state: &AppState) {
+    let value_opts = &["EU", "US"];
+    let value_idx = state.ui.settings_region.get_untracked();
+    let value = value_idx
+        .and_then(|i| value_opts.get(i).copied())
+        .unwrap_or("");
+    state.ui.validation.on_blur(
+        "settings_region",
+        ValidationTrigger::OnBlur,
+        value,
+        &settings_region_rules(),
+    );
 }

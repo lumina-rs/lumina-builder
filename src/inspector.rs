@@ -16,17 +16,19 @@ use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{
-    self, ColorSwatchState, NumberInputState, SelectOption, TextFieldState, ToastHost,
-    disclosure_group, disclosure_group_controlled, panel, scroll_view, select_items, select_option,
-    text_input,
+    self, ButtonVariant as UiButtonVariant, ColorSwatchState, ControlSize, NumberInputState,
+    SelectOption, TextFieldState, ToastHost, button, disclosure_group, disclosure_group_controlled,
+    panel, scroll_view, select_items, select_option, text_input,
 };
-use lumina_ui::{Radius, ScrollController, ScrollState};
+use lumina_ui::{Radius, ScrollController, ScrollState, Tooltip};
 
+use crate::canvas::resolve_project_theme;
 use crate::description::{
     AlignItems, BadgeVariant, ButtonVariant, ColorValue, Dimension, Edges, EventAction,
     FontWeight as DescFontWeight, ImageFit, JustifyContent, MaterialDef, MaterialPreset,
     MaterialRef, NavMode, NavTransitionKind, NodeStyle, Project, RepeaterBinding, Screen,
-    TableColumnDef, TextTier as DescTextTier, Widget, WidgetNode,
+    TableColumnDef, TextTier as DescTextTier, TooltipConfig, TooltipPlacement, ValidationRule,
+    ValidationTrigger, ValidationType, Widget, WidgetNode,
 };
 use crate::edit;
 use crate::materials::unique_material_name;
@@ -152,11 +154,15 @@ pub struct InspectorState {
     /// Open/closed states for top-level Inspector disclosure groups.
     sec_properties: Signal<bool>,
     sec_repeater: Signal<bool>,
+    sec_tooltip: Signal<bool>,
+    sec_validation: Signal<bool>,
     sec_events: Signal<bool>,
     sec_artboard: Signal<bool>,
     sec_navigation: Signal<bool>,
     sec_wrap_in: Signal<bool>,
     sec_bulk_actions: Signal<bool>,
+    /// Shared signal of node IDs currently previewing their validation error state on the canvas.
+    error_preview_nodes: Signal<HashSet<String>>,
     /// Scroll state for the inspector panel.
     pub scroll: ScrollController,
     /// Optional callback invoked by the Material picker's "Edit in Materials"
@@ -182,14 +188,24 @@ impl InspectorState {
             expanded_style_sections: Signal::new(HashSet::new()),
             sec_properties: Signal::new(true),
             sec_repeater: Signal::new(true),
+            sec_tooltip: Signal::new(false),
+            sec_validation: Signal::new(false),
             sec_events: Signal::new(true),
             sec_artboard: Signal::new(true),
             sec_navigation: Signal::new(true),
             sec_wrap_in: Signal::new(true),
             sec_bulk_actions: Signal::new(true),
+            error_preview_nodes: Signal::new(HashSet::new()),
             scroll: ScrollController::new(0.0, 0.0).key_prefix("inspector"),
             on_edit_material: None,
         }
+    }
+
+    /// Shares the canvas's error-state preview signal so the Validation
+    /// section's toggle drives design-time error styling on the canvas (§1.21).
+    pub fn with_error_preview(mut self, error_preview_nodes: Signal<HashSet<String>>) -> Self {
+        self.error_preview_nodes = error_preview_nodes;
+        self
     }
 
     /// Registers a callback that opens the dedicated Materials view for the
@@ -307,6 +323,8 @@ impl InspectorState {
                 self.scroll.scroll_signal().set(ScrollState::new());
                 self.expanded_style_sections
                     .set_quiet(initial_expanded_style_sections(&node.style));
+                self.sec_tooltip.set_quiet(node.has_tooltip());
+                self.sec_validation.set_quiet(node.has_validation());
             }
         }
 
@@ -363,6 +381,45 @@ impl InspectorState {
                 "Repeater",
                 &self.sec_repeater,
                 rep_editors,
+                &*theme,
+            ));
+        }
+
+        // Validation section (input widgets only — §1.21)
+        if node.widget.supports_validation() {
+            let val_editors = build_validation_editors(
+                &edits,
+                &self.cache,
+                id,
+                &node.widget,
+                &node.validation,
+                node.validation_trigger,
+                &self.error_preview_nodes,
+                &*theme,
+            );
+            primary_groups.push(section_disclosure(
+                "Validation",
+                &self.sec_validation,
+                val_editors,
+                &*theme,
+            ));
+        }
+
+        // Tooltip section (any widget — §1.20)
+        {
+            let app_theme = resolve_project_theme(&proj);
+            let tt_editors = build_tooltip_editors(
+                &edits,
+                &self.cache,
+                id,
+                node.tooltip.as_ref(),
+                &*theme,
+                &*app_theme,
+            );
+            primary_groups.push(section_disclosure(
+                "Tooltip",
+                &self.sec_tooltip,
+                tt_editors,
                 &*theme,
             ));
         }
@@ -4238,6 +4295,643 @@ fn build_repeater_editors(
 }
 
 // =============================================================================
+// Tooltip Editors (§1.20)
+// =============================================================================
+
+fn build_tooltip_editors(
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    node_id: &str,
+    tooltip: Option<&TooltipConfig>,
+    theme: &dyn lumina_ui::theme::Theme,
+    app_theme: &dyn lumina_ui::theme::Theme,
+) -> Vec<View> {
+    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
+    let tc = theme.colors();
+    let mut items = Vec::new();
+
+    let current_text = tooltip.map(|t| t.text.as_str()).unwrap_or("");
+    let current_shortcut = tooltip.and_then(|t| t.shortcut.as_deref()).unwrap_or("");
+    let current_placement = tooltip.map(|t| t.placement).unwrap_or_default();
+
+    // Tooltip text
+    let text_state = cache
+        .borrow_mut()
+        .text_state("__tooltip_text__", current_text);
+    items.push(
+        vstack(vec![
+            label("Message")
+                .typography(body)
+                .color(tc.text_secondary)
+                .build(),
+            text_input(&text_state)
+                .placeholder("Hover tooltip text\u{2026}")
+                .on_change({
+                    let doc = doc.clone();
+                    let id = node_id.to_string();
+                    move |new_text: &str| {
+                        let text = new_text.to_string();
+                        doc.update_node(&id, move |node| {
+                            if text.is_empty()
+                                && node
+                                    .tooltip
+                                    .as_ref()
+                                    .and_then(|t| t.shortcut.as_deref())
+                                    .unwrap_or("")
+                                    .is_empty()
+                            {
+                                node.tooltip = None;
+                            } else {
+                                let cfg = node.tooltip.get_or_insert_with(TooltipConfig::default);
+                                cfg.text = text.clone();
+                            }
+                        });
+                    }
+                })
+                .build(),
+        ])
+        .gap(Space::Xs)
+        .build(),
+    );
+
+    // Shortcut hint
+    let sc_state = cache
+        .borrow_mut()
+        .text_state("__tooltip_shortcut__", current_shortcut);
+    items.push(
+        vstack(vec![
+            label("Shortcut Hint")
+                .typography(body)
+                .color(tc.text_secondary)
+                .build(),
+            text_input(&sc_state)
+                .placeholder("e.g. \u{2318}S")
+                .on_change({
+                    let doc = doc.clone();
+                    let id = node_id.to_string();
+                    move |new_sc: &str| {
+                        let sc = new_sc.trim().to_string();
+                        doc.update_node(&id, move |node| {
+                            if sc.is_empty() {
+                                if let Some(cfg) = &mut node.tooltip {
+                                    cfg.shortcut = None;
+                                    if cfg.text.is_empty() {
+                                        node.tooltip = None;
+                                    }
+                                }
+                            } else {
+                                let cfg = node.tooltip.get_or_insert_with(TooltipConfig::default);
+                                cfg.shortcut = Some(sc.clone());
+                            }
+                        });
+                    }
+                })
+                .build(),
+        ])
+        .gap(Space::Xs)
+        .build(),
+    );
+
+    // Placement picker
+    let placement_idx = TooltipPlacement::ALL
+        .iter()
+        .position(|p| *p == current_placement)
+        .unwrap_or(0);
+    let placement_sig = cache
+        .borrow_mut()
+        .enum_signal("__tooltip_placement__", placement_idx);
+    let placement_open = cache
+        .borrow_mut()
+        .bool_signal("__tooltip_placement_open__", false);
+    let placement_opts: Vec<SelectOption> = TooltipPlacement::ALL
+        .iter()
+        .map(|&placement| {
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            select_option(placement.label()).on_select(move || {
+                doc.update_node(&id, move |node| {
+                    let cfg = node.tooltip.get_or_insert_with(TooltipConfig::default);
+                    cfg.placement = placement;
+                });
+            })
+        })
+        .collect();
+    items.push(
+        vstack(vec![
+            label("Placement")
+                .typography(body)
+                .color(tc.text_secondary)
+                .build(),
+            select_items(&placement_opts, &placement_sig, &placement_open)
+                .theme(theme)
+                .build()
+                .with_style(|s| s.width_percent(100.0)),
+        ])
+        .gap(Space::Xs)
+        .build(),
+    );
+
+    // Inline themed preview & Clear action when configured
+    if let Some(cfg) = tooltip.filter(|t| t.is_active()) {
+        let preview_bubble = Tooltip::preview_view(&cfg.text, cfg.shortcut.as_deref(), app_theme);
+        let preview_box = View::new()
+            .key("inspector-tooltip-preview")
+            .style(
+                Style::new()
+                    .width_percent(100.0)
+                    .padding(Space::Sm)
+                    .background(tc.surface_elevated)
+                    .border(1.0, tc.border)
+                    .corner_radius(Radius::Sm)
+                    .row()
+                    .align(lumina::AlignItems::Center)
+                    .justify(lumina::JustifyContent::Center),
+            )
+            .child(preview_bubble);
+
+        items.push(
+            vstack(vec![
+                hstack(vec![
+                    label("Preview")
+                        .typography(small)
+                        .color(tc.text_secondary)
+                        .build(),
+                    spacer().into(),
+                    button("Clear")
+                        .variant(UiButtonVariant::Ghost)
+                        .size(ControlSize::Small)
+                        .build()
+                        .on_click({
+                            let doc = doc.clone();
+                            let id = node_id.to_string();
+                            move || {
+                                doc.update_node(&id, |node| {
+                                    node.tooltip = None;
+                                });
+                            }
+                        }),
+                ])
+                .build()
+                .with_style(|s| s.width_percent(100.0)),
+                preview_box,
+            ])
+            .gap(Space::Xs)
+            .build(),
+        );
+    }
+
+    items
+}
+
+// =============================================================================
+// Validation Editors (§1.21)
+// =============================================================================
+
+#[allow(clippy::too_many_arguments)]
+fn build_validation_editors(
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    node_id: &str,
+    widget: &Widget,
+    rules: &[ValidationRule],
+    trigger: ValidationTrigger,
+    error_preview_nodes: &Signal<HashSet<String>>,
+    theme: &dyn lumina_ui::theme::Theme,
+) -> Vec<View> {
+    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
+    let tc = theme.colors();
+    let mut items = Vec::new();
+
+    // Design-time error state preview toggle on canvas
+    if !rules.is_empty() {
+        let preview_on = error_preview_nodes.get().contains(node_id);
+        items.push(
+            widgets::checkbox(preview_on, "Preview error state")
+                .build()
+                .key("inspector-validation-error-preview")
+                .on_click_event({
+                    let sig = error_preview_nodes.clone();
+                    let id = node_id.to_string();
+                    move |_| {
+                        sig.update(|set| {
+                            if !set.remove(&id) {
+                                set.insert(id.clone());
+                            }
+                        });
+                        EventResult::Consume
+                    }
+                }),
+        );
+    }
+
+    // Individual rule cards
+    for (idx, rule) in rules.iter().enumerate() {
+        let mut card_items: Vec<View> = Vec::new();
+
+        // Header row: rule type picker + remove button
+        let type_idx = rule.rule.picker_index();
+        let type_sig = cache
+            .borrow_mut()
+            .enum_signal(&format!("__val_type_{idx}__"), type_idx);
+        let type_open = cache
+            .borrow_mut()
+            .bool_signal(&format!("__val_type_open_{idx}__"), false);
+        let type_opts: Vec<SelectOption> = ValidationType::PICKER_LABELS
+            .iter()
+            .enumerate()
+            .map(|(opt_idx, &opt_label)| {
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                select_option(opt_label).on_select(move || {
+                    doc.update_node(&id, move |node| {
+                        if let Some(existing) = node.validation.get_mut(idx) {
+                            let prev_default = existing.rule.default_message();
+                            let new_type = ValidationType::from_picker_index(opt_idx);
+                            let next_default = new_type.default_message();
+                            if existing.message.is_empty() || existing.message == prev_default {
+                                existing.message = next_default;
+                            }
+                            existing.rule = new_type;
+                        }
+                    });
+                })
+            })
+            .collect();
+
+        let type_select = select_items(&type_opts, &type_sig, &type_open)
+            .size(ControlSize::Small)
+            .theme(theme)
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+
+        let remove_btn = button("\u{00D7}")
+            .variant(UiButtonVariant::Ghost)
+            .size(ControlSize::Small)
+            .build()
+            .on_click({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                let preview_sig = error_preview_nodes.clone();
+                move || {
+                    let preview_sig = preview_sig.clone();
+                    let target_id = id.clone();
+                    doc.update_node(&id, move |node| {
+                        if idx < node.validation.len() {
+                            node.validation.remove(idx);
+                        }
+                        if node.validation.is_empty() {
+                            preview_sig.update(|set| {
+                                set.remove(&target_id);
+                            });
+                        }
+                    });
+                }
+            })
+            .label("Remove validation rule");
+
+        card_items.push(
+            hstack(vec![type_select, remove_btn])
+                .gap(Space::Xs)
+                .build()
+                .with_style(|s| s.width_percent(100.0)),
+        );
+
+        // Rule-specific parameter editor
+        match &rule.rule {
+            ValidationType::MinLength { min } => {
+                let min_num = cache
+                    .borrow_mut()
+                    .number_state(&format!("__val_min_len_{idx}__"), *min as f32);
+                card_items.push(
+                    hstack(vec![
+                        label("Min chars")
+                            .typography(small)
+                            .color(tc.text_secondary)
+                            .build(),
+                        spacer().into(),
+                        widgets::number_input(&min_num)
+                            .range(0.0, 10_000.0)
+                            .step(1.0)
+                            .width(88.0)
+                            .on_change({
+                                let doc = doc.clone();
+                                let id = node_id.to_string();
+                                move |val: f32| {
+                                    let min_val = val.max(0.0).round() as usize;
+                                    doc.update_node(&id, move |node| {
+                                        if let Some(r) = node.validation.get_mut(idx) {
+                                            let prev_def = r.rule.default_message();
+                                            r.rule = ValidationType::MinLength { min: min_val };
+                                            if r.message == prev_def {
+                                                r.message = r.rule.default_message();
+                                            }
+                                        }
+                                    });
+                                }
+                            })
+                            .build(),
+                    ])
+                    .gap(Space::Xs)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0)),
+                );
+            }
+            ValidationType::MaxLength { max } => {
+                let max_num = cache
+                    .borrow_mut()
+                    .number_state(&format!("__val_max_len_{idx}__"), *max as f32);
+                card_items.push(
+                    hstack(vec![
+                        label("Max chars")
+                            .typography(small)
+                            .color(tc.text_secondary)
+                            .build(),
+                        spacer().into(),
+                        widgets::number_input(&max_num)
+                            .range(1.0, 10_000.0)
+                            .step(1.0)
+                            .width(88.0)
+                            .on_change({
+                                let doc = doc.clone();
+                                let id = node_id.to_string();
+                                move |val: f32| {
+                                    let max_val = val.max(1.0).round() as usize;
+                                    doc.update_node(&id, move |node| {
+                                        if let Some(r) = node.validation.get_mut(idx) {
+                                            let prev_def = r.rule.default_message();
+                                            r.rule = ValidationType::MaxLength { max: max_val };
+                                            if r.message == prev_def {
+                                                r.message = r.rule.default_message();
+                                            }
+                                        }
+                                    });
+                                }
+                            })
+                            .build(),
+                    ])
+                    .gap(Space::Xs)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0)),
+                );
+            }
+            ValidationType::Pattern { pattern } => {
+                let pat_state = cache
+                    .borrow_mut()
+                    .text_state(&format!("__val_pattern_{idx}__"), pattern);
+                let mut pat_input = text_input(&pat_state)
+                    .placeholder(r"^\S+@\S+\.\S+$")
+                    .on_change({
+                        let doc = doc.clone();
+                        let id = node_id.to_string();
+                        move |new_pat: &str| {
+                            let pat = new_pat.to_string();
+                            doc.update_node(&id, move |node| {
+                                if let Some(r) = node.validation.get_mut(idx) {
+                                    r.rule = ValidationType::Pattern {
+                                        pattern: pat.clone(),
+                                    };
+                                }
+                            });
+                        }
+                    });
+                if !pattern.is_empty() && !lumina_ui::is_valid_regex(pattern) {
+                    pat_input = pat_input.validation(lumina_ui::ValidationResult::Error(
+                        "Invalid regular expression".into(),
+                    ));
+                }
+                card_items.push(
+                    vstack(vec![
+                        label("Regex Pattern")
+                            .typography(small)
+                            .color(tc.text_secondary)
+                            .build(),
+                        pat_input.build(),
+                    ])
+                    .gap(Space::Xs)
+                    .build(),
+                );
+            }
+            ValidationType::Range { min, max } => {
+                let min_num = cache
+                    .borrow_mut()
+                    .number_state(&format!("__val_range_min_{idx}__"), *min as f32);
+                let max_num = cache
+                    .borrow_mut()
+                    .number_state(&format!("__val_range_max_{idx}__"), *max as f32);
+                let min_col = vstack(vec![
+                    label("Min")
+                        .typography(small)
+                        .color(tc.text_secondary)
+                        .build(),
+                    widgets::number_input(&min_num)
+                        .range(NUMBER.min, NUMBER.max)
+                        .step(1.0)
+                        .on_change({
+                            let doc = doc.clone();
+                            let id = node_id.to_string();
+                            move |val: f32| {
+                                let lo = f64::from(val);
+                                doc.update_node(&id, move |node| {
+                                    if let Some(r) = node.validation.get_mut(idx)
+                                        && let ValidationType::Range { min, max } = &mut r.rule
+                                    {
+                                        let prev_def = ValidationType::Range {
+                                            min: *min,
+                                            max: *max,
+                                        }
+                                        .default_message();
+                                        *min = lo;
+                                        if *max < *min {
+                                            *max = *min;
+                                        }
+                                        if r.message == prev_def {
+                                            r.message = r.rule.default_message();
+                                        }
+                                    }
+                                });
+                            }
+                        })
+                        .build()
+                        .with_style(|s| s.width_percent(100.0)),
+                ])
+                .gap(Space::Xs)
+                .build()
+                .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+
+                let max_col = vstack(vec![
+                    label("Max")
+                        .typography(small)
+                        .color(tc.text_secondary)
+                        .build(),
+                    widgets::number_input(&max_num)
+                        .range(NUMBER.min, NUMBER.max)
+                        .step(1.0)
+                        .on_change({
+                            let doc = doc.clone();
+                            let id = node_id.to_string();
+                            move |val: f32| {
+                                let hi = f64::from(val);
+                                doc.update_node(&id, move |node| {
+                                    if let Some(r) = node.validation.get_mut(idx)
+                                        && let ValidationType::Range { min, max } = &mut r.rule
+                                    {
+                                        let prev_def = ValidationType::Range {
+                                            min: *min,
+                                            max: *max,
+                                        }
+                                        .default_message();
+                                        *max = hi;
+                                        if *min > *max {
+                                            *min = *max;
+                                        }
+                                        if r.message == prev_def {
+                                            r.message = r.rule.default_message();
+                                        }
+                                    }
+                                });
+                            }
+                        })
+                        .build()
+                        .with_style(|s| s.width_percent(100.0)),
+                ])
+                .gap(Space::Xs)
+                .build()
+                .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+
+                card_items.push(
+                    hstack(vec![min_col, max_col])
+                        .gap(Space::Sm)
+                        .build()
+                        .with_style(|s| s.width_percent(100.0)),
+                );
+            }
+            ValidationType::Required | ValidationType::Email | ValidationType::Url => {}
+        }
+
+        // Error message field
+        let msg_state = cache
+            .borrow_mut()
+            .text_state(&format!("__val_msg_{idx}__"), &rule.message);
+        card_items.push(
+            vstack(vec![
+                label("Error Message")
+                    .typography(small)
+                    .color(tc.text_secondary)
+                    .build(),
+                text_input(&msg_state)
+                    .placeholder(rule.rule.default_message())
+                    .on_change({
+                        let doc = doc.clone();
+                        let id = node_id.to_string();
+                        move |new_msg: &str| {
+                            let msg = new_msg.to_string();
+                            doc.update_node(&id, move |node| {
+                                if let Some(r) = node.validation.get_mut(idx) {
+                                    r.message = msg.clone();
+                                }
+                            });
+                        }
+                    })
+                    .build(),
+            ])
+            .gap(Space::Xs)
+            .build(),
+        );
+
+        items.push(
+            View::new()
+                .style(
+                    Style::new()
+                        .width_percent(100.0)
+                        .column()
+                        .gap(Space::Sm)
+                        .padding(Space::Sm)
+                        .background(tc.surface_elevated)
+                        .border(1.0, tc.border)
+                        .corner_radius(Radius::Sm),
+                )
+                .children(card_items),
+        );
+    }
+
+    // "+ Add Rule" button
+    let is_number_input = matches!(widget, Widget::NumberInput { .. });
+    items.push(
+        button("+ Add Rule")
+            .variant(UiButtonVariant::Secondary)
+            .size(ControlSize::Small)
+            .build()
+            .with_style(|s| s.width_percent(100.0))
+            .on_click({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                move || {
+                    doc.update_node(&id, move |node| {
+                        let has_required = node
+                            .validation
+                            .iter()
+                            .any(|r| matches!(r.rule, ValidationType::Required));
+                        let next_type = if !has_required {
+                            ValidationType::Required
+                        } else if is_number_input {
+                            ValidationType::Range {
+                                min: 0.0,
+                                max: 100.0,
+                            }
+                        } else {
+                            ValidationType::MinLength { min: 3 }
+                        };
+                        node.validation
+                            .push(ValidationRule::with_default_message(next_type));
+                    });
+                }
+            }),
+    );
+
+    // Trigger picker (shown once at least one rule exists)
+    if !rules.is_empty() {
+        let trig_idx = ValidationTrigger::ALL
+            .iter()
+            .position(|t| *t == trigger)
+            .unwrap_or(1);
+        let trig_sig = cache.borrow_mut().enum_signal("__val_trigger__", trig_idx);
+        let trig_open = cache
+            .borrow_mut()
+            .bool_signal("__val_trigger_open__", false);
+        let trig_opts: Vec<SelectOption> = ValidationTrigger::ALL
+            .iter()
+            .map(|&t| {
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                select_option(t.label()).on_select(move || {
+                    doc.update_node(&id, move |node| {
+                        node.validation_trigger = t;
+                    });
+                })
+            })
+            .collect();
+        items.push(
+            vstack(vec![
+                label("Validate Trigger")
+                    .typography(body)
+                    .color(tc.text_secondary)
+                    .build(),
+                select_items(&trig_opts, &trig_sig, &trig_open)
+                    .theme(theme)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0)),
+            ])
+            .gap(Space::Xs)
+            .build(),
+        );
+    }
+
+    items
+}
+
+// =============================================================================
 // Event Editors
 // =============================================================================
 
@@ -5361,5 +6055,62 @@ mod tests {
             }
         });
         assert!(field_count >= 2, "expected Name and Text fields");
+    }
+
+    #[test]
+    fn tooltip_and_validation_sections_render_and_preview_cleanly() {
+        let inspecting = Inspecting::new(Widget::TextInput {
+            placeholder: "you@example.com".into(),
+            value: String::new(),
+        });
+        let node_id = inspecting.id.clone();
+        inspecting.project.update(|proj| {
+            if let Some(node) = proj.screens[0].root.find_node_mut(&node_id) {
+                node.tooltip = Some(TooltipConfig {
+                    text: "Work email".into(),
+                    shortcut: Some("\u{2318}E".into()),
+                    placement: TooltipPlacement::Below,
+                });
+                node.validation = vec![
+                    ValidationRule::new(ValidationType::Required, "Email required"),
+                    ValidationRule::new(ValidationType::Email, "Invalid email"),
+                ];
+            }
+        });
+        inspecting.inspector.sec_tooltip.set(true);
+        inspecting.inspector.sec_validation.set(true);
+
+        let root = View::new()
+            .style(Style::new().width(320.0).height(2400.0))
+            .child(inspecting.inspector.build());
+        let mut tree = ViewTree::new(root).expect("inspector view");
+        tree.compute_layout_with_text(320.0, 2400.0, &mut FlatMeasurer)
+            .expect("layout");
+
+        let mut labels = Vec::new();
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::DisclosureTriangle
+                && let Some(lbl) = v.a11y().label.as_deref()
+            {
+                labels.push(lbl.to_string());
+            }
+        });
+        assert!(
+            labels.iter().any(|l| l == "Tooltip"),
+            "missing Tooltip section: {labels:?}"
+        );
+        assert!(
+            labels.iter().any(|l| l == "Validation"),
+            "missing Validation section: {labels:?}"
+        );
+        assert!(
+            tree.view_by_key("inspector-tooltip-preview").is_some(),
+            "tooltip inline preview should render when tooltip text is non-empty"
+        );
+        assert!(
+            tree.view_by_key("inspector-validation-error-preview")
+                .is_some(),
+            "error preview toggle should render when validation rules exist"
+        );
     }
 }

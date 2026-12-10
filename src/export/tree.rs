@@ -22,7 +22,8 @@
 
 use crate::description::{
     BadgeVariant, ButtonVariant, ColorValue, Dimension, Edges, FontWeight, MaterialDef,
-    MaterialRef, NodeStyle, TableColumnDef, TextTier, Widget, WidgetNode,
+    MaterialRef, NodeStyle, TableColumnDef, TextTier, TooltipPlacement, ValidationRule,
+    ValidationTrigger, ValidationType, Widget, WidgetNode,
 };
 use crate::materials::emit_material_expr;
 
@@ -41,6 +42,34 @@ pub(super) struct UiField {
     pub(super) ty: String,
     /// The expression `UiState::new` seeds it with.
     pub(super) init: String,
+}
+
+/// How a validated input reads its current string value from `state: &AppState`.
+#[derive(Debug, Clone)]
+pub(super) enum ValidatedInputKind {
+    Text {
+        field_path: String,
+    },
+    Number {
+        field_path: String,
+    },
+    Select {
+        field_path: String,
+        options: Vec<String>,
+    },
+}
+
+/// Metadata collected while lowering one validated input widget so `codegen.rs`
+/// can emit its rule list, change/blur helpers, and screen-level `validate_*()`.
+#[derive(Debug, Clone)]
+pub(super) struct ValidatedField {
+    pub(super) screen_idx: usize,
+    pub(super) field_key: String,
+    pub(super) state_field: String,
+    pub(super) trigger: ValidationTrigger,
+    pub(super) kind: ValidatedInputKind,
+    pub(super) on_change_event: Option<LoweredEvent>,
+    pub(super) rules: Vec<Expr>,
 }
 
 /// A screen's lowered body, plus what the enclosing function must provide.
@@ -93,6 +122,8 @@ pub(super) struct Lowerer<'a> {
     materials: &'a std::collections::BTreeMap<String, MaterialDef>,
     fields: Vec<UiField>,
     field_names: Deduper,
+    validation_field: Option<String>,
+    validated_fields: Vec<ValidatedField>,
     placeholders: bool,
 }
 
@@ -111,6 +142,8 @@ impl<'a> Lowerer<'a> {
             materials: &project.materials,
             fields: Vec::new(),
             field_names: Deduper::new(),
+            validation_field: None,
+            validated_fields: Vec::new(),
             placeholders: false,
         }
     }
@@ -136,19 +169,42 @@ impl<'a> Lowerer<'a> {
         &self.fields
     }
 
+    /// The validated input fields recorded across screens, in encounter order.
+    pub(super) fn validated_fields(&self) -> &[ValidatedField] {
+        &self.validated_fields
+    }
+
     /// Whether any node lowered to a stand-in rather than the widget itself,
     /// which the generated header warns the reader about.
     pub(super) fn has_placeholders(&self) -> bool {
         self.placeholders
     }
 
+    /// Ensures `UiState` owns a `ValidationState` field and returns its name.
+    fn ensure_validation_field(&mut self, ctx: &mut NodeContext) -> String {
+        ctx.uses_state = true;
+        if let Some(ref name) = self.validation_field {
+            return name.clone();
+        }
+        let name = self.field_names.unique("validation");
+        self.fields.push(UiField {
+            name: name.clone(),
+            ty: "ValidationState".to_string(),
+            init: "ValidationState::new()".to_string(),
+        });
+        self.validation_field = Some(name.clone());
+        name
+    }
+
     /// Lowers one screen's root node to the body of its view function.
     pub(super) fn screen(
         &mut self,
+        screen_idx: usize,
         screen: &crate::description::Screen,
     ) -> Result<LoweredTree, ExportError> {
         let before = self.fields.len();
         let mut ctx = NodeContext {
+            screen_idx,
             screen: &screen.name,
             needs_theme: false,
             uses_state: false,
@@ -194,7 +250,7 @@ impl<'a> Lowerer<'a> {
             None => expr,
         };
 
-        Ok(match self.tier_binding(&node.style, node) {
+        let expr = match self.tier_binding(&node.style, node) {
             Some(stmt) => {
                 ctx.needs_theme = true;
                 Expr::Block {
@@ -203,7 +259,25 @@ impl<'a> Lowerer<'a> {
                 }
             }
             None => expr,
-        })
+        };
+
+        Ok(
+            if let Some(cfg) = node.tooltip.as_ref().filter(|t| t.is_active()) {
+                let mut tt = Expr::call("Tooltip::new", vec![string(&cfg.text)]);
+                if let Some(sc) = cfg.shortcut.as_deref().filter(|s| !s.is_empty()) {
+                    tt = tt.method("shortcut", vec![string(sc)]);
+                }
+                if cfg.placement != TooltipPlacement::Above {
+                    tt = tt.method(
+                        "placement",
+                        vec![Expr::atom(cfg.placement.alignment_expr())],
+                    );
+                }
+                tt.method("trigger", vec![expr]).method0("build")
+            } else {
+                expr
+            },
+        )
     }
 
     /// Lowers a widget to its builder chain, consuming the events it can carry.
@@ -455,7 +529,20 @@ impl<'a> Lowerer<'a> {
                 if disabled {
                     e = e.method("disabled", vec![Expr::atom("true")]);
                 }
-                if let Some(event) = wired.take("on_change") {
+                let on_change = wired.take("on_change");
+                if node.has_validation() {
+                    e = self.attach_validation(
+                        e,
+                        node,
+                        ctx,
+                        &field,
+                        ValidatedInputKind::Text {
+                            field_path: field.clone(),
+                        },
+                        on_change,
+                        "move |v|",
+                    );
+                } else if let Some(event) = on_change {
                     e = e.method("on_change", vec![handler(&event, "move |_|")]);
                 }
                 if let Some(event) = wired.take("on_submit") {
@@ -484,7 +571,20 @@ impl<'a> Lowerer<'a> {
                 if disabled {
                     e = e.method("disabled", vec![Expr::atom("true")]);
                 }
-                if let Some(event) = wired.take("on_change") {
+                let on_change = wired.take("on_change");
+                if node.has_validation() {
+                    e = self.attach_validation(
+                        e,
+                        node,
+                        ctx,
+                        &field,
+                        ValidatedInputKind::Text {
+                            field_path: field.clone(),
+                        },
+                        on_change,
+                        "move |v|",
+                    );
+                } else if let Some(event) = on_change {
                     e = e.method("on_change", vec![handler(&event, "move |_|")]);
                 }
                 e.method0("build")
@@ -515,7 +615,20 @@ impl<'a> Lowerer<'a> {
                 if disabled {
                     e = e.method("disabled", vec![Expr::atom("true")]);
                 }
-                if let Some(event) = wired.take("on_change") {
+                let on_change = wired.take("on_change");
+                if node.has_validation() {
+                    e = self.attach_validation(
+                        e,
+                        node,
+                        ctx,
+                        &field,
+                        ValidatedInputKind::Number {
+                            field_path: field.clone(),
+                        },
+                        on_change,
+                        "move |v|",
+                    );
+                } else if let Some(event) = on_change {
                     e = e.method("on_change", vec![handler(&event, "move |_|")]);
                 }
                 e.method0("build")
@@ -557,7 +670,21 @@ impl<'a> Lowerer<'a> {
                 if disabled {
                     e = e.method("disabled", vec![Expr::atom("true")]);
                 }
-                if let Some(event) = wired.take("on_change") {
+                let on_change = wired.take("on_change");
+                if node.has_validation() {
+                    e = self.attach_validation(
+                        e,
+                        node,
+                        ctx,
+                        &field,
+                        ValidatedInputKind::Select {
+                            field_path: field.clone(),
+                            options: options.clone(),
+                        },
+                        on_change,
+                        "move |_, v|",
+                    );
+                } else if let Some(event) = on_change {
                     e = e.method("on_change", vec![handler(&event, "move |_, _|")]);
                 }
                 e.method0("build")
@@ -998,6 +1125,88 @@ impl<'a> Lowerer<'a> {
         out
     }
 
+    /// Attaches `.validation(...)`, `.on_change(...)`, and `.on_blur(...)`
+    /// builder calls for a validated input and registers its helper metadata.
+    #[allow(clippy::too_many_arguments)]
+    fn attach_validation(
+        &mut self,
+        mut expr: Expr,
+        node: &WidgetNode,
+        ctx: &mut NodeContext,
+        field_path: &str,
+        kind: ValidatedInputKind,
+        on_change_event: Option<LoweredEvent>,
+        change_params: &str,
+    ) -> Expr {
+        let state_field = self.ensure_validation_field(ctx);
+        let field_key = field_path
+            .strip_prefix("state.ui.")
+            .unwrap_or(field_path)
+            .to_string();
+        let trigger = node.validation_trigger;
+        let rules: Vec<Expr> = node.validation.iter().map(lower_validation_rule).collect();
+
+        expr = expr.method(
+            "validation",
+            vec![Expr::call(
+                format!("state.ui.{state_field}.result"),
+                vec![string(&field_key)],
+            )],
+        );
+
+        let needs_change_helper = trigger != ValidationTrigger::OnSubmit;
+        let stored_on_change = if needs_change_helper {
+            let call = Expr::Block {
+                stmts: vec!["let state = state.clone();".to_string()],
+                tail: Box::new(Expr::Closure {
+                    params: change_params.to_string(),
+                    body: Box::new(Expr::call(
+                        format!("validate_{field_key}_change"),
+                        vec![Expr::atom("&state"), Expr::atom("v")],
+                    )),
+                }),
+            };
+            expr = expr.method("on_change", vec![call]);
+            on_change_event
+        } else {
+            if let Some(event) = on_change_event {
+                let ignore_params = if change_params == "move |_, v|" {
+                    "move |_, _|"
+                } else {
+                    "move |_|"
+                };
+                expr = expr.method("on_change", vec![handler(&event, ignore_params)]);
+            }
+            None
+        };
+
+        if trigger == ValidationTrigger::OnBlur {
+            let blur = Expr::Block {
+                stmts: vec!["let state = state.clone();".to_string()],
+                tail: Box::new(Expr::Closure {
+                    params: "move ||".to_string(),
+                    body: Box::new(Expr::call(
+                        format!("validate_{field_key}_blur"),
+                        vec![Expr::atom("&state")],
+                    )),
+                }),
+            };
+            expr = expr.method("on_blur", vec![blur]);
+        }
+
+        self.validated_fields.push(ValidatedField {
+            screen_idx: ctx.screen_idx,
+            field_key,
+            state_field,
+            trigger,
+            kind,
+            on_change_event: stored_on_change,
+            rules,
+        });
+
+        expr
+    }
+
     /// The `let ts = …` line a control needs when it names a type-ramp tier,
     /// or `None` when its text needs no resolved style.
     fn tier_binding(&self, style: &NodeStyle, node: &WidgetNode) -> Option<String> {
@@ -1009,6 +1218,7 @@ impl<'a> Lowerer<'a> {
 
 /// What the enclosing view function has to provide for the node being lowered.
 struct NodeContext<'a> {
+    screen_idx: usize,
     screen: &'a str,
     needs_theme: bool,
     uses_state: bool,
@@ -1305,6 +1515,38 @@ fn float(value: f32) -> String {
     }
 }
 
+fn float64(value: f64) -> String {
+    if value == value.trunc() && value.is_finite() {
+        format!("{value:.1}")
+    } else {
+        value.to_string()
+    }
+}
+
+fn lower_validation_rule(rule: &ValidationRule) -> Expr {
+    let msg = string(&rule.message);
+    match &rule.rule {
+        ValidationType::Required => Expr::call("FieldRule::required", vec![msg]),
+        ValidationType::MinLength { min } => Expr::call(
+            "FieldRule::min_length",
+            vec![Expr::atom(min.to_string()), msg],
+        ),
+        ValidationType::MaxLength { max } => Expr::call(
+            "FieldRule::max_length",
+            vec![Expr::atom(max.to_string()), msg],
+        ),
+        ValidationType::Pattern { pattern } => {
+            Expr::call("FieldRule::pattern", vec![string(pattern), msg])
+        }
+        ValidationType::Email => Expr::call("FieldRule::email", vec![msg]),
+        ValidationType::Url => Expr::call("FieldRule::url", vec![msg]),
+        ValidationType::Range { min, max } => Expr::call(
+            "FieldRule::range",
+            vec![Expr::atom(float64(*min)), Expr::atom(float64(*max)), msg],
+        ),
+    }
+}
+
 /// The stand-in for a widget whose content the description cannot yet carry
 /// into a crate: an image with no asset pipeline behind it, an icon name with
 /// no icon set to resolve it, or a custom widget with no type to instantiate
@@ -1343,7 +1585,7 @@ mod tests {
         let transitions = TransitionPlan::build(&project, &idents);
         let mut lowerer = Lowerer::new(&project, &idents, &transitions);
         let tree = lowerer
-            .screen(&project.screens[0])
+            .screen(0, &project.screens[0])
             .expect("the fixture lowers");
         (tree.view.render(4), lowerer.fields().to_vec())
     }
@@ -1603,7 +1845,7 @@ mod tests {
         let idents = IdentMap::build(&project);
         let transitions = TransitionPlan::build(&project, &idents);
         let err = Lowerer::new(&project, &idents, &transitions)
-            .screen(&project.screens[0])
+            .screen(0, &project.screens[0])
             .unwrap_err();
         assert!(
             matches!(&err, ExportError::UnsupportedEvent { source_screen, event_name, widget }

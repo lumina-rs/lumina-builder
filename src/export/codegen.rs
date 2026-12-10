@@ -30,8 +30,9 @@ use crate::description::{
 };
 
 use super::ExportError;
+use super::expr::Expr;
 use super::idents::{IdentMap, crate_slug};
-use super::tree::{LoweredTree, Lowerer, UiField};
+use super::tree::{LoweredTree, Lowerer, UiField, ValidatedField, ValidatedInputKind};
 
 /// The generated files that make up a standalone Cargo crate.
 pub(super) struct RenderedFiles {
@@ -203,6 +204,7 @@ fn collect_visible_nav_transitions(
 struct ResolvedProject {
     screens: Vec<ResolvedScreen>,
     ui_fields: Vec<UiField>,
+    validated_fields: Vec<ValidatedField>,
     materials: Vec<ResolvedMaterial>,
     /// Whether any widget lowered to a stand-in (design §8).
     placeholders: bool,
@@ -216,12 +218,12 @@ fn resolve_screens(project: &Project, idents: &IdentMap) -> Result<ResolvedProje
     let transitions = TransitionPlan::build(project, idents);
     let mut lowerer = Lowerer::new(project, idents, &transitions);
     let mut screens = Vec::with_capacity(project.screens.len());
-    for (screen, ident) in project.screens.iter().zip(idents.screens()) {
+    for (screen_idx, (screen, ident)) in project.screens.iter().zip(idents.screens()).enumerate() {
         screens.push(ResolvedScreen {
             name: screen.name.clone(),
             variant: ident.variant.clone(),
             view_fn: ident.view_fn.clone(),
-            body: lowerer.screen(screen)?,
+            body: lowerer.screen(screen_idx, screen)?,
         });
     }
     let materials = idents
@@ -237,6 +239,7 @@ fn resolve_screens(project: &Project, idents: &IdentMap) -> Result<ResolvedProje
     Ok(ResolvedProject {
         screens,
         ui_fields: lowerer.fields().to_vec(),
+        validated_fields: lowerer.validated_fields().to_vec(),
         materials,
         placeholders: lowerer.has_placeholders(),
         transitions,
@@ -412,6 +415,7 @@ fn extra_imports(body: &str) -> (String, String) {
 fn ui_rs(resolved: &ResolvedProject) -> String {
     let mut bodies = material_fns(resolved);
     bodies.push_str(&screen_views(resolved));
+    bodies.push_str(&validation_fns(resolved));
 
     let mut out = String::new();
     out.push_str(UI_HEADER);
@@ -582,6 +586,155 @@ fn emit_screen_view(out: &mut String, screen: &ResolvedScreen) {
     const BODY_INDENT: usize = 4;
     let _ = writeln!(out, "    {}", screen.body.view.render(BODY_INDENT));
     out.push_str("}\n");
+}
+
+/// Emits screen-level `validate_<screen>()` functions plus per-field rule and
+/// change/blur helpers when any screen contains validated inputs (§1.21).
+fn validation_fns(resolved: &ResolvedProject) -> String {
+    if resolved.validated_fields.is_empty() {
+        return String::new();
+    }
+    let mut out = String::new();
+
+    // Screen-level validators for every screen that has validated inputs.
+    for (screen_idx, screen) in resolved.screens.iter().enumerate() {
+        let fields: Vec<&ValidatedField> = resolved
+            .validated_fields
+            .iter()
+            .filter(|f| f.screen_idx == screen_idx)
+            .collect();
+        if fields.is_empty() {
+            continue;
+        }
+        let stem = screen
+            .view_fn
+            .strip_suffix("_view")
+            .unwrap_or(&screen.view_fn);
+        let _ = writeln!(
+            out,
+            "\n/// Validates every input on the `{}` screen and returns `true` when all pass.",
+            escape_str(&screen.name)
+        );
+        out.push_str("#[allow(dead_code)]\n");
+        let _ = writeln!(out, "pub fn validate_{stem}(state: &AppState) -> bool {{");
+        let state_field = &fields[0].state_field;
+        let _ = writeln!(out, "    let validation = &state.ui.{state_field};");
+        out.push_str("    let mut valid = true;\n");
+        for f in fields {
+            let val_expr = emit_read_value_stmt(&mut out, f, &format!("{}_val", f.field_key));
+            let arg0 = format!("\"{}\"", escape_str(&f.field_key));
+            let arg2 = format!("&{}_rules()", f.field_key);
+            let flat_args = format!("{arg0}, {val_expr}, {arg2}");
+            let flat_line = format!("    valid &= validation.validate_field({flat_args});");
+            if flat_args.len() <= 60 && flat_line.len() <= 100 {
+                let _ = writeln!(out, "{flat_line}");
+            } else {
+                out.push_str("    valid &= validation.validate_field(\n");
+                let _ = writeln!(out, "        {arg0},");
+                let _ = writeln!(out, "        {val_expr},");
+                let _ = writeln!(out, "        {arg2},");
+                out.push_str("    );\n");
+            }
+        }
+        out.push_str("    valid\n");
+        out.push_str("}\n");
+    }
+
+    // Per-field rules + change/blur helpers.
+    for f in &resolved.validated_fields {
+        let _ = writeln!(out, "\nfn {}_rules() -> Vec<FieldRule> {{", f.field_key);
+        let _ = writeln!(out, "    {}", Expr::Vector(f.rules.clone()).render(4));
+        out.push_str("}\n");
+
+        if f.trigger != crate::description::ValidationTrigger::OnSubmit {
+            let (param_ty, val_arg) = match f.kind {
+                ValidatedInputKind::Number { .. } => ("f32", "&value.to_string()"),
+                ValidatedInputKind::Text { .. } | ValidatedInputKind::Select { .. } => {
+                    ("&str", "value")
+                }
+            };
+            let _ = writeln!(
+                out,
+                "\nfn validate_{}_change(state: &AppState, value: {param_ty}) {{",
+                f.field_key
+            );
+            let call = Expr::call(
+                format!("state.ui.{}.on_change", f.state_field),
+                vec![
+                    Expr::atom(format!("\"{}\"", escape_str(&f.field_key))),
+                    Expr::atom(f.trigger.rust_expr()),
+                    Expr::atom(val_arg),
+                    Expr::atom(format!("&{}_rules()", f.field_key)),
+                ],
+            );
+            let _ = writeln!(out, "    {};", call.render(4));
+            if let Some(ref ev) = f.on_change_event {
+                if let Some(ref binding) = ev.binding
+                    && binding.starts_with("let nav =")
+                {
+                    let _ = writeln!(out, "    {binding}");
+                }
+                let ev_call = ev.call.replace("(&state)", "(state)");
+                let _ = writeln!(out, "    {ev_call};");
+            }
+            out.push_str("}\n");
+        }
+
+        if f.trigger == crate::description::ValidationTrigger::OnBlur {
+            let _ = writeln!(
+                out,
+                "\nfn validate_{}_blur(state: &AppState) {{",
+                f.field_key
+            );
+            let val_expr = emit_read_value_stmt(&mut out, f, "value");
+            let call = Expr::call(
+                format!("state.ui.{}.on_blur", f.state_field),
+                vec![
+                    Expr::atom(format!("\"{}\"", escape_str(&f.field_key))),
+                    Expr::atom(f.trigger.rust_expr()),
+                    Expr::atom(val_expr),
+                    Expr::atom(format!("&{}_rules()", f.field_key)),
+                ],
+            );
+            let _ = writeln!(out, "    {};", call.render(4));
+            out.push_str("}\n");
+        }
+    }
+
+    out
+}
+
+/// Emits a `let <var> = …;` binding that reads a validated input's current
+/// value as a string, returning the `&str` expression to pass to validation.
+fn emit_read_value_stmt(out: &mut String, f: &ValidatedField, var: &str) -> String {
+    match &f.kind {
+        ValidatedInputKind::Text { field_path } => {
+            let _ = writeln!(out, "    let {var} = {field_path}.get_untracked();");
+            format!("&{var}")
+        }
+        ValidatedInputKind::Number { field_path } => {
+            let _ = writeln!(
+                out,
+                "    let {var} = {field_path}.get_untracked().to_string();"
+            );
+            format!("&{var}")
+        }
+        ValidatedInputKind::Select {
+            field_path,
+            options,
+        } => {
+            let opts: Vec<Expr> = options
+                .iter()
+                .map(|o| Expr::atom(format!("\"{}\"", escape_str(o))))
+                .collect();
+            let _ = writeln!(out, "    let {var}_opts = {};", Expr::Slice(opts).render(4));
+            let _ = writeln!(out, "    let {var}_idx = {field_path}.get_untracked();");
+            let _ = writeln!(out, "    let {var} = {var}_idx");
+            let _ = writeln!(out, "        .and_then(|i| {var}_opts.get(i).copied())");
+            let _ = writeln!(out, "        .unwrap_or(\"\");");
+            var.to_string()
+        }
+    }
 }
 
 // =============================================================================

@@ -942,6 +942,18 @@ impl Widget {
         // Custom widgets are not containers by default
     }
 
+    /// Returns true if this widget is a form input that supports validation
+    /// rules (§1.21): `TextInput`, `TextArea`, `NumberInput`, or `Select`.
+    pub fn supports_validation(&self) -> bool {
+        matches!(
+            self,
+            Widget::TextInput { .. }
+                | Widget::TextArea { .. }
+                | Widget::NumberInput { .. }
+                | Widget::Select { .. }
+        )
+    }
+
     /// Creates a default widget instance for the given type name.
     pub fn default_for_type(type_name: &str) -> Option<Widget> {
         Some(match type_name {
@@ -1232,6 +1244,273 @@ impl Widget {
 }
 
 // =============================================================================
+// Tooltips (§1.20) & Form Validation (§1.21)
+// =============================================================================
+
+/// Preferred position of a widget's hover tooltip relative to the widget (§1.20).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TooltipPlacement {
+    #[default]
+    Above,
+    Below,
+    Left,
+    Right,
+}
+
+impl TooltipPlacement {
+    /// All placements in UI picker order.
+    pub const ALL: &'static [TooltipPlacement] = &[
+        TooltipPlacement::Above,
+        TooltipPlacement::Below,
+        TooltipPlacement::Left,
+        TooltipPlacement::Right,
+    ];
+
+    /// Human-readable label shown in the inspector picker.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Above => "Above",
+            Self::Below => "Below",
+            Self::Left => "Left",
+            Self::Right => "Right",
+        }
+    }
+
+    /// Maps to `lumina_ui::overlay::Alignment` for Live Preview.
+    pub fn to_alignment(self) -> lumina_ui::overlay::Alignment {
+        match self {
+            Self::Above => lumina_ui::overlay::Alignment::Top,
+            Self::Below => lumina_ui::overlay::Alignment::Bottom,
+            Self::Left => lumina_ui::overlay::Alignment::Start,
+            Self::Right => lumina_ui::overlay::Alignment::End,
+        }
+    }
+
+    /// Rust expression emitted in exported code.
+    pub fn alignment_expr(self) -> &'static str {
+        match self {
+            Self::Above => "Alignment::Top",
+            Self::Below => "Alignment::Bottom",
+            Self::Left => "Alignment::Start",
+            Self::Right => "Alignment::End",
+        }
+    }
+}
+
+fn is_default_tooltip_placement(p: &TooltipPlacement) -> bool {
+    *p == TooltipPlacement::Above
+}
+
+/// Hover tooltip configuration attached to any widget node (§1.20).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TooltipConfig {
+    /// Tooltip message text.
+    pub text: String,
+    /// Optional keyboard shortcut hint (e.g., `"⌘S"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<String>,
+    /// Preferred placement relative to the widget.
+    #[serde(default, skip_serializing_if = "is_default_tooltip_placement")]
+    pub placement: TooltipPlacement,
+}
+
+impl TooltipConfig {
+    /// Creates a tooltip with default `Above` placement and no shortcut hint.
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            shortcut: None,
+            placement: TooltipPlacement::Above,
+        }
+    }
+
+    /// Returns `true` when the tooltip carries non-blank message text.
+    pub fn is_active(&self) -> bool {
+        !self.text.trim().is_empty()
+    }
+}
+
+/// When an input widget runs its validation rules (§1.21).
+#[allow(clippy::enum_variant_names)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ValidationTrigger {
+    OnChange,
+    #[default]
+    OnBlur,
+    OnSubmit,
+}
+
+impl ValidationTrigger {
+    /// All triggers in inspector picker order.
+    pub const ALL: &'static [ValidationTrigger] = &[
+        ValidationTrigger::OnChange,
+        ValidationTrigger::OnBlur,
+        ValidationTrigger::OnSubmit,
+    ];
+
+    /// Human-readable label shown in the inspector picker.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::OnChange => "On Change",
+            Self::OnBlur => "On Blur",
+            Self::OnSubmit => "On Submit",
+        }
+    }
+
+    /// Maps to `lumina_ui::ValidationTrigger` for Live Preview.
+    pub fn to_ui(self) -> lumina_ui::ValidationTrigger {
+        match self {
+            Self::OnChange => lumina_ui::ValidationTrigger::OnChange,
+            Self::OnBlur => lumina_ui::ValidationTrigger::OnBlur,
+            Self::OnSubmit => lumina_ui::ValidationTrigger::OnSubmit,
+        }
+    }
+
+    /// Rust expression emitted in exported code.
+    pub fn rust_expr(self) -> &'static str {
+        match self {
+            Self::OnChange => "ValidationTrigger::OnChange",
+            Self::OnBlur => "ValidationTrigger::OnBlur",
+            Self::OnSubmit => "ValidationTrigger::OnSubmit",
+        }
+    }
+}
+
+fn is_default_validation_trigger(t: &ValidationTrigger) -> bool {
+    *t == ValidationTrigger::OnBlur
+}
+
+/// Condition evaluated by a [`ValidationRule`] (§1.21).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ValidationType {
+    /// Field must not be empty.
+    Required,
+    /// Minimum character count.
+    MinLength { min: usize },
+    /// Maximum character count.
+    MaxLength { max: usize },
+    /// Regular expression pattern (validated via `regex-lite`).
+    Pattern { pattern: String },
+    /// Built-in email format check.
+    Email,
+    /// Built-in HTTP/HTTPS URL format check.
+    Url,
+    /// Inclusive numeric range (typically for `NumberInput`).
+    Range { min: f64, max: f64 },
+}
+
+impl ValidationType {
+    /// Picker labels in display order (matches [`Self::from_picker_index`]).
+    pub const PICKER_LABELS: &'static [&'static str] = &[
+        "Required",
+        "Min Length",
+        "Max Length",
+        "Pattern (Regex)",
+        "Email",
+        "URL",
+        "Range",
+    ];
+
+    /// Index into [`Self::PICKER_LABELS`].
+    pub fn picker_index(&self) -> usize {
+        match self {
+            Self::Required => 0,
+            Self::MinLength { .. } => 1,
+            Self::MaxLength { .. } => 2,
+            Self::Pattern { .. } => 3,
+            Self::Email => 4,
+            Self::Url => 5,
+            Self::Range { .. } => 6,
+        }
+    }
+
+    /// Constructs a default variant for the given picker index.
+    pub fn from_picker_index(idx: usize) -> Self {
+        match idx {
+            0 => Self::Required,
+            1 => Self::MinLength { min: 3 },
+            2 => Self::MaxLength { max: 100 },
+            3 => Self::Pattern {
+                pattern: String::new(),
+            },
+            4 => Self::Email,
+            5 => Self::Url,
+            6 => Self::Range {
+                min: 0.0,
+                max: 100.0,
+            },
+            _ => Self::Required,
+        }
+    }
+
+    /// Sensible default error message when a designer adds a new rule of this kind.
+    pub fn default_message(&self) -> String {
+        match self {
+            Self::Required => "This field is required".to_string(),
+            Self::MinLength { min } => format!(
+                "Must be at least {min} character{}",
+                if *min == 1 { "" } else { "s" }
+            ),
+            Self::MaxLength { max } => format!(
+                "Must be at most {max} character{}",
+                if *max == 1 { "" } else { "s" }
+            ),
+            Self::Pattern { .. } => "Does not match required format".to_string(),
+            Self::Email => "Please enter a valid email address".to_string(),
+            Self::Url => "Please enter a valid URL".to_string(),
+            Self::Range { min, max } => format!("Must be between {min} and {max}"),
+        }
+    }
+}
+
+/// A single form validation rule attached to an input widget (§1.21).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ValidationRule {
+    pub rule: ValidationType,
+    pub message: String,
+}
+
+impl ValidationRule {
+    /// Creates a rule with the given condition and custom error message.
+    pub fn new(rule: ValidationType, message: impl Into<String>) -> Self {
+        Self {
+            rule,
+            message: message.into(),
+        }
+    }
+
+    /// Creates a rule with the condition's default error message.
+    pub fn with_default_message(rule: ValidationType) -> Self {
+        let message = rule.default_message();
+        Self { rule, message }
+    }
+
+    /// Converts into `lumina_ui::FieldRule` for live evaluation.
+    pub fn to_field_rule(&self) -> lumina_ui::FieldRule {
+        match &self.rule {
+            ValidationType::Required => lumina_ui::FieldRule::required(&self.message),
+            ValidationType::MinLength { min } => {
+                lumina_ui::FieldRule::min_length(*min, &self.message)
+            }
+            ValidationType::MaxLength { max } => {
+                lumina_ui::FieldRule::max_length(*max, &self.message)
+            }
+            ValidationType::Pattern { pattern } => {
+                lumina_ui::FieldRule::pattern(pattern, &self.message)
+            }
+            ValidationType::Email => lumina_ui::FieldRule::email(&self.message),
+            ValidationType::Url => lumina_ui::FieldRule::url(&self.message),
+            ValidationType::Range { min, max } => {
+                lumina_ui::FieldRule::range(*min, *max, &self.message)
+            }
+        }
+    }
+}
+
+// =============================================================================
 // Widget Node
 // =============================================================================
 
@@ -1270,6 +1549,19 @@ pub struct WidgetNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeater: Option<RepeaterBinding>,
 
+    /// Optional hover tooltip configuration (§1.20).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<TooltipConfig>,
+
+    /// Form validation rules (§1.21). Only meaningful on input widgets
+    /// (`TextInput`, `TextArea`, `NumberInput`, `Select`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub validation: Vec<ValidationRule>,
+
+    /// When validation rules run for this input (§1.21). Defaults to `OnBlur`.
+    #[serde(default, skip_serializing_if = "is_default_validation_trigger")]
+    pub validation_trigger: ValidationTrigger,
+
     /// Named event bindings: event name -> action (a named handler or navigation).
     ///
     /// For example: `{ "on_click": { "type": "handler", "name": "SaveClicked" } }`
@@ -1299,6 +1591,9 @@ impl WidgetNode {
             hidden: false,
             style: NodeStyle::default(),
             repeater: None,
+            tooltip: None,
+            validation: Vec::new(),
+            validation_trigger: ValidationTrigger::default(),
             events: BTreeMap::new(),
             children: Vec::new(),
         }
@@ -1449,6 +1744,34 @@ impl WidgetNode {
     pub fn with_style(mut self, style: NodeStyle) -> Self {
         self.style = style;
         self
+    }
+
+    /// Attaches a hover tooltip configuration (§1.20).
+    pub fn with_tooltip(mut self, tooltip: TooltipConfig) -> Self {
+        self.tooltip = Some(tooltip);
+        self
+    }
+
+    /// Attaches form validation rules (§1.21).
+    pub fn with_validation(mut self, rules: Vec<ValidationRule>) -> Self {
+        self.validation = rules;
+        self
+    }
+
+    /// Sets the form validation trigger (§1.21).
+    pub fn with_validation_trigger(mut self, trigger: ValidationTrigger) -> Self {
+        self.validation_trigger = trigger;
+        self
+    }
+
+    /// Returns `true` if this node has an active (non-blank) tooltip.
+    pub fn has_tooltip(&self) -> bool {
+        self.tooltip.as_ref().is_some_and(TooltipConfig::is_active)
+    }
+
+    /// Returns `true` if this node is a validatable input with at least one rule.
+    pub fn has_validation(&self) -> bool {
+        self.widget.supports_validation() && !self.validation.is_empty()
     }
 }
 
@@ -3572,5 +3895,51 @@ mod tests {
         assert!(tree.is_ancestor_of(&gc_id));
         assert!(!tree.is_ancestor_of(&tree.id.0));
         assert!(!tree.is_ancestor_of("nonexistent"));
+    }
+
+    #[test]
+    fn tooltip_and_validation_serde_roundtrip() {
+        let node = WidgetNode::new(Widget::TextInput {
+            placeholder: "Email".into(),
+            value: String::new(),
+        })
+        .with_tooltip(TooltipConfig {
+            text: "Enter your work email".into(),
+            shortcut: Some("⌘E".into()),
+            placement: TooltipPlacement::Below,
+        })
+        .with_validation(vec![
+            ValidationRule::new(ValidationType::Required, "Email is required"),
+            ValidationRule::new(ValidationType::Email, "Invalid email"),
+            ValidationRule::new(
+                ValidationType::Pattern {
+                    pattern: r"@acme\.com$".into(),
+                },
+                "Must be an Acme address",
+            ),
+            ValidationRule::new(ValidationType::MinLength { min: 5 }, "Too short"),
+            ValidationRule::new(ValidationType::MaxLength { max: 80 }, "Too long"),
+            ValidationRule::new(ValidationType::Url, "Invalid URL"),
+            ValidationRule::new(
+                ValidationType::Range {
+                    min: 1.0,
+                    max: 10.0,
+                },
+                "Out of range",
+            ),
+        ])
+        .with_validation_trigger(ValidationTrigger::OnChange);
+
+        let json = serde_json::to_string(&node).expect("serialize");
+        let parsed: WidgetNode = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(parsed, node);
+        assert!(parsed.has_tooltip());
+        assert!(parsed.has_validation());
+
+        // Plain node omits tooltip/validation/validation_trigger keys cleanly.
+        let plain = WidgetNode::new(Widget::Label { text: "Hi".into() });
+        let plain_json = serde_json::to_string(&plain).expect("serialize plain");
+        assert!(!plain_json.contains("tooltip"));
+        assert!(!plain_json.contains("validation"));
     }
 }

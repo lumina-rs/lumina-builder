@@ -1356,6 +1356,7 @@ impl Workspace {
             undo.clone(),
             toasts.clone(),
         )
+        .with_error_preview(canvas.error_preview_nodes.clone())
         .with_edit_material({
             let mv = materials_view.clone();
             move |mat_ref, screen_idx, node_id| {

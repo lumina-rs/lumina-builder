@@ -22,7 +22,7 @@ use lumina::{Color, Dimension, MaterialConfig};
 use crate::canvas::MAX_ZOOM;
 use crate::description::{
     ColorValue, Edges, MaterialRef, NodeStyle, Project, RepeaterBinding, SCHEMA_VERSION, Screen,
-    Widget, WidgetNode,
+    ValidationRule, ValidationType, Widget, WidgetNode,
 };
 
 // =============================================================================
@@ -308,6 +308,7 @@ fn check_screen<'a>(screen: &'a Screen, ids: &mut HashSet<&'a str>, problems: &m
         if let Some(repeater) = &node.repeater {
             on_node.repeater(repeater);
         }
+        on_node.validation_rules(&node.validation);
 
         let child_copies = copies.saturating_mul(preview_copies(node));
         for child in &node.children {
@@ -647,6 +648,28 @@ impl Checker<'_> {
 
     fn repeater(&mut self, repeater: &RepeaterBinding) {
         self.count("sample_count", repeater.sample_count, PREVIEW_COUNT);
+    }
+
+    fn validation_rules(&mut self, rules: &[ValidationRule]) {
+        for (i, rule) in rules.iter().enumerate() {
+            if let ValidationType::Range { min, max } = &rule.rule {
+                if !min.is_finite() {
+                    self.report(format!(
+                        "validation[{i}].min is {min}; it must be a finite number"
+                    ));
+                }
+                if !max.is_finite() {
+                    self.report(format!(
+                        "validation[{i}].max is {max}; it must be a finite number"
+                    ));
+                }
+                if min.is_finite() && max.is_finite() && min > max {
+                    self.report(format!(
+                        "validation[{i}] range min ({min}) exceeds max ({max})"
+                    ));
+                }
+            }
+        }
     }
 
     fn widget(&mut self, widget: &Widget) {
@@ -1109,5 +1132,28 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("empty name"), "got: {msg}");
         assert!(msg.contains("blur_radius"), "got: {msg}");
+    }
+
+    #[test]
+    fn inverted_or_non_finite_validation_range_is_rejected() {
+        let mut project = Project::new("Validation");
+        project.screens[0].root.children.push(
+            WidgetNode::new(Widget::NumberInput {
+                value: 5.0,
+                min: None,
+                max: None,
+                step: None,
+                precision: None,
+            })
+            .with_validation(vec![ValidationRule::new(
+                ValidationType::Range {
+                    min: 50.0,
+                    max: 10.0,
+                },
+                "Bad range",
+            )]),
+        );
+        let err = validate(&project).expect_err("inverted range should fail");
+        assert!(err.to_string().contains("exceeds max"), "got: {err}");
     }
 }

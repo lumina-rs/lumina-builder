@@ -37,6 +37,14 @@ const ALIGN_BOTTOM_SVG: &[u8] = include_bytes!("align_bottom.svg");
 const DISTRIBUTE_H_SVG: &[u8] = include_bytes!("distribute_h.svg");
 const DISTRIBUTE_V_SVG: &[u8] = include_bytes!("distribute_v.svg");
 const HELP_SVG: &[u8] = include_bytes!("help.svg");
+const TOOLTIP_BADGE_SVG: &[u8] = include_bytes!("tooltip_badge.svg");
+const VALIDATION_BADGE_SVG: &[u8] = include_bytes!("validation_badge.svg");
+
+/// Speech-bubble badge icon shown on selected canvas widgets that have a tooltip (§1.20).
+pub const TOOLTIP_BADGE_ICON: IconSource = IconSource::Svg(TOOLTIP_BADGE_SVG);
+
+/// Shield-check badge icon shown on selected canvas input widgets with validation rules (§1.21).
+pub const VALIDATION_BADGE_ICON: IconSource = IconSource::Svg(VALIDATION_BADGE_SVG);
 
 /// Widget-type icons for the tree panel.
 #[derive(Clone, Copy)]

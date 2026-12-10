@@ -411,11 +411,18 @@ impl MarqueeState {
 
 /// Cached geometry of the last emitted canvas selection overlay so frames with
 /// unchanged viewport and selected-node bounds skip rebuilding the overlay tree.
+#[derive(Clone, Copy, PartialEq)]
+struct SelectionFrameItem {
+    rect: Rect,
+    has_tooltip: bool,
+    has_validation: bool,
+}
+
 #[derive(Clone, PartialEq)]
 struct SelectionOverlaySnapshot {
     window_size: (f32, f32),
     viewport: Rect,
-    rects: Vec<Rect>,
+    items: Vec<SelectionFrameItem>,
 }
 
 /// State for the canvas workspace.
@@ -489,6 +496,9 @@ pub struct CanvasState {
     /// workspace keeps the Design canvas and Theme workspace in sync.
     pub preview_pole: Signal<crate::theme_editor::ThemePole>,
 
+    /// Node IDs currently toggled into design-time validation error preview (§1.21).
+    pub error_preview_nodes: Signal<HashSet<String>>,
+
     /// Last rendered selection overlay geometry for skipping redundant rebuilds.
     selection_overlay_cache: Rc<RefCell<Option<SelectionOverlaySnapshot>>>,
 }
@@ -523,6 +533,7 @@ impl CanvasState {
             canvas_background: Signal::new(CanvasBackground::ThemeDefault),
             default_zoom: Signal::new(1.0),
             preview_pole: Signal::new(crate::theme_editor::ThemePole::Light),
+            error_preview_nodes: Signal::new(HashSet::new()),
             selection_overlay_cache: Rc::new(RefCell::new(None)),
         }
     }
@@ -1584,10 +1595,12 @@ impl CanvasState {
         let project_snapshot = self.project.get_untracked();
         let preview_dark =
             self.preview_pole.get_untracked() == crate::theme_editor::ThemePole::Dark;
+        let error_preview_nodes = self.error_preview_nodes.get();
         let ctx = RenderContext {
             theme: app_theme,
             materials: &project_snapshot.materials,
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
+            error_preview: Some(&error_preview_nodes),
         };
 
         struct Frame<'a> {
@@ -1658,6 +1671,7 @@ impl CanvasState {
             theme: app_theme,
             materials: &project_snapshot.materials,
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
+            error_preview: None,
         };
         let mut views: Vec<View> = node
             .children
@@ -1720,18 +1734,27 @@ impl CanvasState {
         let mut ids: Vec<&String> = sel.iter().collect();
         ids.sort_unstable();
 
-        let mut rects = Vec::with_capacity(ids.len());
+        let proj = self.project.get_untracked();
+        let screen_idx = self.active_screen.get_untracked();
+        let screen_root = proj.screens.get(screen_idx).map(|s| &s.root);
+
+        let mut items = Vec::with_capacity(ids.len());
         for id in ids {
             let key = canvas_node_key(id);
             if let Some(view_id) = tree.find_view_by_key(&key)
                 && let Some(bounds) = tree.get_rendered_bounds(view_id)
                 && (bounds.width > 0.0 || bounds.height > 0.0)
             {
-                rects.push(bounds);
+                let node = screen_root.and_then(|r| r.find_node(id));
+                items.push(SelectionFrameItem {
+                    rect: bounds,
+                    has_tooltip: node.is_some_and(WidgetNode::has_tooltip),
+                    has_validation: node.is_some_and(WidgetNode::has_validation),
+                });
             }
         }
 
-        if rects.is_empty() {
+        if items.is_empty() {
             self.clear_selection_overlay(tree);
             return;
         }
@@ -1744,7 +1767,7 @@ impl CanvasState {
         let snapshot = SelectionOverlaySnapshot {
             window_size: (vw, vh),
             viewport,
-            rects,
+            items,
         };
 
         if tree.overlay(SELECTION_OVERLAY_KEY).is_some()
@@ -1753,7 +1776,7 @@ impl CanvasState {
             return;
         }
 
-        let overlay_view = build_selection_overlay(snapshot.viewport, &snapshot.rects);
+        let overlay_view = build_selection_overlay(snapshot.viewport, &snapshot.items);
         let Ok(mut overlay_tree) = ViewTree::new(overlay_view) else {
             return;
         };
@@ -1984,6 +2007,7 @@ struct RenderContext<'a> {
     theme: &'a dyn Theme,
     materials: &'a BTreeMap<String, MaterialDef>,
     scheme: ColorScheme,
+    error_preview: Option<&'a HashSet<String>>,
 }
 
 /// Renders the active screen of `project` as a non-interactive preview surface
@@ -2012,6 +2036,7 @@ pub(crate) fn render_screen_with_theme(
         theme,
         materials: &project.materials,
         scheme,
+        error_preview: None,
     };
     let screen = project
         .screens
@@ -2041,12 +2066,35 @@ fn build_node_widget(
     ctx: &RenderContext<'_>,
     is_root: bool,
 ) -> View {
+    let preview_validation = if ctx
+        .error_preview
+        .is_some_and(|set| set.contains(&node.id.0))
+        && node.has_validation()
+    {
+        node.validation.first().map(|r| {
+            let msg = if r.message.is_empty() {
+                r.rule.default_message()
+            } else {
+                r.message.clone()
+            };
+            lumina_ui::ValidationResult::Error(msg)
+        })
+    } else {
+        None
+    };
+
     // Render the widget visual (pointer-events disabled), themed with the app theme.
     // Empty containers get a placeholder instead of the invisible zero-sized widget.
     let mut widget_view = if node.widget.is_container() && node.children.is_empty() {
         build_empty_container_placeholder(node.widget.type_name(), ctx.theme)
     } else {
-        render_widget(&node.widget, &node.style, child_views, ctx)
+        render_widget_with_validation(
+            &node.widget,
+            &node.style,
+            child_views,
+            ctx,
+            preview_validation,
+        )
     };
 
     // Containers stretch to fill their wrapper's height when the wrapper is
@@ -2264,6 +2312,17 @@ fn render_widget(
     children: Vec<View>,
     ctx: &RenderContext<'_>,
 ) -> View {
+    render_widget_with_validation(widget, style, children, ctx, None)
+}
+
+#[inline(never)]
+fn render_widget_with_validation(
+    widget: &Widget,
+    style: &NodeStyle,
+    children: Vec<View>,
+    ctx: &RenderContext<'_>,
+    validation: Option<lumina_ui::ValidationResult>,
+) -> View {
     let theme = ctx.theme;
     let resolved_material = style
         .material
@@ -2292,7 +2351,7 @@ fn render_widget(
         | Widget::TextArea { .. }
         | Widget::NumberInput { .. }
         | Widget::ColorPicker
-        | Widget::Select { .. } => render_input_widget(widget, style, theme),
+        | Widget::Select { .. } => render_input_widget(widget, style, theme, validation),
 
         Widget::Label { .. }
         | Widget::Image { .. }
@@ -2415,7 +2474,12 @@ fn render_layout_widget(
 }
 
 #[inline(never)]
-fn render_input_widget(widget: &Widget, style: &NodeStyle, theme: &dyn Theme) -> View {
+fn render_input_widget(
+    widget: &Widget,
+    style: &NodeStyle,
+    theme: &dyn Theme,
+    validation: Option<lumina_ui::ValidationResult>,
+) -> View {
     match widget {
         Widget::Button { text, variant } => {
             let ui_variant = match variant {
@@ -2469,6 +2533,9 @@ fn render_input_widget(widget: &Widget, style: &NodeStyle, theme: &dyn Theme) ->
             if !placeholder.is_empty() {
                 ti = ti.placeholder(placeholder);
             }
+            if let Some(v) = validation {
+                ti = ti.validation(v);
+            }
             ti.build()
         }
         Widget::TextArea {
@@ -2483,6 +2550,9 @@ fn render_input_widget(widget: &Widget, style: &NodeStyle, theme: &dyn Theme) ->
             }
             if let Some(r) = rows {
                 ta = ta.rows(*r);
+            }
+            if let Some(v) = validation {
+                ta = ta.validation(v);
             }
             ta.build()
         }
@@ -2501,6 +2571,9 @@ fn render_input_widget(widget: &Widget, style: &NodeStyle, theme: &dyn Theme) ->
             if let Some(p) = precision {
                 ni = ni.precision(*p);
             }
+            if let Some(v) = validation {
+                ni = ni.validation(v);
+            }
             ni.build()
         }
         Widget::ColorPicker => {
@@ -2518,9 +2591,11 @@ fn render_input_widget(widget: &Widget, style: &NodeStyle, theme: &dyn Theme) ->
             placeholder: _,
         } => {
             let option_refs: Vec<&str> = options.iter().map(|s| s.as_str()).collect();
-            widgets::select_static(&option_refs, *selected)
-                .theme(theme)
-                .build()
+            let mut sel = widgets::select_static(&option_refs, *selected).theme(theme);
+            if let Some(v) = validation {
+                sel = sel.validation(v);
+            }
+            sel.build()
         }
         _ => unreachable!("dispatched by category"),
     }
@@ -2932,12 +3007,13 @@ fn canvas_node_key(id: &str) -> String {
 }
 
 /// Builds the viewport-clipped overlay tree containing padded selection frames
-/// (and corner handles for single selection) for all selected canvas nodes.
-fn build_selection_overlay(viewport: Rect, rects: &[Rect]) -> View {
-    let show_handles = rects.len() == 1;
-    let mut children = Vec::with_capacity(rects.len() + if show_handles { 4 } else { 0 });
+/// (plus corner handles and tooltip/validation badges) for all selected canvas nodes.
+fn build_selection_overlay(viewport: Rect, items: &[SelectionFrameItem]) -> View {
+    let show_handles = items.len() == 1;
+    let mut children = Vec::with_capacity(items.len() * 3 + if show_handles { 4 } else { 0 });
 
-    for (i, rect) in rects.iter().enumerate() {
+    for (i, item) in items.iter().enumerate() {
+        let rect = item.rect;
         let rx = rect.x - viewport.x;
         let ry = rect.y - viewport.y;
         let key = if i == 0 {
@@ -2948,6 +3024,16 @@ fn build_selection_overlay(viewport: Rect, rects: &[Rect]) -> View {
         children.push(build_selection_frame(key, rx, ry, rect.width, rect.height));
         if show_handles {
             children.extend(build_selection_handles(rx, ry, rect.width, rect.height));
+        }
+        if item.has_tooltip || item.has_validation {
+            children.push(build_selection_badges(
+                i,
+                rx,
+                ry,
+                rect.width,
+                item.has_tooltip,
+                item.has_validation,
+            ));
         }
     }
 
@@ -3020,6 +3106,72 @@ fn build_selection_handles(x: f32, y: f32, width: f32, height: f32) -> Vec<View>
         handle("handle-sw", left, bottom),
         handle("handle-se", right, bottom),
     ]
+}
+
+/// Compact indicator pills anchored just above the top-right corner of a
+/// selected widget's frame when it carries a tooltip (§1.20) or validation
+/// rules (§1.21).
+fn build_selection_badges(
+    frame_idx: usize,
+    x: f32,
+    y: f32,
+    width: f32,
+    has_tooltip: bool,
+    has_validation: bool,
+) -> View {
+    const BADGE_SIZE: f32 = 18.0;
+    const BADGE_GAP: f32 = 3.0;
+    let outset = SELECTION_PADDING + SELECTION_BORDER_WIDTH;
+    let count = usize::from(has_tooltip) + usize::from(has_validation);
+    let strip_w = count as f32 * BADGE_SIZE + (count.saturating_sub(1)) as f32 * BADGE_GAP;
+    let left = (x + width + outset - strip_w).max(x - outset);
+    let top = (y - outset - BADGE_SIZE - 4.0).max(2.0);
+
+    let pill = |key: String, source: widgets::IconSource| {
+        View::new()
+            .key(key)
+            .style(
+                Style::new()
+                    .size(BADGE_SIZE, BADGE_SIZE)
+                    .background(SELECTION_COLOR)
+                    .corner_radius(Radius::Px(4.0))
+                    .row()
+                    .align(lumina::AlignItems::Center)
+                    .justify(lumina::JustifyContent::Center)
+                    .pointer_events_none(),
+            )
+            .child(widgets::icon(source).size(11.0).color(Color::WHITE).build())
+    };
+
+    let mut pills = Vec::with_capacity(count);
+    if has_tooltip {
+        let key = if frame_idx == 0 {
+            "selection-badge-tooltip".to_string()
+        } else {
+            format!("selection-badge-tooltip-{frame_idx}")
+        };
+        pills.push(pill(key, crate::icons::TOOLTIP_BADGE_ICON));
+    }
+    if has_validation {
+        let key = if frame_idx == 0 {
+            "selection-badge-validation".to_string()
+        } else {
+            format!("selection-badge-validation-{frame_idx}")
+        };
+        pills.push(pill(key, crate::icons::VALIDATION_BADGE_ICON));
+    }
+
+    View::new()
+        .style(
+            Style::new()
+                .absolute()
+                .left(left)
+                .top(top)
+                .row()
+                .gap(Space::Px(BADGE_GAP))
+                .pointer_events_none(),
+        )
+        .children(pills)
 }
 
 // =============================================================================
@@ -3258,6 +3410,7 @@ mod tests {
             theme: &theme,
             materials: &mats,
             scheme: ColorScheme::Light,
+            error_preview: None,
         };
         let style = NodeStyle::default();
         let view = render_widget(
@@ -3280,6 +3433,7 @@ mod tests {
             theme: &theme,
             materials: &mats,
             scheme: ColorScheme::Light,
+            error_preview: None,
         };
         let style = NodeStyle::default();
         let child1 = render_widget(
@@ -4693,5 +4847,89 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn selection_overlay_shows_tooltip_and_validation_badges_and_error_preview() {
+        use crate::description::{TooltipConfig, ValidationRule, ValidationType};
+
+        let input = WidgetNode::new(Widget::TextInput {
+            placeholder: "Email".into(),
+            value: String::new(),
+        })
+        .with_tooltip(TooltipConfig::new("Enter email"))
+        .with_validation(vec![ValidationRule::new(
+            ValidationType::Required,
+            "Email is required",
+        )]);
+        let input_id = input.id.0.clone();
+
+        let mut project = Project::new("BadgeTest");
+        project.screens[0].root =
+            WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(input);
+
+        let proj_sig = Signal::new(project.clone());
+        let active_screen = Signal::new(0);
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let canvas = CanvasState::new(proj_sig, active_screen, undo, ToastHost::new());
+        canvas.selection.update(|s| {
+            s.insert(input_id.clone());
+        });
+
+        let theme = test_theme();
+        let view = View::new()
+            .style(Style::new().column().width(600.0).height(500.0))
+            .child(canvas.build(&project.screens[0].root, 400.0, 300.0, &theme));
+        let mut tree = ViewTree::new(view).expect("tree");
+        tree.compute_layout(600.0, 500.0).expect("layout");
+
+        // Design mode must NOT attach hover Tooltip overlays on the canvas.
+        let tooltip_regs = tree
+            .query_user_data::<lumina_ui::overlay::OverlayRegistration>()
+            .filter(|(_, _, r, _)| matches!(r, lumina_ui::overlay::OverlayRegistration::Tooltip(_)))
+            .count();
+        assert_eq!(
+            tooltip_regs, 0,
+            "design canvas must not render hover tooltips"
+        );
+
+        // Selection overlay must display both tooltip and validation indicator badges.
+        canvas.sync_selection_overlay(&mut tree);
+        let overlay = tree
+            .overlay(SELECTION_OVERLAY_KEY)
+            .expect("selection overlay");
+        assert!(
+            overlay
+                .tree
+                .find_view_by_key("selection-badge-tooltip")
+                .is_some(),
+            "tooltip badge should appear on selection frame"
+        );
+        assert!(
+            overlay
+                .tree
+                .find_view_by_key("selection-badge-validation")
+                .is_some(),
+            "validation badge should appear on selection frame"
+        );
+
+        // Enabling design-time error preview renders the error message text on the canvas.
+        canvas.error_preview_nodes.update(|s| {
+            s.insert(input_id.clone());
+        });
+        let err_view = canvas.build(&project.screens[0].root, 400.0, 300.0, &theme);
+        let err_tree = ViewTree::new(err_view).expect("err tree");
+        let mut saw_error_msg = false;
+        err_tree.for_each_view(|v| {
+            if v.text_content()
+                .is_some_and(|t| t.text == "Email is required")
+            {
+                saw_error_msg = true;
+            }
+        });
+        assert!(
+            saw_error_msg,
+            "error-state preview toggle should show validation error text on canvas"
+        );
     }
 }

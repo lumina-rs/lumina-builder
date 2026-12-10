@@ -212,8 +212,8 @@ Template-based Rust code generation.
   - Toast: the wrapper calls `state.ui.toasts.show(..)` after the handler — **blocked on a `ToastHost` lumina-ui primitive** (not yet built)
   - Confirmation guard: the wrapper opens a declarative `.modal(&state.ui.<event>_guard, || confirm_dialog(..))`; confirm runs the handler, cancel does nothing (presentation is declarative — no interceptor)
   - Keyboard shortcut: each combo lowers to one `.shortcut(..)` call in `main.rs` routing through `fire_<event>`, so it inherits the event's guard/toast for free
-- [ ] **Tooltip export**: widgets with tooltips export with `.tooltip("text")` builder calls (see §1.20)
-- [ ] **Validation export**: input widgets with validation rules export with `.validation(rules)` and error display. Scaffold validation state in `AppState` (see §1.21)
+- [x] **Tooltip export**: widgets with tooltips export wrapped in `Tooltip::new("text")` with optional `.shortcut("⌘S")` and non-default `.placement(Alignment::…)` (see §1.20)
+- [x] **Validation export**: input widgets with validation rules export with `.validation(state.ui.validation.result(…))`, `.on_change`/`.on_blur` trigger wiring, `ValidationState` in `UiState`, per-field `FieldRule` helpers, and screen-level `validate_<screen>()` (see §1.21)
 - [ ] Generated code must be idiomatic, readable, and `cargo fmt`-clean
 - [ ] `include_bytes!` embedding for project assets
 
@@ -532,8 +532,8 @@ Interactive prototype mode — press Play and use the design as if it were the r
 - [x] **Navigation works**: clicking a widget with a `NavigateTo` event animates to the target screen inside the artboard via `NavigationStack::clip_to_bounds(true)` (using `lumina::ScreenTransition::region` clipping). A Back button or Escape pops back; current screen trail is shown in the HUD, with a Replay Transition button when launched from Flow view.
 - [x] **Named events fire visually**: clicking a widget with a named `EventAction::Handler` shows an info toast (`Event fired: <name>`); `ToggleColorScheme` flips the preview pole in Adaptive mode. *(Configured toast reactions §1.17 and confirmation guards §1.18 remain pending their respective phases.)*
 - [ ] **Keyboard shortcuts active**: project-level keyboard shortcuts (§1.19) fire their bound events in preview mode, so the user can verify shortcut wiring.
-- [ ] **Tooltips visible on hover**: widgets with tooltips (§1.20) show them on hover in preview mode.
-- [ ] **Validation feedback**: input widgets with validation rules (§1.21) show real-time error states in preview — type invalid input and see the error message appear.
+- [x] **Tooltips visible on hover**: widgets with tooltips (§1.20) show them on hover in preview mode.
+- [x] **Validation feedback**: input widgets with validation rules (§1.21) show real-time error states in preview — type invalid input and see the error message appear, plus HUD `Validate Form` and Primary submit-button validation.
 - [x] **Device frame**: preview renders inside the active screen's artboard dimensions with rounded border chrome (`Preview artboard`).
 - [x] **Restart / reset**: HUD `Restart` button clears runtime widget state and returns to the initial preview screen.
 - [x] **Exit to design**: `Exit Preview` (or Escape at nav root) restores the prior workspace mode, active screen, selection, and canvas pan/zoom.
@@ -1156,8 +1156,8 @@ Any widget can have a tooltip. The user configures it in the inspector: text, op
 
 #### Description Format
 
-- [ ] `WidgetNode` gains `tooltip: Option<TooltipConfig>` — default `None`, `serde(skip_serializing_if = "Option::is_none")`.
-- [ ] `TooltipConfig` struct:
+- [x] `WidgetNode` gains `tooltip: Option<TooltipConfig>` — default `None`, `serde(skip_serializing_if = "Option::is_none")`.
+- [x] `TooltipConfig` struct:
   ```rust
   pub struct TooltipConfig {
       pub text: String,                         // Tooltip text
@@ -1172,32 +1172,26 @@ Any widget can have a tooltip. The user configures it in the inspector: text, op
       Right,
   }
   ```
-- [ ] **Auto-shortcut hint**: if the widget's event also has a keyboard shortcut (§1.19), the tooltip's `shortcut` field auto-populates with the formatted key combo. The user can override or clear it.
+- [ ] **Auto-shortcut hint**: if the widget's event also has a keyboard shortcut (§1.19), the tooltip's `shortcut` field auto-populates with the formatted key combo. The user can override or clear it. *(Manual shortcut hints work today; auto-population waits on §1.19.)*
 
 #### Inspector
 
-- [ ] **Tooltip section**: a collapsible "Tooltip" section in the inspector, available on any widget. Shows a text field for the tooltip message, a shortcut hint field (auto-populated from §1.19 if available), and a placement picker.
-- [ ] **Inline preview**: a small tooltip preview renders below the configuration, showing the styled tooltip as it will appear at runtime.
+- [x] **Tooltip section**: a collapsible "Tooltip" section in the inspector, available on any widget. Shows a text field for the tooltip message, a shortcut hint field, a placement picker, and a Clear action.
+- [x] **Inline preview**: a small tooltip preview renders below the configuration via `Tooltip::preview_view`, showing the styled tooltip in the project's theme as it will appear at runtime.
 
 #### Canvas
 
-- [ ] **Tooltip indicator**: widgets with tooltips show a small tooltip icon (speech bubble badge) on their selection frame — unobtrusive, visible when selected. This lets the designer see which widgets have tooltips without hovering.
-- [ ] **No tooltip rendering on canvas**: tooltips do NOT render on hover during design mode. They would fire constantly while selecting and editing widgets, which would be distracting. Tooltips are verified in preview mode.
+- [x] **Tooltip indicator**: widgets with tooltips show a small tooltip icon (speech bubble badge) on their selection frame — unobtrusive, visible when selected. This lets the designer see which widgets have tooltips without hovering.
+- [x] **No tooltip rendering on canvas**: tooltips do NOT render on hover during design mode. They would fire constantly while selecting and editing widgets, which would be distracting. Tooltips are verified in preview mode.
 
 #### Export
 
-- [ ] **Tooltip builder calls**: widgets with tooltips export with `.tooltip("text")` or `.tooltip_with_shortcut("text", "⌘S")` in their builder chain:
-  ```rust
-  button("Save")
-      .on_click(move || crate::app::save_document(&state))
-      .tooltip_with_shortcut("Save document", "⌘S")
-      .build()
-  ```
-- [ ] **Placement**: non-default placement exports as `.tooltip_placement(TooltipPlacement::Below)`.
+- [x] **Tooltip builder calls**: widgets with tooltips export wrapped in `lumina-ui`'s native `Tooltip::new("text")` with optional `.shortcut("⌘S")` and `.trigger(...).build()` (`Tooltip::build()` also wraps triggers that already carry an `OverlayRegistration` such as `Select` so dropdowns are preserved).
+- [x] **Placement**: non-default placement exports as `.placement(Alignment::Bottom | Alignment::Start | Alignment::End)`.
 
 #### Live Preview (§1.11 integration)
 
-- [ ] **Tooltips visible on hover**: in preview mode, hovering over a widget with a tooltip shows it with real styling, delay, and placement — identical to the exported app behavior.
+- [x] **Tooltips visible on hover**: in preview mode, hovering over a widget with a tooltip shows it with real styling, shortcut hint, delay, and placement — identical to the exported app behavior.
 
 #### Design Linting (§1.8 integration)
 
@@ -1229,58 +1223,32 @@ Input widgets (TextInput, TextArea, NumberInput, Select) can have **validation r
 
 #### Description Format
 
-- [ ] Input widget variants gain `validation: Vec<ValidationRule>` — empty by default, `serde(skip_serializing_if = "Vec::is_empty")`.
-- [ ] `ValidationRule` struct:
-  ```rust
-  pub struct ValidationRule {
-      pub rule: ValidationType,
-      pub message: String,          // Error message shown when validation fails
-  }
-
-  pub enum ValidationType {
-      Required,                     // Field must not be empty
-      MinLength(usize),             // Minimum character count
-      MaxLength(usize),             // Maximum character count
-      Pattern(String),              // Regex pattern (e.g., r"^\S+@\S+\.\S+$")
-      Email,                        // Built-in email format check
-      Url,                          // Built-in URL format check
-      Range { min: f64, max: f64 }, // Numeric range (NumberInput)
-  }
-  ```
-- [ ] **Validation trigger**: `validation_trigger: ValidationTrigger` on input widgets — `OnChange` (validate as the user types), `OnBlur` (validate when the field loses focus), `OnSubmit` (validate only when the form is submitted). Default: `OnBlur`.
+- [x] `WidgetNode` gains `validation: Vec<ValidationRule>` (meaningful on `TextInput`, `TextArea`, `NumberInput`, `Select` — mirroring `repeater`) — empty by default, `serde(skip_serializing_if = "Vec::is_empty")`.
+- [x] `ValidationRule` struct & `ValidationType` enum (`Required`, `MinLength`, `MaxLength`, `Pattern` backed by `regex-lite`, `Email`, `Url`, `Range { min, max }`), with finite/ordered range bounds enforced in `src/validation.rs`.
+- [x] **Validation trigger**: `validation_trigger: ValidationTrigger` (`OnChange`, `OnBlur` default, `OnSubmit`), `serde(skip_serializing_if = "is_default_validation_trigger")`.
 
 #### Inspector
 
-- [ ] **Validation section**: when an input widget is selected, a collapsible "Validation" section appears in the inspector. Shows the list of rules with add/remove buttons.
-- [ ] **Rule editors**: each rule has a `select` for type (Required, Min Length, Email, Pattern, etc.) and a `text_input` for the error message. Type-specific fields appear as needed: `number_input` for min/max length, `text_input` for regex pattern, `number_input` pair for range.
-- [ ] **Trigger picker**: `select` for validation trigger (On Change / On Blur / On Submit) below the rules list.
-- [ ] **Error state preview**: a toggle in the validation section shows the widget in its error state on the canvas — red border, error message below. This is a design-time preview, not live validation. The designer can verify the error state looks correct within their layout.
+- [x] **Validation section**: when an input widget (`TextInput`, `TextArea`, `NumberInput`, `Select`) is selected, a collapsible "Validation" section appears in the inspector with add/remove rule controls.
+- [x] **Rule editors**: each rule card has a `select` for type, a `text_input` for the error message, and type-specific parameter editors (`number_input` for min/max length, `text_input` with live regex syntax validation for pattern, min/max `number_input` pair for range).
+- [x] **Trigger picker**: `select` for validation trigger (On Change / On Blur / On Submit) below the rules list.
+- [x] **Error state preview**: a `"Preview error state"` toggle in the validation section shows the widget in its error state on the canvas — red border, error message below.
 
 #### Canvas
 
-- [ ] **Error state preview**: when the inspector's error preview toggle is on, the input renders with its error styling (red border from lumina-ui's validation system, error text below). This is similar to node state previewing (§1.16) but simpler — just a toggle between valid and error appearance.
-- [ ] **Validation badge**: input widgets with validation rules show a small checkmark or shield icon on their selection frame, indicating that validation is configured.
+- [x] **Error state preview**: when the inspector's error preview toggle is on, `TextInput`, `TextArea`, `NumberInput`, and `Select` render with their error styling (red border + inline error text below from `lumina-ui`'s validation system).
+- [x] **Validation badge**: input widgets with validation rules show a small shield-check icon pill on their selection frame, indicating that validation is configured.
 
 #### Export
 
-- [ ] **Validation rules on widgets**: input widgets with validation export with `.validation(rules)` in their builder chain:
-  ```rust
-  text_input(&state.email)
-      .on_change(move |v| crate::app::email_changed(&state, v))
-      .validation(vec![
-          ValidationRule::required("Email is required"),
-          ValidationRule::email("Please enter a valid email"),
-      ])
-      .validation_trigger(ValidationTrigger::OnBlur)
-      .build()
-  ```
-- [ ] **Validation state in AppState**: scaffold includes `validation_state: ValidationState` for tracking which fields have errors. The generated view reads validation state to conditionally show error styling.
-- [ ] **Form-level validation**: if multiple inputs on a screen have validation rules, export generates a `validate_screen()` function that runs all rules and returns a combined result — useful for submit-button guards ("disable Submit until all fields pass").
+- [x] **Validation rules on widgets**: validated inputs export with `.validation(state.ui.validation.result(…))` plus trigger-appropriate `.on_change`/`.on_blur` wiring and per-field `Vec<FieldRule>` helpers (backed by `lumina-ui`'s `FieldRule`, `ValidationTrigger`, and `ValidationState`).
+- [x] **Validation state in `UiState`**: `UiState` (embedded on `AppState` as `state.ui`) claims `pub validation: ValidationState` whenever any input has validation rules.
+- [x] **Form-level validation**: screens with validated inputs emit `pub fn validate_<screen>(state: &AppState) -> bool` running all rules on that screen and returning the combined result.
 
 #### Live Preview (§1.11 integration)
 
-- [ ] **Live validation**: in preview mode, input widgets validate in real time according to their trigger setting. Type an invalid email and see the error message appear. Clear the required field and see the "required" error. The designer verifies the validation UX without exporting.
-- [ ] **Submit validation**: if a button's event has form-level validation, clicking it in preview runs all validations and shows errors on failing fields.
+- [x] **Live validation**: in preview mode, `TextInput`, `TextArea`, `NumberInput`, and `Select` validate live according to their `ValidationTrigger` (`OnChange`, `OnBlur`, `OnSubmit`) and show real error borders/messages.
+- [x] **Submit validation**: Preview HUD shows a `"Validate Form"` button on screens with validated inputs, and clicking a Primary handler button validates all inputs on the active screen before firing.
 
 #### Design Linting (§1.8 integration)
 
