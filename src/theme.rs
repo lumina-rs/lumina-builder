@@ -1256,13 +1256,16 @@ impl StudioTheme {
                 item_radius: 4.0,
                 highlight_inset: 4.0,
                 hover_background: Some(pal!(SURFACE_3)),
+                hover_text: Some(pal!(TEXT_PRIMARY)),
                 selected_background: Some(accent),
                 selected_text: Some(accent_text),
 
                 shortcut_color: Some(pal!(TEXT_TERTIARY)),
+                hover_shortcut_color: Some(pal!(TEXT_SECONDARY)),
                 selected_shortcut_color: Some(accent_text.with_alpha(0.7)),
 
                 chevron_color: Some(pal!(TEXT_TERTIARY)),
+                hover_chevron_color: Some(pal!(TEXT_SECONDARY)),
                 selected_chevron_color: Some(accent_text),
 
                 separator_height: 1.0,
@@ -2085,5 +2088,123 @@ mod tests {
             assert!(pair[0].menu_bar.height < pair[1].menu_bar.height);
             assert!(pair[0].list.item_height < pair[1].list.item_height);
         }
+    }
+
+    #[test]
+    fn menu_hover_uses_primary_text_not_accent_ink() {
+        for &scheme in &ALL_SCHEMES {
+            let t = StudioTheme::from_scheme(scheme, SizePreset::Compact);
+            let menu = t.menu();
+            assert_eq!(
+                menu.hover_text,
+                Some(t.colors().text),
+                "menu hover text must match primary text on SURFACE_3 for {scheme:?}"
+            );
+            assert_eq!(
+                menu.hover_shortcut_color,
+                Some(t.colors().text_secondary),
+                "menu hover shortcut must stay legible on SURFACE_3 for {scheme:?}"
+            );
+            assert_eq!(
+                menu.hover_chevron_color,
+                Some(t.colors().text_secondary),
+                "menu hover chevron must stay legible on SURFACE_3 for {scheme:?}"
+            );
+            if scheme.is_dark() {
+                assert_ne!(
+                    menu.hover_text, menu.selected_text,
+                    "dark schemes pair light text on SURFACE_3 with dark ink on amber accent ({scheme:?})"
+                );
+                let hover_bg = menu.hover_background.expect("hover_background");
+                let hover_fg = menu.hover_text.expect("hover_text");
+                assert!(
+                    lumina_ui::theme::color_math::contrast_ratio(hover_fg, hover_bg) >= 3.5,
+                    "dark menu hover text must have readable contrast for {scheme:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn studio_dark_menu_hover_paints_light_text_on_surface_3() {
+        use lumina::{
+            InteractionContext, PointerEvent, PointerEventKind, Role, Shortcut, ViewTree,
+        };
+        use lumina_ui::widgets::{menu, menu_item};
+
+        struct FixedMeasurer;
+        impl lumina::TextMeasurer for FixedMeasurer {
+            fn measure_text(
+                &mut self,
+                text: &str,
+                font_size: f32,
+                line_height: f32,
+                _: Option<f32>,
+                _: Option<u16>,
+                _: Option<&str>,
+            ) -> (f32, f32) {
+                (text.len() as f32 * font_size * 0.55, line_height)
+            }
+        }
+
+        // Flush any cached highlight signals from earlier tests on this thread.
+        lumina_ui::reset_build_ids();
+        lumina_ui::reset_build_ids();
+
+        let theme = StudioTheme::dark();
+        let build_menu = || {
+            lumina_ui::reset_build_ids();
+            let view = menu(vec![
+                menu_item("Cut").shortcut(Shortcut::cut()).into(),
+                menu_item("Copy").shortcut(Shortcut::copy()).into(),
+            ])
+            .theme(&theme)
+            .build();
+            let mut tree = ViewTree::new(view).expect("menu tree");
+            tree.compute_layout_with_text(400.0, 300.0, &mut FixedMeasurer)
+                .expect("menu layout");
+            tree
+        };
+
+        let mut tree = build_menu();
+        let mut cut_bounds = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::MenuItem && v.a11y().label.as_deref() == Some("Cut") {
+                cut_bounds = tree.get_bounds(v.id());
+            }
+        });
+        let rect = cut_bounds.expect("Cut menu item bounds");
+        let mut ctx = InteractionContext::new();
+        tree.handle_pointer_event(
+            &mut ctx,
+            PointerEvent::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0),
+            PointerEventKind::Move,
+        );
+
+        let hovered_tree = build_menu();
+        let shortcut_str = Shortcut::cut().display();
+        let mut row_bg = None;
+        let mut row_text = None;
+        let mut label_color = None;
+        let mut shortcut_color = None;
+        hovered_tree.for_each_view(|v| {
+            if v.a11y().role == Role::MenuItem && v.a11y().label.as_deref() == Some("Cut") {
+                let s = hovered_tree.get_style(v.id()).expect("row style");
+                row_bg = Some(s.background);
+                row_text = s.text_color;
+            }
+            if let Some(tc) = v.text_content() {
+                if tc.text == "Cut" {
+                    label_color = tc.color;
+                } else if tc.text == shortcut_str {
+                    shortcut_color = tc.color;
+                }
+            }
+        });
+
+        assert_eq!(row_bg, Some(dark::SURFACE_3));
+        assert_eq!(row_text, Some(dark::TEXT_PRIMARY));
+        assert_eq!(label_color, Some(dark::TEXT_PRIMARY));
+        assert_eq!(shortcut_color, Some(dark::TEXT_SECONDARY));
     }
 }
