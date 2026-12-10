@@ -2445,7 +2445,10 @@ fn toggle_row(title: &str, checked: &Signal<bool>, on_change: impl Fn(bool) + 's
             .color(tc.text)
             .build()
             .with_style(|s| s.flex_grow(1.0)),
-        toggle(checked, "").on_change(on_change).build(),
+        toggle(checked, "")
+            .on_change(on_change)
+            .build()
+            .label(title),
     ])
     .align(AlignItems::Center)
     .build()

@@ -240,12 +240,16 @@ impl ThemeControlSignals {
             .clone()
             .unwrap_or_else(|| ThemeSeed::from_theme(&resolved.to_theme()));
 
-        self.is_dark.set(effective_seed.polarity.is_dark());
-        self.auto_harmonize.set(
-            effective_seed.success.is_none()
-                && effective_seed.warning.is_none()
-                && effective_seed.error.is_none(),
-        );
+        let new_dark = effective_seed.polarity.is_dark();
+        if self.is_dark.get_untracked() != new_dark {
+            self.is_dark.set(new_dark);
+        }
+        let new_harm = effective_seed.success.is_none()
+            && effective_seed.warning.is_none()
+            && effective_seed.error.is_none();
+        if self.auto_harmonize.get_untracked() != new_harm {
+            self.auto_harmonize.set(new_harm);
+        }
         sync_num(&self.neutral_hue, effective_seed.neutral_hue);
         sync_num(&self.neutral_chroma, effective_seed.neutral_chroma);
         sync_num(&self.surface_contrast, effective_seed.surface_contrast);
@@ -4159,7 +4163,10 @@ fn toggle_row(title: &str, checked: &Signal<bool>, on_change: impl Fn(bool) + 's
             .color(tc.text)
             .build()
             .with_style(|s| s.flex_grow(1.0)),
-        toggle(checked, "").on_change(on_change).build(),
+        toggle(checked, "")
+            .on_change(on_change)
+            .build()
+            .label(title),
     ])
     .align(AlignItems::Center)
     .build()
@@ -4765,5 +4772,89 @@ mod tests {
             );
             assert!(ctrl.offset() > 0.0, "{name} scroll offset must advance");
         }
+    }
+
+    #[test]
+    fn dark_mode_toggle_moves_knob_independently_of_auto_harmonize_toggle() {
+        use lumina::InteractionContext;
+
+        fn find_switch<'a>(view: &'a View, a11y_label: &str) -> Option<&'a View> {
+            let a11y = view.a11y();
+            if a11y.role == Role::Switch && a11y.label.as_deref() == Some(a11y_label) {
+                return Some(view);
+            }
+            view.child_views()
+                .iter()
+                .find_map(|c| find_switch(c, a11y_label))
+        }
+
+        let st = test_state();
+        let mut ctx = InteractionContext::new();
+        lumina_ui::run_post_build(&mut ctx);
+        lumina_ui::reset_build_ids();
+
+        let initial_view = st.build();
+        let dark_sw = find_switch(&initial_view, "Dark mode").expect("Dark mode switch");
+        let harm_sw = find_switch(&initial_view, "Auto-harmonize semantics")
+            .expect("Auto-harmonize semantics switch");
+        let dark_knob_key = dark_sw.child_views()[0].child_views()[0]
+            .get_key()
+            .expect("dark knob key")
+            .to_string();
+        let harm_knob_key = harm_sw.child_views()[0].child_views()[0]
+            .get_key()
+            .expect("harm knob key")
+            .to_string();
+        assert_ne!(
+            dark_knob_key, harm_knob_key,
+            "sibling inspector toggles must not collide on knob key"
+        );
+
+        let initial_dark = st.controls.is_dark.get_untracked();
+        let initial_harm = st.controls.auto_harmonize.get_untracked();
+        lumina_ui::run_post_build(&mut ctx);
+        assert_eq!(
+            ctx.is_selected(&dark_knob_key),
+            initial_dark,
+            "initial dark knob position must match polarity"
+        );
+        assert_eq!(
+            ctx.is_selected(&harm_knob_key),
+            initial_harm,
+            "initial auto-harmonize knob position must match signal"
+        );
+
+        // Click the Dark mode switch and rebuild.
+        let dark_id = dark_sw.id();
+        let mut tree = lumina::ViewTree::new(initial_view).expect("tree");
+        tree.dispatch_click(dark_id);
+        assert_eq!(
+            st.controls.is_dark.get_untracked(),
+            !initial_dark,
+            "clicking Dark mode flips signal"
+        );
+
+        lumina_ui::reset_build_ids();
+        let rebuilt = st.build();
+        let rebuilt_dark_sw = find_switch(&rebuilt, "Dark mode").expect("Dark mode switch");
+        let rebuilt_dark_knob_key = rebuilt_dark_sw.child_views()[0].child_views()[0]
+            .get_key()
+            .expect("rebuilt dark knob key");
+        assert_eq!(
+            rebuilt_dark_knob_key, dark_knob_key,
+            "dark knob key stays stable across rebuilds so it springs smoothly"
+        );
+
+        lumina_ui::run_post_build(&mut ctx);
+        assert_eq!(
+            ctx.is_selected(&dark_knob_key),
+            !initial_dark,
+            "dark knob selected state must flip after click"
+        );
+        assert_eq!(
+            ctx.is_selected(&harm_knob_key),
+            initial_harm,
+            "auto-harmonize knob must remain unaffected"
+        );
     }
 }
