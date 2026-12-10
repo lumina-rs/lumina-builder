@@ -1802,7 +1802,10 @@ impl ThemeViewState {
                 .is_some_and(|hr| roles.contains(&hr));
         let mut style = Style::new().corner_radius(Radius::Md);
         if highlighted {
-            style = style.border(2.0, accent);
+            // Paint the highlight ring as an SDF outline rather than a layout
+            // border so hovering tokens in the inspector never shifts or
+            // reflows the specimen.
+            style = style.outline(2.0, accent).outline_offset(1.0);
         }
         if enable_inspect {
             style = style.cursor(CursorStyle::Pointer);
@@ -4944,5 +4947,47 @@ mod tests {
             sol_r, 0.0,
             "solstice sharp sidebar stays square inside its inset"
         );
+    }
+
+    #[test]
+    fn hover_highlighting_tokens_causes_zero_specimen_reflow() {
+        let st = test_state();
+        let layout_specimen = |role: Option<ThemeColorRole>| -> ((f32, f32), usize) {
+            st.highlighted_role.set(role);
+            lumina_ui::reset_build_ids();
+            let root = View::new()
+                .style(Style::new().size(1280.0, 800.0).column())
+                .child(st.build());
+            let mut tree = lumina::ViewTree::new(root).expect("view tree");
+            tree.compute_layout(1280.0, 800.0).expect("layout");
+            let content_size = tree
+                .content_size_by_key("theme-stage-scroll-viewport")
+                .expect("specimen content size");
+            let outline_count = tree
+                .generate_quads()
+                .into_iter()
+                .filter(|q| q.style.outline_only && (q.style.outline_width - 2.0).abs() < 0.01)
+                .count();
+            (content_size, outline_count)
+        };
+
+        let (baseline_size, baseline_outlines) = layout_specimen(None);
+        for role in [
+            ThemeColorRole::Primary,
+            ThemeColorRole::Surface,
+            ThemeColorRole::Text,
+            ThemeColorRole::Border,
+        ] {
+            let (hl_size, hl_outlines) = layout_specimen(Some(role));
+            assert!(
+                (hl_size.0 - baseline_size.0).abs() < 1e-3
+                    && (hl_size.1 - baseline_size.1).abs() < 1e-3,
+                "highlighting {role:?} reflowed specimen: baseline={baseline_size:?}, highlighted={hl_size:?}"
+            );
+            assert!(
+                hl_outlines > baseline_outlines,
+                "highlighting {role:?} should emit outline highlight quads"
+            );
+        }
     }
 }
