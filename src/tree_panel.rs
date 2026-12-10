@@ -207,7 +207,6 @@ impl TreePanelState {
     pub fn build(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors().clone();
-        let body = theme.text_style(TextTier::Body);
         let small = theme.text_style(TextTier::Caption);
 
         let proj = self.canvas.project.get();
@@ -250,7 +249,7 @@ impl TreePanelState {
 
         // Header
         let header = label("Layers")
-            .typography(body)
+            .typography(theme.text_style(TextTier::Subheading))
             .color(tc.text)
             .build()
             .role(Role::Heading { level: 2 });

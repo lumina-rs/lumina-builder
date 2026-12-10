@@ -8,15 +8,15 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use lumina::{
-    AlignItems, CursorStyle, DragData, EventResult, FontWeight, Role, Signal, Style, StyleOverride,
-    View,
+    AlignItems, CursorStyle, DragData, EventResult, Role, Signal, Style, StyleOverride, View,
 };
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::widgets::{
-    IconSource, TextFieldState, ToastHost, draggable, icon, panel, scroll_view, text_input,
+    TextFieldState, ToastHost, disclosure_group_controlled, draggable, panel, scroll_view,
+    text_input,
 };
 use lumina_ui::{Radius, ScrollController};
 
@@ -328,7 +328,7 @@ impl PaletteState {
         let small = theme.text_style(TextTier::Caption);
 
         let header = label("Palette")
-            .typography(body)
+            .typography(theme.text_style(TextTier::Subheading))
             .color(tc.text)
             .build()
             .role(Role::Heading { level: 2 });
@@ -395,38 +395,21 @@ impl PaletteState {
             }
 
             let is_expanded = is_searching || expanded.contains(category.name);
-
-            // Category header (clickable to toggle)
             let cat_name = category.name;
-            let chevron_source = match (is_expanded, theme.widget_icons()) {
-                (true, Some(icons)) => icons.disclosure_down,
-                (false, Some(icons)) => icons.disclosure_right,
-                (true, None) => IconSource::glyph('\u{25BE}'),
-                (false, None) => IconSource::glyph('\u{25B8}'),
+            let body_view = if is_expanded {
+                let rows: Vec<View> = matching
+                    .into_iter()
+                    .map(|entry| self.build_widget_item(entry, body, tc.text))
+                    .collect();
+                Some(vstack(rows).gap(Space::Xs).build())
+            } else {
+                None
             };
-            let chevron_view = icon(chevron_source)
-                .size(small.size)
-                .color(tc.text_secondary)
-                .build();
-            let cat_label = label(cat_name)
-                .typography(small)
-                .color(tc.text_secondary)
-                .weight(FontWeight::Medium)
-                .build();
-            let cat_header = View::new()
-                .style(
-                    Style::new()
-                        .row()
-                        .align(AlignItems::Center)
-                        .gap(Space::Px(4.0))
-                        .cursor(CursorStyle::Pointer)
-                        .padding_top(Space::Px(4.0)),
-                )
-                .children(vec![chevron_view, cat_label])
-                .role(Role::Button)
-                .label(cat_name)
-                .on_click({
-                    let expanded_sig = self.expanded.clone();
+            let expanded_sig = self.expanded.clone();
+            items.push(
+                disclosure_group_controlled(
+                    cat_name,
+                    is_expanded,
                     move || {
                         expanded_sig.update(|set| {
                             if set.contains(cat_name) {
@@ -435,15 +418,12 @@ impl PaletteState {
                                 set.insert(cat_name);
                             }
                         });
-                    }
-                });
-            items.push(cat_header);
-
-            if is_expanded {
-                for entry in matching {
-                    items.push(self.build_widget_item(entry, body, tc.text));
-                }
-            }
+                    },
+                    move || body_view.unwrap_or_default(),
+                )
+                .theme(&*theme)
+                .build(),
+            );
         }
 
         if items.is_empty() && is_searching {
@@ -456,7 +436,7 @@ impl PaletteState {
             );
         }
 
-        let content = vstack(items).gap(Space::Xs).build();
+        let content = vstack(items).gap(Space::Sm).build();
         let scrollable = scroll_view(content).controller(&self.scroll).build();
 
         // Shares the sidebar evenly with the layers panel; a percent height
@@ -786,6 +766,49 @@ mod tests {
         assert!(
             texts.iter().any(|t| t.contains("No matching widgets")),
             "expected empty-state message, got: {texts:?}"
+        );
+    }
+
+    #[test]
+    fn palette_categories_use_disclosure_triangles_and_toggle_on_click() {
+        lumina_ui::reset_build_ids();
+        let project = Signal::new(Project::new("Test"));
+        let palette = PaletteState::new(
+            project,
+            Signal::new(0),
+            Signal::new(HashSet::new()),
+            Rc::new(RefCell::new(UndoStack::new())),
+            ToastHost::new(),
+        );
+        assert!(palette.expanded.get_untracked().contains("Layout"));
+
+        let root = View::new()
+            .style(Style::new().width(240.0).height(800.0))
+            .child(palette.build());
+        let mut tree = ViewTree::new(root).expect("palette view");
+        tree.compute_layout_with_text(240.0, 800.0, &mut FlatMeasurer)
+            .expect("layout");
+
+        let mut layout_header = None;
+        let mut expanded_state = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::DisclosureTriangle
+                && v.a11y().label.as_deref() == Some("Layout")
+            {
+                layout_header = tree.get_bounds(v.id());
+                expanded_state = v.a11y().expanded;
+            }
+        });
+        assert_eq!(expanded_state, Some(true));
+        let b = layout_header.expect("Layout disclosure header");
+        let mut ctx = InteractionContext::new();
+        let click = PointerEvent::new(b.x + 12.0, b.y + b.height / 2.0);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+
+        assert!(
+            !palette.expanded.get_untracked().contains("Layout"),
+            "clicking Layout disclosure header should collapse the category"
         );
     }
 }

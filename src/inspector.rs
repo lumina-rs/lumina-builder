@@ -11,13 +11,14 @@ use std::rc::Rc;
 #[cfg(feature = "profiler")]
 use web_time::Instant;
 
-use lumina::{Color, CursorStyle, EventResult, FontWeight, Role, Signal, Style, View};
+use lumina::{Color, EventResult, FontWeight, Role, Signal, Style, View};
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{
-    self, ColorSwatchState, IconSource, NumberInputState, SelectOption, TextFieldState, ToastHost,
-    icon, panel, scroll_view, select_items, select_option, text_input,
+    self, ColorSwatchState, NumberInputState, SelectOption, TextFieldState, ToastHost,
+    disclosure_group, disclosure_group_controlled, panel, scroll_view, select_items, select_option,
+    text_input,
 };
 use lumina_ui::{Radius, ScrollController, ScrollState};
 
@@ -148,6 +149,14 @@ pub struct InspectorState {
     cache: Rc<RefCell<EditorCache>>,
     /// Which collapsible style subsections are currently expanded.
     expanded_style_sections: Signal<HashSet<&'static str>>,
+    /// Open/closed states for top-level Inspector disclosure groups.
+    sec_properties: Signal<bool>,
+    sec_repeater: Signal<bool>,
+    sec_events: Signal<bool>,
+    sec_artboard: Signal<bool>,
+    sec_navigation: Signal<bool>,
+    sec_wrap_in: Signal<bool>,
+    sec_bulk_actions: Signal<bool>,
     /// Scroll state for the inspector panel.
     pub scroll: ScrollController,
     /// Optional callback invoked by the Material picker's "Edit in Materials"
@@ -171,6 +180,13 @@ impl InspectorState {
             toasts,
             cache: Rc::new(RefCell::new(EditorCache::default())),
             expanded_style_sections: Signal::new(HashSet::new()),
+            sec_properties: Signal::new(true),
+            sec_repeater: Signal::new(true),
+            sec_events: Signal::new(true),
+            sec_artboard: Signal::new(true),
+            sec_navigation: Signal::new(true),
+            sec_wrap_in: Signal::new(true),
+            sec_bulk_actions: Signal::new(true),
             scroll: ScrollController::new(0.0, 0.0).key_prefix("inspector"),
             on_edit_material: None,
         }
@@ -193,11 +209,10 @@ impl InspectorState {
 
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let body = theme.text_style(TextTier::Body);
         let small = theme.text_style(TextTier::Caption);
 
         let header = label("Inspector")
-            .typography(body)
+            .typography(theme.text_style(TextTier::Subheading))
             .color(tc.text)
             .build()
             .role(Role::Heading { level: 2 });
@@ -226,8 +241,16 @@ impl InspectorState {
                     self.scroll.scroll_signal().set(ScrollState::new());
                 }
             }
-            let screen_items =
-                build_screen_inspector(&edits, &self.cache, idx, screen, &proj, &*theme);
+            let screen_items = build_screen_inspector(
+                &edits,
+                &self.cache,
+                idx,
+                screen,
+                &proj,
+                &self.sec_artboard,
+                &self.sec_navigation,
+                &*theme,
+            );
             return build_panel(header, screen_items, &self.scroll);
         }
 
@@ -242,8 +265,15 @@ impl InspectorState {
                     self.scroll.scroll_signal().set(ScrollState::new());
                 }
             }
-            let multi_items =
-                build_multi_selection_inspector(&edits, &self.selection, doc, &sel, &*theme);
+            let multi_items = build_multi_selection_inspector(
+                &edits,
+                &self.selection,
+                doc,
+                &sel,
+                &self.sec_wrap_in,
+                &self.sec_bulk_actions,
+                &*theme,
+            );
             return build_panel(header, multi_items, &self.scroll);
         }
 
@@ -305,6 +335,8 @@ impl InspectorState {
         .with_style(|s| s.width_percent(100.0));
         sections.push(identity);
 
+        let mut primary_groups: Vec<View> = Vec::new();
+
         // Properties section
         #[cfg(feature = "profiler")]
         let props_start = Instant::now();
@@ -315,16 +347,24 @@ impl InspectorState {
         lumina_ui::record_build_phase("inspector:property_editors", props_start.elapsed());
 
         if !props.is_empty() {
-            sections.push(divider().build());
-            sections.push(section_group("Properties", props, &*theme));
+            primary_groups.push(section_disclosure(
+                "Properties",
+                &self.sec_properties,
+                props,
+                &*theme,
+            ));
         }
 
         // Repeater section (containers only) — right under widget properties.
         if node.widget.is_container() {
-            sections.push(divider().build());
             let rep_editors =
                 build_repeater_editors(&edits, &self.cache, id, node.repeater.as_ref(), &*theme);
-            sections.push(section_group("Repeater", rep_editors, &*theme));
+            primary_groups.push(section_disclosure(
+                "Repeater",
+                &self.sec_repeater,
+                rep_editors,
+                &*theme,
+            ));
         }
 
         // Events section — right above Style Overrides whenever this widget
@@ -344,8 +384,17 @@ impl InspectorState {
                 proj.default_transition,
                 &*theme,
             );
+            primary_groups.push(section_disclosure(
+                "Events",
+                &self.sec_events,
+                ev_editors,
+                &*theme,
+            ));
+        }
+
+        if !primary_groups.is_empty() {
             sections.push(divider().build());
-            sections.push(section_group("Events", ev_editors, &*theme));
+            sections.extend(primary_groups);
         }
 
         // Style overrides section (collapsible, context-aware subsections)
@@ -367,7 +416,15 @@ impl InspectorState {
             &*theme,
         );
         sections.push(divider().build());
-        sections.push(section_group("Style Overrides", style_editors, &*theme));
+        sections.push(
+            label("STYLE OVERRIDES")
+                .typography(small)
+                .color(tc.text_secondary)
+                .build()
+                .with_style(|s| s.padding_left(Space::Xs))
+                .role(Role::Heading { level: 3 }),
+        );
+        sections.extend(style_editors);
 
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("inspector:style_editors", style_start.elapsed());
@@ -381,28 +438,21 @@ impl InspectorState {
     }
 }
 
-/// Groups a major Inspector section heading tightly with its controls.
-fn section_group(
+/// Wraps a top-level Inspector section in a standard collapsible `disclosure_group`.
+fn section_disclosure(
     title: &str,
-    mut body_items: Vec<View>,
+    open: &Signal<bool>,
+    body_items: Vec<View>,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> View {
-    let tc = theme.colors();
-    let small = theme.text_style(TextTier::Caption);
-    let mut children = Vec::with_capacity(body_items.len() + 1);
-    children.push(
-        label(title)
-            .typography(small)
-            .color(tc.text)
-            .weight(FontWeight::Bold)
+    disclosure_group(title, open, move || {
+        vstack(body_items)
+            .gap(Space::Sm)
             .build()
-            .role(Role::Heading { level: 3 }),
-    );
-    children.append(&mut body_items);
-    vstack(children)
-        .gap(Space::Sm)
-        .build()
-        .with_style(|s| s.width_percent(100.0))
+            .with_style(|s| s.width_percent(100.0))
+    })
+    .theme(theme)
+    .build()
 }
 
 // =============================================================================
@@ -411,7 +461,7 @@ fn section_group(
 
 fn build_panel(header: View, items: Vec<View>, scroll: &ScrollController) -> View {
     let header = header.with_style(|s| s.flex_shrink(0.0));
-    let content = vstack(items).gap(Space::Md).build().with_style(|s| {
+    let content = vstack(items).gap(Space::Sm).build().with_style(|s| {
         s.width_percent(100.0)
             .padding_vh(Space::Px(4.0), Space::Px(8.0))
     });
@@ -436,12 +486,15 @@ const SCREEN_PRESETS: &[(&str, f32, f32)] = &[
     ("Mobile", 390.0, 844.0),
 ];
 
+#[allow(clippy::too_many_arguments)]
 fn build_screen_inspector(
     doc: &DocRef,
     cache: &Rc<RefCell<EditorCache>>,
     screen_idx: usize,
     screen: &Screen,
     proj: &Project,
+    sec_artboard: &Signal<bool>,
+    sec_navigation: &Signal<bool>,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
     let tc = theme.colors();
@@ -710,14 +763,15 @@ fn build_screen_inspector(
     vec![
         identity,
         divider().build(),
-        section_group(
+        section_disclosure(
             "Artboard",
+            sec_artboard,
             vec![dims_row, presets_block, start_toggle],
             theme,
         ),
-        divider().build(),
-        section_group(
+        section_disclosure(
             "Navigation",
+            sec_navigation,
             vec![default_transition_field, links_summary],
             theme,
         ),
@@ -735,6 +789,8 @@ fn build_multi_selection_inspector(
     selection: &Signal<HashSet<String>>,
     root: &WidgetNode,
     selected_ids: &HashSet<String>,
+    sec_wrap_in: &Signal<bool>,
+    sec_bulk_actions: &Signal<bool>,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
     let tc = theme.colors();
@@ -949,10 +1005,10 @@ fn build_multi_selection_inspector(
     vec![
         identity,
         divider().build(),
-        section_group("Wrap In", vec![wrap_row], theme),
-        divider().build(),
-        section_group(
+        section_disclosure("Wrap In", sec_wrap_in, vec![wrap_row], theme),
+        section_disclosure(
             "Bulk Actions",
+            sec_bulk_actions,
             vec![visibility_row, clear_styles_btn, delete_btn],
             theme,
         ),
@@ -3308,7 +3364,8 @@ fn initial_expanded_style_sections(style: &NodeStyle) -> HashSet<&'static str> {
         .collect()
 }
 
-/// Collapsible subsection header with disclosure chevron and override count badge.
+/// Collapsible style subsection backed by `disclosure_group_controlled` with an
+/// optional trailing override-count badge.
 fn collapsible_style_section(
     name: &'static str,
     override_count: usize,
@@ -3320,87 +3377,57 @@ fn collapsible_style_section(
     let tc = theme.colors();
     let small = theme.text_style(TextTier::Caption);
 
-    let chevron_source = match (is_expanded, theme.widget_icons()) {
-        (true, Some(icons)) => icons.disclosure_down,
-        (false, Some(icons)) => icons.disclosure_right,
-        (true, None) => IconSource::glyph('\u{25BE}'),
-        (false, None) => IconSource::glyph('\u{25B8}'),
-    };
-    let chevron = icon(chevron_source)
-        .size(small.size)
-        .color(tc.text_secondary)
-        .build();
-    let title = label(name)
-        .typography(small)
-        .color(if override_count > 0 || is_expanded {
-            tc.text
-        } else {
-            tc.text_secondary
-        })
-        .weight(FontWeight::Medium)
-        .build();
-
-    let mut header_children = vec![chevron, title, spacer().into()];
-    if override_count > 0 {
-        header_children.push(
-            View::new()
-                .style(
-                    Style::new()
-                        .padding_left(Space::Px(5.0))
-                        .padding_right(Space::Px(5.0))
-                        .padding_top(Space::Px(1.0))
-                        .padding_bottom(Space::Px(1.0))
-                        .corner_radius(Radius::Px(4.0))
-                        .background(tc.primary.with_alpha(0.18)),
-                )
-                .child(
-                    label(override_count.to_string())
-                        .font_size((small.size - 1.0).max(9.0))
-                        .color(tc.primary)
-                        .build(),
-                ),
-        );
-    }
-
-    let header = View::new()
-        .style(
-            Style::new()
-                .row()
-                .width_percent(100.0)
-                .align(AlignItems::Center)
-                .gap(Space::Px(4.0))
-                .padding_top(Space::Px(4.0))
-                .padding_bottom(Space::Px(4.0))
-                .cursor(CursorStyle::Pointer),
+    let body_view = if is_expanded {
+        Some(
+            vstack(build_body())
+                .gap(Space::Sm)
+                .build()
+                .with_style(|s| s.width_percent(100.0)),
         )
-        .children(header_children)
-        .role(Role::Button)
-        .label(name)
-        .on_click({
-            let sig = expanded_signal.clone();
-            move || {
-                sig.update(|set| {
-                    if set.contains(name) {
-                        set.remove(name);
-                    } else {
-                        set.insert(name);
-                    }
-                });
-            }
-        });
-
-    if is_expanded {
-        let body = vstack(build_body())
-            .gap(Space::Sm)
-            .build()
-            .with_style(|s| s.width_percent(100.0).padding_left(Space::Px(8.0)));
-        vstack(vec![header, body])
-            .gap(Space::Xs)
-            .build()
-            .with_style(|s| s.width_percent(100.0))
     } else {
-        header
+        None
+    };
+
+    let sig = expanded_signal.clone();
+    let mut group = disclosure_group_controlled(
+        name,
+        is_expanded,
+        move || {
+            sig.update(|set| {
+                if set.contains(name) {
+                    set.remove(name);
+                } else {
+                    set.insert(name);
+                }
+            });
+        },
+        move || body_view.unwrap_or_default(),
+    )
+    .theme(theme);
+
+    if override_count > 0 {
+        let badge = View::new()
+            .style(
+                Style::new()
+                    .padding_left(Space::Px(5.0))
+                    .padding_right(Space::Px(5.0))
+                    .padding_top(Space::Px(1.0))
+                    .padding_bottom(Space::Px(1.0))
+                    .corner_radius(Radius::Px(4.0))
+                    .background(tc.primary.with_alpha(0.18))
+                    .pointer_events(false),
+            )
+            .child(
+                label(override_count.to_string())
+                    .font_size((small.size - 1.0).max(9.0))
+                    .color(tc.primary)
+                    .build()
+                    .with_style(|s| s.pointer_events(false)),
+            );
+        group = group.trailing(badge);
     }
+
+    group.build()
 }
 
 /// Builds a Vec of SelectOption with on_select closures for an `Option<T>` NodeStyle field.
@@ -4940,16 +4967,16 @@ mod tests {
             .child(inspecting.inspector.build());
         let tree = ViewTree::new(root).expect("vstack inspector");
 
-        let mut button_labels = Vec::new();
+        let mut disclosure_labels = Vec::new();
         tree.for_each_view(|v| {
-            if v.a11y().role == Role::Button
+            if v.a11y().role == Role::DisclosureTriangle
                 && let Some(lbl) = v.a11y().label.as_deref()
             {
-                button_labels.push(lbl.to_string());
+                disclosure_labels.push(lbl.to_string());
             }
         });
-        assert!(button_labels.iter().any(|l| l == "Alignment"));
-        assert!(!button_labels.iter().any(|l| l == "Text"));
+        assert!(disclosure_labels.iter().any(|l| l == "Alignment"));
+        assert!(!disclosure_labels.iter().any(|l| l == "Text"));
         assert!(
             inspecting
                 .inspector
@@ -4973,16 +5000,16 @@ mod tests {
             .style(Style::new().width(300.0).height(1600.0))
             .child(leaf.inspector.build());
         let tree = ViewTree::new(root).expect("label inspector");
-        let mut leaf_buttons = Vec::new();
+        let mut leaf_disclosures = Vec::new();
         tree.for_each_view(|v| {
-            if v.a11y().role == Role::Button
+            if v.a11y().role == Role::DisclosureTriangle
                 && let Some(lbl) = v.a11y().label.as_deref()
             {
-                leaf_buttons.push(lbl.to_string());
+                leaf_disclosures.push(lbl.to_string());
             }
         });
-        assert!(leaf_buttons.iter().any(|l| l == "Text"));
-        assert!(!leaf_buttons.iter().any(|l| l == "Alignment"));
+        assert!(leaf_disclosures.iter().any(|l| l == "Text"));
+        assert!(!leaf_disclosures.iter().any(|l| l == "Alignment"));
     }
 
     #[test]
@@ -5234,5 +5261,54 @@ mod tests {
         ));
         assert_eq!(root_after.children[0].children.len(), 2);
         assert_eq!(selection.get_untracked().len(), 1);
+    }
+
+    #[test]
+    fn top_level_inspector_sections_use_disclosure_groups_and_collapse() {
+        let inspecting = Inspecting::new(Widget::Button {
+            text: "Go".into(),
+            variant: ButtonVariant::Primary,
+        });
+        let root = View::new()
+            .style(Style::new().width(320.0).height(2000.0))
+            .child(inspecting.inspector.build());
+        let mut tree = ViewTree::new(root).expect("inspector view");
+        tree.compute_layout_with_text(320.0, 2000.0, &mut FlatMeasurer)
+            .expect("layout");
+
+        let mut props_header = None;
+        let mut disclosure_labels = Vec::new();
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::DisclosureTriangle
+                && let Some(lbl) = v.a11y().label.as_deref()
+            {
+                disclosure_labels.push((lbl.to_string(), v.a11y().expanded));
+                if lbl == "Properties" {
+                    props_header = tree.get_bounds(v.id());
+                }
+            }
+        });
+        assert!(
+            disclosure_labels
+                .iter()
+                .any(|(l, exp)| l == "Properties" && *exp == Some(true)),
+            "Properties should be an expanded disclosure group, got {disclosure_labels:?}"
+        );
+        assert!(
+            disclosure_labels
+                .iter()
+                .any(|(l, exp)| l == "Events" && *exp == Some(true)),
+            "Events should be an expanded disclosure group, got {disclosure_labels:?}"
+        );
+
+        let b = props_header.expect("Properties header bounds");
+        let mut ctx = InteractionContext::new();
+        let click = PointerEvent::new(b.x + 12.0, b.y + b.height / 2.0);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+        assert!(
+            !inspecting.inspector.sec_properties.get_untracked(),
+            "clicking Properties disclosure header should collapse it"
+        );
     }
 }
