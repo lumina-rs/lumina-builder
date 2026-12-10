@@ -19,7 +19,7 @@ use lumina::{
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{StyledText, TextTier, Theme, ThemeContext};
 use lumina_ui::widgets::{
-    self, BadgeVariant, ButtonVariant, ColorSwatchState, IconSource, NumberInputState,
+    self, BadgeVariant, ButtonVariant, ColorSwatchState, ControlSize, IconSource, NumberInputState,
     ScrollController, TextFieldState, ToastHost, ToastVariant, badge, checkbox, chip, collapsible,
     color_swatch, disclosure_group, icon, number_input, panel, progress_bar, scroll_view, select,
     slider, split_view, tabs, text_input, toast, toggle,
@@ -1132,6 +1132,7 @@ impl ThemeViewState {
                 spacer().into(),
                 widgets::button("Import\u{2026}")
                     .variant(ButtonVariant::Secondary)
+                    .size(ControlSize::Small)
                     .build()
                     .on_click(move || st.import_file()),
             ]
@@ -1146,7 +1147,7 @@ impl ThemeViewState {
         ];
         let header = hstack(header_children)
             .align(AlignItems::Center)
-            .padding_edges(Space::Sm, Space::Md, Space::Sm, Space::Md)
+            .padding_edges(Space::Md, Space::Px(12.0), Space::Md, Space::Px(12.0))
             .build()
             .with_style(|s| s.flex_shrink(0.0));
 
@@ -1696,7 +1697,9 @@ impl ThemeViewState {
             View::new()
                 .style(
                     Style::new()
-                        .padding_edges(Space::Xs, Space::Sm, Space::Xs, Space::Sm)
+                        .height(28.0)
+                        .center()
+                        .padding_edges(Space::Px(0.0), Space::Md, Space::Px(0.0), Space::Md)
                         .corner_radius(Radius::Sm)
                         .background(if on { tc.selection } else { Color::TRANSPARENT })
                         .cursor(CursorStyle::Pointer)
@@ -1728,7 +1731,9 @@ impl ThemeViewState {
             View::new()
                 .style(
                     Style::new()
-                        .padding_edges(Space::Xs, Space::Sm, Space::Xs, Space::Sm)
+                        .height(28.0)
+                        .center()
+                        .padding_edges(Space::Px(0.0), Space::Md, Space::Px(0.0), Space::Md)
                         .corner_radius(Radius::Sm)
                         .background(if preview_chrome_on {
                             tc.primary
@@ -1775,7 +1780,9 @@ impl ThemeViewState {
             View::new()
                 .style(
                     Style::new()
-                        .padding_edges(Space::Xs, Space::Sm, Space::Xs, Space::Sm)
+                        .height(28.0)
+                        .center()
+                        .padding_edges(Space::Px(0.0), Space::Md, Space::Px(0.0), Space::Md)
                         .corner_radius(Radius::Sm)
                         .background(if show_source {
                             tc.selection
@@ -1815,6 +1822,7 @@ impl ThemeViewState {
                     &self.controls.diff_target_idx,
                     &self.controls.diff_target_open,
                 )
+                .size(ControlSize::Small)
                 .on_change(move |idx, _| {
                     diff_sig.set(DiffTarget::from_index(idx));
                 })
@@ -1828,9 +1836,9 @@ impl ThemeViewState {
         bar_items.push(source_toggle);
 
         let top_bar = hstack(bar_items)
-            .gap(Space::Sm)
+            .gap(Space::Md)
             .align(AlignItems::Center)
-            .padding_edges(Space::Sm, Space::Md, Space::Sm, Space::Md)
+            .padding_edges(Space::Md, Space::Px(12.0), Space::Md, Space::Px(12.0))
             .build()
             .with_style(move |s| s.flex_shrink(0.0).background(tc.surface));
 
@@ -1897,16 +1905,18 @@ impl ThemeViewState {
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
                 widgets::button("Apply to Builder")
                     .variant(ButtonVariant::Primary)
+                    .size(ControlSize::Small)
                     .build()
                     .on_click(move || st_apply.apply_to_builder_chrome()),
                 widgets::button("Revert")
                     .variant(ButtonVariant::Secondary)
+                    .size(ControlSize::Small)
                     .build()
                     .on_click(move || st_revert.stop_chrome_preview()),
             ])
-            .gap(Space::Sm)
+            .gap(Space::Md)
             .align(AlignItems::Center)
-            .padding_edges(Space::Xs, Space::Md, Space::Xs, Space::Md)
+            .padding_edges(Space::Md, Space::Px(12.0), Space::Md, Space::Px(12.0))
             .build()
             .key("theme-chrome-preview-banner")
             .with_style(move |s| s.flex_shrink(0.0).background(tc.selection));
@@ -1931,6 +1941,7 @@ impl ThemeViewState {
                 spacer().into(),
                 widgets::button("Copy")
                     .variant(ButtonVariant::Ghost)
+                    .size(ControlSize::Small)
                     .build()
                     .on_click({
                         let st = self.clone();
@@ -1938,7 +1949,7 @@ impl ThemeViewState {
                     }),
             ])
             .align(AlignItems::Center)
-            .padding_edges(Space::Xs, Space::Md, Space::Xs, Space::Md)
+            .padding_edges(Space::Sm, Space::Px(12.0), Space::Sm, Space::Px(12.0))
             .build()
             .with_style(move |s| s.flex_shrink(0.0).background(tc.surface));
 
@@ -2846,6 +2857,7 @@ impl ThemeViewState {
         };
         let copy_btn = widgets::button(copy_label)
             .variant(ButtonVariant::Primary)
+            .size(ControlSize::Small)
             .build()
             .on_click({
                 let st = self.clone();
@@ -2857,6 +2869,7 @@ impl ThemeViewState {
             copy_btn,
             widgets::button("Export\u{2026}")
                 .variant(ButtonVariant::Secondary)
+                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let st = self.clone();
@@ -2866,9 +2879,9 @@ impl ThemeViewState {
         #[cfg(target_arch = "wasm32")]
         let footer_btns = vec![copy_btn];
         let footer = hstack(footer_btns)
-            .gap(Space::Sm)
+            .gap(Space::Md)
             .align(AlignItems::Center)
-            .padding_edges(Space::Sm, Space::Md, Space::Sm, Space::Md)
+            .padding_edges(Space::Md, Space::Px(12.0), Space::Md, Space::Px(12.0))
             .build()
             .with_style(move |s| s.flex_shrink(0.0).background(tc.surface));
 
@@ -2931,6 +2944,7 @@ impl ThemeViewState {
                     .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
                     widgets::button("\u{00D7}")
                         .variant(ButtonVariant::Ghost)
+                        .size(ControlSize::Small)
                         .build()
                         .on_click(move || {
                             dismiss.set(None);
@@ -2942,6 +2956,7 @@ impl ThemeViewState {
                 hstack([
                     widgets::button("Edit Token")
                         .variant(ButtonVariant::Secondary)
+                        .size(ControlSize::Small)
                         .build()
                         .on_click(move || {
                             tab_tok.set(1);
@@ -2949,17 +2964,18 @@ impl ThemeViewState {
                         }),
                     widgets::button(format!("Override {}", widget.label()))
                         .variant(ButtonVariant::Secondary)
+                        .size(ControlSize::Small)
                         .build()
                         .on_click(move || {
                             sel_w.set(widget);
                             tab_w.set(2);
                         }),
                 ])
-                .gap(Space::Xs)
+                .gap(Space::Sm)
                 .build(),
             ])
-            .gap(Space::Xs)
-            .padding_edges(Space::Xs, Space::Md, Space::Xs, Space::Md)
+            .gap(Space::Sm)
+            .padding_edges(Space::Md, Space::Px(12.0), Space::Md, Space::Px(12.0))
             .build()
             .key("theme-provenance-banner")
             .with_style(move |s| s.flex_shrink(0.0).background(tc.surface_elevated)),

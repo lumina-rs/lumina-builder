@@ -15,8 +15,8 @@ use lumina::{
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::theme::{Space, StyledText, TextTier, Theme, ThemeContext};
 use lumina_ui::widgets::{
-    self, ButtonVariant as UiButtonVariant, NumberInputState, SelectOption, TextFieldState,
-    ToastHost, scroll_view, select_items, select_option,
+    self, ButtonVariant as UiButtonVariant, ControlSize, NumberInputState, SelectOption,
+    TextFieldState, ToastHost, scroll_view, select_items, select_option,
 };
 use lumina_ui::{NavPath, NavTransition, NavigationStack, Radius, ScrollController, ToastLayerExt};
 
@@ -299,6 +299,7 @@ impl PreviewState {
         let mut hud_items: Vec<View> = vec![
             widgets::button("\u{2190} Back")
                 .variant(UiButtonVariant::Secondary)
+                .size(ControlSize::Small)
                 .disabled(!can_pop)
                 .build()
                 .on_click({
@@ -332,6 +333,7 @@ impl PreviewState {
             hud_items.push(
                 widgets::button("\u{21BB} Replay Transition")
                     .variant(UiButtonVariant::Secondary)
+                    .size(ControlSize::Small)
                     .build()
                     .on_click({
                         let st = self.clone();
@@ -343,6 +345,7 @@ impl PreviewState {
         hud_items.push(
             widgets::button("Restart")
                 .variant(UiButtonVariant::Ghost)
+                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let st = self.clone();
@@ -352,6 +355,7 @@ impl PreviewState {
         hud_items.push(
             widgets::button("Exit Preview")
                 .variant(UiButtonVariant::Primary)
+                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let st = self.clone();
@@ -368,8 +372,8 @@ impl PreviewState {
                     .height(HUD_H)
                     .flex_shrink(0.0)
                     .align(AlignItems::Center)
-                    .gap(Space::Sm)
-                    .padding_vh(Space::Px(0.0), Space::Md)
+                    .gap(Space::Md)
+                    .padding_vh(Space::Px(0.0), Space::Px(12.0))
                     .background(stc.surface),
             )
             .role(Role::Toolbar)

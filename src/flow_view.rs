@@ -17,7 +17,7 @@ use lumina::{
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    self, ButtonVariant, SelectOption, scroll_view, select_items, select_option,
+    self, ButtonVariant, ControlSize, SelectOption, scroll_view, select_items, select_option,
 };
 use lumina_ui::{Radius, ScrollController, ScrollState};
 
@@ -342,6 +342,7 @@ impl FlowViewState {
             spacer().into(),
             widgets::button("-")
                 .variant(ButtonVariant::Ghost)
+                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let st = self.clone();
@@ -353,6 +354,7 @@ impl FlowViewState {
                 .build(),
             widgets::button("+")
                 .variant(ButtonVariant::Ghost)
+                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let st = self.clone();
@@ -360,6 +362,7 @@ impl FlowViewState {
                 }),
             widgets::button("Fit")
                 .variant(ButtonVariant::Ghost)
+                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let st = self.clone();
@@ -367,6 +370,7 @@ impl FlowViewState {
                 }),
             widgets::button("Reset Layout")
                 .variant(ButtonVariant::Ghost)
+                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let st = self.clone();
@@ -374,6 +378,7 @@ impl FlowViewState {
                 }),
             widgets::button("+ Screen")
                 .variant(ButtonVariant::Secondary)
+                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let add = Rc::clone(&actions.add_screen);
@@ -391,7 +396,7 @@ impl FlowViewState {
                     .flex_shrink(0.0)
                     .align(AlignItems::Center)
                     .gap(Space::Sm)
-                    .padding_vh(Space::Px(0.0), Space::Md)
+                    .padding_vh(Space::Px(0.0), Space::Px(12.0))
                     .background(tc.surface),
             )
             .children(bar_items)

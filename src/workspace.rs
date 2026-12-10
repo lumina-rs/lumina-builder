@@ -3137,6 +3137,7 @@ impl Workspace {
         let preview_btn = ToolbarItem::custom(
             widgets::button("\u{25B6} Preview")
                 .variant(widgets::ButtonVariant::Secondary)
+                .size(widgets::ControlSize::Small)
                 .build()
                 .on_click({
                     let ws = self.clone();

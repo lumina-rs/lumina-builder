@@ -34,9 +34,9 @@ use lumina::{
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    self, ButtonVariant, ColorSwatchState, HandleVisibility, NumberInputState, ScrollController,
-    TextFieldState, ToastHost, ToastVariant, color_swatch, disclosure_group, number_input,
-    rotatable, scroll_view, select, slider, split_view, toast, toggle, xy_pad,
+    self, ButtonVariant, ColorSwatchState, ControlSize, HandleVisibility, NumberInputState,
+    ScrollController, TextFieldState, ToastHost, ToastVariant, color_swatch, disclosure_group,
+    number_input, rotatable, scroll_view, select, slider, split_view, toast, toggle, xy_pad,
 };
 
 use crate::description::{
@@ -878,6 +878,7 @@ impl MaterialsViewState {
         // Header row with "+ New" button — starts from a clean blank Material::new()
         let new_btn = widgets::button("+ New")
             .variant(ButtonVariant::Secondary)
+            .size(ControlSize::Small)
             .build()
             .on_click({
                 let st = self.clone();
@@ -895,7 +896,7 @@ impl MaterialsViewState {
             new_btn,
         ])
         .align(AlignItems::Center)
-        .padding_edges(Space::Sm, Space::Md, Space::Sm, Space::Md)
+        .padding_edges(Space::Md, Space::Px(12.0), Space::Md, Space::Px(12.0))
         .build();
 
         let mut list_items: Vec<View> = Vec::new();
@@ -1193,6 +1194,7 @@ impl MaterialsViewState {
             &self.backdrop_idx,
             &self.backdrop_open,
         )
+        .size(ControlSize::Small)
         .on_change({
             let st = self.clone();
             move |idx, _| {
@@ -1200,7 +1202,7 @@ impl MaterialsViewState {
             }
         })
         .build()
-        .with_style(|s| s.width(150.0));
+        .with_style(|s| s.width(140.0));
 
         let current_shape = self.card_shape.get();
         let shape_btn = widgets::button(match current_shape {
@@ -1208,6 +1210,7 @@ impl MaterialsViewState {
             CardShape::Ellipse => "Ellipse",
         })
         .variant(ButtonVariant::Secondary)
+        .size(ControlSize::Small)
         .build()
         .on_click({
             let shape = self.card_shape.clone();
@@ -1221,6 +1224,7 @@ impl MaterialsViewState {
 
         let reset_btn = widgets::button("Reset Card")
             .variant(ButtonVariant::Ghost)
+            .size(ControlSize::Small)
             .build()
             .on_click({
                 let st = self.clone();
@@ -1239,6 +1243,7 @@ impl MaterialsViewState {
         {
             let img_btn = widgets::button("Image\u{2026}")
                 .variant(ButtonVariant::Secondary)
+                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let st = self.clone();
@@ -1258,9 +1263,9 @@ impl MaterialsViewState {
         bar_items.push(reset_btn);
 
         let stage_bar = hstack(bar_items)
-            .gap(Space::Sm)
+            .gap(Space::Md)
             .align(AlignItems::Center)
-            .padding_edges(Space::Xs, Space::Md, Space::Xs, Space::Md)
+            .padding_edges(Space::Md, Space::Px(12.0), Space::Md, Space::Px(12.0))
             .build()
             .with_style(move |s| s.background(tc.surface));
 
@@ -1421,6 +1426,7 @@ impl MaterialsViewState {
         // Header: material title + "Copy Rust" button (+ "Save to Project" for presets)
         let copy_btn = widgets::button("Copy Rust")
             .variant(ButtonVariant::Primary)
+            .size(ControlSize::Small)
             .build()
             .on_click({
                 let st = self.clone();
@@ -1438,9 +1444,9 @@ impl MaterialsViewState {
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
             copy_btn,
         ])
-        .gap(Space::Sm)
+        .gap(Space::Md)
         .align(AlignItems::Center)
-        .padding_edges(Space::Sm, Space::Md, Space::Sm, Space::Md)
+        .padding_edges(Space::Md, Space::Px(12.0), Space::Md, Space::Px(12.0))
         .build();
 
         let mut sections: Vec<View> = Vec::new();
@@ -1449,6 +1455,7 @@ impl MaterialsViewState {
         if let Some(preset) = preset_opt {
             let fork_btn = widgets::button("Save to Project")
                 .variant(ButtonVariant::Secondary)
+                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let st = self.clone();
@@ -1462,9 +1469,9 @@ impl MaterialsViewState {
                     .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
                 fork_btn,
             ])
-            .gap(Space::Sm)
+            .gap(Space::Md)
             .align(AlignItems::Center)
-            .padding(Space::Sm)
+            .padding(Space::Md)
             .build()
             .with_style(move |s| {
                 s.background(tc.surface_elevated)
