@@ -32,11 +32,15 @@ use lumina::{
     Shadow, ShadowMode, Signal, Space, Style, StyleOverride, SurfaceEffect, View,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
+use lumina_ui::overlay::{
+    Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration,
+};
 use lumina_ui::theme::{StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    self, ButtonVariant, ColorSwatchState, ControlSize, HandleVisibility, NumberInputState,
-    ScrollController, TextFieldState, ToastHost, ToastVariant, color_swatch, disclosure_group,
-    number_input, rotatable, scroll_view, select, slider, split_view, toast, toggle, xy_pad,
+    self, ButtonVariant, ColorSwatchState, ControlSize, HandleVisibility, MenuEntry,
+    NumberInputState, ScrollController, TextFieldState, ToastHost, ToastVariant, color_swatch,
+    disclosure_group, menu, menu_item, menu_separator, number_input, rotatable, scroll_view,
+    select, slider, split_view, toast, toggle, xy_pad,
 };
 
 use crate::description::{
@@ -467,6 +471,13 @@ impl MaterialControlSignals {
     }
 }
 
+/// Target item for the Materials workspace context menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum MaterialCtxTarget {
+    Named(String),
+    Preset(MaterialPreset),
+}
+
 // =============================================================================
 // MaterialsViewState
 // =============================================================================
@@ -486,6 +497,11 @@ pub struct MaterialsViewState {
     /// Named material currently being inline-renamed in the left pane.
     renaming: Signal<Option<String>>,
     rename_buffer: TextFieldState,
+
+    // Context menu state
+    ctx_visible: Signal<bool>,
+    ctx_position: Signal<(f32, f32)>,
+    ctx_target: Signal<Option<MaterialCtxTarget>>,
 
     // Stage state
     pub backdrop: Signal<StageBackdrop>,
@@ -542,6 +558,9 @@ impl MaterialsViewState {
             selected: Signal::new(initial_sel),
             renaming: Signal::new(None),
             rename_buffer: TextFieldState::new(""),
+            ctx_visible: Signal::new(false),
+            ctx_position: Signal::new((0.0, 0.0)),
+            ctx_target: Signal::new(None),
             backdrop: Signal::new(StageBackdrop::ColorShapes),
             backdrop_idx: Signal::new(Some(1)),
             backdrop_open: Signal::new(false),
@@ -805,6 +824,11 @@ impl MaterialsViewState {
         }
     }
 
+    /// Dismisses any open Materials workspace context menu.
+    pub fn dismiss_context_menu(&self) {
+        self.ctx_visible.set(false);
+    }
+
     /// Copies the standalone Rust snippet for the active material to the system
     /// clipboard and shows a confirmation toast.
     pub fn copy_rust(&self) -> String {
@@ -813,6 +837,26 @@ impl MaterialsViewState {
         let (title, cfg, preset, _) = self.resolve_active(&proj);
         let snippet = emit_copy_rust_snippet(&title, &cfg, preset, scheme);
         copy_to_clipboard(&snippet, &self.toasts, &title);
+        snippet
+    }
+
+    /// Copies the standalone Rust snippet for a specific named project material.
+    pub fn copy_rust_for_named(&self, name: &str) -> Option<String> {
+        let proj = self.project.get_untracked();
+        let def = proj.materials.get(name)?;
+        let scheme = proj.active_color_scheme();
+        let snippet = emit_copy_rust_snippet(name, &def.config, None, scheme);
+        copy_to_clipboard(&snippet, &self.toasts, name);
+        Some(snippet)
+    }
+
+    /// Copies the standalone Rust snippet for a specific built-in preset.
+    pub fn copy_rust_for_preset(&self, preset: MaterialPreset) -> String {
+        let proj = self.project.get_untracked();
+        let scheme = proj.active_color_scheme();
+        let cfg = preset.to_config(scheme);
+        let snippet = emit_copy_rust_snippet(preset.label(), &cfg, Some(preset), scheme);
+        copy_to_clipboard(&snippet, &self.toasts, preset.label());
         snippet
     }
 
@@ -854,6 +898,8 @@ impl MaterialsViewState {
             .min_second(580.0)
             .build();
 
+        let ctx_registration = self.build_context_menu_registration();
+
         View::new()
             .key("materials-workspace")
             .style(
@@ -862,7 +908,121 @@ impl MaterialsViewState {
                     .flex_grow(1.0)
                     .min_height(0.0),
             )
+            .user_data(ctx_registration)
             .child(outer_split)
+    }
+
+    fn build_context_menu_registration(&self) -> OverlayRegistration {
+        let content: Rc<dyn Fn() -> View> = {
+            let st = self.clone();
+            Rc::new(move || st.build_context_menu_content())
+        };
+        OverlayRegistration::ContextMenu(ContextMenuRegistration {
+            visible: self.ctx_visible.clone(),
+            position: self.ctx_position.clone(),
+            content,
+            placement: OverlayAlignment::BottomStart,
+            offset: 0.0,
+            flip: true,
+            dismiss_on_outside: true,
+        })
+    }
+
+    fn build_context_menu_content(&self) -> View {
+        let close_signal = self.ctx_visible.clone();
+        let target = self.ctx_target.get_untracked();
+        let proj = self.project.get_untracked();
+
+        let items: Vec<MenuEntry> = match target {
+            Some(MaterialCtxTarget::Named(name)) if proj.materials.contains_key(&name) => {
+                let usages = material_usages(&proj, &name);
+                let usage_entry: MenuEntry = match usages.as_slice() {
+                    [] => menu_item("No Widget Usages").disabled(true).into(),
+                    [single] => {
+                        let st = self.clone();
+                        let screen_idx = single.screen_idx;
+                        let node_id = single.node_id.0.clone();
+                        menu_item(format!(
+                            "Jump to {} ({})",
+                            single.node_name, single.screen_name
+                        ))
+                        .action(move || st.jump_to_widget(screen_idx, node_id.clone()))
+                        .into()
+                    }
+                    many => {
+                        let sub_entries: Vec<MenuEntry> = many
+                            .iter()
+                            .map(|u| {
+                                let st = self.clone();
+                                let screen_idx = u.screen_idx;
+                                let node_id = u.node_id.0.clone();
+                                menu_item(format!("{} ({})", u.node_name, u.screen_name))
+                                    .action(move || st.jump_to_widget(screen_idx, node_id.clone()))
+                                    .into()
+                            })
+                            .collect();
+                        menu_item(format!("Jump to Usage ({})", many.len()))
+                            .submenu(sub_entries)
+                            .into()
+                    }
+                };
+
+                let st_rename = self.clone();
+                let st_dup = self.clone();
+                let st_copy = self.clone();
+                let st_del = self.clone();
+                let n_rename = name.clone();
+                let n_dup = name.clone();
+                let n_copy = name.clone();
+                let n_del = name;
+
+                vec![
+                    menu_item("Rename\u{2026}")
+                        .action(move || st_rename.start_rename(&n_rename))
+                        .into(),
+                    menu_item("Duplicate")
+                        .action(move || st_dup.duplicate_named(&n_dup))
+                        .into(),
+                    menu_item("Copy Rust")
+                        .action(move || {
+                            let _ = st_copy.copy_rust_for_named(&n_copy);
+                        })
+                        .into(),
+                    menu_separator(),
+                    usage_entry,
+                    menu_separator(),
+                    menu_item("Delete")
+                        .action(move || st_del.delete_named(&n_del))
+                        .into(),
+                ]
+            }
+            Some(MaterialCtxTarget::Preset(preset)) => {
+                let st_fork = self.clone();
+                let st_copy = self.clone();
+                vec![
+                    menu_item("Save to Project")
+                        .action(move || st_fork.fork_preset(preset))
+                        .into(),
+                    menu_item("Copy Rust")
+                        .action(move || {
+                            let _ = st_copy.copy_rust_for_preset(preset);
+                        })
+                        .into(),
+                ]
+            }
+            _ => {
+                let st_new = self.clone();
+                vec![
+                    menu_item("New Material")
+                        .action(move || {
+                            let _ = st_new.create_material("New Material", MaterialDef::default());
+                        })
+                        .into(),
+                ]
+            }
+        };
+
+        menu(items).close_signal(&close_signal).build()
     }
 
     // ── Left Pane: Project Materials & Built-In Presets ─────────────────────
@@ -1044,6 +1204,17 @@ impl MaterialsViewState {
                         let st = self.clone();
                         let name = name.clone();
                         move || st.selected.set(MaterialSelection::Named(name.clone()))
+                    })
+                    .on_context_menu({
+                        let st = self.clone();
+                        let name = name.clone();
+                        move |e: &PointerEvent| {
+                            st.ctx_target
+                                .set(Some(MaterialCtxTarget::Named(name.clone())));
+                            st.ctx_position.set((e.x, e.y));
+                            st.ctx_visible.set(true);
+                            EventResult::Consume
+                        }
                     });
 
                 list_items.push(
@@ -1144,6 +1315,15 @@ impl MaterialsViewState {
                 .on_click({
                     let st = self.clone();
                     move || st.selected.set(MaterialSelection::Preset(preset))
+                })
+                .on_context_menu({
+                    let st = self.clone();
+                    move |e: &PointerEvent| {
+                        st.ctx_target.set(Some(MaterialCtxTarget::Preset(preset)));
+                        st.ctx_position.set((e.x, e.y));
+                        st.ctx_visible.set(true);
+                        EventResult::Consume
+                    }
                 });
 
                 list_items.push(
@@ -3303,5 +3483,63 @@ mod tests {
         assert_eq!(def.config.backdrop, None);
         let snippet = emit_copy_rust_snippet(&name, &def.config, None, lumina::ColorScheme::Light);
         assert_eq!(snippet, "// New Material\nMaterial::new()\n");
+    }
+
+    #[test]
+    fn materials_context_menu_registers_overlay_and_builds_for_named_and_preset() {
+        let st = test_state();
+        let name = st
+            .create_material("CardGlass", MaterialDef::default())
+            .expect("created");
+        // Assign the material to two widgets so the multi-usage submenu branch runs.
+        st.project.update(|p| {
+            let mut n1 = crate::description::WidgetNode::new(crate::description::Widget::Panel {
+                glass: None,
+            });
+            n1.style.material = Some(MaterialRef::Named(name.clone()));
+            let mut n2 = crate::description::WidgetNode::new(crate::description::Widget::Panel {
+                glass: None,
+            });
+            n2.style.material = Some(MaterialRef::Named(name.clone()));
+            p.screens[0].root.children.push(n1);
+            p.screens[0].root.children.push(n2);
+        });
+
+        let root = View::new()
+            .style(Style::new().size(1280.0, 800.0).column())
+            .child(st.build());
+        let mut tree = lumina::ViewTree::new(root).expect("view tree");
+        tree.compute_layout(1280.0, 800.0).expect("layout");
+
+        let has_ctx = tree
+            .query_user_data::<OverlayRegistration>()
+            .into_iter()
+            .any(|(_, key, reg, _)| {
+                key == Some("materials-workspace")
+                    && matches!(reg, OverlayRegistration::ContextMenu(_))
+            });
+        assert!(
+            has_ctx,
+            "materials-workspace must register a ContextMenu overlay"
+        );
+
+        st.ctx_target
+            .set(Some(MaterialCtxTarget::Named(name.clone())));
+        let named_menu = st.build_context_menu_content();
+        let mut named_tree = lumina::ViewTree::new(named_menu).expect("named menu");
+        named_tree.compute_layout(400.0, 400.0).expect("layout");
+
+        st.ctx_target.set(Some(MaterialCtxTarget::Preset(
+            MaterialPreset::RefractiveLens,
+        )));
+        let preset_menu = st.build_context_menu_content();
+        let mut preset_tree = lumina::ViewTree::new(preset_menu).expect("preset menu");
+        preset_tree.compute_layout(400.0, 400.0).expect("layout");
+
+        // Copying Rust for a specific preset doesn't alter current selection.
+        let prev_sel = st.selected.get_untracked();
+        let snippet = st.copy_rust_for_preset(MaterialPreset::RefractiveLens);
+        assert!(!snippet.is_empty());
+        assert_eq!(st.selected.get_untracked(), prev_sel);
     }
 }

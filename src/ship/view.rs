@@ -16,18 +16,26 @@ use std::time::Duration;
 
 use lumina::{AlignItems, FontWeight, Signal, Style, View};
 #[cfg(not(target_arch = "wasm32"))]
-use lumina::{CursorStyle, FileDialog, FileDialogConfig, Overflow, Role, StyleOverride};
+use lumina::{
+    CursorStyle, EventResult, FileDialog, FileDialogConfig, Overflow, PointerEvent, Role,
+    StyleOverride,
+};
 use lumina_ui::Radius;
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::layout::{divider, hstack};
 use lumina_ui::layout::{label, vstack};
+#[cfg(not(target_arch = "wasm32"))]
+use lumina_ui::overlay::{
+    Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::theme::ThemeColors;
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{self, ButtonVariant, ToastHost};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::widgets::{
-    ScrollState, TextFieldState, ToastVariant, scroll_view, split_view, toast,
+    MenuEntry, ScrollState, TextFieldState, ToastVariant, menu, menu_item, scroll_view, split_view,
+    toast,
 };
 
 use crate::description::Project;
@@ -68,6 +76,14 @@ pub struct DistributeActions {
     /// Open the Export Crate modal (used on `wasm32` as the code-preview path).
     #[cfg(target_arch = "wasm32")]
     pub open_export: Rc<dyn Fn()>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DistributeCtxTarget {
+    Artifact(PathBuf),
+    FailedError(String),
+    LogLine(String),
 }
 
 // =============================================================================
@@ -135,6 +151,12 @@ pub struct DistributeViewState {
     web_optimize_toggle: Signal<bool>,
     #[cfg(not(target_arch = "wasm32"))]
     web_sw_toggle: Signal<bool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    ctx_visible: Signal<bool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    ctx_position: Signal<(f32, f32)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    ctx_target: Signal<Option<DistributeCtxTarget>>,
     #[cfg(target_arch = "wasm32")]
     _wasm: (),
 }
@@ -177,6 +199,9 @@ impl DistributeViewState {
             linux_cat_open: Signal::new(false),
             web_optimize_toggle: Signal::new(true),
             web_sw_toggle: Signal::new(false),
+            ctx_visible: Signal::new(false),
+            ctx_position: Signal::new((0.0, 0.0)),
+            ctx_target: Signal::new(None),
         };
         state.sync_fields_from_project(None);
         state
@@ -206,6 +231,12 @@ impl DistributeViewState {
         }
     }
 
+    /// Dismisses any open Distribute workspace context menu.
+    pub fn dismiss_context_menu(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.ctx_visible.set(false);
+    }
+
     /// Reset project-specific fields when switching to another `.lumina` project.
     pub fn reset_for_project(
         &self,
@@ -214,6 +245,8 @@ impl DistributeViewState {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.runner.reset_if_idle();
+            self.ctx_visible.set(false);
+            self.ctx_target.set(None);
             self.export_dir.set("");
             self.sync_fields_from_project(resolved_dir);
             self.left_scroll.set(ScrollState::new());
@@ -351,7 +384,10 @@ impl DistributeViewState {
             .min_second(420.0)
             .build();
 
+        let ctx_registration = self.build_context_menu_registration();
+
         View::new()
+            .key("distribute-workspace")
             .style(
                 Style::new()
                     .width_percent(100.0)
@@ -359,7 +395,115 @@ impl DistributeViewState {
                     .min_height(0.0)
                     .background(tc.background),
             )
+            .user_data(ctx_registration)
             .child(split)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl DistributeViewState {
+    fn build_context_menu_registration(&self) -> OverlayRegistration {
+        let content: Rc<dyn Fn() -> View> = {
+            let st = self.clone();
+            Rc::new(move || st.build_context_menu_content())
+        };
+        OverlayRegistration::ContextMenu(ContextMenuRegistration {
+            visible: self.ctx_visible.clone(),
+            position: self.ctx_position.clone(),
+            content,
+            placement: OverlayAlignment::BottomStart,
+            offset: 0.0,
+            flip: true,
+            dismiss_on_outside: true,
+        })
+    }
+
+    fn copy_text_with_toast(&self, text: &str, success_msg: &str) {
+        match lumina::Clipboard::new().and_then(|mut cb| cb.set_text(text)) {
+            Ok(()) => {
+                self.toasts.show(
+                    toast(success_msg).variant(ToastVariant::Success),
+                    Duration::from_secs(3),
+                );
+            }
+            Err(e) => {
+                self.toasts.show(
+                    toast(format!("Clipboard error: {e}")).variant(ToastVariant::Error),
+                    Duration::from_secs(5),
+                );
+            }
+        }
+    }
+
+    fn build_context_menu_content(&self) -> View {
+        let close_signal = self.ctx_visible.clone();
+        let target = self.ctx_target.get_untracked();
+
+        let items: Vec<MenuEntry> = match target {
+            Some(DistributeCtxTarget::Artifact(path)) => {
+                let reveal_path = path.clone();
+                let reveal_toasts = self.toasts.clone();
+                let copy_path = path.to_string_lossy().into_owned();
+                let st_copy = self.clone();
+                vec![
+                    menu_item("Reveal in File Manager")
+                        .action(move || {
+                            if let Err(e) = lumina::reveal_in_file_manager(&reveal_path) {
+                                reveal_toasts.show(
+                                    toast(format!("Could not reveal artifact: {e}"))
+                                        .variant(ToastVariant::Error),
+                                    Duration::from_secs(5),
+                                );
+                            }
+                        })
+                        .into(),
+                    menu_item("Copy Path")
+                        .action(move || {
+                            st_copy.copy_text_with_toast(&copy_path, "Copied artifact path");
+                        })
+                        .into(),
+                ]
+            }
+            Some(DistributeCtxTarget::FailedError(err)) => {
+                let st_err = self.clone();
+                let st_log = self.clone();
+                let has_log = !self.runner.log_snapshot().is_empty();
+                vec![
+                    menu_item("Copy Error")
+                        .action(move || {
+                            st_err.copy_text_with_toast(&err, "Copied build error");
+                        })
+                        .into(),
+                    menu_item("Copy Full Log")
+                        .disabled(!has_log)
+                        .action(move || {
+                            let full = st_log.runner.log_as_text();
+                            st_log.copy_text_with_toast(&full, "Copied build log");
+                        })
+                        .into(),
+                ]
+            }
+            Some(DistributeCtxTarget::LogLine(line)) => {
+                let st_line = self.clone();
+                let st_log = self.clone();
+                vec![
+                    menu_item("Copy Line")
+                        .action(move || {
+                            st_line.copy_text_with_toast(&line, "Copied log line");
+                        })
+                        .into(),
+                    menu_item("Copy Full Log")
+                        .action(move || {
+                            let full = st_log.runner.log_as_text();
+                            st_log.copy_text_with_toast(&full, "Copied build log");
+                        })
+                        .into(),
+                ]
+            }
+            None => vec![menu_item("No Actions").disabled(true).into()],
+        };
+
+        menu(items).close_signal(&close_signal).build()
     }
 }
 
@@ -1261,6 +1405,8 @@ impl DistributeViewState {
                             }
                         });
 
+                    let ctx_path = artifact.path.clone();
+                    let st_ctx = self.clone();
                     let card = vstack(vec![
                         hstack(vec![
                             label(artifact.format.to_uppercase())
@@ -1295,6 +1441,14 @@ impl DistributeViewState {
                             .background(tc.background)
                             .border(1.0, tc.border)
                             .corner_radius(Radius::Px(6.0))
+                    })
+                    .on_context_menu(move |e: &PointerEvent| {
+                        st_ctx
+                            .ctx_target
+                            .set(Some(DistributeCtxTarget::Artifact(ctx_path.clone())));
+                        st_ctx.ctx_position.set((e.x, e.y));
+                        st_ctx.ctx_visible.set(true);
+                        EventResult::Consume
                     });
                     rows.push(card);
                 }
@@ -1307,6 +1461,8 @@ impl DistributeViewState {
                 elapsed,
                 ..
             } => {
+                let err_ctx = error.clone();
+                let st_ctx = self.clone();
                 items.push(
                     vstack(vec![
                         label(format!(
@@ -1327,6 +1483,14 @@ impl DistributeViewState {
                             .background(tc.error.with_alpha(0.10))
                             .border(1.0, tc.error.with_alpha(0.45))
                             .corner_radius(Radius::Px(8.0))
+                    })
+                    .on_context_menu(move |e: &PointerEvent| {
+                        st_ctx
+                            .ctx_target
+                            .set(Some(DistributeCtxTarget::FailedError(err_ctx.clone())));
+                        st_ctx.ctx_position.set((e.x, e.y));
+                        st_ctx.ctx_visible.set(true);
+                        EventResult::Consume
                     }),
                 );
             }
@@ -1433,6 +1597,8 @@ impl DistributeViewState {
                                 }
                                 LogKind::Stdout => tc.text,
                             };
+                            let line_ctx = line.text.clone();
+                            let st_ctx = self.clone();
                             label(&line.text)
                                 .typography(small)
                                 .color(color)
@@ -1442,6 +1608,14 @@ impl DistributeViewState {
                                     FontWeight::Normal
                                 })
                                 .build()
+                                .on_context_menu(move |e: &PointerEvent| {
+                                    st_ctx
+                                        .ctx_target
+                                        .set(Some(DistributeCtxTarget::LogLine(line_ctx.clone())));
+                                    st_ctx.ctx_position.set((e.x, e.y));
+                                    st_ctx.ctx_visible.set(true);
+                                    EventResult::Consume
+                                })
                         })
                         .collect()
                 };
@@ -1669,5 +1843,53 @@ fn existing_dir_or_parent(path: &std::path::Path) -> Option<PathBuf> {
         path.parent()
             .filter(|p| p.is_dir())
             .map(std::path::Path::to_path_buf)
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn distribute_context_menu_registers_overlay_and_builds_for_all_targets() {
+        let project = Signal::new(Project::new("ShipTest"));
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let toasts = ToastHost::new();
+        let runner = BuildRunner::new();
+        let state = DistributeViewState::new(project, undo, toasts, runner);
+        let actions = DistributeActions {
+            remember_export_dir: Rc::new(|_| {}),
+            resolve_export_dir: Rc::new(|| None),
+        };
+
+        let root = View::new()
+            .style(Style::new().size(1280.0, 800.0).column())
+            .child(state.build(&actions));
+        let mut tree = lumina::ViewTree::new(root).expect("view tree");
+        tree.compute_layout(1280.0, 800.0).expect("layout");
+
+        let has_ctx = tree
+            .query_user_data::<OverlayRegistration>()
+            .into_iter()
+            .any(|(_, key, reg, _)| {
+                key == Some("distribute-workspace")
+                    && matches!(reg, OverlayRegistration::ContextMenu(_))
+            });
+        assert!(
+            has_ctx,
+            "distribute-workspace must register a ContextMenu overlay"
+        );
+
+        for target in [
+            DistributeCtxTarget::Artifact(PathBuf::from("/tmp/app.dmg")),
+            DistributeCtxTarget::FailedError("linker failed".to_string()),
+            DistributeCtxTarget::LogLine("error[E0425]: cannot find value".to_string()),
+        ] {
+            state.ctx_target.set(Some(target));
+            let menu_view = state.build_context_menu_content();
+            let mut menu_tree = lumina::ViewTree::new(menu_view).expect("menu tree");
+            menu_tree.compute_layout(400.0, 400.0).expect("layout");
+        }
     }
 }

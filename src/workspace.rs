@@ -1501,14 +1501,22 @@ impl Workspace {
     /// Appends a new blank screen named "Screen N" (next unused N) and
     /// switches the active index to it.
     pub fn add_screen(&self) {
+        self.add_screen_at(None);
+    }
+
+    /// Appends a new blank screen, optionally pinned to a specific Flow graph
+    /// world position, and switches the active index to it.
+    pub fn add_screen_at(&self, flow_position: Option<[f32; 2]>) {
         let next_idx;
         {
             let proj = self.project.get_untracked();
             next_idx = proj.screens.len();
         }
-        self.do_action(|proj| {
+        self.do_action(move |proj| {
             let name = unique_screen_name(proj, "Screen");
-            proj.screens.push(Screen::new(&name));
+            let mut screen = Screen::new(&name);
+            screen.flow_position = flow_position;
+            proj.screens.push(screen);
         });
         self.active_screen.set_unchecked(next_idx);
         self.canvas.selection.update(|s| s.clear());
@@ -1569,6 +1577,11 @@ impl Workspace {
             // Refresh node IDs inside the cloned tree so selection/undo
             // don't collide with the source screen.
             copy.root = copy.root.deep_clone();
+            // Offset any pinned Flow graph position so the copy doesn't sit
+            // directly on top of the source card.
+            if let Some([x, y]) = copy.flow_position {
+                copy.flow_position = Some([x + 28.0, y + 28.0]);
+            }
             let insert_at = (idx + 1).min(proj.screens.len());
             proj.screens.insert(insert_at, copy);
         });
@@ -2215,6 +2228,11 @@ impl Workspace {
     /// Switch the top-level workspace mode, syncing Distribute fields and host
     /// capability preflight lazily on entry.
     pub fn switch_mode(&self, target: WorkspaceMode) {
+        self.flow_view.dismiss_context_menu();
+        self.theme_view.dismiss_context_menu();
+        self.materials_view.dismiss_context_menu();
+        self.distribute_view.dismiss_context_menu();
+        self.screen_ctx_visible.set(false);
         if target != WorkspaceMode::Theme {
             self.theme_view.stop_chrome_preview();
         }
@@ -3055,6 +3073,22 @@ impl Workspace {
                     add_screen: {
                         let ws = self.clone();
                         Rc::new(move || ws.add_screen())
+                    },
+                    add_screen_at: {
+                        let ws = self.clone();
+                        Rc::new(move |pos: [f32; 2]| ws.add_screen_at(Some(pos)))
+                    },
+                    duplicate_screen: {
+                        let ws = self.clone();
+                        Rc::new(move |idx: usize| ws.duplicate_screen(idx))
+                    },
+                    delete_screen: {
+                        let ws = self.clone();
+                        Rc::new(move |idx: usize| ws.delete_screen(idx))
+                    },
+                    set_start_screen: {
+                        let ws = self.clone();
+                        Rc::new(move |idx: usize| ws.set_start_screen(idx))
                     },
                     preview_screen: {
                         let preview = self.preview.clone();

@@ -13,16 +13,20 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use lumina::{
-    AlignItems, Color, CursorStyle, FontWeight, Overflow, Radius, Role, Shadow, Signal, Space,
-    Style, StyleOverride, View,
+    AlignItems, Color, CursorStyle, EventResult, FontWeight, Overflow, PointerEvent, Radius, Role,
+    Shadow, Signal, Space, Style, StyleOverride, View,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
+use lumina_ui::overlay::{
+    Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration,
+};
 use lumina_ui::theme::{StyledText, TextTier, Theme, ThemeContext};
 use lumina_ui::widgets::{
-    self, BadgeVariant, ButtonVariant, ColorSwatchState, ControlSize, IconSource, NumberInputState,
-    ScrollController, TextFieldState, ToastHost, ToastVariant, badge, checkbox, chip, collapsible,
-    color_swatch, disclosure_group, icon, number_input, panel, progress_bar, scroll_view, select,
-    slider, split_view, tabs, text_input, toast, toggle,
+    self, BadgeVariant, ButtonVariant, ColorSwatchState, ControlSize, IconSource, MenuEntry,
+    NumberInputState, ScrollController, TextFieldState, ToastHost, ToastVariant, badge, checkbox,
+    chip, collapsible, color_swatch, disclosure_group, icon, menu, menu_item, menu_separator,
+    number_input, panel, progress_bar, scroll_view, select, slider, split_view, tabs, text_input,
+    toast, toggle,
 };
 use lumina_ui::{
     BUILTIN_THEME_NAMES, ButtonOrder, ControlShape, Density, ElevationStyle, InteractionFeedback,
@@ -347,6 +351,17 @@ impl ThemeControlSignals {
     }
 }
 
+/// Target item for the Theme workspace context menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ThemeCtxTarget {
+    /// Semantic color token row in the Tokens tab.
+    RoleToken(ThemeColorRole),
+    /// Built-in base row in the left pane.
+    BuiltinBase(String),
+    /// Named `$palette` entry row in the left pane.
+    PaletteEntry(String),
+}
+
 // =============================================================================
 // ThemeViewState
 // =============================================================================
@@ -404,6 +419,11 @@ pub struct ThemeViewState {
     sec_focus_timing: Signal<bool>,
 
     controls: ThemeControlSignals,
+
+    // Context menu state
+    ctx_visible: Signal<bool>,
+    ctx_position: Signal<(f32, f32)>,
+    ctx_target: Signal<Option<ThemeCtxTarget>>,
 }
 
 impl ThemeViewState {
@@ -460,7 +480,15 @@ impl ThemeViewState {
             sec_scales: Signal::new(false),
             sec_focus_timing: Signal::new(false),
             controls: ThemeControlSignals::new(),
+            ctx_visible: Signal::new(false),
+            ctx_position: Signal::new((0.0, 0.0)),
+            ctx_target: Signal::new(None),
         }
+    }
+
+    /// Dismisses any open Theme workspace context menu.
+    pub fn dismiss_context_menu(&self) {
+        self.ctx_visible.set(false);
     }
 
     /// Registers a callback invoked when the user clicks "Edit in Materials"
@@ -888,6 +916,51 @@ impl ThemeViewState {
         }
     }
 
+    /// Assigns a built-in theme slug explicitly to the Light or Dark pole when
+    /// in Follow OS (`Adaptive`) mode and focuses that pole.
+    fn select_builtin_for_pole(&self, slug: &str, pole: ThemePole) {
+        let Some(app_theme) = base_name_to_app_theme(slug) else {
+            return;
+        };
+        let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| match pole {
+            ThemePole::Light => {
+                p.app_theme = app_theme.clone();
+            }
+            ThemePole::Dark => {
+                p.dark_app_theme = Some(app_theme.clone());
+                if p.app_theme == AppTheme::Custom {
+                    p.app_theme = app_theme.default_light_companion();
+                }
+            }
+        });
+        if committed {
+            let idx = self.project.get_untracked().app_theme.index();
+            self.app_theme_idx.set(Some(idx));
+            self.active_pole.set(pole);
+            self.refresh_chrome_preview();
+        }
+    }
+
+    /// Switches to Split Diff comparing the active theme against `slug`.
+    fn compare_in_split_diff(&self, slug: &str) {
+        self.diff_target.set(DiffTarget::Builtin(slug.to_string()));
+        self.stage_mode.set(ThemeStageMode::SplitDiff);
+    }
+
+    /// Forks a specific built-in theme slug into `Project::custom_theme`.
+    fn fork_builtin_to_custom(&self, slug: &str) {
+        self.select_builtin(slug);
+        self.edit_doc(|_, _| {});
+        self.toasts.show(
+            toast(format!(
+                "Forked {} into project",
+                builtin_display_name(slug)
+            ))
+            .variant(ToastVariant::Success),
+            Duration::from_secs(2),
+        );
+    }
+
     /// Switches to the project's existing custom theme if present, or forks the
     /// active built-in theme into `Project::custom_theme`.
     fn fork_active_to_custom(&self) {
@@ -1094,6 +1167,8 @@ impl ThemeViewState {
             .min_second(640.0)
             .build();
 
+        let ctx_registration = self.build_context_menu_registration();
+
         View::new()
             .key("theme-workspace")
             .style(
@@ -1102,7 +1177,197 @@ impl ThemeViewState {
                     .flex_grow(1.0)
                     .min_height(0.0),
             )
+            .user_data(ctx_registration)
             .child(outer_split)
+    }
+
+    fn build_context_menu_registration(&self) -> OverlayRegistration {
+        let content: Rc<dyn Fn() -> View> = {
+            let st = self.clone();
+            Rc::new(move || st.build_context_menu_content())
+        };
+        OverlayRegistration::ContextMenu(ContextMenuRegistration {
+            visible: self.ctx_visible.clone(),
+            position: self.ctx_position.clone(),
+            content,
+            placement: OverlayAlignment::BottomStart,
+            offset: 0.0,
+            flip: true,
+            dismiss_on_outside: true,
+        })
+    }
+
+    fn build_context_menu_content(&self) -> View {
+        let close_signal = self.ctx_visible.clone();
+        let target = self.ctx_target.get_untracked();
+        let project = self.project.get_untracked();
+        let raw_pole = self.active_pole.get_untracked();
+        let (mut doc, is_custom, is_paired) = ThemeDocument::from_project_pole(&project, raw_pole);
+        doc.sync_project_materials(&project.materials);
+        let resolved = doc.resolve().unwrap_or_default();
+
+        let items: Vec<MenuEntry> = match target {
+            Some(ThemeCtxTarget::RoleToken(role)) => {
+                let color = role.get(&resolved.colors);
+                let hex = format_color_hex(color);
+                let overridden = doc.has_color_override(role);
+                let pal_ref = doc.color_palette_ref(role).map(str::to_string);
+
+                let copy_hex = hex.clone();
+                let copy_toasts = self.toasts.clone();
+                let mut entries: Vec<MenuEntry> = vec![
+                    menu_item(format!("Copy Hex ({hex})"))
+                        .action(move || {
+                            copy_text_to_clipboard(&copy_hex, &copy_toasts, role.label());
+                        })
+                        .into(),
+                ];
+
+                if !doc.palette.is_empty() {
+                    let mut pal_entries: Vec<MenuEntry> = doc
+                        .palette
+                        .keys()
+                        .map(|pal_name| {
+                            let st = self.clone();
+                            let key = pal_name.clone();
+                            menu_item(format!("${pal_name}"))
+                                .checked(pal_ref.as_deref() == Some(pal_name.as_str()))
+                                .action(move || {
+                                    let k = key.clone();
+                                    st.edit_doc(|d, _| d.set_color_palette_ref(role, &k));
+                                })
+                                .into()
+                        })
+                        .collect();
+                    if pal_ref.is_some() {
+                        pal_entries.push(menu_separator());
+                        let st_unlink = self.clone();
+                        pal_entries.push(
+                            menu_item("Unlink (Keep Color)")
+                                .action(move || {
+                                    st_unlink.edit_doc(|d, _| d.set_color_override(role, color));
+                                })
+                                .into(),
+                        );
+                    }
+                    entries.push(menu_item("Bind to Palette").submenu(pal_entries).into());
+                }
+
+                let st_reset = self.clone();
+                entries.push(menu_separator());
+                entries.push(
+                    menu_item("Reset to Base")
+                        .disabled(!overridden)
+                        .action(move || {
+                            st_reset.edit_doc(|d, _| d.clear_color_override(role));
+                        })
+                        .into(),
+                );
+                entries
+            }
+            Some(ThemeCtxTarget::BuiltinBase(slug)) => {
+                let mut entries: Vec<MenuEntry> = Vec::new();
+                if is_custom {
+                    let is_base = doc.base == slug;
+                    let st_base = self.clone();
+                    let slug_base = slug.clone();
+                    entries.push(
+                        menu_item("Use as Base Theme")
+                            .disabled(is_base)
+                            .action(move || {
+                                let s = slug_base.clone();
+                                st_base.edit_doc(|d, _| d.base = s);
+                            })
+                            .into(),
+                    );
+                    entries.push(menu_separator());
+                } else if is_paired {
+                    let target_app = base_name_to_app_theme(&slug);
+                    let is_light_slot = target_app.as_ref() == Some(&project.app_theme);
+                    let is_dark_slot =
+                        target_app.as_ref() == Some(&project.effective_dark_app_theme());
+                    let st_light = self.clone();
+                    let st_dark = self.clone();
+                    let slug_light = slug.clone();
+                    let slug_dark = slug.clone();
+                    entries.push(
+                        menu_item("Use as Light Slot")
+                            .disabled(is_light_slot)
+                            .action(move || {
+                                st_light.select_builtin_for_pole(&slug_light, ThemePole::Light)
+                            })
+                            .into(),
+                    );
+                    entries.push(
+                        menu_item("Use as Dark Slot")
+                            .disabled(is_dark_slot)
+                            .action(move || {
+                                st_dark.select_builtin_for_pole(&slug_dark, ThemePole::Dark)
+                            })
+                            .into(),
+                    );
+                    entries.push(menu_separator());
+                }
+
+                let st_diff = self.clone();
+                let slug_diff = slug.clone();
+                entries.push(
+                    menu_item("Compare in Split Diff")
+                        .action(move || st_diff.compare_in_split_diff(&slug_diff))
+                        .into(),
+                );
+
+                if !is_custom {
+                    let st_fork = self.clone();
+                    let slug_fork = slug;
+                    entries.push(
+                        menu_item("Fork to Custom Theme")
+                            .action(move || st_fork.fork_builtin_to_custom(&slug_fork))
+                            .into(),
+                    );
+                }
+                entries
+            }
+            Some(ThemeCtxTarget::PaletteEntry(name)) => {
+                if let Some(&color) = doc.palette.get(&name) {
+                    let hex = format_color_hex(color);
+                    let ref_text = format!("${name}");
+                    let copy_hex = hex.clone();
+                    let copy_ref = ref_text.clone();
+                    let toasts_hex = self.toasts.clone();
+                    let toasts_ref = self.toasts.clone();
+                    let label_hex = ref_text.clone();
+                    let label_ref = ref_text.clone();
+                    let st_del = self.clone();
+                    let del_name = name;
+
+                    vec![
+                        menu_item(format!("Copy Hex ({hex})"))
+                            .action(move || {
+                                copy_text_to_clipboard(&copy_hex, &toasts_hex, &label_hex);
+                            })
+                            .into(),
+                        menu_item(format!("Copy Reference ({ref_text})"))
+                            .action(move || {
+                                copy_text_to_clipboard(&copy_ref, &toasts_ref, &label_ref);
+                            })
+                            .into(),
+                        menu_separator(),
+                        menu_item("Delete")
+                            .action(move || {
+                                let k = del_name.clone();
+                                st_del.edit_doc(|d, _| d.remove_palette_entry(&k));
+                            })
+                            .into(),
+                    ]
+                } else {
+                    vec![menu_item("No Actions").disabled(true).into()]
+                }
+            }
+            None => vec![menu_item("No Actions").disabled(true).into()],
+        };
+
+        menu(items).close_signal(&close_signal).build()
     }
 
     // ── Left Pane: Active Theme & Built-in Bases ────────────────────────────
@@ -1464,7 +1729,9 @@ impl ThemeViewState {
             };
 
             let st_pick = self.clone();
+            let st_ctx = self.clone();
             let slug_owned = slug.to_string();
+            let slug_ctx = slug.to_string();
             let row = hstack([
                 hstack(dots)
                     .gap(Space::Px(2.0))
@@ -1506,6 +1773,14 @@ impl ThemeViewState {
                 } else {
                     st_pick.select_builtin(&slug_owned);
                 }
+            })
+            .on_context_menu(move |e: &PointerEvent| {
+                st_ctx
+                    .ctx_target
+                    .set(Some(ThemeCtxTarget::BuiltinBase(slug_ctx.clone())));
+                st_ctx.ctx_position.set((e.x, e.y));
+                st_ctx.ctx_visible.set(true);
+                EventResult::Consume
             });
 
             items.push(
@@ -1537,8 +1812,10 @@ impl ThemeViewState {
         {
             let name_edit = pal_name.clone();
             let name_del = pal_name.clone();
+            let name_ctx = pal_name.clone();
             let st_edit = self.clone();
             let st_del = self.clone();
+            let st_ctx = self.clone();
             let pal_row = hstack([
                 color_swatch(&self.controls.palette_swatches[i])
                     .label(format!("${pal_name}"))
@@ -1575,7 +1852,15 @@ impl ThemeViewState {
             .gap(Space::Xs)
             .align(AlignItems::Center)
             .padding_edges(Space::Px(2.0), Space::Sm, Space::Px(2.0), Space::Sm)
-            .build();
+            .build()
+            .on_context_menu(move |e: &PointerEvent| {
+                st_ctx
+                    .ctx_target
+                    .set(Some(ThemeCtxTarget::PaletteEntry(name_ctx.clone())));
+                st_ctx.ctx_position.set((e.x, e.y));
+                st_ctx.ctx_visible.set(true);
+                EventResult::Consume
+            });
             items.push(pal_row);
         }
 
@@ -3995,6 +4280,7 @@ impl ThemeViewState {
 
         let hl_enter = self.highlighted_role.clone();
         let hl_leave = self.highlighted_role.clone();
+        let st_ctx = self.clone();
         hstack(items)
             .gap(Space::Xs)
             .align(AlignItems::Center)
@@ -4016,6 +4302,12 @@ impl ThemeViewState {
                     hl_leave.set(None);
                 }
                 lumina::EventResult::Propagate
+            })
+            .on_context_menu(move |e: &PointerEvent| {
+                st_ctx.ctx_target.set(Some(ThemeCtxTarget::RoleToken(role)));
+                st_ctx.ctx_position.set((e.x, e.y));
+                st_ctx.ctx_visible.set(true);
+                EventResult::Consume
             })
     }
 
@@ -5462,6 +5754,61 @@ mod tests {
                 .1
                 .height,
             0.0
+        );
+    }
+
+    #[test]
+    fn theme_context_menu_registers_overlay_and_handles_tokens_bases_and_palette() {
+        let st = test_state();
+        st.edit_doc(|d, _| {
+            d.set_palette_entry("brand_gold", Color::srgb(0.9, 0.7, 0.2));
+            d.set_color_palette_ref(ThemeColorRole::Primary, "brand_gold");
+        });
+
+        let root = View::new()
+            .style(Style::new().size(1280.0, 800.0).column())
+            .child(st.build());
+        let mut tree = lumina::ViewTree::new(root).expect("view tree");
+        tree.compute_layout(1280.0, 800.0).expect("layout");
+
+        let has_ctx = tree
+            .query_user_data::<OverlayRegistration>()
+            .into_iter()
+            .any(|(_, key, reg, _)| {
+                key == Some("theme-workspace") && matches!(reg, OverlayRegistration::ContextMenu(_))
+            });
+        assert!(
+            has_ctx,
+            "theme-workspace must register a ContextMenu overlay"
+        );
+
+        // RoleToken, BuiltinBase, and PaletteEntry menus all build cleanly.
+        for target in [
+            ThemeCtxTarget::RoleToken(ThemeColorRole::Primary),
+            ThemeCtxTarget::BuiltinBase("obsidian".to_string()),
+            ThemeCtxTarget::PaletteEntry("brand_gold".to_string()),
+        ] {
+            st.ctx_target.set(Some(target));
+            let menu_view = st.build_context_menu_content();
+            let mut menu_tree = lumina::ViewTree::new(menu_view).expect("menu tree");
+            menu_tree.compute_layout(400.0, 400.0).expect("layout");
+        }
+
+        // Split diff shortcut targets any built-in slug directly.
+        st.compare_in_split_diff("nord");
+        assert_eq!(st.stage_mode.get_untracked(), ThemeStageMode::SplitDiff);
+        assert_eq!(
+            st.diff_target.get_untracked(),
+            DiffTarget::Builtin("nord".to_string())
+        );
+
+        // Pole slot assignment updates dark slot explicitly and switches pole.
+        st.set_appearance_mode(AppearanceMode::Adaptive);
+        st.select_builtin_for_pole("obsidian", ThemePole::Dark);
+        assert_eq!(st.active_pole.get_untracked(), ThemePole::Dark);
+        assert_eq!(
+            st.project.get_untracked().dark_app_theme,
+            Some(AppTheme::Obsidian)
         );
     }
 }

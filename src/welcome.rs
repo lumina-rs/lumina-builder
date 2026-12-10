@@ -17,14 +17,20 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 #[cfg(not(target_arch = "wasm32"))]
-use lumina::{AlignItems, EventResult};
+use lumina::{AlignItems, EventResult, PointerEvent};
 use lumina::{Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::layout::hstack;
 use lumina_ui::layout::{Divider, columns, label, vstack};
+#[cfg(not(target_arch = "wasm32"))]
+use lumina_ui::overlay::{
+    Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration,
+};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::theme::{Theme, ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, dialog_shell, scroll_view};
+#[cfg(not(target_arch = "wasm32"))]
+use lumina_ui::widgets::{MenuEntry, menu, menu_item, menu_separator};
 use lumina_ui::{Modal, ModalBackdrop, Radius, ScrollState};
 
 use crate::preferences::RecentProject;
@@ -41,6 +47,12 @@ use crate::preferences::RecentProject;
 pub struct WelcomeState {
     pub visible: Signal<bool>,
     pub scroll: Signal<ScrollState>,
+    #[cfg(not(target_arch = "wasm32"))]
+    ctx_visible: Signal<bool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    ctx_position: Signal<(f32, f32)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    ctx_target: Signal<Option<PathBuf>>,
 }
 
 impl WelcomeState {
@@ -56,6 +68,12 @@ impl WelcomeState {
         Self {
             visible: Signal::new(visible),
             scroll: Signal::new(ScrollState::new()),
+            #[cfg(not(target_arch = "wasm32"))]
+            ctx_visible: Signal::new(false),
+            #[cfg(not(target_arch = "wasm32"))]
+            ctx_position: Signal::new((0.0, 0.0)),
+            #[cfg(not(target_arch = "wasm32"))]
+            ctx_target: Signal::new(None),
         }
     }
 }
@@ -211,16 +229,7 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
     } else {
         let rows: Vec<View> = recent
             .iter()
-            .map(|entry| {
-                recent_row(
-                    entry,
-                    actions.clone(),
-                    state.visible.clone(),
-                    tc,
-                    body,
-                    small,
-                )
-            })
+            .map(|entry| recent_row(entry, actions.clone(), state, tc, body, small))
             .collect();
         let list = vstack(rows)
             .gap(Space::Xs)
@@ -246,12 +255,16 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
     let recent_column = vstack(vec![recent_heading, recent_body])
         .gap(Space::Sm)
         .build()
+        .key("welcome-recent-column")
         .with_style(|s| {
             s.flex_grow(1.0)
                 .min_width(0.0)
                 .min_height(0.0)
                 .overflow(Overflow::Hidden)
         });
+    #[cfg(not(target_arch = "wasm32"))]
+    let recent_column =
+        recent_column.user_data(build_recent_context_menu_registration(state, actions));
 
     // ── Two-column body ─────────────────────────────────────────────────
     let body_row = columns(vec![
@@ -279,14 +292,89 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
         });
 
     let visible_close = state.visible.clone();
+    #[cfg(not(target_arch = "wasm32"))]
+    let ctx_visible_close = state.ctx_visible.clone();
     dialog_shell("Lumina Builder", body_row)
         .subtitle("Design Lumina UIs visually. Export to idiomatic Rust.")
         .header_trailing(version_pill)
         .size(680.0, 456.0)
         .footer_leading(startup_checkbox)
         .cancel_label("Close")
-        .on_cancel(move || visible_close.set(false))
+        .on_cancel(move || {
+            #[cfg(not(target_arch = "wasm32"))]
+            ctx_visible_close.set(false);
+            visible_close.set(false);
+        })
         .build()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn build_recent_context_menu_registration(
+    state: &WelcomeState,
+    actions: &WelcomeActions,
+) -> OverlayRegistration {
+    let content: Rc<dyn Fn() -> View> = {
+        let state = state.clone();
+        let actions = actions.clone();
+        Rc::new(move || build_recent_context_menu_content(&state, &actions))
+    };
+    OverlayRegistration::ContextMenu(ContextMenuRegistration {
+        visible: state.ctx_visible.clone(),
+        position: state.ctx_position.clone(),
+        content,
+        placement: OverlayAlignment::BottomStart,
+        offset: 0.0,
+        flip: true,
+        dismiss_on_outside: true,
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn build_recent_context_menu_content(state: &WelcomeState, actions: &WelcomeActions) -> View {
+    let close_signal = state.ctx_visible.clone();
+    let target = state.ctx_target.get_untracked();
+
+    let items: Vec<MenuEntry> = if let Some(path) = target {
+        let exists = path.exists();
+        let open_path = path.clone();
+        let open_fn = actions.open_path.clone();
+        let visible = state.visible.clone();
+
+        let reveal_path = path.clone();
+        let copy_str = path.to_string_lossy().into_owned();
+        let forget_path = path;
+        let forget_fn = actions.forget_recent.clone();
+
+        vec![
+            menu_item("Open")
+                .disabled(!exists)
+                .action(move || {
+                    if open_fn(open_path.clone()) {
+                        visible.set(false);
+                    }
+                })
+                .into(),
+            menu_item("Reveal in File Manager")
+                .disabled(!exists)
+                .action(move || {
+                    let _ = lumina::reveal_in_file_manager(&reveal_path);
+                })
+                .into(),
+            menu_item("Copy Path")
+                .action(move || {
+                    let _ = lumina::Clipboard::new().and_then(|mut cb| cb.set_text(&copy_str));
+                })
+                .into(),
+            menu_separator(),
+            menu_item("Remove from Recent")
+                .action(move || forget_fn(forget_path.clone()))
+                .into(),
+        ]
+    } else {
+        vec![menu_item("No Actions").disabled(true).into()]
+    };
+
+    menu(items).close_signal(&close_signal).build()
 }
 
 // =============================================================================
@@ -376,7 +464,7 @@ pub(crate) fn shorten_home_path(path: &str) -> String {
 fn recent_row(
     entry: &RecentProject,
     actions: WelcomeActions,
-    visible: Signal<bool>,
+    state: &WelcomeState,
     tc: &ThemeColors,
     body: TextMetrics,
     small: TextMetrics,
@@ -460,7 +548,19 @@ fn recent_row(
                 })
         });
 
+    let ctx_path = path.clone();
+    let ctx_target = state.ctx_target.clone();
+    let ctx_position = state.ctx_position.clone();
+    let ctx_visible = state.ctx_visible.clone();
+    let row = row.on_context_menu(move |e: &PointerEvent| {
+        ctx_target.set(Some(ctx_path.clone()));
+        ctx_position.set((e.x, e.y));
+        ctx_visible.set(true);
+        EventResult::Consume
+    });
+
     if exists {
+        let visible = state.visible.clone();
         row.hover_style(StyleOverride::new().background(tc.hover_overlay))
             .role(Role::Button)
             .label(format!("Open {name}"))
@@ -483,7 +583,7 @@ fn recent_row(
 fn recent_row(
     _entry: &RecentProject,
     _actions: WelcomeActions,
-    _visible: Signal<bool>,
+    _state: &WelcomeState,
     _tc: &ThemeColors,
     _body: TextMetrics,
     _small: TextMetrics,
@@ -696,6 +796,39 @@ mod tests {
             scroller.y + scroller.height,
             footer.y
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn welcome_recent_context_menu_registers_nested_overlay_and_builds() {
+        let state = WelcomeState::new();
+        let actions = stub_actions(true);
+        let recent = vec![RecentProject {
+            path: "/tmp/nonexistent-lumina-project.lumina".to_string(),
+            last_opened: 1_700_000_000,
+        }];
+
+        let mut tree = ViewTree::new(build_dialog(&state, &actions, &recent)).expect("dialog");
+        tree.compute_layout(1400.0, 900.0).expect("layout");
+
+        let has_ctx = tree
+            .query_user_data::<OverlayRegistration>()
+            .into_iter()
+            .any(|(_, key, reg, _)| {
+                key == Some("welcome-recent-column")
+                    && matches!(reg, OverlayRegistration::ContextMenu(_))
+            });
+        assert!(
+            has_ctx,
+            "welcome-recent-column must register a ContextMenu overlay"
+        );
+
+        state.ctx_target.set(Some(PathBuf::from(
+            "/tmp/nonexistent-lumina-project.lumina",
+        )));
+        let menu_view = build_recent_context_menu_content(&state, &actions);
+        let mut menu_tree = ViewTree::new(menu_view).expect("menu tree");
+        menu_tree.compute_layout(400.0, 400.0).expect("layout");
     }
 
     /// `format_relative_time` reads the wall clock through `std::time`, which
