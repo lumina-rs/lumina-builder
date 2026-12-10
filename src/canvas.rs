@@ -2162,7 +2162,7 @@ fn build_preview_node(node: &WidgetNode, child_views: Vec<View>, ctx: &RenderCon
 #[inline(never)]
 fn wrap_preview_node(node: &WidgetNode, widget_view: View) -> View {
     let mut style = wrapper_layout_style(&node.widget, &node.style, false);
-    style.pointer_events = false;
+    style.inert = true;
     View::new().style(style).child(widget_view)
 }
 
@@ -2322,15 +2322,18 @@ fn render_widget(
     };
     let view = apply_node_style(view, style, apply_material);
 
-    // Disable pointer events on this widget's own chrome so clicks pass through
-    // to the canvas selection wrappers. Children (which are themselves selection
-    // wrappers) remain interactive.
-    //
-    // Widgets with internal interactive handlers (tree_view, list_view, menu_bar,
-    // breadcrumb, etc.) are wrapped with .inert() individually in their match arms
-    // above so their internal hover/click/scroll handlers don't interfere.
+    // Container chrome disables only its own pointer hit-testing so user child
+    // selection wrappers stay clickable. Leaf widgets hold no user children —
+    // every descendant is internal widget chrome (radio options, checkbox boxes,
+    // tabs, steppers, slider thumbs, resize grips) and must be inert so hover,
+    // click, cursor, and Tab focus never leak into canvas previews.
+    let is_container = widget.is_container();
     view.with_style(|mut s| {
-        s.pointer_events = false;
+        if is_container {
+            s.pointer_events = false;
+        } else {
+            s.inert = true;
+        }
         s
     })
 }
@@ -2633,26 +2636,14 @@ fn render_display_and_chrome_widget(widget: &Widget, style: &NodeStyle, theme: &
         }
         Widget::Breadcrumb { segments, .. } => {
             let seg_refs: Vec<&str> = segments.iter().map(|s| s.as_str()).collect();
-            widgets::breadcrumb(&seg_refs)
-                .theme(theme)
-                .build()
-                .with_style(|mut s| {
-                    s.inert = true;
-                    s
-                })
+            widgets::breadcrumb(&seg_refs).theme(theme).build()
         }
         Widget::MenuBar { labels } => {
             let bar_items: Vec<widgets::MenuBarItem> = labels
                 .iter()
                 .map(|l| widgets::menu_bar_item(l, vec![]))
                 .collect();
-            widgets::menu_bar(bar_items)
-                .theme(theme)
-                .build()
-                .with_style(|mut s| {
-                    s.inert = true;
-                    s
-                })
+            widgets::menu_bar(bar_items).theme(theme).build()
         }
         Widget::Spinner { size, label: lbl } => {
             let mut s = widgets::spinner().theme(theme);
@@ -2678,17 +2669,11 @@ fn render_display_and_chrome_widget(widget: &Widget, style: &NodeStyle, theme: &
             if let Some(sz) = size {
                 ib = ib.size(*sz);
             }
-            ib.build().with_style(|mut s| {
-                s.inert = true;
-                s
-            })
+            ib.build()
         }
         Widget::Menu { items } => {
             let entries: Vec<MenuEntry> = items.iter().map(|item| menu_item(item).into()).collect();
-            menu(entries).theme(theme).build().with_style(|mut s| {
-                s.inert = true;
-                s
-            })
+            menu(entries).theme(theme).build()
         }
         Widget::Custom { type_name, .. } => {
             // Placeholder for custom widgets
@@ -2731,10 +2716,6 @@ fn render_table_widget(
     })
     .theme(theme)
     .build()
-    .with_style(|mut s| {
-        s.inert = true;
-        s
-    })
 }
 
 #[inline(never)]
@@ -2755,10 +2736,6 @@ fn render_tree_view_widget(items: &[String], theme: &dyn Theme) -> View {
     })
     .theme(theme)
     .build()
-    .with_style(|mut s| {
-        s.inert = true;
-        s
-    })
 }
 
 #[inline(never)]
@@ -2783,10 +2760,6 @@ fn render_list_view_widget(items: &[String], theme: &dyn Theme) -> View {
     .viewport_height(120.0)
     .theme(theme)
     .build()
-    .with_style(|mut s| {
-        s.inert = true;
-        s
-    })
 }
 
 /// Minimum editor size for empty container placeholders.
@@ -2824,7 +2797,7 @@ fn build_empty_container_placeholder(type_name: &str, theme: &dyn Theme) -> View
                 .corner_radius(Radius::Px(6.0))
                 .center()
                 .padding(Space::Px(8.0))
-                .pointer_events_none(),
+                .inert(),
         )
         .child(
             label(type_name)
@@ -4604,5 +4577,121 @@ mod tests {
                 .repeater
                 .is_none()
         );
+    }
+
+    #[test]
+    fn canvas_leaf_widgets_are_inert_so_internal_children_never_intercept_hit_tests() {
+        use lumina::ViewTree;
+        use lumina_ui::theme::ObsidianTheme;
+
+        let leaf_nodes = vec![
+            WidgetNode::new(Widget::RadioGroup {
+                options: vec!["Obsidian".into(), "Frosted".into(), "High Contrast".into()],
+                selected: 0,
+            }),
+            WidgetNode::new(Widget::Checkbox {
+                label: "Design system tokens".into(),
+                checked: true,
+            }),
+            WidgetNode::new(Widget::Toggle {
+                label: "Notifications".into(),
+                on: true,
+            }),
+            WidgetNode::new(Widget::Tabs {
+                labels: vec!["General".into(), "Advanced".into()],
+                active: 0,
+            }),
+            WidgetNode::new(Widget::Slider {
+                min: 0.0,
+                max: 100.0,
+                value: 50.0,
+                step: Some(1.0),
+            }),
+            WidgetNode::new(Widget::NumberInput {
+                value: 42.0,
+                min: Some(0.0),
+                max: Some(100.0),
+                step: Some(1.0),
+                precision: Some(0),
+            }),
+            WidgetNode::new(Widget::TextArea {
+                placeholder: "Notes".into(),
+                value: "Hello".into(),
+                rows: Some(2),
+            }),
+            WidgetNode::new(Widget::Select {
+                options: vec!["One".into(), "Two".into()],
+                selected: Some(0),
+                placeholder: String::new(),
+            }),
+            WidgetNode::new(Widget::Button {
+                text: "Save".into(),
+                variant: ButtonVariant::Primary,
+            }),
+            WidgetNode::new(Widget::Chip {
+                text: "Design".into(),
+                selected: false,
+            }),
+        ];
+
+        let ids: Vec<(String, &'static str)> = leaf_nodes
+            .iter()
+            .map(|n| (n.id.0.clone(), n.widget.type_name()))
+            .collect();
+
+        // Nest inside a Panel + VStack to confirm containers stay transparent
+        // for hit-testing while leaf subtrees are completely inert.
+        let mut inner = WidgetNode::new(Widget::VStack { gap: Some(8.0) });
+        for node in leaf_nodes {
+            inner = inner.with_child(node);
+        }
+        let panel = WidgetNode::new(Widget::Panel { glass: None }).with_child(inner);
+        let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(panel);
+
+        let canvas = test_canvas();
+        let theme = ObsidianTheme::new();
+        let view = View::new()
+            .style(
+                Style::new()
+                    .column()
+                    .width_percent(100.0)
+                    .height_percent(100.0),
+            )
+            .child(canvas.build(&root, 400.0, 900.0, &theme));
+        let mut tree = ViewTree::new(view).expect("canvas tree");
+        tree.compute_layout(600.0, 1000.0).expect("layout");
+
+        for (id, type_name) in ids {
+            let wrapper_id = tree
+                .find_view_by_key(&canvas_node_key(&id))
+                .expect("leaf wrapper");
+            let bounds = tree
+                .get_rendered_bounds(wrapper_id)
+                .expect("leaf wrapper bounds");
+            assert!(
+                bounds.width > 0.0 && bounds.height > 0.0,
+                "{type_name} should lay out with positive size: {bounds:?}"
+            );
+
+            // Sample interior points (including near left/top where radio circles,
+            // checkbox boxes, and tabs sit, and near bottom-right where steppers
+            // and textarea resize grips sit).
+            for &(fx, fy) in &[
+                (0.1, 0.2),
+                (0.5, 0.5),
+                (0.9, 0.8),
+                (0.15, 0.5),
+                (0.15, 0.85),
+            ] {
+                let px = bounds.x + bounds.width * fx;
+                let py = bounds.y + bounds.height * fy;
+                let hit = tree.node_at(px, py);
+                assert_eq!(
+                    hit,
+                    Some(wrapper_id),
+                    "{type_name} at ({px:.1}, {py:.1}) hit internal child {hit:?} instead of canvas wrapper {wrapper_id:?}"
+                );
+            }
+        }
     }
 }
