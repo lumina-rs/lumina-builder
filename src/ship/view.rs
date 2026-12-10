@@ -54,8 +54,8 @@ use crate::export::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ship::config::{
-    LINUX_CATEGORIES, build_ship_config, default_identifier, read_exported_crate_meta,
-    selected_formats, validate_identifier,
+    LINUX_CATEGORIES, available_formats_for, build_ship_config, default_identifier,
+    read_exported_crate_meta, selected_formats, validate_identifier,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ship::runner::{BuildRunner, BuildState, LogKind, format_bytes, format_elapsed};
@@ -698,15 +698,11 @@ impl DistributeViewState {
         }));
 
         // ── Formats & Platform Options ──────────────────────────────────
-        let available_formats = platform.formats();
+        let available_formats = available_formats_for(platform);
         if !available_formats.is_empty() {
             let active_formats = selected_formats(proj, platform);
             let mut chips: Vec<View> = Vec::new();
             for fmt in available_formats {
-                // Keep UI concise: Windows offers `exe`, `nsis`, and `wix` (`msi` is an alias for `wix`).
-                if platform == Platform::Windows && *fmt == "msi" {
-                    continue;
-                }
                 let is_on = active_formats.iter().any(|f| f.eq_ignore_ascii_case(fmt));
                 let bg = if is_on {
                     tc.primary.with_alpha(0.15)
@@ -1818,7 +1814,6 @@ fn format_display_label(fmt: &str) -> &'static str {
         "pacman" => "pacman",
         "exe" => "Portable (.exe)",
         "nsis" => "NSIS Setup (.exe)",
-        "wix" | "msi" => "WiX (.msi)",
         _ => "Package",
     }
 }

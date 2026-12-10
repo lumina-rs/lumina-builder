@@ -114,6 +114,19 @@ pub fn validate_identifier(raw: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Output formats exposed in the builder's Distribute UI for `platform`.
+///
+/// Windows intentionally omits WiX (`.msi`), which remains available via
+/// `cargo-ship` CLI / `Ship.toml` for enterprise/IT deployments.
+pub fn available_formats_for(platform: Platform) -> &'static [&'static str] {
+    match platform {
+        Platform::Macos => &["app", "dmg"],
+        Platform::Linux => &["deb", "appimage", "pacman"],
+        Platform::Windows => &["exe", "nsis"],
+        Platform::Web => &[],
+    }
+}
+
 /// Default output formats offered when the user has not customized formats for `platform`.
 pub fn default_formats_for(platform: Platform) -> Vec<String> {
     match platform {
@@ -124,15 +137,21 @@ pub fn default_formats_for(platform: Platform) -> Vec<String> {
     }
 }
 
-/// Effective formats selected for `platform` (persisted selection if non-empty,
-/// otherwise [`default_formats_for`]).
+/// Effective formats selected for `platform` (persisted selection filtered to
+/// [`available_formats_for`] if non-empty, otherwise [`default_formats_for`]).
 pub fn selected_formats(project: &Project, platform: Platform) -> Vec<String> {
+    let allowed = available_formats_for(platform);
     project
         .ship
         .formats
         .get(platform.as_str())
+        .map(|v| {
+            v.iter()
+                .filter(|f| allowed.iter().any(|a| a.eq_ignore_ascii_case(f)))
+                .cloned()
+                .collect::<Vec<_>>()
+        })
         .filter(|v| !v.is_empty())
-        .cloned()
         .unwrap_or_else(|| default_formats_for(platform))
 }
 
@@ -393,5 +412,13 @@ path = "src/main.rs"
             win_custom.certificate_thumbprint.as_deref(),
             Some("ABCDEF1234")
         );
+
+        // Stale WiX/MSI entries from older project files fall back to Portable (.exe).
+        project
+            .ship
+            .formats
+            .insert("windows".into(), vec!["wix".into(), "msi".into()]);
+        assert_eq!(available_formats_for(Platform::Windows), &["exe", "nsis"]);
+        assert_eq!(selected_formats(&project, Platform::Windows), vec!["exe"]);
     }
 }
