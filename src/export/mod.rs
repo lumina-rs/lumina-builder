@@ -1441,7 +1441,7 @@ mod tests {
         use crate::description::{MaterialDef, MaterialPreset, MaterialRef};
 
         let mut project = Project::new("GlassDemo");
-        let sidebar_def = MaterialPreset::FrostedGlass.to_def(lumina::ColorScheme::Light);
+        let sidebar_def = MaterialPreset::GlassRegular.to_def(lumina::ColorScheme::Light);
         project
             .materials
             .insert("Frosted Sidebar".to_string(), sidebar_def);
@@ -1455,7 +1455,7 @@ mod tests {
             ..Default::default()
         });
         let stack_preset = WidgetNode::new(Widget::VStack { gap: None }).with_style(NodeStyle {
-            material: Some(MaterialRef::Preset(MaterialPreset::RefractiveGlass)),
+            material: Some(MaterialRef::Preset(MaterialPreset::RefractiveLens)),
             ..Default::default()
         });
         let panel_inline = WidgetNode::new(Widget::Panel { glass: None }).with_style(NodeStyle {

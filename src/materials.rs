@@ -11,8 +11,8 @@ use std::fmt::Write as _;
 
 use lumina::{
     BackdropConfig, BlendSpace, BlurAlgorithm, BlurRamp, Color, ColorScheme, DisplacementShape,
-    GlassVariant, LightingMode, Material, MaterialBorder, MaterialConfig, Shadow, ShadowMode,
-    SurfaceEffect, VibrancyBlendMode,
+    GlassVariant, LightingMode, Material, MaterialBorder, MaterialConfig, MaterialGradient,
+    MaterialGradientKind, Shadow, ShadowMode, SurfaceEffect, VibrancyBlendMode,
 };
 use serde::{Deserialize, Serialize};
 
@@ -22,36 +22,49 @@ use crate::description::{NodeId, Project, WidgetNode};
 // Built-In Presets
 // =============================================================================
 
-/// Grouping for built-in engine material presets in the Materials browser.
+/// Grouping for built-in material presets in the Materials browser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MaterialPresetCategory {
-    /// Frosted, measured, and refractive glass surfaces.
+    /// Measured, refractive, progressive, and smoked translucent glass.
     Glass,
-    /// Stylized metallic, holographic, and emissive surfaces.
-    Specialty,
-    /// Task-specific surfaces for modals, touch controls, and live indicators.
-    Functional,
+    /// Everyday opaque UI surfaces, cards, paper, and accent callouts.
+    Surfaces,
+    /// Physical metallic, anodized, recessed, and embossed hardware finishes.
+    Hardware,
+    /// Glowing, iridescent, and animated creative/gaming materials.
+    Luminous,
+    /// Non-convex optical refraction and animated liquid displacement.
+    Optical,
 }
 
 impl MaterialPresetCategory {
     /// All preset categories in display order.
-    pub const ALL: &'static [Self] = &[Self::Glass, Self::Specialty, Self::Functional];
+    pub const ALL: &'static [Self] = &[
+        Self::Glass,
+        Self::Surfaces,
+        Self::Hardware,
+        Self::Luminous,
+        Self::Optical,
+    ];
 
     /// Display heading for this category.
     pub const fn label(self) -> &'static str {
         match self {
             Self::Glass => "Glass",
-            Self::Specialty => "Specialty",
-            Self::Functional => "Functional",
+            Self::Surfaces => "Surfaces & Cards",
+            Self::Hardware => "Metals & Tactile",
+            Self::Luminous => "Luminous & Creative",
+            Self::Optical => "Optical & Motion",
         }
     }
 }
 
-/// Built-in material presets provided by the Lumina engine.
+/// Built-in material presets provided in Lumina Builder's Materials gallery.
 ///
-/// Presets are read-only starting points. Scheme-aware presets (`Glass*`)
-/// follow the project's [`AppTheme`](crate::description::AppTheme) light/dark
-/// color scheme automatically.
+/// Presets are read-only starting points spanning five distinct material
+/// families. Scheme-aware presets follow the project's
+/// [`AppTheme`](crate::description::AppTheme) light/dark color scheme
+/// automatically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MaterialPreset {
@@ -60,44 +73,44 @@ pub enum MaterialPreset {
     GlassRegular,
     /// Measured light clear glass (toolbars, tab bars).
     GlassClear,
-    /// Measured menu/popover glass with interior rim.
-    GlassMenu,
-    /// Measured tooltip glass with rim and soft halo.
-    GlassTooltip,
-    /// Light frosted glass backdrop.
-    FrostedGlass,
-    /// Dark vibrant translucent backdrop.
-    VibrantDark,
-    /// Subtle ultra-thin backdrop.
-    UltraThin,
-    /// Heavy, more opaque backdrop.
-    Thick,
-    /// Refractive convex-lens glass with cursor lighting and caustic shadow.
-    RefractiveGlass,
-    /// Optical glass with stronger convex lens refraction.
-    GlassLens,
-    /// Minimal frosted glass with subtle bevel for compact controls.
-    GlassSubtle,
+    /// Thick convex-lens refractive glass with cursor specular and caustic shadow.
+    RefractiveLens,
+    /// Linear progressive blur fade from frosted top edge to clear bottom.
+    ProgressiveFrost,
+    /// Deep smoked dark glass with blue-noise frost grain and grounded shadow.
+    SmokedGlass,
 
-    // ── Specialty ───────────────────────────────────────────────────────
-    /// Sci-fi holographic shimmer with animated rim lighting.
-    Holographic,
-    /// Brushed aluminum with tight specular highlight and cursor response.
-    MachinedMetal,
-    /// Polished metallic title bar with subtle backdrop blur.
-    ChromeBar,
-    /// Animated pulsing force-field glow.
-    EnergyField,
-    /// Sunken recessed display behind protective glass.
+    // ── Surfaces & Cards ────────────────────────────────────────────────
+    /// Everyday elevated UI card with subtle sheen and two-layer elevation shadow.
+    ElevatedCard,
+    /// Warm tactile editorial matte surface with zero gloss and weighted bottom edge.
+    MattePaper,
+    /// Tinted callout panel with a prominent left accent border.
+    AccentCallout,
+
+    // ── Metals & Tactile ────────────────────────────────────────────────
+    /// Diagonal brushed aluminum sheen with top-lit machined bezel and cursor light.
+    BrushedMetal,
+    /// Satin space-black anodized aluminum with razor top highlight.
+    AnodizedDark,
+    /// Sunken instrument well with deep inset shadow and glass cover reflection.
     RecessedDisplay,
+    /// Soft embossed tactile surface with dual opposing light/dark shadows.
+    SoftEmbossed,
 
-    // ── Functional ──────────────────────────────────────────────────────
-    /// Strong backdrop blur and depth bevel for modal dialogs.
-    ModalPanel,
-    /// Cursor-responsive tactile surface for interactive controls.
-    TouchSurface,
-    /// Subtle animated highlight for live streaming indicators.
-    LiveData,
+    // ── Luminous & Creative ─────────────────────────────────────────────
+    /// Dark cyberpunk surface with vivid neon cyan border and outer/inner glow.
+    NeonGlow,
+    /// Iridescent animated shimmer foil with diagonal sheen and Fresnel rim.
+    HolographicFoil,
+    /// Translucent electric energy field with radial pulse and glowing rim.
+    EnergyShield,
+
+    // ── Optical & Motion ────────────────────────────────────────────────
+    /// Animated water refraction with concentric ripples and caustic overlay.
+    LiquidRipple,
+    /// Concave wide-angle optical lens with center minification and recessed rim.
+    ConcaveLens,
 }
 
 impl MaterialPreset {
@@ -105,23 +118,21 @@ impl MaterialPreset {
     pub const ALL: &'static [Self] = &[
         Self::GlassRegular,
         Self::GlassClear,
-        Self::GlassMenu,
-        Self::GlassTooltip,
-        Self::FrostedGlass,
-        Self::VibrantDark,
-        Self::UltraThin,
-        Self::Thick,
-        Self::RefractiveGlass,
-        Self::GlassLens,
-        Self::GlassSubtle,
-        Self::Holographic,
-        Self::MachinedMetal,
-        Self::ChromeBar,
-        Self::EnergyField,
+        Self::RefractiveLens,
+        Self::ProgressiveFrost,
+        Self::SmokedGlass,
+        Self::ElevatedCard,
+        Self::MattePaper,
+        Self::AccentCallout,
+        Self::BrushedMetal,
+        Self::AnodizedDark,
         Self::RecessedDisplay,
-        Self::ModalPanel,
-        Self::TouchSurface,
-        Self::LiveData,
+        Self::SoftEmbossed,
+        Self::NeonGlow,
+        Self::HolographicFoil,
+        Self::EnergyShield,
+        Self::LiquidRipple,
+        Self::ConcaveLens,
     ];
 
     /// Human-readable display name.
@@ -129,23 +140,21 @@ impl MaterialPreset {
         match self {
             Self::GlassRegular => "Glass Regular",
             Self::GlassClear => "Glass Clear",
-            Self::GlassMenu => "Glass Menu",
-            Self::GlassTooltip => "Glass Tooltip",
-            Self::FrostedGlass => "Frosted Glass",
-            Self::VibrantDark => "Vibrant Dark",
-            Self::UltraThin => "Ultra Thin",
-            Self::Thick => "Thick Glass",
-            Self::RefractiveGlass => "Refractive Glass",
-            Self::GlassLens => "Glass Lens",
-            Self::GlassSubtle => "Glass Subtle",
-            Self::Holographic => "Holographic",
-            Self::MachinedMetal => "Machined Metal",
-            Self::ChromeBar => "Chrome Bar",
-            Self::EnergyField => "Energy Field",
+            Self::RefractiveLens => "Refractive Lens",
+            Self::ProgressiveFrost => "Progressive Frost",
+            Self::SmokedGlass => "Smoked Glass",
+            Self::ElevatedCard => "Elevated Card",
+            Self::MattePaper => "Matte Paper",
+            Self::AccentCallout => "Accent Callout",
+            Self::BrushedMetal => "Brushed Metal",
+            Self::AnodizedDark => "Anodized Dark",
             Self::RecessedDisplay => "Recessed Display",
-            Self::ModalPanel => "Modal Panel",
-            Self::TouchSurface => "Touch Surface",
-            Self::LiveData => "Live Data Indicator",
+            Self::SoftEmbossed => "Soft Embossed",
+            Self::NeonGlow => "Neon Glow",
+            Self::HolographicFoil => "Holographic Foil",
+            Self::EnergyShield => "Energy Shield",
+            Self::LiquidRipple => "Liquid Ripple",
+            Self::ConcaveLens => "Concave Lens",
         }
     }
 
@@ -154,75 +163,437 @@ impl MaterialPreset {
         match self {
             Self::GlassRegular
             | Self::GlassClear
-            | Self::GlassMenu
-            | Self::GlassTooltip
-            | Self::FrostedGlass
-            | Self::VibrantDark
-            | Self::UltraThin
-            | Self::Thick
-            | Self::RefractiveGlass
-            | Self::GlassLens
-            | Self::GlassSubtle => MaterialPresetCategory::Glass,
-            Self::Holographic
-            | Self::MachinedMetal
-            | Self::ChromeBar
-            | Self::EnergyField
-            | Self::RecessedDisplay => MaterialPresetCategory::Specialty,
-            Self::ModalPanel | Self::TouchSurface | Self::LiveData => {
-                MaterialPresetCategory::Functional
+            | Self::RefractiveLens
+            | Self::ProgressiveFrost
+            | Self::SmokedGlass => MaterialPresetCategory::Glass,
+            Self::ElevatedCard | Self::MattePaper | Self::AccentCallout => {
+                MaterialPresetCategory::Surfaces
             }
+            Self::BrushedMetal
+            | Self::AnodizedDark
+            | Self::RecessedDisplay
+            | Self::SoftEmbossed => MaterialPresetCategory::Hardware,
+            Self::NeonGlow | Self::HolographicFoil | Self::EnergyShield => {
+                MaterialPresetCategory::Luminous
+            }
+            Self::LiquidRipple | Self::ConcaveLens => MaterialPresetCategory::Optical,
         }
     }
 
-    /// Short description shown in tooltips or browser subtitles.
+    /// Short description shown in tooltips and preview subtitles.
     pub const fn description(self) -> &'static str {
         match self {
-            Self::GlassRegular => "Heavy frosted glass for panels, sidebars, and cards",
-            Self::GlassClear => "Light frosting for toolbars and tab bars",
-            Self::GlassMenu => "Menu and popover glass with bright inner rim",
-            Self::GlassTooltip => "Translucent tooltip surface with soft halo",
-            Self::FrostedGlass => "Bright vibrant frosted backdrop",
-            Self::VibrantDark => "Dark translucent backdrop with high contrast",
-            Self::UltraThin => "Subtle high-transparency frosted layer",
-            Self::Thick => "Strong 40px blur for dense floating chrome",
-            Self::RefractiveGlass => {
-                "Refractive convex lens with cursor specular and caustic shadow"
+            Self::GlassRegular => "Measured heavy frosted glass for panels, sidebars, and cards",
+            Self::GlassClear => "Measured light frosting for toolbars and floating bars",
+            Self::RefractiveLens => "Convex optical lens with cursor specular and caustic shadow",
+            Self::ProgressiveFrost => "Smooth top-to-bottom blur fade for overlays and headers",
+            Self::SmokedGlass => "Deep tinted dark glass with blue-noise frost grain",
+            Self::ElevatedCard => "Clean UI card with subtle sheen and layered elevation shadow",
+            Self::MattePaper => "Warm matte surface with weighted bottom edge and zero gloss",
+            Self::AccentCallout => "Tinted notice panel with 5px left accent border",
+            Self::BrushedMetal => "Diagonal brushed aluminum sheen with top-lit machined bezel",
+            Self::AnodizedDark => "Satin anodized charcoal metal with razor top edge highlight",
+            Self::RecessedDisplay => {
+                "Sunken instrument well with deep inset shadow and glass glint"
             }
-            Self::GlassLens => "Pronounced optical lens magnification",
-            Self::GlassSubtle => "Minimal glass with light bevel for compact controls",
-            Self::Holographic => "Iridescent animated shimmer and cyan edge rim",
-            Self::MachinedMetal => "Opaque brushed metal with tight specular highlight",
-            Self::ChromeBar => "Polished header bar with subtle blur and top sheen",
-            Self::EnergyField => "Pulsing animated energy border and rim glow",
-            Self::RecessedDisplay => "Deep beveled recessed instrument panel",
-            Self::ModalPanel => "Deep 40px blurred surface for dialogs and sheets",
-            Self::TouchSurface => "Cursor-responsive tactile surface",
-            Self::LiveData => "Animated specular sweep for live status indicators",
+            Self::SoftEmbossed => "Tactile raised squircle with dual light and dark cast shadows",
+            Self::NeonGlow => "Midnight panel with vivid cyan rim and outer/inner neon bloom",
+            Self::HolographicFoil => "Iridescent animated shimmer foil with violet-cyan sheen",
+            Self::EnergyShield => "Pulsing translucent force field with high-Fresnel cyan edge",
+            Self::LiquidRipple => "Animated water-ripple refraction with caustic surface shimmer",
+            Self::ConcaveLens => "Wide-angle concave lens minification with cursor-lit rim",
         }
     }
 
     /// Builds the live engine [`Material`] for this preset.
     pub fn to_material(self, scheme: ColorScheme) -> Material {
+        let dark = matches!(scheme, ColorScheme::Dark);
         match self {
             Self::GlassRegular => Material::glass(GlassVariant::Regular, scheme),
             Self::GlassClear => Material::glass(GlassVariant::Clear, scheme),
-            Self::GlassMenu => Material::glass(GlassVariant::Menu, scheme),
-            Self::GlassTooltip => Material::glass(GlassVariant::Tooltip, scheme),
-            Self::FrostedGlass => Material::new().backdrop_blur(BackdropConfig::frosted_glass()),
-            Self::VibrantDark => Material::new().backdrop_blur(BackdropConfig::vibrant_dark()),
-            Self::UltraThin => Material::new().backdrop_blur(BackdropConfig::ultra_thin()),
-            Self::Thick => Material::new().backdrop_blur(BackdropConfig::thick()),
-            Self::RefractiveGlass => Material::refractive_glass(),
-            Self::GlassLens => Material::glass_lens(),
-            Self::GlassSubtle => Material::glass_subtle(),
-            Self::Holographic => Material::holographic(),
-            Self::MachinedMetal => Material::machined_metal(),
-            Self::ChromeBar => Material::chrome_bar(),
-            Self::EnergyField => Material::energy_field(),
-            Self::RecessedDisplay => Material::recessed_display(),
-            Self::ModalPanel => Material::modal_panel(),
-            Self::TouchSurface => Material::touch_surface(),
-            Self::LiveData => Material::live_data(),
+            Self::RefractiveLens => Material::refractive_glass(),
+            Self::ProgressiveFrost => {
+                let (top_tint, brightness, border) = if dark {
+                    (
+                        Color::srgba(0.06, 0.08, 0.14, 0.48),
+                        -0.18,
+                        Color::WHITE.with_alpha(0.16),
+                    )
+                } else {
+                    (
+                        Color::srgba(0.96, 0.98, 1.0, 0.42),
+                        0.06,
+                        Color::WHITE.with_alpha(0.45),
+                    )
+                };
+                let backdrop = BackdropConfig::default()
+                    .blur_radius(28.0)
+                    .vibrancy(1.4)
+                    .brightness(brightness)
+                    .ramp(BlurRamp::linear([0.0, 1.0], [0.0, 0.0]));
+                Material::new()
+                    .backdrop_blur(backdrop)
+                    .gradient(top_tint, Color::TRANSPARENT, 90.0)
+                    .border_top(1.0, border)
+            }
+            Self::SmokedGlass => {
+                let mut backdrop = BackdropConfig::default()
+                    .blur_radius(32.0)
+                    .vibrancy(1.45)
+                    .brightness(-0.22)
+                    .noise_intensity(0.035)
+                    .with_blue_noise(true);
+                backdrop.effect_strength = 0.92;
+                backdrop.tint = Color::srgba(0.05, 0.08, 0.15, 0.56);
+                Material::new()
+                    .backdrop_blur(backdrop)
+                    .specular(0.18, 20.0)
+                    .light_position(0.5, 0.0)
+                    .border(1.0, Color::WHITE.with_alpha(0.14))
+                    .shadow(28.0, Color::BLACK.with_alpha(0.42), [0.0, 14.0])
+            }
+            Self::ElevatedCard => {
+                if dark {
+                    Material::new()
+                        .gradient(
+                            Color::srgb(0.175, 0.188, 0.218),
+                            Color::srgb(0.125, 0.135, 0.160),
+                            90.0,
+                        )
+                        .border(1.0, Color::WHITE.with_alpha(0.10))
+                        .box_shadow(vec![
+                            Shadow {
+                                offset: [0.0, 1.0],
+                                blur: 3.0,
+                                spread: 0.0,
+                                color: Color::BLACK.with_alpha(0.38),
+                                inset: false,
+                            },
+                            Shadow {
+                                offset: [0.0, 12.0],
+                                blur: 28.0,
+                                spread: 0.0,
+                                color: Color::BLACK.with_alpha(0.45),
+                                inset: false,
+                            },
+                        ])
+                } else {
+                    Material::new()
+                        .gradient(
+                            Color::srgb(1.0, 1.0, 1.0),
+                            Color::srgb(0.962, 0.970, 0.986),
+                            90.0,
+                        )
+                        .border(1.0, Color::BLACK.with_alpha(0.08))
+                        .box_shadow(vec![
+                            Shadow {
+                                offset: [0.0, 1.0],
+                                blur: 3.0,
+                                spread: 0.0,
+                                color: Color::BLACK.with_alpha(0.10),
+                                inset: false,
+                            },
+                            Shadow {
+                                offset: [0.0, 10.0],
+                                blur: 24.0,
+                                spread: 0.0,
+                                color: Color::BLACK.with_alpha(0.12),
+                                inset: false,
+                            },
+                        ])
+                }
+            }
+            Self::MattePaper => {
+                if dark {
+                    Material::new()
+                        .gradient(
+                            Color::srgb(0.205, 0.194, 0.178),
+                            Color::srgb(0.158, 0.149, 0.136),
+                            135.0,
+                        )
+                        .border_top(1.0, Color::srgba(0.92, 0.88, 0.80, 0.12))
+                        .border_right(1.0, Color::srgba(0.92, 0.88, 0.80, 0.10))
+                        .border_bottom(2.0, Color::BLACK.with_alpha(0.55))
+                        .border_left(1.0, Color::srgba(0.92, 0.88, 0.80, 0.10))
+                        .shadow(10.0, Color::BLACK.with_alpha(0.32), [0.0, 4.0])
+                } else {
+                    Material::new()
+                        .gradient(
+                            Color::srgb(0.978, 0.962, 0.932),
+                            Color::srgb(0.944, 0.922, 0.882),
+                            135.0,
+                        )
+                        .border_top(1.0, Color::srgba(0.26, 0.21, 0.16, 0.14))
+                        .border_right(1.0, Color::srgba(0.26, 0.21, 0.16, 0.16))
+                        .border_bottom(2.0, Color::srgba(0.24, 0.19, 0.14, 0.24))
+                        .border_left(1.0, Color::srgba(0.26, 0.21, 0.16, 0.16))
+                        .shadow(8.0, Color::srgba(0.18, 0.14, 0.10, 0.14), [0.0, 3.0])
+                }
+            }
+            Self::AccentCallout => {
+                if dark {
+                    Material::new()
+                        .gradient(
+                            Color::srgb(0.105, 0.135, 0.245),
+                            Color::srgb(0.078, 0.102, 0.190),
+                            90.0,
+                        )
+                        .border_top(1.0, Color::srgba(0.42, 0.56, 1.0, 0.24))
+                        .border_right(1.0, Color::srgba(0.42, 0.56, 1.0, 0.24))
+                        .border_bottom(1.0, Color::srgba(0.42, 0.56, 1.0, 0.24))
+                        .border_left(5.0, Color::srgb(0.42, 0.56, 1.0))
+                        .shadow(14.0, Color::BLACK.with_alpha(0.32), [0.0, 6.0])
+                } else {
+                    Material::new()
+                        .gradient(
+                            Color::srgb(0.946, 0.956, 1.0),
+                            Color::srgb(0.910, 0.928, 0.992),
+                            90.0,
+                        )
+                        .border_top(1.0, Color::srgba(0.26, 0.34, 0.96, 0.20))
+                        .border_right(1.0, Color::srgba(0.26, 0.34, 0.96, 0.20))
+                        .border_bottom(1.0, Color::srgba(0.26, 0.34, 0.96, 0.20))
+                        .border_left(5.0, Color::srgb(0.26, 0.34, 0.96))
+                        .shadow(12.0, Color::srgba(0.12, 0.16, 0.48, 0.12), [0.0, 4.0])
+                }
+            }
+            Self::BrushedMetal => Material::new()
+                .gradient(
+                    Color::srgb(0.84, 0.865, 0.905),
+                    Color::srgb(0.55, 0.585, 0.645),
+                    135.0,
+                )
+                .specular(0.38, 36.0)
+                .light_position(0.25, 0.1)
+                .dynamic_lighting(LightingMode::Cursor, 0.25)
+                .bevel(0.28, 8.0)
+                .border_top(1.0, Color::WHITE.with_alpha(0.68))
+                .border_left(1.0, Color::WHITE.with_alpha(0.38))
+                .border_right(1.0, Color::BLACK.with_alpha(0.25))
+                .border_bottom(1.0, Color::BLACK.with_alpha(0.42))
+                .shadow(14.0, Color::BLACK.with_alpha(0.28), [0.0, 6.0]),
+            Self::AnodizedDark => Material::new()
+                .gradient(
+                    Color::srgb(0.185, 0.195, 0.225),
+                    Color::srgb(0.082, 0.088, 0.108),
+                    160.0,
+                )
+                .specular(0.24, 24.0)
+                .light_position(0.35, 0.08)
+                .dynamic_lighting(LightingMode::Cursor, 0.35)
+                .bevel(0.20, 8.0)
+                .border_top(1.0, Color::WHITE.with_alpha(0.22))
+                .border_right(1.0, Color::WHITE.with_alpha(0.07))
+                .border_left(1.0, Color::WHITE.with_alpha(0.07))
+                .border_bottom(1.0, Color::BLACK.with_alpha(0.65))
+                .shadow(22.0, Color::BLACK.with_alpha(0.48), [0.0, 10.0]),
+            Self::RecessedDisplay => Material::new()
+                .gradient(
+                    Color::srgb(0.055, 0.078, 0.102),
+                    Color::srgb(0.092, 0.125, 0.160),
+                    180.0,
+                )
+                .specular(0.18, 28.0)
+                .light_position(0.35, 0.05)
+                .bevel(0.32, 10.0)
+                .bevel_color(Color::BLACK.with_alpha(0.70))
+                .border(1.5, Color::srgb(0.22, 0.26, 0.32))
+                .box_shadow(vec![
+                    Shadow {
+                        offset: [0.0, 4.0],
+                        blur: 14.0,
+                        spread: 2.0,
+                        color: Color::BLACK.with_alpha(0.78),
+                        inset: true,
+                    },
+                    Shadow {
+                        offset: [0.0, -1.0],
+                        blur: 2.0,
+                        spread: 0.0,
+                        color: Color::srgba(0.55, 0.80, 0.98, 0.24),
+                        inset: true,
+                    },
+                ]),
+            Self::SoftEmbossed => {
+                if dark {
+                    Material::new()
+                        .corner_smoothing(0.6)
+                        .gradient(
+                            Color::srgb(0.21, 0.225, 0.26),
+                            Color::srgb(0.155, 0.168, 0.198),
+                            135.0,
+                        )
+                        .bevel(0.16, 12.0)
+                        .box_shadow(vec![
+                            Shadow {
+                                offset: [-5.0, -5.0],
+                                blur: 12.0,
+                                spread: 0.0,
+                                color: Color::srgba(0.38, 0.42, 0.52, 0.28),
+                                inset: false,
+                            },
+                            Shadow {
+                                offset: [7.0, 7.0],
+                                blur: 18.0,
+                                spread: 0.0,
+                                color: Color::BLACK.with_alpha(0.62),
+                                inset: false,
+                            },
+                            Shadow {
+                                offset: [0.0, 1.0],
+                                blur: 2.0,
+                                spread: 0.0,
+                                color: Color::WHITE.with_alpha(0.14),
+                                inset: true,
+                            },
+                        ])
+                } else {
+                    Material::new()
+                        .corner_smoothing(0.6)
+                        .gradient(
+                            Color::srgb(0.935, 0.948, 0.972),
+                            Color::srgb(0.862, 0.882, 0.922),
+                            135.0,
+                        )
+                        .bevel(0.18, 12.0)
+                        .box_shadow(vec![
+                            Shadow {
+                                offset: [-6.0, -6.0],
+                                blur: 14.0,
+                                spread: 0.0,
+                                color: Color::WHITE.with_alpha(0.82),
+                                inset: false,
+                            },
+                            Shadow {
+                                offset: [7.0, 7.0],
+                                blur: 16.0,
+                                spread: 0.0,
+                                color: Color::srgba(0.42, 0.48, 0.62, 0.36),
+                                inset: false,
+                            },
+                            Shadow {
+                                offset: [0.0, 1.0],
+                                blur: 2.0,
+                                spread: 0.0,
+                                color: Color::WHITE.with_alpha(0.55),
+                                inset: true,
+                            },
+                        ])
+                }
+            }
+            Self::NeonGlow => Material::new()
+                .gradient(
+                    Color::srgb(0.038, 0.058, 0.112),
+                    Color::srgb(0.078, 0.032, 0.138),
+                    135.0,
+                )
+                .specular(0.24, 16.0)
+                .fresnel(0.85)
+                .light_position(0.5, 0.15)
+                .border(2.0, Color::srgb(0.0, 0.92, 1.0))
+                .box_shadow(vec![
+                    Shadow {
+                        offset: [0.0, 0.0],
+                        blur: 24.0,
+                        spread: 1.0,
+                        color: Color::srgba(0.0, 0.88, 1.0, 0.55),
+                        inset: false,
+                    },
+                    Shadow {
+                        offset: [0.0, 0.0],
+                        blur: 14.0,
+                        spread: 0.0,
+                        color: Color::srgba(0.0, 0.88, 1.0, 0.35),
+                        inset: true,
+                    },
+                ]),
+            Self::HolographicFoil => Material::new()
+                .gradient(
+                    Color::srgba(0.30, 0.18, 0.58, 0.94),
+                    Color::srgba(0.09, 0.45, 0.60, 0.94),
+                    135.0,
+                )
+                .specular(0.45, 14.0)
+                .fresnel(0.75)
+                .light_position(0.4, 0.1)
+                .dynamic_lighting(LightingMode::Animated, 0.55)
+                .surface_effect(SurfaceEffect::Shimmer, 0.32)
+                .surface_effect_chromatic(1.85)
+                .surface_effect_speed(1.6)
+                .border(1.5, Color::srgba(0.65, 0.86, 1.0, 0.68))
+                .shadow(22.0, Color::srgba(0.44, 0.24, 0.96, 0.35), [0.0, 8.0]),
+            Self::EnergyShield => {
+                let mut backdrop = BackdropConfig::default()
+                    .blur_radius(4.0)
+                    .vibrancy(1.25)
+                    .brightness(0.04);
+                backdrop.tint = Color::srgba(0.04, 0.18, 0.34, 0.42);
+                Material::new()
+                    .backdrop_blur(backdrop)
+                    .specular(0.45, 10.0)
+                    .fresnel(0.9)
+                    .light_position(0.5, 0.5)
+                    .dynamic_lighting(LightingMode::Animated, 0.6)
+                    .surface_effect(SurfaceEffect::Pulse, 0.30)
+                    .surface_effect_chromatic(1.6)
+                    .surface_effect_speed(1.2)
+                    .border(2.0, Color::srgba(0.24, 0.82, 1.0, 0.88))
+                    .box_shadow(vec![
+                        Shadow {
+                            offset: [0.0, 0.0],
+                            blur: 20.0,
+                            spread: 0.0,
+                            color: Color::srgba(0.16, 0.74, 1.0, 0.48),
+                            inset: false,
+                        },
+                        Shadow {
+                            offset: [0.0, 0.0],
+                            blur: 16.0,
+                            spread: 0.0,
+                            color: Color::srgba(0.20, 0.78, 1.0, 0.32),
+                            inset: true,
+                        },
+                    ])
+            }
+            Self::LiquidRipple => {
+                let mut backdrop = BackdropConfig::default()
+                    .blur_radius(3.0)
+                    .vibrancy(1.18)
+                    .brightness(0.02);
+                backdrop.displacement_shape = DisplacementShape::Ripple as u32;
+                backdrop.displacement_strength = 0.08;
+                backdrop.displacement_ior = 1.6;
+                backdrop.tint = Color::srgba(0.10, 0.50, 0.72, 0.16);
+                Material::new()
+                    .backdrop_blur(backdrop)
+                    .specular(0.35, 22.0)
+                    .fresnel(0.45)
+                    .light_position(0.45, 0.1)
+                    .surface_effect(SurfaceEffect::Ripple, 0.24)
+                    .surface_effect_chromatic(1.35)
+                    .surface_effect_speed(1.0)
+                    .border(1.0, Color::srgba(0.65, 0.92, 1.0, 0.45))
+            }
+            Self::ConcaveLens => {
+                let mut backdrop = BackdropConfig::default()
+                    .blur_radius(8.0)
+                    .vibrancy(1.1)
+                    .brightness(-0.04);
+                backdrop.displacement_shape = DisplacementShape::ConcaveLens as u32;
+                backdrop.displacement_strength = 0.35;
+                backdrop.displacement_edge_strength = 0.22;
+                backdrop.displacement_ior = 1.55;
+                Material::new()
+                    .corner_smoothing(0.6)
+                    .backdrop_blur(backdrop)
+                    .specular(0.35, 18.0)
+                    .fresnel(0.4)
+                    .light_position(0.5, 0.0)
+                    .dynamic_lighting(LightingMode::Cursor, 0.4)
+                    .bevel(0.24, 14.0)
+                    .border(1.0, Color::WHITE.with_alpha(0.26))
+                    .shadow(18.0, Color::BLACK.with_alpha(0.30), [0.0, 8.0])
+            }
         }
     }
 
@@ -251,31 +622,8 @@ impl MaterialPreset {
                 format!("Material::glass(GlassVariant::Regular, {scheme_ident})")
             }
             Self::GlassClear => format!("Material::glass(GlassVariant::Clear, {scheme_ident})"),
-            Self::GlassMenu => format!("Material::glass(GlassVariant::Menu, {scheme_ident})"),
-            Self::GlassTooltip => {
-                format!("Material::glass(GlassVariant::Tooltip, {scheme_ident})")
-            }
-            Self::FrostedGlass => {
-                "Material::new().backdrop_blur(BackdropConfig::frosted_glass())".to_string()
-            }
-            Self::VibrantDark => {
-                "Material::new().backdrop_blur(BackdropConfig::vibrant_dark())".to_string()
-            }
-            Self::UltraThin => {
-                "Material::new().backdrop_blur(BackdropConfig::ultra_thin())".to_string()
-            }
-            Self::Thick => "Material::new().backdrop_blur(BackdropConfig::thick())".to_string(),
-            Self::RefractiveGlass => "Material::refractive_glass()".to_string(),
-            Self::GlassLens => "Material::glass_lens()".to_string(),
-            Self::GlassSubtle => "Material::glass_subtle()".to_string(),
-            Self::Holographic => "Material::holographic()".to_string(),
-            Self::MachinedMetal => "Material::machined_metal()".to_string(),
-            Self::ChromeBar => "Material::chrome_bar()".to_string(),
-            Self::EnergyField => "Material::energy_field()".to_string(),
-            Self::RecessedDisplay => "Material::recessed_display()".to_string(),
-            Self::ModalPanel => "Material::modal_panel()".to_string(),
-            Self::TouchSurface => "Material::touch_surface()".to_string(),
-            Self::LiveData => "Material::live_data()".to_string(),
+            Self::RefractiveLens => "Material::refractive_glass()".to_string(),
+            _ => emit_material_expr(&self.to_config(scheme)),
         }
     }
 }
@@ -568,6 +916,12 @@ pub fn emit_material_expr(config: &MaterialConfig) -> String {
         lines.push(format!(".backdrop_blur({bc_code})"));
     }
 
+    if let Some(grad) = config.fill_gradient
+        && !grad.is_empty()
+    {
+        lines.push(emit_gradient_call(&grad));
+    }
+
     if (config.corner_smoothing - default.corner_smoothing).abs() > 1e-4 {
         // Put corner_smoothing first so lens displacement gets smooth normals
         // without triggering the runtime warning.
@@ -849,6 +1203,19 @@ fn emit_backdrop_block(bc: &BackdropConfig) -> String {
     }
 }
 
+fn emit_gradient_call(grad: &MaterialGradient) -> String {
+    let method = match grad.kind {
+        MaterialGradientKind::Linear => "gradient",
+        MaterialGradientKind::Conic => "conic_gradient",
+    };
+    format!(
+        ".{method}({}, {}, {})",
+        fmt_color(grad.start),
+        fmt_color(grad.end),
+        fmt_f32(grad.angle_degrees)
+    )
+}
+
 fn emit_border_calls(border: &MaterialBorder, out: &mut Vec<String>) {
     let uniform_w = border
         .widths
@@ -952,7 +1319,7 @@ mod tests {
 
     #[test]
     fn material_def_and_ref_roundtrip_json() {
-        let def = MaterialPreset::RefractiveGlass.to_def(ColorScheme::Dark);
+        let def = MaterialPreset::RefractiveLens.to_def(ColorScheme::Dark);
         let json = serde_json::to_string(&def).unwrap();
         let back: MaterialDef = serde_json::from_str(&json).unwrap();
         assert_eq!(back, def);
@@ -990,7 +1357,7 @@ mod tests {
         let mut project = Project::new("Test");
         project.materials.insert(
             "Card Glass".to_string(),
-            MaterialPreset::FrostedGlass.to_def(ColorScheme::Light),
+            MaterialPreset::GlassRegular.to_def(ColorScheme::Light),
         );
         let mut card = WidgetNode::new(Widget::Panel { glass: None })
             .with_name("Hero Card")
@@ -1021,5 +1388,45 @@ mod tests {
         assert_eq!(cleared, 2);
         assert!(project.materials.is_empty());
         assert!(material_usages(&project, "Hero Surface").is_empty());
+    }
+
+    #[test]
+    fn all_presets_are_distinct_and_pass_project_validation() {
+        for scheme in [ColorScheme::Light, ColorScheme::Dark] {
+            let mut project = Project::new("PresetAudit");
+            let mut configs = Vec::with_capacity(MaterialPreset::ALL.len());
+            for &preset in MaterialPreset::ALL {
+                let cfg = preset.to_config(scheme);
+                assert!(
+                    !configs.contains(&cfg),
+                    "duplicate config for preset {:?} in {:?}",
+                    preset,
+                    scheme
+                );
+                configs.push(cfg);
+                project
+                    .materials
+                    .insert(preset.label().to_string(), preset.to_def(scheme));
+            }
+            let res = crate::validation::validate(&project);
+            assert!(
+                res.is_ok(),
+                "preset validation failed in {:?}: {:?}",
+                scheme,
+                res.err()
+            );
+        }
+
+        for &cat in MaterialPresetCategory::ALL {
+            let count = MaterialPreset::ALL
+                .iter()
+                .filter(|p| p.category() == cat)
+                .count();
+            assert!(
+                count >= 2,
+                "category {:?} should have at least 2 presets (got {count})",
+                cat
+            );
+        }
     }
 }

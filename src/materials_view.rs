@@ -26,10 +26,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lumina::{
-    AlignItems, BackdropConfig, BlurAlgorithm, Color, CursorStyle, DisplacementShape, EventResult,
-    FontWeight, JustifyContent, Key, KeyEvent, LightingMode, Material, MaterialBorder,
-    MaterialConfig, Overflow, PointerEvent, Radius, Role, Shadow, ShadowMode, Signal, Space, Style,
-    StyleOverride, SurfaceEffect, View,
+    AlignItems, BackdropConfig, BlurAlgorithm, BlurRamp, Color, CursorStyle, DisplacementShape,
+    EventResult, FontWeight, JustifyContent, Key, KeyEvent, LightingMode, Material, MaterialBorder,
+    MaterialConfig, MaterialGradient, MaterialGradientKind, Overflow, PointerEvent, Radius, Role,
+    Shadow, ShadowMode, Signal, Space, Style, StyleOverride, SurfaceEffect, View,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{StyledText, TextTier, ThemeContext};
@@ -187,6 +187,8 @@ const DEFAULT_CARD_RADIUS: f32 = 24.0;
 /// slider drag capture and text edits survive reactive rebuilds.
 #[derive(Clone)]
 struct MaterialControlSignals {
+    // Surface fill gradient
+    fill_angle: NumberInputState,
     // Backdrop
     blur_radius: NumberInputState,
     vibrancy: NumberInputState,
@@ -217,15 +219,24 @@ struct MaterialControlSignals {
     corner_smoothing: NumberInputState,
     shadow_blur: NumberInputState,
     shadow_offset_y: NumberInputState,
+    inset_shadow_blur: NumberInputState,
+    inset_shadow_offset_y: NumberInputState,
     // Color swatches
+    swatch_fill_start: ColorSwatchState,
+    swatch_fill_end: ColorSwatchState,
     swatch_tint: ColorSwatchState,
     swatch_glass_fill: ColorSwatchState,
     swatch_bevel: ColorSwatchState,
     swatch_border: ColorSwatchState,
     swatch_shadow: ColorSwatchState,
+    swatch_inset_shadow: ColorSwatchState,
     // Dropdowns
+    fill_kind_idx: Signal<Option<usize>>,
+    fill_kind_open: Signal<bool>,
     alg_idx: Signal<Option<usize>>,
     alg_open: Signal<bool>,
+    ramp_idx: Signal<Option<usize>>,
+    ramp_open: Signal<bool>,
     disp_idx: Signal<Option<usize>>,
     disp_open: Signal<bool>,
     light_mode_idx: Signal<Option<usize>>,
@@ -235,14 +246,17 @@ struct MaterialControlSignals {
     shadow_mode_idx: Signal<Option<usize>>,
     shadow_mode_open: Signal<bool>,
     // Toggles
+    fill_enabled: Signal<bool>,
     backdrop_enabled: Signal<bool>,
     blue_noise: Signal<bool>,
     shadow_enabled: Signal<bool>,
+    inset_shadow_enabled: Signal<bool>,
 }
 
 impl MaterialControlSignals {
     fn new() -> Self {
         Self {
+            fill_angle: NumberInputState::new(135.0),
             blur_radius: NumberInputState::new(10.0),
             vibrancy: NumberInputState::new(1.0),
             brightness: NumberInputState::new(0.0),
@@ -268,13 +282,22 @@ impl MaterialControlSignals {
             corner_smoothing: NumberInputState::new(0.0),
             shadow_blur: NumberInputState::new(16.0),
             shadow_offset_y: NumberInputState::new(8.0),
+            inset_shadow_blur: NumberInputState::new(12.0),
+            inset_shadow_offset_y: NumberInputState::new(4.0),
+            swatch_fill_start: ColorSwatchState::new(Color::srgb(0.24, 0.27, 0.33)),
+            swatch_fill_end: ColorSwatchState::new(Color::srgb(0.14, 0.16, 0.21)),
             swatch_tint: ColorSwatchState::new(Color::TRANSPARENT),
             swatch_glass_fill: ColorSwatchState::new(Color::TRANSPARENT),
             swatch_bevel: ColorSwatchState::new(Color::BLACK),
             swatch_border: ColorSwatchState::new(Color::WHITE.with_alpha(0.2)),
             swatch_shadow: ColorSwatchState::new(Color::BLACK.with_alpha(0.25)),
+            swatch_inset_shadow: ColorSwatchState::new(Color::BLACK.with_alpha(0.65)),
+            fill_kind_idx: Signal::new(Some(0)),
+            fill_kind_open: Signal::new(false),
             alg_idx: Signal::new(Some(0)),
             alg_open: Signal::new(false),
+            ramp_idx: Signal::new(Some(0)),
+            ramp_open: Signal::new(false),
             disp_idx: Signal::new(Some(0)),
             disp_open: Signal::new(false),
             light_mode_idx: Signal::new(Some(0)),
@@ -283,9 +306,11 @@ impl MaterialControlSignals {
             effect_open: Signal::new(false),
             shadow_mode_idx: Signal::new(Some(0)),
             shadow_mode_open: Signal::new(false),
+            fill_enabled: Signal::new(false),
             backdrop_enabled: Signal::new(false),
             blue_noise: Signal::new(false),
             shadow_enabled: Signal::new(false),
+            inset_shadow_enabled: Signal::new(false),
         }
     }
 
@@ -298,6 +323,18 @@ impl MaterialControlSignals {
             }
         };
 
+        let active_fill = cfg.fill_gradient.filter(|g| !g.is_empty());
+        self.fill_enabled.set(active_fill.is_some());
+        if let Some(grad) = active_fill {
+            self.swatch_fill_start.seed(grad.start);
+            self.swatch_fill_end.seed(grad.end);
+            sync_num(&self.fill_angle, grad.angle_degrees);
+            self.fill_kind_idx.set(Some(match grad.kind {
+                MaterialGradientKind::Linear => 0,
+                MaterialGradientKind::Conic => 1,
+            }));
+        }
+
         self.backdrop_enabled.set(cfg.backdrop.is_some());
         if let Some(bc) = &cfg.backdrop {
             sync_num(&self.blur_radius, bc.blur_radius);
@@ -307,6 +344,7 @@ impl MaterialControlSignals {
             sync_num(&self.noise_intensity, bc.noise_intensity);
             self.blue_noise.set(bc.blue_noise);
             self.alg_idx.set(Some(algorithm_to_index(bc.algorithm)));
+            self.ramp_idx.set(Some(blur_ramp_to_index(bc.ramp)));
             let disp = DisplacementShape::from_u32(bc.displacement_shape);
             self.disp_idx.set(Some(displacement_to_index(disp)));
             sync_num(&self.disp_strength, bc.displacement_strength);
@@ -317,6 +355,7 @@ impl MaterialControlSignals {
             self.swatch_tint.seed(bc.tint);
             self.swatch_glass_fill.seed(bc.glass_fill_color);
         } else {
+            self.ramp_idx.set(Some(0));
             self.disp_idx.set(Some(0));
         }
 
@@ -343,22 +382,37 @@ impl MaterialControlSignals {
         sync_num(&self.bevel_spread, cfg.bevel_spread);
         self.swatch_bevel.seed(cfg.bevel_color);
 
-        let (bw, bc) = cfg
-            .border
-            .filter(|b| !b.is_empty())
-            .map_or((0.0, Color::WHITE.with_alpha(0.2)), |b| {
-                (b.widths[0], b.colors[0])
-            });
+        let (bw, bc) =
+            cfg.border
+                .filter(|b| !b.is_empty())
+                .map_or((0.0, Color::WHITE.with_alpha(0.2)), |b| {
+                    // Pick the most prominent edge width/color when per-edge borders are used.
+                    let idx = b
+                        .widths
+                        .iter()
+                        .enumerate()
+                        .max_by(|(_, a), (_, b)| a.total_cmp(b))
+                        .map_or(0, |(i, _)| i);
+                    (b.widths[idx], b.colors[idx])
+                });
         sync_num(&self.border_width, bw);
         self.swatch_border.seed(bc);
 
         sync_num(&self.corner_smoothing, cfg.corner_smoothing);
 
-        self.shadow_enabled.set(!cfg.shadows.is_empty());
-        if let Some(s) = cfg.shadows.first() {
+        let outer_shadow = cfg.shadows.iter().find(|s| !s.inset);
+        self.shadow_enabled.set(outer_shadow.is_some());
+        if let Some(s) = outer_shadow {
             sync_num(&self.shadow_blur, s.blur);
             sync_num(&self.shadow_offset_y, s.offset[1]);
             self.swatch_shadow.seed(s.color);
+        }
+        let inset_shadow = cfg.shadows.iter().find(|s| s.inset);
+        self.inset_shadow_enabled.set(inset_shadow.is_some());
+        if let Some(s) = inset_shadow {
+            sync_num(&self.inset_shadow_blur, s.blur);
+            sync_num(&self.inset_shadow_offset_y, s.offset[1]);
+            self.swatch_inset_shadow.seed(s.color);
         }
         self.shadow_mode_idx.set(Some(match cfg.shadow_mode {
             ShadowMode::Solid => 0,
@@ -405,6 +459,7 @@ pub struct MaterialsViewState {
     right_scroll: ScrollController,
 
     // Disclosure group expansion states
+    sec_surface_fill: Signal<bool>,
     sec_backdrop: Signal<bool>,
     sec_displacement: Signal<bool>,
     sec_lighting: Signal<bool>,
@@ -428,7 +483,7 @@ impl MaterialsViewState {
             let proj = project.get_untracked();
             match proj.materials.keys().next() {
                 Some(name) => MaterialSelection::Named(name.clone()),
-                None => MaterialSelection::Preset(MaterialPreset::RefractiveGlass),
+                None => MaterialSelection::Preset(MaterialPreset::RefractiveLens),
             }
         };
         Self {
@@ -454,8 +509,9 @@ impl MaterialsViewState {
             inner_ratio: Signal::new(0.64),
             left_scroll: ScrollController::new(0.0, 0.0).key_prefix("mat-left"),
             right_scroll: ScrollController::new(0.0, 0.0).key_prefix("mat-right"),
+            sec_surface_fill: Signal::new(true),
             sec_backdrop: Signal::new(true),
-            sec_displacement: Signal::new(true),
+            sec_displacement: Signal::new(false),
             sec_lighting: Signal::new(true),
             sec_bevel_border: Signal::new(false),
             sec_shape_shadows: Signal::new(false),
@@ -498,7 +554,7 @@ impl MaterialsViewState {
             MaterialSelection::Named(name) => match project.materials.get(&name) {
                 Some(def) => (name, def.config.clone(), None, true),
                 None => {
-                    let fallback = MaterialPreset::RefractiveGlass;
+                    let fallback = MaterialPreset::RefractiveLens;
                     (
                         fallback.label().to_string(),
                         fallback.to_config(scheme),
@@ -530,7 +586,7 @@ impl MaterialsViewState {
                 match inline_cfg {
                     Some((title, cfg)) => (title, cfg, None, false),
                     None => {
-                        let fallback = MaterialPreset::RefractiveGlass;
+                        let fallback = MaterialPreset::RefractiveLens;
                         (
                             fallback.label().to_string(),
                             fallback.to_config(scheme),
@@ -652,7 +708,7 @@ impl MaterialsViewState {
                     .next()
                     .cloned()
                     .map(MaterialSelection::Named)
-                    .unwrap_or(MaterialSelection::Preset(MaterialPreset::RefractiveGlass));
+                    .unwrap_or(MaterialSelection::Preset(MaterialPreset::RefractiveLens));
                 self.selected.set(next);
             }
             let msg = if cleared > 0 {
@@ -1172,11 +1228,13 @@ impl MaterialsViewState {
         let card_x = self.card_x.get();
         let card_y = self.card_y.get();
         let card_radius = self.card_radius.get();
-        let card_bg = if cfg.backdrop.is_some() {
+        let has_surface_fill = cfg.fill_gradient.is_some_and(|g| !g.is_empty());
+        let card_bg = if cfg.backdrop.is_some() || has_surface_fill {
             Color::TRANSPARENT
         } else {
-            // Opaque optical materials (machined metal, recessed display) need
-            // a real surface fill so specular highlights and bevels read clearly.
+            // Blank opaque optical materials (without a fill gradient or
+            // backdrop) still need a neutral surface fill so specular
+            // highlights and bevels read clearly.
             Color::srgb(0.28, 0.30, 0.34)
         };
 
@@ -1206,11 +1264,7 @@ impl MaterialsViewState {
             "Drag to move \u{00B7} Alt+drag or handle to rotate"
         };
 
-        let card_text_color = if cfg.backdrop.is_some() {
-            Color::WHITE.with_alpha(0.92)
-        } else {
-            Color::WHITE.with_alpha(0.95)
-        };
+        let card_text_color = preview_card_text_color(cfg);
 
         let card_view = View::new()
             .key("materials-preview-card")
@@ -1374,7 +1428,17 @@ impl MaterialsViewState {
             );
         }
 
-        // 1. Backdrop Blur
+        // 1. Surface Fill Gradient
+        let st_fill = self.clone();
+        let has_fill = cfg.fill_gradient.is_some_and(|g| !g.is_empty());
+        sections.push(
+            disclosure_group("Surface Fill", &self.sec_surface_fill, move || {
+                st_fill.build_surface_fill_controls(has_fill)
+            })
+            .build(),
+        );
+
+        // 2. Backdrop Blur
         let st_bd = self.clone();
         let has_backdrop = cfg.backdrop.is_some();
         sections.push(
@@ -1384,7 +1448,7 @@ impl MaterialsViewState {
             .build(),
         );
 
-        // 2. Displacement
+        // 3. Displacement
         let st_disp = self.clone();
         let disp_shape = cfg
             .backdrop
@@ -1397,7 +1461,7 @@ impl MaterialsViewState {
             .build(),
         );
 
-        // 3. Surface & Lighting
+        // 4. Surface & Lighting
         let st_light = self.clone();
         sections.push(
             disclosure_group("Surface & Lighting", &self.sec_lighting, move || {
@@ -1406,7 +1470,7 @@ impl MaterialsViewState {
             .build(),
         );
 
-        // 4. Bevel & Border
+        // 5. Bevel & Border
         let st_bb = self.clone();
         sections.push(
             disclosure_group("Bevel & Border", &self.sec_bevel_border, move || {
@@ -1415,12 +1479,13 @@ impl MaterialsViewState {
             .build(),
         );
 
-        // 5. Shape & Shadows
+        // 6. Shape & Shadows
         let st_ss = self.clone();
-        let has_shadow = !cfg.shadows.is_empty();
+        let has_outer_shadow = cfg.shadows.iter().any(|s| !s.inset);
+        let has_inset_shadow = cfg.shadows.iter().any(|s| s.inset);
         sections.push(
             disclosure_group("Shape & Shadows", &self.sec_shape_shadows, move || {
-                st_ss.build_shape_shadow_controls(has_shadow)
+                st_ss.build_shape_shadow_controls(has_outer_shadow, has_inset_shadow)
             })
             .build(),
         );
@@ -1444,6 +1509,106 @@ impl MaterialsViewState {
                     .min_height(0.0)
                     .background(tc.surface)
             })
+    }
+
+    fn build_surface_fill_controls(&self, has_fill: bool) -> View {
+        let mut rows = vec![toggle_row(
+            "Enable Fill Gradient",
+            &self.controls.fill_enabled,
+            {
+                let st = self.clone();
+                move |enabled| {
+                    st.mutate_active(|c| {
+                        if enabled {
+                            c.fill_gradient.get_or_insert_with(|| {
+                                MaterialGradient::linear(
+                                    Color::srgb(0.24, 0.27, 0.33),
+                                    Color::srgb(0.14, 0.16, 0.21),
+                                    135.0,
+                                )
+                            });
+                        } else {
+                            c.fill_gradient = None;
+                        }
+                    });
+                }
+            },
+        )];
+
+        if has_fill {
+            rows.push(select_row(
+                "Type",
+                "mat-fill-kind",
+                &["Linear", "Conic"],
+                &self.controls.fill_kind_idx,
+                &self.controls.fill_kind_open,
+                {
+                    let st = self.clone();
+                    move |idx| {
+                        let kind = if idx == 1 {
+                            MaterialGradientKind::Conic
+                        } else {
+                            MaterialGradientKind::Linear
+                        };
+                        st.mutate_active(|c| {
+                            c.fill_gradient
+                                .get_or_insert_with(|| {
+                                    MaterialGradient::linear(
+                                        Color::srgb(0.24, 0.27, 0.33),
+                                        Color::srgb(0.14, 0.16, 0.21),
+                                        135.0,
+                                    )
+                                })
+                                .kind = kind;
+                        });
+                    }
+                },
+            ));
+            rows.push(swatch_row(
+                "Start Color",
+                &self.controls.swatch_fill_start,
+                {
+                    let st = self.clone();
+                    move |color| {
+                        st.mutate_active(|c| {
+                            c.fill_gradient
+                                .get_or_insert_with(|| MaterialGradient::solid(color))
+                                .start = color;
+                        });
+                    }
+                },
+            ));
+            rows.push(swatch_row("End Color", &self.controls.swatch_fill_end, {
+                let st = self.clone();
+                move |color| {
+                    st.mutate_active(|c| {
+                        c.fill_gradient
+                            .get_or_insert_with(|| MaterialGradient::solid(color))
+                            .end = color;
+                    });
+                }
+            }));
+            rows.push(slider_num_row(
+                "Angle",
+                "mat-fill-angle",
+                &self.controls.fill_angle,
+                0.0,
+                360.0,
+                0,
+                {
+                    let st = self.clone();
+                    move |v| {
+                        st.mutate_active(|c| {
+                            if let Some(g) = &mut c.fill_gradient {
+                                g.angle_degrees = v;
+                            }
+                        });
+                    }
+                },
+            ));
+        }
+
+        vstack(rows).gap(Space::Sm).build()
     }
 
     fn build_backdrop_controls(&self, has_backdrop: bool) -> View {
@@ -1498,6 +1663,22 @@ impl MaterialsViewState {
                             c.backdrop
                                 .get_or_insert_with(BackdropConfig::default)
                                 .algorithm = alg;
+                        });
+                    }
+                },
+            ));
+            rows.push(select_row(
+                "Blur Ramp",
+                "mat-blur-ramp",
+                &["Uniform", "Top to Bottom", "Bottom to Top", "Radial Focus"],
+                &self.controls.ramp_idx,
+                &self.controls.ramp_open,
+                {
+                    let st = self.clone();
+                    move |idx| {
+                        let ramp = index_to_blur_ramp(idx);
+                        st.mutate_active(|c| {
+                            c.backdrop.get_or_insert_with(BackdropConfig::default).ramp = ramp;
                         });
                     }
                 },
@@ -1975,7 +2156,7 @@ impl MaterialsViewState {
         .build()
     }
 
-    fn build_shape_shadow_controls(&self, has_shadow: bool) -> View {
+    fn build_shape_shadow_controls(&self, has_outer_shadow: bool, has_inset_shadow: bool) -> View {
         let mut rows = vec![
             slider_num_row(
                 "Corner Smoothing",
@@ -2006,7 +2187,7 @@ impl MaterialsViewState {
                 move |enabled| {
                     st.mutate_active(|c| {
                         if enabled {
-                            if c.shadows.is_empty() {
+                            if !c.shadows.iter().any(|s| !s.inset) {
                                 c.shadows.push(Shadow {
                                     offset: [0.0, 10.0],
                                     blur: 20.0,
@@ -2016,14 +2197,14 @@ impl MaterialsViewState {
                                 });
                             }
                         } else {
-                            c.shadows.clear();
+                            c.shadows.retain(|s| s.inset);
                         }
                     });
                 }
             }),
         ];
 
-        if has_shadow {
+        if has_outer_shadow {
             rows.push(slider_num_row(
                 "Shadow Blur",
                 "mat-shadow-blur",
@@ -2035,7 +2216,7 @@ impl MaterialsViewState {
                     let st = self.clone();
                     move |v| {
                         st.mutate_active(|c| {
-                            if let Some(s) = c.shadows.first_mut() {
+                            if let Some(s) = c.shadows.iter_mut().find(|s| !s.inset) {
                                 s.blur = v;
                             }
                         });
@@ -2053,7 +2234,7 @@ impl MaterialsViewState {
                     let st = self.clone();
                     move |v| {
                         st.mutate_active(|c| {
-                            if let Some(s) = c.shadows.first_mut() {
+                            if let Some(s) = c.shadows.iter_mut().find(|s| !s.inset) {
                                 s.offset[1] = v;
                             }
                         });
@@ -2064,7 +2245,7 @@ impl MaterialsViewState {
                 let st = self.clone();
                 move |color| {
                     st.mutate_active(|c| {
-                        if let Some(s) = c.shadows.first_mut() {
+                        if let Some(s) = c.shadows.iter_mut().find(|s| !s.inset) {
                             s.color = color;
                         }
                     });
@@ -2088,6 +2269,84 @@ impl MaterialsViewState {
                             ShadowMode::Solid
                         };
                         st.mutate_active(|c| c.shadow_mode = mode);
+                    }
+                },
+            ));
+        }
+
+        rows.push(toggle_row(
+            "Inset Shadow",
+            &self.controls.inset_shadow_enabled,
+            {
+                let st = self.clone();
+                move |enabled| {
+                    st.mutate_active(|c| {
+                        if enabled {
+                            if !c.shadows.iter().any(|s| s.inset) {
+                                c.shadows.push(Shadow {
+                                    offset: [0.0, 4.0],
+                                    blur: 14.0,
+                                    spread: 1.0,
+                                    color: Color::BLACK.with_alpha(0.65),
+                                    inset: true,
+                                });
+                            }
+                        } else {
+                            c.shadows.retain(|s| !s.inset);
+                        }
+                    });
+                }
+            },
+        ));
+
+        if has_inset_shadow {
+            rows.push(slider_num_row(
+                "Inset Blur",
+                "mat-inset-shadow-blur",
+                &self.controls.inset_shadow_blur,
+                0.0,
+                48.0,
+                1,
+                {
+                    let st = self.clone();
+                    move |v| {
+                        st.mutate_active(|c| {
+                            if let Some(s) = c.shadows.iter_mut().find(|s| s.inset) {
+                                s.blur = v;
+                            }
+                        });
+                    }
+                },
+            ));
+            rows.push(slider_num_row(
+                "Inset Offset Y",
+                "mat-inset-shadow-y",
+                &self.controls.inset_shadow_offset_y,
+                -24.0,
+                24.0,
+                1,
+                {
+                    let st = self.clone();
+                    move |v| {
+                        st.mutate_active(|c| {
+                            if let Some(s) = c.shadows.iter_mut().find(|s| s.inset) {
+                                s.offset[1] = v;
+                            }
+                        });
+                    }
+                },
+            ));
+            rows.push(swatch_row(
+                "Inset Color",
+                &self.controls.swatch_inset_shadow,
+                {
+                    let st = self.clone();
+                    move |color| {
+                        st.mutate_active(|c| {
+                            if let Some(s) = c.shadows.iter_mut().find(|s| s.inset) {
+                                s.color = color;
+                            }
+                        });
                     }
                 },
             ));
@@ -2323,37 +2582,119 @@ fn install_card_move(
 // Reusable Control Row Helpers
 // =============================================================================
 
+/// Chooses legible preview card text ink for `cfg`: dark ink on light opaque
+/// surfaces and bright frosted fills, crisp light ink on dark or clear glass.
+fn preview_card_text_color(cfg: &MaterialConfig) -> Color {
+    let luma = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+
+    if let Some(grad) = cfg.fill_gradient.filter(|g| !g.is_empty()) {
+        let avg_alpha = (grad.start.a + grad.end.a) * 0.5;
+        if avg_alpha >= 0.45 {
+            let avg_luma = (luma(grad.start) + luma(grad.end)) * 0.5;
+            return if avg_luma > 0.32 {
+                Color::srgba(0.08, 0.10, 0.14, 0.94)
+            } else {
+                Color::WHITE.with_alpha(0.95)
+            };
+        }
+    }
+
+    if let Some(bc) = &cfg.backdrop {
+        if bc.glass_fill_color.a >= 0.45 && luma(bc.glass_fill_color) > 0.42 {
+            return Color::srgba(0.08, 0.10, 0.14, 0.92);
+        }
+        return Color::WHITE.with_alpha(0.94);
+    }
+
+    Color::WHITE.with_alpha(0.95)
+}
+
 fn material_mini_swatch(cfg: &MaterialConfig, fallback_border: Color) -> View {
-    let preview_bg = if let Some(bc) = &cfg.backdrop {
-        if bc.tint.a > 0.05 {
-            bc.tint
-        } else if bc.glass_fill_color.a > 0.05 {
-            bc.glass_fill_color
+    let mut style = Style::new()
+        .size(18.0, 18.0)
+        .flex_shrink(0.0)
+        .corner_radius(Radius::Px(if cfg.corner_smoothing > 0.3 {
+            6.0
         } else {
-            Color::srgba(0.65, 0.78, 0.95, 0.65)
+            4.0
+        }));
+
+    if let Some(grad) = cfg.fill_gradient.filter(|g| !g.is_empty()) {
+        style = match grad.kind {
+            MaterialGradientKind::Linear => style
+                .gradient(grad.start, grad.end)
+                .gradient_angle(grad.angle_degrees.to_radians()),
+            MaterialGradientKind::Conic => style
+                .conic_gradient(grad.start, grad.end)
+                .gradient_angle(grad.angle_degrees.to_radians()),
+        };
+    } else if let Some(bc) = &cfg.backdrop {
+        if bc.tint.a > 0.08 {
+            style = style.background(bc.tint);
+        } else if bc.glass_fill_color.a > 0.08 {
+            style = style.background(bc.glass_fill_color);
+        } else if bc.displacement_shape != 0 {
+            style = style
+                .gradient(
+                    Color::srgba(0.56, 0.84, 1.0, 0.78),
+                    Color::srgba(0.86, 0.95, 1.0, 0.45),
+                )
+                .gradient_angle(135.0_f32.to_radians());
+        } else {
+            style = style
+                .gradient(
+                    Color::srgba(0.75, 0.86, 0.98, 0.72),
+                    Color::srgba(0.90, 0.95, 1.0, 0.36),
+                )
+                .gradient_angle(90.0_f32.to_radians());
         }
     } else if cfg.specular_intensity > 0.0 {
-        Color::srgb(0.45, 0.48, 0.55)
+        style = style
+            .gradient(Color::srgb(0.55, 0.58, 0.65), Color::srgb(0.32, 0.35, 0.42))
+            .gradient_angle(135.0_f32.to_radians());
     } else {
-        Color::srgb(0.6, 0.6, 0.65)
-    };
-    let border_c = cfg
-        .border
-        .filter(|b| !b.is_empty() && b.colors[0].a > 0.25)
-        .map_or(fallback_border, |b| b.colors[0]);
+        style = style.background(Color::srgb(0.6, 0.6, 0.65));
+    }
 
-    View::new().style(
-        Style::new()
-            .size(16.0, 16.0)
-            .flex_shrink(0.0)
-            .corner_radius(Radius::Px(if cfg.corner_smoothing > 0.3 {
-                6.0
+    if let Some(b) = cfg.border.filter(|b| !b.is_empty()) {
+        // Highlight prominent accent edges (like AccentCallout's left bar) on the swatch.
+        let uniform = b.widths.iter().all(|&w| (w - b.widths[0]).abs() < 1e-4)
+            && b.colors.iter().all(|&c| c == b.colors[0]);
+        if uniform {
+            let c = if b.colors[0].a > 0.18 {
+                b.colors[0]
             } else {
-                4.0
-            }))
-            .background(preview_bg)
-            .border(1.0, border_c),
-    )
+                fallback_border
+            };
+            style = style.border(b.widths[0].clamp(1.0, 2.0), c);
+        } else {
+            let edge_w = |w: f32| {
+                if w > 2.0 {
+                    3.0
+                } else if w > 0.0 {
+                    1.0
+                } else {
+                    0.0
+                }
+            };
+            if b.widths[0] > 0.0 {
+                style = style.border_top(edge_w(b.widths[0]), b.colors[0]);
+            }
+            if b.widths[1] > 0.0 {
+                style = style.border_right(edge_w(b.widths[1]), b.colors[1]);
+            }
+            if b.widths[2] > 0.0 {
+                style = style.border_bottom(edge_w(b.widths[2]), b.colors[2]);
+            }
+            if b.widths[3] > 0.0 {
+                style = style.border_left(edge_w(b.widths[3]), b.colors[3]);
+            }
+        }
+    } else {
+        style = style.border(1.0, fallback_border);
+    }
+
+    View::new().style(style)
 }
 
 fn compact_text_action(text: &str, color: Color, on_click: impl Fn() + 'static) -> View {
@@ -2569,6 +2910,24 @@ fn index_to_algorithm(idx: usize) -> BlurAlgorithm {
     }
 }
 
+fn blur_ramp_to_index(ramp: Option<BlurRamp>) -> usize {
+    match ramp {
+        None => 0,
+        Some(BlurRamp::Linear { from, to }) if from[1] >= to[1] => 1,
+        Some(BlurRamp::Linear { .. }) => 2,
+        Some(BlurRamp::Radial { .. }) => 3,
+    }
+}
+
+fn index_to_blur_ramp(idx: usize) -> Option<BlurRamp> {
+    match idx {
+        1 => Some(BlurRamp::linear([0.0, 1.0], [0.0, 0.0])),
+        2 => Some(BlurRamp::linear([0.0, 0.0], [0.0, 1.0])),
+        3 => Some(BlurRamp::radial([0.5, 0.5], 0.2, 0.85)),
+        _ => None,
+    }
+}
+
 fn displacement_to_index(shape: DisplacementShape) -> usize {
     match shape {
         DisplacementShape::None => 0,
@@ -2656,7 +3015,7 @@ mod tests {
     fn editing_a_preset_auto_forks_into_project_materials() {
         let st = test_state();
         st.selected
-            .set(MaterialSelection::Preset(MaterialPreset::FrostedGlass));
+            .set(MaterialSelection::Preset(MaterialPreset::GlassRegular));
         assert!(st.project.get_untracked().materials.is_empty());
 
         st.mutate_active(|cfg| {
@@ -2667,12 +3026,12 @@ mod tests {
 
         let proj = st.project.get_untracked();
         assert_eq!(proj.materials.len(), 1);
-        let def = proj.materials.get("Frosted Glass").expect("auto-forked");
-        assert_eq!(def.base_preset, Some(MaterialPreset::FrostedGlass));
+        let def = proj.materials.get("Glass Regular").expect("auto-forked");
+        assert_eq!(def.base_preset, Some(MaterialPreset::GlassRegular));
         assert_eq!(def.config.backdrop.unwrap().blur_radius, 32.0);
         assert_eq!(
             st.selected.get_untracked(),
-            MaterialSelection::Named("Frosted Glass".to_string())
+            MaterialSelection::Named("Glass Regular".to_string())
         );
     }
 
@@ -2718,44 +3077,48 @@ mod tests {
     #[test]
     fn duplicate_delete_and_open_for_ref_manage_selection_and_mode() {
         let st = test_state();
-        st.fork_preset(MaterialPreset::Holographic);
+        st.fork_preset(MaterialPreset::HolographicFoil);
         assert!(
             st.project
                 .get_untracked()
                 .materials
-                .contains_key("Holographic")
+                .contains_key("Holographic Foil")
         );
 
-        st.duplicate_named("Holographic");
+        st.duplicate_named("Holographic Foil");
         assert!(
             st.project
                 .get_untracked()
                 .materials
-                .contains_key("Holographic Copy")
+                .contains_key("Holographic Foil Copy")
         );
 
-        st.delete_named("Holographic Copy");
+        st.delete_named("Holographic Foil Copy");
         assert!(
             !st.project
                 .get_untracked()
                 .materials
-                .contains_key("Holographic Copy")
+                .contains_key("Holographic Foil Copy")
         );
 
         st.workspace_mode.set(WorkspaceMode::Screens);
-        st.open_for_ref(&MaterialRef::Named("Holographic".to_string()), 0, "node-1");
+        st.open_for_ref(
+            &MaterialRef::Named("Holographic Foil".to_string()),
+            0,
+            "node-1",
+        );
         assert_eq!(st.workspace_mode.get_untracked(), WorkspaceMode::Materials);
         assert_eq!(
             st.selected.get_untracked(),
-            MaterialSelection::Named("Holographic".to_string())
+            MaterialSelection::Named("Holographic Foil".to_string())
         );
 
         let snippet = emit_copy_rust_snippet(
-            "Holographic",
+            "Holographic Foil",
             &st.project
                 .get_untracked()
                 .materials
-                .get("Holographic")
+                .get("Holographic Foil")
                 .unwrap()
                 .config,
             None,
@@ -2763,6 +3126,38 @@ mod tests {
         );
         assert!(snippet.contains("Material::new()"));
         assert!(snippet.contains("SurfaceEffect::Shimmer"));
+        assert!(snippet.contains(".gradient("));
+    }
+
+    #[test]
+    fn adaptive_preview_card_text_uses_dark_ink_on_light_surfaces() {
+        let light_card = MaterialPreset::ElevatedCard.to_config(lumina::ColorScheme::Light);
+        let dark_card = MaterialPreset::ElevatedCard.to_config(lumina::ColorScheme::Dark);
+        let neon = MaterialPreset::NeonGlow.to_config(lumina::ColorScheme::Light);
+        let brushed = MaterialPreset::BrushedMetal.to_config(lumina::ColorScheme::Light);
+
+        let light_ink = preview_card_text_color(&light_card);
+        let dark_ink = preview_card_text_color(&dark_card);
+        let neon_ink = preview_card_text_color(&neon);
+        let brushed_ink = preview_card_text_color(&brushed);
+
+        assert!(light_ink.r < 0.2, "light card should use dark ink");
+        assert!(brushed_ink.r < 0.2, "brushed metal should use dark ink");
+        assert!(dark_ink.r > 0.8, "dark card should use light ink");
+        assert!(neon_ink.r > 0.8, "neon glow should use light ink");
+    }
+
+    #[test]
+    fn all_presets_build_cleanly_in_materials_view() {
+        let st = test_state();
+        for &preset in MaterialPreset::ALL {
+            st.selected.set(MaterialSelection::Preset(preset));
+            let root = View::new()
+                .style(Style::new().size(1280.0, 800.0).column())
+                .child(st.build());
+            let mut tree = lumina::ViewTree::new(root).expect("view tree");
+            tree.compute_layout(1280.0, 800.0).expect("layout");
+        }
     }
 
     #[test]

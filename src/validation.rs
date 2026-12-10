@@ -543,6 +543,15 @@ impl Checker<'_> {
                 self.linear_color(&format!("{prefix}.solid_fallback_color"), fallback);
             }
         }
+        if let Some(grad) = &cfg.fill_gradient {
+            self.linear_color(&format!("{prefix}.fill_gradient.start"), grad.start);
+            self.linear_color(&format!("{prefix}.fill_gradient.end"), grad.end);
+            self.number(
+                &format!("{prefix}.fill_gradient.angle_degrees"),
+                grad.angle_degrees,
+                Bounds::new(-360.0, 360.0),
+            );
+        }
         self.number(
             &format!("{prefix}.specular_intensity"),
             cfg.specular_intensity,
@@ -1063,7 +1072,7 @@ mod tests {
     fn valid_named_and_inline_materials_pass_validation() {
         let mut project = Project::new("Materials");
         let frosted =
-            crate::description::MaterialPreset::RefractiveGlass.to_def(lumina::ColorScheme::Light);
+            crate::description::MaterialPreset::RefractiveLens.to_def(lumina::ColorScheme::Light);
         project
             .materials
             .insert("Sidebar Glass".to_string(), frosted.clone());
