@@ -19,10 +19,10 @@ use lumina::{
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{StyledText, TextTier, Theme, ThemeContext};
 use lumina_ui::widgets::{
-    self, BadgeVariant, ButtonVariant, ColorSwatchState, NumberInputState, ScrollController,
-    TextFieldState, ToastHost, ToastVariant, badge, checkbox, chip, color_swatch, disclosure_group,
-    number_input, panel, progress_bar, scroll_view, select, slider, split_view, tabs, text_input,
-    toast, toggle,
+    self, BadgeVariant, ButtonVariant, ColorSwatchState, IconSource, NumberInputState,
+    ScrollController, TextFieldState, ToastHost, ToastVariant, badge, checkbox, chip, color_swatch,
+    disclosure_group, icon, number_input, panel, progress_bar, scroll_view, select, slider,
+    split_view, tabs, text_input, toast, toggle,
 };
 use lumina_ui::{
     BUILTIN_THEME_NAMES, ButtonOrder, ControlShape, Density, ElevationStyle, InteractionFeedback,
@@ -2720,6 +2720,18 @@ impl ThemeViewState {
             )
         };
 
+        let chevron_source = match (expanded, theme.widget_icons()) {
+            (true, Some(icons)) => icons.chevron_up,
+            (false, Some(icons)) => icons.chevron_down,
+            (true, None) => IconSource::glyph('\u{25B4}'),
+            (false, None) => IconSource::glyph('\u{25BE}'),
+        };
+        let chevron = icon(chevron_source)
+            .size(caption.size)
+            .color(tc.text_secondary)
+            .build()
+            .with_style(|s| s.flex_shrink(0.0).pointer_events(false));
+
         let header_row = hstack([
             View::new().style(
                 Style::new()
@@ -2734,10 +2746,7 @@ impl ThemeViewState {
                 .color(tc.text)
                 .build()
                 .with_style(|s| s.flex_grow(1.0)),
-            label(if expanded { "\u{25B4}" } else { "\u{25BE}" })
-                .typography(caption)
-                .color(tc.text_secondary)
-                .build(),
+            chevron,
         ])
         .gap(Space::Sm)
         .align(AlignItems::Center)
