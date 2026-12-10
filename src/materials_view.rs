@@ -34,9 +34,9 @@ use lumina::{
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    self, ButtonVariant, ColorSwatchState, NumberInputState, ScrollController, TextFieldState,
-    ToastHost, ToastVariant, color_swatch, disclosure_group, number_input, rotatable, scroll_view,
-    select, slider, split_view, toast, toggle, xy_pad,
+    self, ButtonVariant, ColorSwatchState, HandleVisibility, NumberInputState, ScrollController,
+    TextFieldState, ToastHost, ToastVariant, color_swatch, disclosure_group, number_input,
+    rotatable, scroll_view, select, slider, split_view, toast, toggle, xy_pad,
 };
 
 use crate::description::{
@@ -1304,10 +1304,16 @@ impl MaterialsViewState {
             card_style = card_style.ellipse();
         }
 
+        let rotate_chord = if lumina::platform::mac_keyboard_conventions() {
+            "Option+drag"
+        } else {
+            "Alt+drag"
+        };
+        let default_subtitle = format!("Drag to move \u{00B7} {rotate_chord} or handle to rotate");
         let subtitle = if let Some(preset) = preset_opt {
             preset.description()
         } else {
-            "Drag to move \u{00B7} Alt+drag or handle to rotate"
+            &default_subtitle
         };
 
         let card_text_color = preview_card_text_color(cfg);
@@ -1330,7 +1336,7 @@ impl MaterialsViewState {
 
         let movable = install_card_move(card_view, &self.card_x, &self.card_y, &self.drag);
         let interactive_card = rotatable(movable, self.card_angle.clone())
-            .show_handle(true)
+            .handle_visibility(HandleVisibility::Always)
             .build();
 
         let stage_area = View::new()
@@ -1347,14 +1353,15 @@ impl MaterialsViewState {
             .child(interactive_card);
 
         // Footer hint bar
-        let hint = hstack([
-            label("Drag card over backdrop to inspect blur, vibrancy, and refraction. Alt+drag or drag the handle to rotate.")
-                .typography(caption)
-                .color(tc.text_secondary)
-                .truncate()
-                .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-        ])
+        let hint_text = format!(
+            "Drag card over backdrop to inspect blur, vibrancy, and refraction. {rotate_chord} or drag the handle to rotate."
+        );
+        let hint = hstack([label(hint_text)
+            .typography(caption)
+            .color(tc.text_secondary)
+            .truncate()
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_width(0.0))])
         .padding_edges(Space::Xs, Space::Md, Space::Xs, Space::Md)
         .build()
         .with_style(move |s| s.background(tc.surface));
@@ -2596,7 +2603,7 @@ fn install_card_move(
             start_pos: [x_down.get_untracked(), y_down.get_untracked()],
             active: false,
         });
-        EventResult::Consume
+        EventResult::ConsumeAndCapture
     })
     .on_pointer_move(move |e: &PointerEvent| {
         let mut slot = drag_move.borrow_mut();
@@ -2617,7 +2624,7 @@ fn install_card_move(
     })
     .on_pointer_up(move |_e: &PointerEvent| {
         if drag_up.borrow_mut().take().is_some() {
-            EventResult::Consume
+            EventResult::Release
         } else {
             EventResult::Propagate
         }
@@ -3118,6 +3125,76 @@ mod tests {
         let card_bounds = tree.get_bounds(card_id).expect("card bounds");
         assert_eq!(card_bounds.width, DEFAULT_CARD_W);
         assert_eq!(card_bounds.height, DEFAULT_CARD_H);
+    }
+
+    #[test]
+    fn preview_card_handle_is_visible_and_rotates_across_rebuilds() {
+        let st = test_state();
+        let build_root = || {
+            View::new()
+                .style(Style::new().size(1280.0, 800.0).column())
+                .child(st.build())
+        };
+        let mut tree = lumina::ViewTree::new(build_root()).expect("view tree");
+        tree.compute_layout(1280.0, 800.0).expect("layout");
+        let mut ctx = lumina::InteractionContext::new();
+
+        let card_id = tree
+            .find_view_by_key("materials-preview-card")
+            .expect("preview card");
+        let cb = tree.get_rendered_bounds(card_id).expect("card bounds");
+        let (cx, cy) = (cb.x + cb.width * 0.5, cb.y + cb.height * 0.5);
+
+        let handle_key = format!("__rotatable-handle-{:?}", st.card_angle.id());
+        let handle_id = tree
+            .find_view_by_key(&handle_key)
+            .expect("rotation handle must be visible on materials preview card");
+        let hb = tree.get_rendered_bounds(handle_id).expect("handle bounds");
+        let (hx, hy) = (hb.x + hb.width * 0.5, hb.y + hb.height * 0.5);
+        assert!(
+            (hx - cx).abs() <= 1.0,
+            "handle centered over card: {hx} vs {cx}"
+        );
+        assert!(
+            hy < cb.y,
+            "handle sits above card top edge: {hy} vs {}",
+            cb.y
+        );
+
+        // Dragging the handle clockwise 90° around the card center rotates card_angle.
+        let down = PointerEvent {
+            x: hx,
+            y: hy,
+            button: 0,
+            buttons_down: 1,
+            ..PointerEvent::default()
+        };
+        tree.handle_pointer_event(&mut ctx, down, lumina::PointerEventKind::Down);
+        tree.set_root(build_root()).expect("rebuild after down");
+        tree.compute_layout(1280.0, 800.0).expect("layout");
+
+        let mv = PointerEvent {
+            x: cx + (cy - hy),
+            y: cy,
+            button: 0,
+            buttons_down: 1,
+            ..PointerEvent::default()
+        };
+        tree.handle_pointer_event(&mut ctx, mv, lumina::PointerEventKind::Move);
+        assert!(
+            (st.card_angle.get_untracked() - std::f32::consts::FRAC_PI_2).abs() < 0.05,
+            "handle drag should rotate card by ~90°, got {}",
+            st.card_angle.get_untracked().to_degrees()
+        );
+
+        let up = PointerEvent {
+            x: cx + (cy - hy),
+            y: cy,
+            button: 0,
+            buttons_down: 0,
+            ..PointerEvent::default()
+        };
+        tree.handle_pointer_event(&mut ctx, up, lumina::PointerEventKind::Up);
     }
 
     #[test]
