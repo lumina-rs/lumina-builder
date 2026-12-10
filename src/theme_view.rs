@@ -3231,6 +3231,7 @@ impl ThemeViewState {
             let st = self.clone();
             widgets::button(lbl)
                 .variant(ButtonVariant::Secondary)
+                .size(ControlSize::Small)
                 .build()
                 .on_click(move || {
                     st.edit_doc(|doc, res| {
@@ -3252,10 +3253,10 @@ impl ThemeViewState {
                 preset_btn("Warm", 55.0, 0.014),
                 preset_btn("Accent", accent_hue, 0.016),
             ])
-            .gap(Space::Xs)
+            .gap(Space::Sm)
             .build(),
         ])
-        .gap(Space::Xs)
+        .gap(Space::Sm)
         .build();
 
         let hue_row = slider_num_row(
@@ -3680,6 +3681,7 @@ impl ThemeViewState {
             let st = self.clone();
             widgets::button(lbl)
                 .variant(ButtonVariant::Secondary)
+                .size(ControlSize::Small)
                 .build()
                 .on_click(move || {
                     st.edit_doc(|doc, _| {
@@ -3714,7 +3716,7 @@ impl ThemeViewState {
                 },
             ),
         ])
-        .gap(Space::Xs)
+        .gap(Space::Sm)
         .build();
 
         vstack([
