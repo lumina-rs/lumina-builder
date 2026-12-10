@@ -84,6 +84,8 @@ The builder is a **consumer** of `lumina-ui`, not part of it. General-purpose wi
 | `inspector` | Typed property, event, style-override, and collection editors |
 | `palette` | Searchable widget catalog sidebar with drag-to-canvas |
 | `tree_panel` | Screens and Layers hierarchy panels (`TreeView`) |
+| `flow_view` | Visual Screen Flow workspace view (`WorkspaceMode::Flow`): screen cards, directed transition edges, and Flow Inspector |
+| `preview` | Artboard-framed interactive Live Preview (`Cmd+P`) backed by a pane-scoped `NavigationStack` |
 | `workspace` | Top-level menu bar, toolbar, split-pane layout, command palette, and status bar |
 | `export` + `export_dialog` | Signal-native Rust codegen (`ui.rs` + scaffolded `app.rs` + `.lumina-export-manifest.json`) and Export modal |
 | `theme` | Studio Light / Studio Dark `Theme` implementations and accent cascade |
