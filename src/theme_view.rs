@@ -1568,12 +1568,9 @@ impl ThemeViewState {
 
         let preview_theme = resolved.to_theme();
         let stage_body = match active_stage {
-            ThemeStageMode::Specimen => self.build_specimen_view(
-                &preview_theme,
-                &self.stage_scroll,
-                "theme-specimen-scroll",
-                true,
-            ),
+            ThemeStageMode::Specimen => {
+                self.build_specimen_view(&preview_theme, &self.stage_scroll, true)
+            }
             ThemeStageMode::CurrentScreen => {
                 let idx = self.active_screen.get();
                 let active_scheme =
@@ -1756,12 +1753,7 @@ impl ThemeViewState {
         let left_pane = vstack([
             pane_header("REFERENCE", &ref_label),
             divider().build(),
-            self.build_specimen_view(
-                &ref_theme,
-                &self.diff_left_scroll,
-                "theme-diff-left-pane",
-                false,
-            ),
+            self.build_specimen_view(&ref_theme, &self.diff_left_scroll, false),
         ])
         .gap(Space::Px(0.0))
         .build()
@@ -1771,12 +1763,7 @@ impl ThemeViewState {
         let right_pane = vstack([
             pane_header("ACTIVE", &doc.name),
             divider().build(),
-            self.build_specimen_view(
-                &active_theme,
-                &self.diff_right_scroll,
-                "theme-diff-right-pane",
-                true,
-            ),
+            self.build_specimen_view(&active_theme, &self.diff_right_scroll, true),
         ])
         .gap(Space::Px(0.0))
         .build()
@@ -1830,7 +1817,6 @@ impl ThemeViewState {
         &self,
         preview: &dyn Theme,
         scroll_ctrl: &ScrollController,
-        scroll_key: &'static str,
         enable_inspect: bool,
     ) -> View {
         let pc = preview.colors();
@@ -2529,7 +2515,6 @@ impl ThemeViewState {
         scroll_view(content)
             .controller(scroll_ctrl)
             .build()
-            .key(scroll_key)
             .with_style(move |s| {
                 s.width_percent(100.0)
                     .flex_grow(1.0)
@@ -4657,5 +4642,128 @@ mod tests {
                 .dark_source
                 .is_none()
         );
+    }
+
+    #[test]
+    fn specimen_and_split_diff_scroll_views_measure_and_scroll_on_wheel() {
+        use lumina::InteractionContext;
+        use lumina::api::events::ScrollEvent;
+
+        let st = test_state();
+        st.show_source_drawer.set(true);
+
+        // 1. Default Specimen stage in a realistic 1280x600 window.
+        let root = View::new()
+            .style(Style::new().size(1280.0, 600.0).column())
+            .child(st.build());
+        let mut tree = lumina::ViewTree::new(root).expect("view tree");
+        tree.compute_layout(1280.0, 600.0).expect("layout");
+        lumina_ui::scroll_registry::drive_bounds(&tree);
+
+        let stage_state = st.stage_scroll.scroll_signal().get_untracked();
+        assert!(
+            stage_state.viewport_height() > 100.0,
+            "specimen viewport_height should be measured, got {}",
+            stage_state.viewport_height()
+        );
+        assert!(
+            stage_state.content_height() > stage_state.viewport_height(),
+            "specimen content ({}) should overflow viewport ({})",
+            stage_state.content_height(),
+            stage_state.viewport_height()
+        );
+
+        let (_, stage_rect) = tree
+            .view_by_key("theme-stage-scroll-viewport")
+            .expect("theme-stage-scroll-viewport must exist in tree");
+        let cx = stage_rect.x + stage_rect.width * 0.5;
+        let cy = stage_rect.y + stage_rect.height * 0.5;
+        let mut ctx = InteractionContext::new();
+        let consumed = tree.handle_scroll_event(&mut ctx, ScrollEvent::new(cx, cy, 0.0, -2.0));
+        assert!(consumed, "wheel event over specimen must be consumed");
+        assert!(
+            st.stage_scroll.offset() > 0.0,
+            "specimen scroll offset should advance on wheel, got {}",
+            st.stage_scroll.offset()
+        );
+
+        // Left, right, and source drawer scroll views also measure non-zero viewports.
+        assert!(
+            st.left_scroll
+                .scroll_signal()
+                .get_untracked()
+                .viewport_height()
+                > 100.0,
+            "left_scroll viewport_height should be measured"
+        );
+        assert!(
+            st.right_scroll
+                .scroll_signal()
+                .get_untracked()
+                .viewport_height()
+                > 100.0,
+            "right_scroll viewport_height should be measured"
+        );
+        assert!(
+            st.source_scroll
+                .scroll_signal()
+                .get_untracked()
+                .viewport_height()
+                > 50.0,
+            "source_scroll viewport_height should be measured"
+        );
+
+        // 2. Split Diff stage: both left (reference) and right (active) specimen panes scroll.
+        st.show_source_drawer.set(false);
+        st.stage_mode.set(ThemeStageMode::SplitDiff);
+        let diff_root = View::new()
+            .style(Style::new().size(1280.0, 600.0).column())
+            .child(st.build());
+        let mut diff_tree = lumina::ViewTree::new(diff_root).expect("diff tree");
+        diff_tree
+            .compute_layout(1280.0, 600.0)
+            .expect("diff layout");
+        lumina_ui::scroll_registry::drive_bounds(&diff_tree);
+
+        for (name, ctrl, key) in [
+            (
+                "diff_left",
+                &st.diff_left_scroll,
+                "theme-diff-left-scroll-viewport",
+            ),
+            (
+                "diff_right",
+                &st.diff_right_scroll,
+                "theme-diff-right-scroll-viewport",
+            ),
+        ] {
+            let s = ctrl.scroll_signal().get_untracked();
+            assert!(
+                s.viewport_height() > 100.0 && s.content_height() > s.viewport_height(),
+                "{name} should measure overflow: viewport={}, content={}",
+                s.viewport_height(),
+                s.content_height()
+            );
+            let (_, rect) = diff_tree
+                .view_by_key(key)
+                .unwrap_or_else(|| panic!("{key} must exist in diff tree"));
+            let mut dctx = InteractionContext::new();
+            let hit = diff_tree.handle_scroll_event(
+                &mut dctx,
+                ScrollEvent::new(
+                    rect.x + rect.width * 0.5,
+                    rect.y + rect.height * 0.5,
+                    0.0,
+                    -2.0,
+                ),
+            );
+            assert!(
+                hit,
+                "{name} wheel event must be consumed (rect={rect:?}, viewport={}, content={})",
+                s.viewport_height(),
+                s.content_height()
+            );
+            assert!(ctrl.offset() > 0.0, "{name} scroll offset must advance");
+        }
     }
 }
