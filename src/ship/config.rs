@@ -119,7 +119,7 @@ pub fn default_formats_for(platform: Platform) -> Vec<String> {
     match platform {
         Platform::Macos => vec!["app".into(), "dmg".into()],
         Platform::Linux => vec!["deb".into()],
-        Platform::Windows => vec!["nsis".into()],
+        Platform::Windows => vec!["exe".into()],
         Platform::Web => Vec::new(),
     }
 }
@@ -214,11 +214,11 @@ pub fn build_ship_config(
     });
 
     let windows = (platform == Platform::Windows).then(|| WindowsConfig {
-        installer: formats.first().cloned(),
-        certificate_path: None,
+        formats: formats.clone(),
         certificate_thumbprint: non_empty(project.ship.windows_certificate_thumbprint.as_deref()),
         timestamp_url: non_empty(project.ship.windows_timestamp_url.as_deref()),
         digest_algorithm: Some("sha256".into()),
+        ..WindowsConfig::default()
     });
 
     let web = (platform == Platform::Web).then(|| WebConfig {
@@ -370,5 +370,28 @@ path = "src/main.rs"
         assert!(!web.optimize);
         assert!(web.service_worker);
         assert_eq!(web.display_mode.as_deref(), Some("minimal-ui"));
+    }
+
+    #[test]
+    fn build_ship_config_maps_windows_portable_default_and_custom_formats() {
+        let mut project = Project::new("TaskFlow");
+        let default_cfg = build_ship_config(&project, None, Platform::Windows);
+        assert_eq!(default_cfg.package.formats, vec!["exe"]);
+        let win_default = default_cfg.windows.expect("windows section");
+        assert_eq!(win_default.formats, vec!["exe"]);
+        assert_eq!(win_default.digest_algorithm.as_deref(), Some("sha256"));
+
+        project
+            .ship
+            .formats
+            .insert("windows".into(), vec!["exe".into(), "nsis".into()]);
+        project.ship.windows_certificate_thumbprint = Some("ABCDEF1234".into());
+        let custom_cfg = build_ship_config(&project, None, Platform::Windows);
+        let win_custom = custom_cfg.windows.expect("windows section");
+        assert_eq!(win_custom.formats, vec!["exe", "nsis"]);
+        assert_eq!(
+            win_custom.certificate_thumbprint.as_deref(),
+            Some("ABCDEF1234")
+        );
     }
 }

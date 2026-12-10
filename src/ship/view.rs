@@ -703,7 +703,7 @@ impl DistributeViewState {
             let active_formats = selected_formats(proj, platform);
             let mut chips: Vec<View> = Vec::new();
             for fmt in available_formats {
-                // Keep UI concise: Windows offers `nsis` and `wix` (`msi` is an alias for `wix`).
+                // Keep UI concise: Windows offers `exe`, `nsis`, and `wix` (`msi` is an alias for `wix`).
                 if platform == Platform::Windows && *fmt == "msi" {
                     continue;
                 }
@@ -720,6 +720,7 @@ impl DistributeViewState {
                 let project_sig = self.project.clone();
                 let undo = self.undo.clone();
                 let toasts = self.toasts.clone();
+                let state_for_preflight = self.clone();
 
                 let chip = label(format_display_label(fmt))
                     .typography(small)
@@ -756,6 +757,7 @@ impl DistributeViewState {
                             }
                             p.ship.formats.insert(key_str.clone(), current);
                         });
+                        state_for_preflight.refresh_preflight();
                     });
                 chips.push(chip);
             }
@@ -1814,7 +1816,8 @@ fn format_display_label(fmt: &str) -> &'static str {
         "deb" => ".deb",
         "appimage" => "AppImage",
         "pacman" => "pacman",
-        "nsis" => "NSIS (.exe)",
+        "exe" => "Portable (.exe)",
+        "nsis" => "NSIS Setup (.exe)",
         "wix" | "msi" => "WiX (.msi)",
         _ => "Package",
     }
