@@ -3,6 +3,8 @@
 //! Regenerated on every export. The window title, size, and theme come
 //! from the project; Escape is wired to navigation back.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod app;
 mod ui;
 

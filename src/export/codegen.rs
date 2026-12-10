@@ -690,6 +690,7 @@ fn main_rs(project: &Project) -> String {
     out.push_str("//!\n");
     out.push_str("//! Regenerated on every export. The window title, size, and theme come\n");
     out.push_str("//! from the project; Escape is wired to navigation back.\n\n");
+    out.push_str("#![cfg_attr(not(debug_assertions), windows_subsystem = \"windows\")]\n\n");
     out.push_str("mod app;\n");
     out.push_str("mod ui;\n\n");
     if is_locked_single {
@@ -1340,6 +1341,12 @@ mod tests {
             project.appearance_mode = crate::description::AppearanceMode::Single;
             project.app_theme = theme.clone();
             let main = main_rs(&project);
+            assert!(
+                main.contains(
+                    "#![cfg_attr(not(debug_assertions), windows_subsystem = \"windows\")]"
+                ),
+                "main.rs must suppress the Windows console window in release builds"
+            );
             let ctor = theme_constructor(theme);
             assert!(
                 main.contains(&format!("let theme = {ctor};")),
