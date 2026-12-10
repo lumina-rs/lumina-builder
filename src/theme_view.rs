@@ -20,9 +20,9 @@ use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{StyledText, TextTier, Theme, ThemeContext};
 use lumina_ui::widgets::{
     self, BadgeVariant, ButtonVariant, ColorSwatchState, IconSource, NumberInputState,
-    ScrollController, TextFieldState, ToastHost, ToastVariant, badge, checkbox, chip, color_swatch,
-    disclosure_group, icon, number_input, panel, progress_bar, scroll_view, select, slider,
-    split_view, tabs, text_input, toast, toggle,
+    ScrollController, TextFieldState, ToastHost, ToastVariant, badge, checkbox, chip, collapsible,
+    color_swatch, disclosure_group, icon, number_input, panel, progress_bar, scroll_view, select,
+    slider, split_view, tabs, text_input, toast, toggle,
 };
 use lumina_ui::{
     BUILTIN_THEME_NAMES, ButtonOrder, ControlShape, Density, ElevationStyle, InteractionFeedback,
@@ -2756,18 +2756,13 @@ impl ThemeViewState {
         .hover_style(StyleOverride::new().background(tc.hover_overlay))
         .role(Role::Button)
         .label("Toggle contrast health report")
+        .a11y_expanded(expanded)
         .on_click({
             let sig = self.contrast_expanded.clone();
             move || sig.set(!sig.get_untracked())
         });
 
-        if !expanded {
-            return View::new()
-                .style(Style::new().width_percent(100.0).flex_shrink(0.0))
-                .child(header_row);
-        }
-
-        let mut rows: Vec<View> = vec![header_row];
+        let mut audit_rows: Vec<View> = Vec::with_capacity(audit.checks.len());
         for (idx, check) in audit.checks.iter().enumerate() {
             let chip_view = View::new()
                 .style(
@@ -2812,7 +2807,7 @@ impl ThemeViewState {
                 );
             }
 
-            rows.push(
+            audit_rows.push(
                 hstack(row_items)
                     .gap(Space::Xs)
                     .align(AlignItems::Center)
@@ -2821,9 +2816,18 @@ impl ThemeViewState {
             );
         }
 
-        vstack(rows)
+        let audit_body = vstack(audit_rows)
             .gap(Space::Px(2.0))
             .padding_edges(Space::Px(0.0), Space::Px(0.0), Space::Sm, Space::Px(0.0))
+            .build()
+            .with_style(|s| s.width_percent(100.0));
+
+        let drawer = collapsible(expanded, audit_body)
+            .key("theme-contrast-body")
+            .build();
+
+        vstack([header_row, drawer])
+            .gap(Space::Px(0.0))
             .build()
             .with_style(|s| s.width_percent(100.0).flex_shrink(0.0))
     }
@@ -4998,5 +5002,113 @@ mod tests {
                 "highlighting {role:?} should emit outline highlight quads"
             );
         }
+    }
+
+    #[test]
+    fn contrast_dropdown_animates_height_open_and_closed() {
+        use lumina::InteractionContext;
+
+        struct ApproxText;
+        impl lumina::TextMeasurer for ApproxText {
+            fn measure_text(
+                &mut self,
+                text: &str,
+                font_size: f32,
+                line_height: f32,
+                _max_width: Option<f32>,
+                _font_weight: Option<u16>,
+                _font_family: Option<&str>,
+            ) -> (f32, f32) {
+                (
+                    text.len() as f32 * font_size * 0.5,
+                    line_height.max(font_size),
+                )
+            }
+        }
+
+        let st = test_state();
+        let build_root = || {
+            lumina_ui::reset_build_ids();
+            View::new()
+                .style(Style::new().size(1280.0, 800.0).column())
+                .child(st.build())
+        };
+
+        let mut ctx = InteractionContext::new();
+        let mut tree = lumina::ViewTree::new(build_root()).expect("tree");
+        let dt = 1.0 / 60.0;
+        ctx.layout_frame(&mut tree, 1280.0, 800.0, dt, &mut ApproxText)
+            .expect("initial layout");
+        assert_eq!(
+            tree.view_by_key("theme-contrast-body")
+                .expect("contrast body")
+                .1
+                .height,
+            0.0
+        );
+
+        // Open: first frame is mid-flight, then settles to full height > 100px.
+        st.contrast_expanded.set(true);
+        tree.set_root(build_root()).expect("open root");
+        ctx.layout_frame(&mut tree, 1280.0, 800.0, dt, &mut ApproxText)
+            .expect("open frame 1");
+        assert!(tree.has_animating_sizes(), "opening must animate height");
+        let mid_open = tree
+            .view_by_key("theme-contrast-body")
+            .expect("contrast body")
+            .1
+            .height;
+
+        for _ in 0..300 {
+            ctx.layout_frame(&mut tree, 1280.0, 800.0, dt, &mut ApproxText)
+                .expect("open step");
+            if !tree.has_animating_sizes() {
+                break;
+            }
+        }
+        let full_h = tree
+            .view_by_key("theme-contrast-body")
+            .expect("contrast body")
+            .1
+            .height;
+        assert!(
+            full_h > 100.0,
+            "settled expanded height should be > 100px, got {full_h}"
+        );
+        assert!(
+            mid_open > 0.0 && mid_open < full_h,
+            "first open frame height ({mid_open}) should be strictly between 0 and {full_h}"
+        );
+
+        // Close: animates smoothly back down to 0px.
+        st.contrast_expanded.set(false);
+        tree.set_root(build_root()).expect("close root");
+        ctx.layout_frame(&mut tree, 1280.0, 800.0, dt, &mut ApproxText)
+            .expect("close frame 1");
+        assert!(tree.has_animating_sizes(), "closing must animate height");
+        let mid_close = tree
+            .view_by_key("theme-contrast-body")
+            .expect("contrast body")
+            .1
+            .height;
+        assert!(
+            mid_close > 0.0 && mid_close < full_h,
+            "first close frame height ({mid_close}) should be strictly between 0 and {full_h}"
+        );
+
+        for _ in 0..300 {
+            ctx.layout_frame(&mut tree, 1280.0, 800.0, dt, &mut ApproxText)
+                .expect("close step");
+            if !tree.has_animating_sizes() {
+                break;
+            }
+        }
+        assert_eq!(
+            tree.view_by_key("theme-contrast-body")
+                .expect("contrast body")
+                .1
+                .height,
+            0.0
+        );
     }
 }
