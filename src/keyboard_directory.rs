@@ -138,6 +138,7 @@ fn shortcut_categories() -> Vec<ShortcutCategory> {
             name: "App",
             entries: vec![
                 entry(shortcuts::preferences(), "Preferences"),
+                entry(shortcuts::view_guide(), "Toggle view guide"),
                 entry(shortcuts::keyboard_directory(), "Keyboard shortcuts"),
                 entry(shortcuts::quit(), "Quit"),
             ],

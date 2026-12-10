@@ -53,6 +53,7 @@ use crate::project_file::{self, FILE_EXTENSION, FILE_FILTER};
 use crate::theme_view::ThemeViewState;
 use crate::tree_panel::TreePanelState;
 use crate::undo::UndoStack;
+use crate::view_guide::ViewGuideState;
 
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{FileDialog, FileDialogConfig};
@@ -1174,6 +1175,9 @@ pub struct Workspace {
     /// Keyboard shortcut directory modal state.
     pub keyboard_directory: KeyboardDirectoryState,
 
+    /// Collapsible per-view explanatory guide state (backed by shared settings).
+    pub view_guide: ViewGuideState,
+
     /// Export to Rust modal state.
     pub export_dialog: crate::export_dialog::ExportDialogState,
 
@@ -1255,6 +1259,7 @@ impl Workspace {
         // so recent-project bookkeeping and preferences saves never clobber each other.
         let settings = prefs.shared_settings();
         let settings_revision = prefs.settings_revision();
+        let view_guide = ViewGuideState::new(settings.clone(), settings_revision.clone());
         let show_welcome = settings.borrow().project.show_welcome_on_startup;
         let welcome = crate::welcome::WelcomeState::with_visible(show_welcome);
         let project = Signal::new(project);
@@ -1357,6 +1362,7 @@ impl Workspace {
             app_theme_file: Rc::new(RefCell::new(None)),
             prefs,
             keyboard_directory,
+            view_guide,
             export_dialog: crate::export_dialog::ExportDialogState::new(),
             undo,
             toasts,
@@ -2607,7 +2613,32 @@ impl Workspace {
             }),
             menu_bar_item("Help", {
                 let kbd = self.keyboard_directory.clone();
+                let active_mode = self.mode.get();
+                let guide_open = self.view_guide.is_open(active_mode);
+                let visible_guides = self.view_guide.visible_count();
+                let vg_toggle = self.view_guide.clone();
+                let vg_show_all = self.view_guide.clone();
+                let vg_hide_all = self.view_guide.clone();
+                let toggle_label = if guide_open {
+                    format!("Hide {} Guide", active_mode.label())
+                } else {
+                    format!("Show {} Guide", active_mode.label())
+                };
                 vec![
+                    menu_item(&toggle_label)
+                        .shortcut(shortcuts::view_guide())
+                        .action(move || vg_toggle.toggle(active_mode))
+                        .into(),
+                    menu_separator(),
+                    menu_item("Show All View Guides")
+                        .disabled(visible_guides == WorkspaceMode::ALL.len())
+                        .action(move || vg_show_all.show_all())
+                        .into(),
+                    menu_item("Hide All View Guides")
+                        .disabled(visible_guides == 0)
+                        .action(move || vg_hide_all.hide_all())
+                        .into(),
+                    menu_separator(),
                     menu_item("Keyboard Shortcuts\u{2026}")
                         .shortcut(shortcuts::keyboard_directory())
                         .action(move || kbd.open())
@@ -2632,6 +2663,12 @@ impl Workspace {
     pub fn toggle_preview(&self) {
         let active = self.active_screen.get_untracked();
         self.preview.toggle(Some(active));
+    }
+
+    /// Toggles the explanatory View Guide drawer for the currently active workspace mode.
+    pub fn toggle_active_view_guide(&self) {
+        let active = self.mode.get_untracked();
+        self.view_guide.toggle(active);
     }
 
     pub fn build(&self) -> View {
@@ -2663,6 +2700,18 @@ impl Workspace {
                 let _ = ws.project.get();
                 let _ = ws.mode.get();
                 ws.build_toolbar()
+            }
+        }));
+
+        // ── Collapsible View Guide (non-blocking orientation per workspace) ──
+        children.push(component("view_guide", {
+            let ws = self.clone();
+            move || {
+                let mode = ws.mode.get();
+                let ws_switch = ws.clone();
+                crate::view_guide::build_view_guide(&ws.view_guide, mode, move |next| {
+                    ws_switch.switch_mode(next);
+                })
             }
         }));
 
@@ -3013,6 +3062,78 @@ impl Workspace {
             .build(),
         );
 
+        let guide_open = self.view_guide.is_open(active_ws_mode);
+        let guide_bg = if guide_open {
+            active_bg
+        } else {
+            lumina::Color::TRANSPARENT
+        };
+        let guide_fg = if guide_open {
+            tc.text
+        } else {
+            tc.text_secondary
+        };
+        let guide_icon_color = if guide_open { tc.primary } else { guide_fg };
+        let guide_tip = if guide_open {
+            format!(
+                "Hide {} guide ({})",
+                active_ws_mode.label(),
+                shortcuts::view_guide().display()
+            )
+        } else {
+            format!(
+                "Show {} guide ({})",
+                active_ws_mode.label(),
+                shortcuts::view_guide().display()
+            )
+        };
+        let guide_btn = ToolbarItem::custom(
+            Tooltip::new(guide_tip)
+                .key("tb-view-guide")
+                .trigger(
+                    View::new()
+                        .style(
+                            Style::new()
+                                .row()
+                                .height(btn_size)
+                                .padding_edges(Space::Px(0.0), Space::Sm, Space::Px(0.0), Space::Sm)
+                                .align(AlignItems::Center)
+                                .gap(Space::Xs)
+                                .corner_radius(Radius::Px(btn_radius))
+                                .background(guide_bg)
+                                .cursor(CursorStyle::Pointer),
+                        )
+                        .hover_style(StyleOverride::new().background(if guide_open {
+                            active_bg
+                        } else {
+                            tc.hover_overlay
+                        }))
+                        .children(vec![
+                            icon(toolbar_icons.help)
+                                .size(14.0)
+                                .color(guide_icon_color)
+                                .build(),
+                            label("Guide")
+                                .typography(theme.text_style(TextTier::Caption))
+                                .color(guide_fg)
+                                .weight(if guide_open {
+                                    lumina::FontWeight::SemiBold
+                                } else {
+                                    lumina::FontWeight::Normal
+                                })
+                                .build(),
+                        ])
+                        .role(Role::Button)
+                        .label(format!("Toggle {} guide", active_ws_mode.label()))
+                        .on_click({
+                            let vg = self.view_guide.clone();
+                            move || vg.toggle(active_ws_mode)
+                        }),
+                )
+                .placement(OverlayAlignment::Bottom)
+                .build(),
+        );
+
         let preview_btn = ToolbarItem::custom(
             widgets::button("\u{25B6} Preview")
                 .variant(widgets::ButtonVariant::Secondary)
@@ -3024,7 +3145,14 @@ impl Workspace {
         );
 
         if active_ws_mode != WorkspaceMode::Screens {
-            return toolbar(vec![mode_switcher, ToolbarItem::Spacer, preview_btn]).build();
+            return toolbar(vec![
+                mode_switcher,
+                ToolbarItem::Spacer,
+                guide_btn,
+                ToolbarItem::Separator,
+                preview_btn,
+            ])
+            .build();
         }
 
         // ── Zoom controls ───────────────────────────────────────────────
@@ -3156,6 +3284,8 @@ impl Workspace {
         }
 
         items.push(ToolbarItem::Spacer);
+        items.push(guide_btn);
+        items.push(ToolbarItem::Separator);
         items.push(preview_btn);
 
         toolbar(items).build()
@@ -4127,6 +4257,7 @@ mod tests {
         };
 
         let tb = rect("toolbar");
+        let guide = rect("view_guide");
         let sb = rect("status_bar");
         let screens = rect("screen_list");
         let layers = rect("layers");
@@ -4150,10 +4281,21 @@ mod tests {
             layers.y + layers.height
         );
         assert!(
-            (screens.y - (tb.y + tb.height)).abs() < 1.0,
-            "main area top ({}) should sit flush below toolbar ({})",
-            screens.y,
+            (guide.y - (tb.y + tb.height)).abs() < 1.0,
+            "view guide top ({}) should sit flush below toolbar ({})",
+            guide.y,
             tb.y + tb.height
+        );
+        assert!(
+            guide.height > 50.0,
+            "view guide should be expanded by default for new users, got {} px",
+            guide.height
+        );
+        assert!(
+            (screens.y - (guide.y + guide.height)).abs() < 1.0,
+            "main area top ({}) should sit flush below view guide ({})",
+            screens.y,
+            guide.y + guide.height
         );
 
         let mut combo_rect = None;
@@ -4170,6 +4312,28 @@ mod tests {
             combo.height,
             sb.y,
             sb.height
+        );
+
+        // Collapsing the guide drops it to 0px and restores the main area flush below the toolbar.
+        ws.toggle_active_view_guide();
+        let mut collapsed_tree = ViewTree::new(ws.build()).expect("collapsed workspace view");
+        collapsed_tree.compute_layout(w, h).expect("layout");
+        let c_tb = collapsed_tree.view_by_key("toolbar").expect("toolbar").1;
+        let c_guide = collapsed_tree.view_by_key("view_guide").expect("guide").1;
+        let c_screens = collapsed_tree
+            .view_by_key("screen_list")
+            .expect("screen_list")
+            .1;
+        assert!(
+            c_guide.height < 0.5,
+            "collapsed view guide should take 0px, got {} px",
+            c_guide.height
+        );
+        assert!(
+            (c_screens.y - (c_tb.y + c_tb.height)).abs() < 1.0,
+            "main area top ({}) should sit flush below toolbar ({}) when guide is hidden",
+            c_screens.y,
+            c_tb.y + c_tb.height
         );
     }
 

@@ -36,6 +36,7 @@ const ALIGN_CENTER_V_SVG: &[u8] = include_bytes!("align_center_v.svg");
 const ALIGN_BOTTOM_SVG: &[u8] = include_bytes!("align_bottom.svg");
 const DISTRIBUTE_H_SVG: &[u8] = include_bytes!("distribute_h.svg");
 const DISTRIBUTE_V_SVG: &[u8] = include_bytes!("distribute_v.svg");
+const HELP_SVG: &[u8] = include_bytes!("help.svg");
 
 /// Widget-type icons for the tree panel.
 #[derive(Clone, Copy)]
@@ -99,6 +100,7 @@ pub struct ToolbarIcons {
     pub align_bottom: IconSource,
     pub distribute_h: IconSource,
     pub distribute_v: IconSource,
+    pub help: IconSource,
 }
 
 impl ToolbarIcons {
@@ -115,6 +117,7 @@ impl ToolbarIcons {
             align_bottom: IconSource::Svg(ALIGN_BOTTOM_SVG),
             distribute_h: IconSource::Svg(DISTRIBUTE_H_SVG),
             distribute_v: IconSource::Svg(DISTRIBUTE_V_SVG),
+            help: IconSource::Svg(HELP_SVG),
         }
     }
 }

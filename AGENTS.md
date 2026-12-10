@@ -93,6 +93,7 @@ The builder is a **consumer** of `lumina-ui`, not part of it. General-purpose wi
 | `welcome` | Welcome / startup dialog and recent project management |
 | `version_history` + `version_history_dialog` | Named snapshots, restore, and Version History modal |
 | `shortcuts` + `keyboard_directory` | Shortcut registry and Keyboard Shortcuts modal |
+| `view_guide` | Collapsible per-view explanatory guides (`Screens`, `Flow`, `Theme`, `Materials`, `Distribute`) |
 | `undo`, `edit`, `project_file`, `validation` | Undo/redo stack, tree edits, `.lumina` save/load, and document validation |
 
 ### Distribution via cargo-ship

@@ -184,6 +184,10 @@ pub fn keyboard_directory() -> Shortcut {
     primary(Key::Slash)
 }
 
+pub fn view_guide() -> Shortcut {
+    Shortcut::key_only(Key::F1)
+}
+
 pub fn quit() -> Shortcut {
     Shortcut::quit()
 }

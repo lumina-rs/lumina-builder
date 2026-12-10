@@ -68,6 +68,50 @@ pub enum WorkspaceMode {
     Distribute,
 }
 
+impl WorkspaceMode {
+    /// All top-level workspace modes in toolbar order.
+    pub const ALL: [Self; 5] = [
+        Self::Screens,
+        Self::Flow,
+        Self::Theme,
+        Self::Materials,
+        Self::Distribute,
+    ];
+
+    /// Stable lowercase identifier for settings persistence and widget keys.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Screens => "screens",
+            Self::Flow => "flow",
+            Self::Theme => "theme",
+            Self::Materials => "materials",
+            Self::Distribute => "distribute",
+        }
+    }
+
+    /// Human-readable workspace label matching the toolbar switcher.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Screens => "Screens",
+            Self::Flow => "Flow",
+            Self::Theme => "Theme",
+            Self::Materials => "Materials",
+            Self::Distribute => "Distribute",
+        }
+    }
+
+    /// 1-based position in the five-view workflow (`Screens` = 1 .. `Distribute` = 5).
+    pub const fn step_number(self) -> usize {
+        match self {
+            Self::Screens => 1,
+            Self::Flow => 2,
+            Self::Theme => 3,
+            Self::Materials => 4,
+            Self::Distribute => 5,
+        }
+    }
+}
+
 /// Which material is currently active in the Materials workspace view.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MaterialSelection {

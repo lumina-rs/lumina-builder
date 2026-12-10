@@ -12,6 +12,7 @@ use lumina_ui::CustomTheme;
 use serde::{Deserialize, Serialize};
 
 use crate::description::ColorValue;
+use crate::materials_view::WorkspaceMode;
 use crate::theme::{Scheme, SizePreset};
 
 // =============================================================================
@@ -603,6 +604,60 @@ pub struct EditorSettings {
     /// Whether pan has inertia (momentum on trackpad release).
     #[serde(default = "default_true")]
     pub pan_inertia: bool,
+
+    /// Workspace views whose explanatory guide drawer has been hidden by the
+    /// user (canonical keys from [`WorkspaceMode::key`]). Empty by default so
+    /// new users see each view's guide until they dismiss it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_view_guides: Vec<String>,
+}
+
+impl EditorSettings {
+    /// Returns `true` when the explanatory guide for `mode` is currently hidden.
+    pub fn is_view_guide_hidden(&self, mode: WorkspaceMode) -> bool {
+        let key = mode.key();
+        self.hidden_view_guides.iter().any(|k| k == key)
+    }
+
+    /// Shows or hides the explanatory guide for `mode`.
+    pub fn set_view_guide_hidden(&mut self, mode: WorkspaceMode, hidden: bool) {
+        let key = mode.key();
+        if hidden {
+            if !self.hidden_view_guides.iter().any(|k| k == key) {
+                self.hidden_view_guides.push(key.to_string());
+            }
+        } else {
+            self.hidden_view_guides.retain(|k| k != key);
+        }
+    }
+
+    /// Toggles the explanatory guide for `mode` and returns whether it is now visible.
+    pub fn toggle_view_guide(&mut self, mode: WorkspaceMode) -> bool {
+        let now_hidden = !self.is_view_guide_hidden(mode);
+        self.set_view_guide_hidden(mode, now_hidden);
+        !now_hidden
+    }
+
+    /// Shows all five workspace view guides.
+    pub fn show_all_view_guides(&mut self) {
+        self.hidden_view_guides.clear();
+    }
+
+    /// Hides all five workspace view guides.
+    pub fn hide_all_view_guides(&mut self) {
+        self.hidden_view_guides = WorkspaceMode::ALL
+            .iter()
+            .map(|m| m.key().to_string())
+            .collect();
+    }
+
+    /// Number of workspace view guides currently visible (`0..=5`).
+    pub fn visible_view_guide_count(&self) -> usize {
+        WorkspaceMode::ALL
+            .iter()
+            .filter(|&&m| !self.is_view_guide_hidden(m))
+            .count()
+    }
 }
 
 fn default_true() -> bool {
@@ -626,6 +681,7 @@ impl Default for EditorSettings {
             rulers_visible: true,
             default_zoom: 1.0,
             pan_inertia: true,
+            hidden_view_guides: Vec::new(),
         }
     }
 }
@@ -889,6 +945,7 @@ mod tests {
                 rulers_visible: false,
                 default_zoom: 1.5,
                 pan_inertia: false,
+                hidden_view_guides: vec!["theme".to_string()],
             },
             ..Default::default()
         };
@@ -1073,6 +1130,46 @@ primary = "#F1CF88"
                 .get_untracked()
                 .and_then(|t| t.theme.name().map(str::to_string)),
             Some("Amber Studio".to_string())
+        );
+    }
+
+    #[test]
+    fn view_guide_settings_toggle_and_roundtrip() {
+        let mut s = Settings::default();
+        assert_eq!(
+            s.editor.visible_view_guide_count(),
+            WorkspaceMode::ALL.len()
+        );
+        for mode in WorkspaceMode::ALL {
+            assert!(!s.editor.is_view_guide_hidden(mode));
+        }
+
+        // Hiding one view leaves the rest visible and avoids duplicates.
+        assert!(!s.editor.toggle_view_guide(WorkspaceMode::Theme));
+        s.editor.set_view_guide_hidden(WorkspaceMode::Theme, true);
+        assert!(s.editor.is_view_guide_hidden(WorkspaceMode::Theme));
+        assert_eq!(s.editor.hidden_view_guides.len(), 1);
+        assert_eq!(s.editor.visible_view_guide_count(), 4);
+
+        let json = serde_json::to_string(&s).unwrap();
+        let restored: Settings = serde_json::from_str(&json).unwrap();
+        assert!(restored.editor.is_view_guide_hidden(WorkspaceMode::Theme));
+        assert!(!restored.editor.is_view_guide_hidden(WorkspaceMode::Screens));
+
+        // Bulk hide / show cover all five modes.
+        s.editor.hide_all_view_guides();
+        assert_eq!(s.editor.visible_view_guide_count(), 0);
+        s.editor.show_all_view_guides();
+        assert_eq!(
+            s.editor.visible_view_guide_count(),
+            WorkspaceMode::ALL.len()
+        );
+
+        // Legacy settings JSON without `hidden_view_guides` defaults to all visible.
+        let legacy: Settings = serde_json::from_str(r#"{"version":1,"editor":{}}"#).unwrap();
+        assert_eq!(
+            legacy.editor.visible_view_guide_count(),
+            WorkspaceMode::ALL.len()
         );
     }
 }

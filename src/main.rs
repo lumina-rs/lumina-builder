@@ -32,6 +32,7 @@ mod validation;
 mod version_history;
 #[cfg(not(target_arch = "wasm32"))]
 mod version_history_dialog;
+mod view_guide;
 mod welcome;
 mod workspace;
 
@@ -474,7 +475,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let canvas = ws.canvas.clone();
             move || canvas.align_selected(canvas::AlignAction::CenterV)
         })
-        // ── Keyboard shortcut directory ─────────────────────────────────
+        // ── Keyboard shortcut directory & View Guide ────────────────────
+        .shortcut(shortcuts::view_guide(), "Toggle view guide", {
+            let ws = ws.clone();
+            move || ws.toggle_active_view_guide()
+        })
         .shortcut(shortcuts::keyboard_directory(), "Keyboard shortcuts", {
             let kbd = kbd_state.clone();
             move || {
