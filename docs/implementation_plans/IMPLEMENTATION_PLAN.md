@@ -265,7 +265,7 @@ Persistent settings that survive across sessions. The builder should feel like y
 
 - [x] **Default save directory**: where new projects are created (cross-platform via `dirs::document_dir` → `home_dir` → `.` fallback chain, defaults to `Documents/Lumina Projects`)
 - [x] **Recent projects list**: ordered by last-opened timestamp, capped at 10. Updated on save and open. Surfaced in the welcome screen's right column and in `File > Open Recent`. Stored in `settings.json`. Self-heals — entries that 404 when clicked are dropped from the list.
-- [ ] **Auto-save**: on by default, configurable interval (default 60s), writes to a `.lumina-autosave` sidecar file so the original is never corrupted mid-write
+- [x] **Auto-save & crash recovery**: on by default, 5s settle debounce with configurable periodic cap (default 60s, range 10–600s) in Preferences > Projects; writes validated atomic JSON drafts into the platform data directory (`<data_local_dir>/lumina-builder/recovery/`) with OS file locks (`File::try_lock`) for multi-instance safety, covering both saved and untitled projects without polluting user folders or overwriting `.lumina` files; surfaces a startup Recovery dialog (and `File > Recover Unsaved Work…` plus open-time detection for matching saved files)
 - [ ] **Project templates**: remember the last-used theme and canvas size for new projects
 
 #### Editor

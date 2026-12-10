@@ -4,6 +4,8 @@
 #![cfg_attr(not(test), deny(clippy::expect_used))]
 #![cfg_attr(not(test), deny(clippy::panic))]
 
+#[cfg(not(target_arch = "wasm32"))]
+mod autosave;
 mod canvas;
 mod description;
 mod edit;
@@ -20,6 +22,8 @@ mod preferences;
 mod preferences_dialog;
 mod preview;
 mod project_file;
+#[cfg(not(target_arch = "wasm32"))]
+mod recovery_dialog;
 mod ship;
 mod shortcuts;
 mod theme;
@@ -596,6 +600,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = app.on_interval(std::time::Duration::from_millis(100), {
         let ws = ws.clone();
         move || ws.drain_build_runner()
+    });
+
+    // Advance the autosave debounce/interval scheduler at 1 Hz. Changes to
+    // Preferences > Projects (enabled toggle or interval) apply immediately.
+    #[cfg(not(target_arch = "wasm32"))]
+    let app = app.on_interval(std::time::Duration::from_secs(1), {
+        let ws = ws.clone();
+        move || ws.tick_autosave()
     });
 
     // Quit asks for the same close the window's close button does, so this

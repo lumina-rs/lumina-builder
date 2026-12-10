@@ -179,6 +179,11 @@ pub struct ProjectFile {
 
     /// Project state at last save / open — used for dirty comparison.
     pub clean_state: Project,
+
+    /// Forces the document to report dirty until explicitly saved (used when
+    /// recovering an untitled crash draft or a draft whose original file is
+    /// missing on disk).
+    force_dirty: bool,
 }
 
 impl ProjectFile {
@@ -189,6 +194,7 @@ impl ProjectFile {
             #[cfg(not(target_arch = "wasm32"))]
             path: None,
             clean_state: project.clone(),
+            force_dirty: false,
         }
     }
 
@@ -198,19 +204,48 @@ impl ProjectFile {
         Self {
             path: Some(path),
             clean_state: project.clone(),
+            force_dirty: false,
+        }
+    }
+
+    /// Creates a file state for a project restored from a crash-recovery draft.
+    ///
+    /// When `on_disk_baseline` is provided (the original `.lumina` file was
+    /// readable on disk), dirty tracking compares against that baseline so
+    /// Cmd+S saves over `path` and undoing back to the saved state clears the
+    /// dirty flag. Otherwise (untitled draft or missing original file), the
+    /// document stays dirty until the user explicitly saves it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn recovered(
+        path: Option<PathBuf>,
+        on_disk_baseline: Option<Project>,
+        current: &Project,
+    ) -> Self {
+        match on_disk_baseline {
+            Some(baseline) => Self {
+                path,
+                clean_state: baseline,
+                force_dirty: false,
+            },
+            None => Self {
+                path,
+                clean_state: current.clone(),
+                force_dirty: true,
+            },
         }
     }
 
     /// Returns `true` if the current project differs from the last saved
     /// or loaded snapshot.
     pub fn is_dirty(&self, current: &Project) -> bool {
-        &self.clean_state != current
+        self.force_dirty || &self.clean_state != current
     }
 
     /// Marks the given project state as the new clean baseline.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn mark_clean(&mut self, project: &Project) {
         self.clean_state = project.clone();
+        self.force_dirty = false;
     }
 
     /// Returns the file's display name: the file stem (without extension)
@@ -516,5 +551,30 @@ mod tests {
         assert_eq!(loaded3.appearance_mode, AppearanceMode::Single);
         assert!(loaded3.custom_theme.as_ref().unwrap().dark_source.is_some());
         cleanup(&path3);
+    }
+
+    #[test]
+    fn recovered_without_baseline_stays_dirty_until_mark_clean() {
+        let project = Project::new("Recovered Untitled");
+        let mut file = ProjectFile::recovered(None, None, &project);
+        assert!(file.is_dirty(&project));
+
+        file.mark_clean(&project);
+        assert!(!file.is_dirty(&project));
+    }
+
+    #[test]
+    fn recovered_with_baseline_tracks_diff_against_disk_file() {
+        let on_disk = Project::new("Saved");
+        let mut draft = on_disk.clone();
+        draft.metadata.name = "Edited".to_string();
+
+        let file = ProjectFile::recovered(
+            Some(PathBuf::from("/tmp/Saved.lumina")),
+            Some(on_disk.clone()),
+            &draft,
+        );
+        assert!(file.is_dirty(&draft));
+        assert!(!file.is_dirty(&on_disk));
     }
 }

@@ -357,7 +357,7 @@ fn action_card<F: Fn() + 'static>(
 
 /// Replaces the user's home directory prefix with `~` so paths stay compact.
 #[cfg(not(target_arch = "wasm32"))]
-fn shorten_home_path(path: &str) -> String {
+pub(crate) fn shorten_home_path(path: &str) -> String {
     if let Some(home) = dirs::home_dir()
         && let Some(home_str) = home.to_str()
         && let Some(rest) = path.strip_prefix(home_str)
@@ -520,7 +520,7 @@ fn empty_recent_state(tc: &ThemeColors, body: TextMetrics, small: TextMetrics) -
 /// minute-precision. "Today / Yesterday / 3 days ago / 2 weeks ago /
 /// N months ago / N years ago".
 #[cfg(not(target_arch = "wasm32"))]
-fn format_relative_time(unix_seconds: u64) -> String {
+pub(crate) fn format_relative_time(unix_seconds: u64) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())

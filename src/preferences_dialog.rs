@@ -25,8 +25,8 @@ use lumina_ui::widgets::{self, ColorSwatchState, NumberInputState, TextFieldStat
 use lumina_ui::{Modal, Radius, ScrollState, scroll_view};
 
 use crate::preferences::{
-    BuilderTheme, CanvasBackground, LiveAppearance, SchemePreference, Settings, format_hex_color,
-    parse_hex_color,
+    BuilderTheme, CanvasBackground, LiveAppearance, MAX_AUTOSAVE_INTERVAL_SECS,
+    MIN_AUTOSAVE_INTERVAL_SECS, SchemePreference, Settings, format_hex_color, parse_hex_color,
 };
 use crate::theme::SizePreset;
 
@@ -67,6 +67,8 @@ pub struct PreferencesState {
     // ── Project signals ─────────────────────────────────────────────────
     save_dir: TextFieldState,
     show_welcome_on_startup: Signal<bool>,
+    autosave_enabled: Signal<bool>,
+    autosave_interval_secs: NumberInputState,
 
     // ── Editor signals ──────────────────────────────────────────────────
     default_zoom: NumberInputState,
@@ -143,6 +145,10 @@ impl PreferencesState {
             accent_enabled: Signal::new(settings.appearance.accent_color.is_some()),
             save_dir: TextFieldState::new(&settings.project.default_save_dir),
             show_welcome_on_startup: Signal::new(settings.project.show_welcome_on_startup),
+            autosave_enabled: Signal::new(settings.project.autosave_enabled),
+            autosave_interval_secs: NumberInputState::new(
+                settings.project.effective_autosave_interval_secs() as f32,
+            ),
             default_zoom: NumberInputState::new(settings.editor.default_zoom * 100.0),
             scroll: Signal::new(ScrollState::new()),
             open_snapshot: Signal::new(None),
@@ -210,6 +216,12 @@ impl PreferencesState {
 
         target.project.default_save_dir = self.save_dir.get_untracked();
         target.project.show_welcome_on_startup = self.show_welcome_on_startup.get_untracked();
+        target.project.autosave_enabled = self.autosave_enabled.get_untracked();
+        target.project.autosave_interval_secs =
+            self.autosave_interval_secs.get_untracked().round().clamp(
+                MIN_AUTOSAVE_INTERVAL_SECS as f32,
+                MAX_AUTOSAVE_INTERVAL_SECS as f32,
+            ) as u32;
 
         target.editor.default_zoom = (self.default_zoom.get_untracked() / 100.0).clamp(0.25, 4.0);
     }
@@ -768,6 +780,41 @@ impl PreferencesState {
 
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let autosave_on = self.autosave_enabled.get();
+            items.push(section_heading("Autosave & Recovery", tc.text, body));
+            items.push(
+                widgets::toggle(
+                    &self.autosave_enabled,
+                    "Save automatic crash-recovery drafts",
+                )
+                .build(),
+            );
+            items.push(pref_row(
+                "Max interval (s)",
+                widgets::number_input(&self.autosave_interval_secs)
+                    .key("prefs-autosave-interval")
+                    .range(
+                        MIN_AUTOSAVE_INTERVAL_SECS as f32,
+                        MAX_AUTOSAVE_INTERVAL_SECS as f32,
+                    )
+                    .step(10.0)
+                    .disabled(!autosave_on)
+                    .build(),
+                if autosave_on {
+                    tc.text_secondary
+                } else {
+                    tc.text_tertiary
+                },
+                small,
+            ));
+            items.push(
+                label("Drafts flush ~5 seconds after you pause and at least once per interval without overwriting your .lumina file.")
+                    .typography(small)
+                    .color(tc.text_tertiary)
+                    .wrap()
+                    .build(),
+            );
+
             let recent_count = self.shared_settings.borrow().project.recent_projects.len();
             let summary = match recent_count {
                 0 => "No recent projects stored.".to_string(),
@@ -974,6 +1021,9 @@ impl PreferencesState {
         self.save_dir.set(&s.project.default_save_dir);
         self.show_welcome_on_startup
             .set(s.project.show_welcome_on_startup);
+        self.autosave_enabled.set(s.project.autosave_enabled);
+        self.autosave_interval_secs
+            .set(s.project.effective_autosave_interval_secs() as f32);
 
         self.default_zoom.set(s.editor.default_zoom * 100.0);
         self.live.set_default_zoom(s.editor.default_zoom);
@@ -1148,13 +1198,40 @@ mod tests {
 
         let state = PreferencesState::new(&target, LiveAppearance::from_settings(&target));
         state.show_welcome_on_startup.set(false);
+        state.autosave_enabled.set(false);
+        state.autosave_interval_secs.set(30.0);
         state.default_zoom.set(125.0);
         state.apply_to(&mut target);
 
         #[cfg(not(target_arch = "wasm32"))]
         assert_eq!(target.project.recent_projects.len(), 1);
         assert!(!target.project.show_welcome_on_startup);
+        assert!(!target.project.autosave_enabled);
+        assert_eq!(target.project.autosave_interval_secs, 30);
         assert!((target.editor.default_zoom - 1.25).abs() < f32::EPSILON);
         assert!(!target.editor.grid_visible);
+    }
+
+    #[test]
+    fn projects_category_lays_out_cleanly_inside_dialog() {
+        let settings = Settings::default();
+        let state = PreferencesState::new(&settings, LiveAppearance::from_settings(&settings));
+        state.select_category(1);
+        let mut tree = ViewTree::new(state.build_dialog()).expect("dialog view");
+        tree.compute_layout(1400.0, 900.0).expect("layout");
+
+        let (_, top_sep) = tree
+            .view_by_key("dialog-shell-top-sep")
+            .expect("top separator");
+        let (_, bottom_sep) = tree
+            .view_by_key("dialog-shell-bottom-sep")
+            .expect("bottom separator");
+        assert!(top_sep.height >= 1.0);
+        assert!(bottom_sep.height >= 1.0);
+
+        let (_, pane) = tree
+            .view_by_key("prefs-content-scroll-viewport")
+            .expect("projects scroller");
+        assert!(pane.height > 250.0, "projects pane collapsed: {pane:?}");
     }
 }

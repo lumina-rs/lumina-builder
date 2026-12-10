@@ -472,6 +472,15 @@ impl CanvasBackground {
 // Project
 // =============================================================================
 
+/// Default maximum autosave interval (seconds) during continuous editing.
+pub const DEFAULT_AUTOSAVE_INTERVAL_SECS: u32 = 60;
+
+/// Minimum allowed autosave interval (seconds).
+pub const MIN_AUTOSAVE_INTERVAL_SECS: u32 = 10;
+
+/// Maximum allowed autosave interval (seconds).
+pub const MAX_AUTOSAVE_INTERVAL_SECS: u32 = 600;
+
 /// Maximum number of recent projects to remember.
 #[cfg(not(target_arch = "wasm32"))]
 pub const MAX_RECENT_PROJECTS: usize = 10;
@@ -491,6 +500,15 @@ pub struct ProjectSettings {
     /// [`MAX_RECENT_PROJECTS`]; older entries are dropped on insert.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_projects: Vec<RecentProject>,
+
+    /// Whether background crash-recovery drafts are written automatically.
+    #[serde(default = "default_true")]
+    pub autosave_enabled: bool,
+
+    /// Maximum interval (seconds) between autosave drafts during continuous
+    /// editing. Drafts also flush ~5 seconds after edits settle.
+    #[serde(default = "default_autosave_interval_secs")]
+    pub autosave_interval_secs: u32,
 }
 
 /// A reference to a previously-opened project file.
@@ -537,6 +555,16 @@ impl ProjectSettings {
     pub fn clear_recent(&mut self) {
         self.recent_projects.clear();
     }
+
+    /// Returns the autosave interval clamped to the supported `[10, 600]` s range.
+    pub fn effective_autosave_interval_secs(&self) -> u32 {
+        self.autosave_interval_secs
+            .clamp(MIN_AUTOSAVE_INTERVAL_SECS, MAX_AUTOSAVE_INTERVAL_SECS)
+    }
+}
+
+fn default_autosave_interval_secs() -> u32 {
+    DEFAULT_AUTOSAVE_INTERVAL_SECS
 }
 
 /// Returns the current Unix timestamp in seconds, or `0` on systems where
@@ -570,6 +598,8 @@ impl Default for ProjectSettings {
             default_save_dir: default_save_dir(),
             show_welcome_on_startup: true,
             recent_projects: Vec::new(),
+            autosave_enabled: true,
+            autosave_interval_secs: default_autosave_interval_secs(),
         }
     }
 }
@@ -763,6 +793,18 @@ mod tests {
         assert!(s.editor.rulers_visible);
         assert!((s.editor.default_zoom - 1.0).abs() < f32::EPSILON);
         assert!(s.editor.pan_inertia);
+        assert!(s.project.autosave_enabled);
+        assert_eq!(s.project.autosave_interval_secs, 60);
+        assert_eq!(s.project.effective_autosave_interval_secs(), 60);
+    }
+
+    #[test]
+    fn legacy_settings_json_defaults_autosave_fields() {
+        let json = r#"{"version":1,"project":{"show_welcome_on_startup":false}}"#;
+        let s: Settings = serde_json::from_str(json).unwrap();
+        assert!(!s.project.show_welcome_on_startup);
+        assert!(s.project.autosave_enabled);
+        assert_eq!(s.project.autosave_interval_secs, 60);
     }
 
     #[test]
