@@ -1189,7 +1189,7 @@ fn build_screen_inspector(
                 })
         })
         .collect();
-    let presets_block = vstack(vec![
+    let mut presets_children = vec![
         label("Presets")
             .typography(small)
             .color(tc.text_secondary)
@@ -1198,9 +1198,35 @@ fn build_screen_inspector(
             .gap(Space::Xs)
             .build()
             .with_style(|s| s.width_percent(100.0)),
-    ])
-    .gap(Space::Xs)
-    .build();
+    ];
+    let target_w = screen.width;
+    let target_h = screen.height;
+    let other_screens_differ = proj.screens.iter().enumerate().any(|(i, s)| {
+        i != screen_idx && ((s.width - target_w).abs() >= 1.0 || (s.height - target_h).abs() >= 1.0)
+    });
+    if other_screens_differ {
+        presets_children.push(
+            widgets::button("Apply size to all screens")
+                .variant(widgets::ButtonVariant::Secondary)
+                .size(ControlSize::Small)
+                .build()
+                .key("inspector-apply-size-all-screens")
+                .with_style(|s| s.width_percent(100.0))
+                .on_click_event({
+                    let doc = doc.clone();
+                    move |_| {
+                        doc.update_project(move |proj| {
+                            for s in &mut proj.screens {
+                                s.width = target_w;
+                                s.height = target_h;
+                            }
+                        });
+                        EventResult::Consume
+                    }
+                }),
+        );
+    }
+    let presets_block = vstack(presets_children).gap(Space::Xs).build();
 
     // Start screen toggle (disabled for overlay screens)
     let is_start = screen.is_start;
@@ -8604,6 +8630,58 @@ mod tests {
         let screen = project.get_untracked().screens[0].clone();
         assert_eq!(screen.width, 390.0);
         assert_eq!(screen.height, 844.0);
+    }
+
+    #[test]
+    fn screen_inspector_apply_size_to_all_screens_syncs_mismatched_screens() {
+        lumina_ui::reset_build_ids();
+        let mut proj = crate::workspace::sample_project();
+        proj.screens[0].width = 390.0;
+        proj.screens[0].height = 844.0;
+        let project = Signal::new(proj);
+        let active_screen = Signal::new(0);
+        let selection = Signal::new(HashSet::new());
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let toasts = ToastHost::new();
+        let inspector =
+            InspectorState::new(project.clone(), active_screen, selection, undo, toasts);
+
+        let root = View::new()
+            .style(Style::new().width(300.0).height(1000.0))
+            .child(inspector.build());
+        let mut tree = ViewTree::new(root).expect("screen inspector view");
+        tree.compute_layout_with_text(300.0, 1000.0, &mut FlatMeasurer)
+            .expect("layout");
+
+        let (_, btn) = tree
+            .view_by_key("inspector-apply-size-all-screens")
+            .expect("Apply size to all screens button should show when screens differ");
+        let mut ctx = InteractionContext::new();
+        let click = PointerEvent::new(btn.x + btn.width / 2.0, btn.y + btn.height / 2.0);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+
+        let synced = project.get_untracked();
+        for s in &synced.screens {
+            assert_eq!(
+                (s.width, s.height),
+                (390.0, 844.0),
+                "screen '{}' should match Mobile size",
+                s.name
+            );
+        }
+
+        // Once all screens share the same size, the button hides cleanly.
+        let rebuilt = View::new()
+            .style(Style::new().width(300.0).height(1000.0))
+            .child(inspector.build());
+        let tree_after = ViewTree::new(rebuilt).expect("rebuilt inspector view");
+        assert!(
+            tree_after
+                .find_view_by_key("inspector-apply-size-all-screens")
+                .is_none(),
+            "button should hide once every screen has the same dimensions"
+        );
     }
 
     #[test]

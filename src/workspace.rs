@@ -1507,16 +1507,25 @@ impl Workspace {
     }
 
     /// Appends a new blank screen, optionally pinned to a specific Flow graph
-    /// world position, and switches the active index to it.
+    /// world position, sized to match the active screen's artboard, and
+    /// switches the active index to it.
     pub fn add_screen_at(&self, flow_position: Option<[f32; 2]>) {
-        let next_idx;
-        {
+        let (next_idx, base_w, base_h) = {
             let proj = self.project.get_untracked();
-            next_idx = proj.screens.len();
-        }
+            let active = self.active_screen.get_untracked();
+            let (w, h) = proj
+                .screens
+                .get(active)
+                .or_else(|| proj.start_screen())
+                .map(|s| (s.width, s.height))
+                .unwrap_or((480.0, 720.0));
+            (proj.screens.len(), w, h)
+        };
         self.do_action(move |proj| {
             let name = unique_screen_name(proj, "Screen");
             let mut screen = Screen::new(&name);
+            screen.width = base_w;
+            screen.height = base_h;
             screen.flow_position = flow_position;
             proj.screens.push(screen);
         });
@@ -4813,13 +4822,20 @@ mod tests {
     #[test]
     fn add_screen_appends_and_activates() {
         let ws = test_workspace();
+        ws.project.update(|p| {
+            p.screens[0].width = 390.0;
+            p.screens[0].height = 844.0;
+        });
         let before = ws.project.get_untracked().screens.len();
 
         ws.add_screen();
 
-        let after = ws.project.get_untracked().screens.len();
+        let proj = ws.project.get_untracked();
+        let after = proj.screens.len();
         assert_eq!(after, before + 1);
         assert_eq!(ws.active_screen.get_untracked(), after - 1);
+        assert_eq!(proj.screens[after - 1].width, 390.0);
+        assert_eq!(proj.screens[after - 1].height, 844.0);
         assert!(ws.undo.borrow().can_undo(), "add_screen must be undoable");
     }
 

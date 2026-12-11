@@ -154,6 +154,9 @@ pub struct PreviewState {
     shortcut_overlay_visible: Signal<bool>,
     /// Active named state per stateful node during preview (`owner_node_id -> state_name`) (§1.16).
     node_states: Signal<BTreeMap<String, String>>,
+    /// Session viewport size `(width, height)`, captured when Preview opens so
+    /// navigating between screens never resizes the simulated device frame.
+    viewport_size: Signal<(f32, f32)>,
 }
 
 impl PreviewState {
@@ -176,6 +179,7 @@ impl PreviewState {
             guard_visible: Signal::new(false),
             shortcut_overlay_visible: Signal::new(false),
             node_states: Signal::new(BTreeMap::new()),
+            viewport_size: Signal::new((480.0, 720.0)),
         }
     }
 
@@ -338,6 +342,12 @@ impl PreviewState {
         self.reset_overlays();
         self.dark_mode
             .set(proj.active_color_scheme() == ColorScheme::Dark);
+        let initial_viewport = proj
+            .screens
+            .get(idx)
+            .map(|s| (s.width, s.height))
+            .unwrap_or((480.0, 720.0));
+        self.viewport_size.set(initial_viewport);
 
         if let Some(screen) = proj.screens.get(idx)
             && screen.is_overlay()
@@ -387,6 +397,12 @@ impl PreviewState {
         self.reset_overlays();
         self.dark_mode
             .set(proj.active_color_scheme() == ColorScheme::Dark);
+        let initial_viewport = proj
+            .screens
+            .get(source_idx)
+            .map(|s| (s.width, s.height))
+            .unwrap_or((480.0, 720.0));
+        self.viewport_size.set(initial_viewport);
         self.nav
             .set_root_with_transition(source_idx, NavTransition::None);
         self.active.set(true);
@@ -512,6 +528,12 @@ impl PreviewState {
         self.nav.depth()
     }
 
+    /// Current preview viewport size (primarily for tests).
+    #[cfg(test)]
+    pub fn viewport_size(&self) -> (f32, f32) {
+        self.viewport_size.get_untracked()
+    }
+
     fn trigger_nav(
         &self,
         target_name: &str,
@@ -543,7 +565,8 @@ impl PreviewState {
             ColorScheme::Light
         };
 
-        // Observe nav stack for HUD breadcrumb & artboard sizing.
+        // Observe nav stack for HUD breadcrumb; viewport size stays fixed for the
+        // session rather than snapping to each destination screen's artboard size.
         let routes = self.nav.routes();
         let current_idx = routes
             .last()
@@ -551,11 +574,7 @@ impl PreviewState {
             .filter(|&i| i < proj.screens.len())
             .unwrap_or(0);
         let can_pop = routes.len() > 1;
-        let (artboard_w, artboard_h) = proj
-            .screens
-            .get(current_idx)
-            .map(|s| (s.width, s.height))
-            .unwrap_or((480.0, 720.0));
+        let (artboard_w, artboard_h) = self.viewport_size.get();
 
         // ── Top HUD Bar ─────────────────────────────────────────────────
         let trail: String = routes
@@ -2504,6 +2523,62 @@ mod tests {
         // Escape at root exits Preview.
         preview.handle_escape();
         assert!(!preview.active.get_untracked());
+    }
+
+    #[test]
+    fn preview_keeps_opening_viewport_size_across_screen_transitions() {
+        let mut proj = crate::workspace::sample_project();
+        // Switch only the first screen to Mobile (390x844); Tasks and Settings
+        // stay at Desktop (880x620).
+        proj.screens[0].width = 390.0;
+        proj.screens[0].height = 844.0;
+
+        let preview = PreviewState::new(Signal::new(proj));
+        preview.open_at(Some(0));
+        assert_eq!(preview.viewport_size(), (390.0, 844.0));
+
+        let measure_artboard = |p: &PreviewState| {
+            let root = View::new()
+                .style(Style::new().column().width(1280.0).height(1200.0))
+                .child(p.build());
+            let mut tree = ViewTree::new(root).expect("preview tree");
+            tree.compute_layout(1280.0, 1200.0).expect("layout");
+            let id = tree.find_view_by_key("preview-artboard").expect("artboard");
+            tree.get_bounds(id).expect("artboard bounds")
+        };
+
+        let before = measure_artboard(&preview);
+        assert!(
+            (before.width - 390.0).abs() < 1.0 && (before.height - 844.0).abs() < 1.0,
+            "initial preview artboard should match Mobile: {before:?}"
+        );
+
+        // Navigating to a Desktop-sized screen via Push, Replace, or Reset must
+        // keep the Mobile preview frame steady.
+        preview.fire_action(&EventAction::navigate_to_with_mode("Tasks", NavMode::Push));
+        assert_eq!(preview.current_screen(), Some(1));
+        assert_eq!(preview.viewport_size(), (390.0, 844.0));
+        let after_push = measure_artboard(&preview);
+        assert!(
+            (after_push.width - 390.0).abs() < 1.0 && (after_push.height - 844.0).abs() < 1.0,
+            "artboard snapped away from Mobile after Push: {after_push:?}"
+        );
+
+        preview.fire_action(&EventAction::navigate_to_with_mode(
+            "Settings",
+            NavMode::Reset,
+        ));
+        assert_eq!(preview.current_screen(), Some(2));
+        let after_reset = measure_artboard(&preview);
+        assert!(
+            (after_reset.width - 390.0).abs() < 1.0 && (after_reset.height - 844.0).abs() < 1.0,
+            "artboard snapped away from Mobile after Reset: {after_reset:?}"
+        );
+
+        // Edge preview from a Mobile source to a Desktop target also holds the
+        // source screen's dimensions.
+        preview.open_edge_preview(0, 1, NavMode::Push, NavTransitionKind::SlidePush);
+        assert_eq!(preview.viewport_size(), (390.0, 844.0));
     }
 
     #[test]
