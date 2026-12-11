@@ -19,6 +19,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 /// Subdirectory inside a project directory scanned for custom widget manifests.
+#[cfg(not(target_arch = "wasm32"))]
 pub const WIDGETS_DIR_NAME: &str = "widgets";
 
 /// A single typed property declared in a custom widget manifest.
@@ -164,6 +165,7 @@ type FileStamp = (Option<SystemTime>, u64);
 pub struct CustomWidgetRegistry {
     manifests: BTreeMap<String, CustomWidgetManifest>,
     /// `(filename, error_message)` pairs for malformed manifests skipped on load.
+    #[cfg(not(target_arch = "wasm32"))]
     load_errors: Vec<(String, String)>,
     #[cfg(not(target_arch = "wasm32"))]
     synced_dir: Option<PathBuf>,
@@ -202,6 +204,7 @@ impl CustomWidgetRegistry {
     }
 
     /// Returns any parse errors encountered during the most recent reload.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load_errors(&self) -> &[(String, String)] {
         &self.load_errors
     }

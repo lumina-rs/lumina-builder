@@ -701,24 +701,24 @@ fn insert_palette_node(
             return;
         };
         let root = &mut screen.root;
-        if sel_ids.len() == 1 {
-            if let Some(id) = sel_ids.iter().next() {
-                if let Some(parent) = root.find_node_mut(id)
-                    && parent.widget.is_container()
+        if sel_ids.len() == 1
+            && let Some(id) = sel_ids.iter().next()
+        {
+            if let Some(parent) = root.find_node_mut(id)
+                && parent.widget.is_container()
+            {
+                parent.children.push(node.clone());
+                return;
+            }
+            if let Some((owner, state_name)) = root.find_state_owner(id) {
+                let owner_id = owner.id.0.clone();
+                let state_name = state_name.to_string();
+                if let Some(owner_mut) = root.find_node_mut(&owner_id)
+                    && let Some(variant) = owner_mut.states.get_mut(&state_name)
+                    && variant.widget.is_container()
                 {
-                    parent.children.push(node.clone());
+                    variant.children.push(node.clone());
                     return;
-                }
-                if let Some((owner, state_name)) = root.find_state_owner(id) {
-                    let owner_id = owner.id.0.clone();
-                    let state_name = state_name.to_string();
-                    if let Some(owner_mut) = root.find_node_mut(&owner_id)
-                        && let Some(variant) = owner_mut.states.get_mut(&state_name)
-                        && variant.widget.is_container()
-                    {
-                        variant.children.push(node.clone());
-                        return;
-                    }
                 }
             }
         }

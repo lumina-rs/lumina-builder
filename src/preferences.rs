@@ -773,13 +773,18 @@ impl Settings {
 #[cfg(target_arch = "wasm32")]
 const WEB_SETTINGS_KEY: &str = "lumina_builder.settings.v1";
 
+/// Returns the platform config directory for Lumina Builder (`settings.json`, `keybindings.json`).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn config_dir() -> PathBuf {
+    let mut path = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
+    path.push("lumina-builder");
+    path
+}
+
 /// Returns the path to `settings.json` inside the platform config directory.
 #[cfg(not(target_arch = "wasm32"))]
 fn config_path() -> PathBuf {
-    let mut path = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-    path.push("lumina-builder");
-    path.push("settings.json");
-    path
+    config_dir().join("settings.json")
 }
 
 // =============================================================================

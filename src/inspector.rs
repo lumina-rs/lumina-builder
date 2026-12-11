@@ -2326,7 +2326,7 @@ fn bindable_prop(
         .with_style(|s| s.width_percent(100.0));
 
         let path_input = text_input(&state)
-            .placeholder(&format!("{item_var}.{prop_key}"))
+            .placeholder(format!("{item_var}.{prop_key}"))
             .on_change({
                 let doc = doc.clone();
                 let id = node_id.to_string();
@@ -7928,7 +7928,7 @@ fn build_event_editors(
                     );
                     card_children.push(
                         text_input(&args_state)
-                            .placeholder(&format!("{item_var}.id"))
+                            .placeholder(format!("{item_var}.id"))
                             .on_change({
                                 let doc = doc.clone();
                                 let id = node_id.to_string();

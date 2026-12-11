@@ -31,8 +31,8 @@ use crate::description::{
     Widget, WidgetNode, state_variant_name, validate_state_name,
 };
 use crate::edit;
+use crate::keybindings;
 use crate::preferences::{CanvasBackground, LiveAppearance, parse_hex_color};
-use crate::shortcuts;
 use crate::undo::UndoStack;
 
 // =============================================================================
@@ -549,6 +549,9 @@ pub struct CanvasState {
 
     /// Revision signal bumped when custom widget manifests reload.
     pub custom_widgets_revision: Signal<u64>,
+
+    /// Shared live action registry for user-customizable shortcut display.
+    pub actions: lumina_ui::ActionRegistry,
 }
 
 impl CanvasState {
@@ -593,7 +596,14 @@ impl CanvasState {
                 crate::custom_widgets::CustomWidgetRegistry::new(),
             )),
             custom_widgets_revision: Signal::new(0),
+            actions: crate::keybindings::default_registry(),
         }
+    }
+
+    /// Connects the canvas to the workspace's live action registry.
+    pub fn with_actions(mut self, actions: lumina_ui::ActionRegistry) -> Self {
+        self.actions = actions;
+        self
     }
 
     /// Connects the canvas to the workspace's shared custom widget registry (§1.12).
@@ -1776,23 +1786,24 @@ impl CanvasState {
                     let hide_label = if is_hidden { "Show" } else { "Hide" };
                     let nid = nid.clone();
 
+                    let _ = c.actions.revision().get();
                     vec![
                         menu_item("Cut")
-                            .shortcut(shortcuts::cut())
+                            .shortcut_opt(c.actions.shortcut(keybindings::EDIT_CUT))
                             .action({
                                 let c = c.clone();
                                 move || c.cut_selected()
                             })
                             .into(),
                         menu_item("Copy")
-                            .shortcut(shortcuts::copy())
+                            .shortcut_opt(c.actions.shortcut(keybindings::EDIT_COPY))
                             .action({
                                 let c = c.clone();
                                 move || c.copy_selected()
                             })
                             .into(),
                         menu_item("Paste")
-                            .shortcut(shortcuts::paste())
+                            .shortcut_opt(c.actions.shortcut(keybindings::EDIT_PASTE))
                             .disabled(!has_clipboard)
                             .action({
                                 let c = c.clone();
@@ -1800,14 +1811,14 @@ impl CanvasState {
                             })
                             .into(),
                         menu_item("Duplicate")
-                            .shortcut(shortcuts::duplicate())
+                            .shortcut_opt(c.actions.shortcut(keybindings::EDIT_DUPLICATE))
                             .action({
                                 let c = c.clone();
                                 move || c.duplicate_selected()
                             })
                             .into(),
                         menu_item("Delete")
-                            .shortcut(shortcuts::delete_selected())
+                            .shortcut_opt(c.actions.shortcut(keybindings::EDIT_DELETE))
                             .action({
                                 let c = c.clone();
                                 move || c.delete_selected()
@@ -1815,7 +1826,7 @@ impl CanvasState {
                             .into(),
                         menu_separator(),
                         menu_item("Wrap in VStack")
-                            .shortcut(shortcuts::wrap_in_container())
+                            .shortcut_opt(c.actions.shortcut(keybindings::CANVAS_WRAP))
                             .action({
                                 let c = c.clone();
                                 move || c.wrap_selected_in(Widget::VStack { gap: Some(8.0) })
@@ -1840,7 +1851,7 @@ impl CanvasState {
                             })
                             .into(),
                         menu_item("Unwrap")
-                            .shortcut(shortcuts::unwrap_container())
+                            .shortcut_opt(c.actions.shortcut(keybindings::CANVAS_UNWRAP))
                             .disabled(!is_container)
                             .action({
                                 let c = c.clone();
@@ -1873,9 +1884,10 @@ impl CanvasState {
                     ]
                 } else {
                     // Right-clicked on empty canvas — paste only
+                    let _ = c.actions.revision().get();
                     vec![
                         menu_item("Paste")
-                            .shortcut(shortcuts::paste())
+                            .shortcut_opt(c.actions.shortcut(keybindings::EDIT_PASTE))
                             .disabled(!has_clipboard)
                             .action({
                                 let c = c.clone();

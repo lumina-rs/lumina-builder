@@ -167,6 +167,8 @@ pub struct PreviewState {
     custom_widgets: Rc<RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
     /// Revision signal bumped when custom widget manifests reload.
     custom_widgets_revision: Signal<u64>,
+    /// Shared live action registry for user-customizable shortcut matching.
+    actions: lumina_ui::ActionRegistry,
 }
 
 /// Active repeater item context while rendering an interactive preview subtree (§1.13).
@@ -205,7 +207,14 @@ impl PreviewState {
                 crate::custom_widgets::CustomWidgetRegistry::new(),
             )),
             custom_widgets_revision: Signal::new(0),
+            actions: crate::keybindings::default_registry(),
         }
+    }
+
+    /// Connects Live Preview to the workspace's live action registry.
+    pub fn with_actions(mut self, actions: lumina_ui::ActionRegistry) -> Self {
+        self.actions = actions;
+        self
     }
 
     /// Connects Live Preview to the workspace's shared custom widget registry (§1.12).
@@ -562,9 +571,14 @@ impl PreviewState {
                 return true;
             }
         }
-        if crate::shortcuts::keyboard_directory()
-            .matches(key, mods.ctrl, mods.shift, mods.alt, mods.meta)
-        {
+        if self.actions.matches_action(
+            crate::keybindings::APP_KEYBOARD_DIRECTORY,
+            key,
+            mods.ctrl,
+            mods.shift,
+            mods.alt,
+            mods.meta,
+        ) {
             let next = !self.shortcut_overlay_visible.get_untracked();
             self.shortcut_overlay_visible.set(next);
             return true;

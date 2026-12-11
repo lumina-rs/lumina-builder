@@ -29,7 +29,7 @@ use lumina_ui::{Radius, ScrollController};
 use crate::canvas::CanvasState;
 use crate::description::{Widget, WidgetNode};
 use crate::icons::TreeIcons;
-use crate::shortcuts;
+use crate::keybindings;
 
 // =============================================================================
 // Constants
@@ -285,6 +285,7 @@ impl TreePanelState {
         let rename_target = self.rename_target.get();
         let rename_buffer = self.rename_buffer.clone();
         let panel_for_row = self.clone();
+        let selected_text = theme.list().selected_text.unwrap_or(Color::WHITE);
 
         // Build the tree_view.
         let mut tv = tree_view(&tree_nodes, move |data: &NodeData, _depth, is_selected| {
@@ -323,7 +324,7 @@ impl TreePanelState {
             let color = if data.hidden {
                 tc.text_secondary.with_alpha(0.5)
             } else if is_selected {
-                Color::WHITE
+                selected_text
             } else {
                 tc.text
             };
@@ -333,12 +334,12 @@ impl TreePanelState {
                 .build();
             if data.repeater_count.is_some() || data.state_badge.is_some() {
                 let badge_bg = if is_selected {
-                    Color::WHITE.with_alpha(0.18)
+                    selected_text.with_alpha(0.14)
                 } else {
                     tc.primary.with_alpha(0.18)
                 };
                 let badge_fg = if is_selected {
-                    Color::WHITE
+                    selected_text
                 } else {
                     tc.primary
                 };
@@ -592,23 +593,24 @@ impl TreePanelState {
 
             let nid_owned = nid.clone();
 
+            let _ = canvas.actions.revision().get();
             let mut entries: Vec<MenuEntry> = vec![
                 menu_item("Cut")
-                    .shortcut(shortcuts::cut())
+                    .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_CUT))
                     .action({
                         let c = canvas.clone();
                         move || c.cut_selected()
                     })
                     .into(),
                 menu_item("Copy")
-                    .shortcut(shortcuts::copy())
+                    .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_COPY))
                     .action({
                         let c = canvas.clone();
                         move || c.copy_selected()
                     })
                     .into(),
                 menu_item("Paste")
-                    .shortcut(shortcuts::paste())
+                    .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_PASTE))
                     .disabled(!has_clipboard)
                     .action({
                         let c = canvas.clone();
@@ -616,14 +618,14 @@ impl TreePanelState {
                     })
                     .into(),
                 menu_item("Duplicate")
-                    .shortcut(shortcuts::duplicate())
+                    .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_DUPLICATE))
                     .action({
                         let c = canvas.clone();
                         move || c.duplicate_selected()
                     })
                     .into(),
                 menu_item("Delete")
-                    .shortcut(shortcuts::delete_selected())
+                    .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_DELETE))
                     .action({
                         let c = canvas.clone();
                         move || c.delete_selected()
@@ -649,7 +651,7 @@ impl TreePanelState {
             entries.push(menu_separator());
             entries.extend([
                 menu_item("Wrap in VStack")
-                    .shortcut(shortcuts::wrap_in_container())
+                    .shortcut_opt(canvas.actions.shortcut(keybindings::CANVAS_WRAP))
                     .action({
                         let c = canvas.clone();
                         move || c.wrap_selected_in(Widget::VStack { gap: Some(8.0) })
@@ -674,7 +676,7 @@ impl TreePanelState {
                     })
                     .into(),
                 menu_item("Unwrap")
-                    .shortcut(shortcuts::unwrap_container())
+                    .shortcut_opt(canvas.actions.shortcut(keybindings::CANVAS_UNWRAP))
                     .disabled(!is_container)
                     .action({
                         let c = canvas.clone();
@@ -708,9 +710,10 @@ impl TreePanelState {
             entries
         } else {
             // Nothing targeted — just paste (mirrors the canvas fallback).
+            let _ = canvas.actions.revision().get();
             vec![
                 menu_item("Paste")
-                    .shortcut(shortcuts::paste())
+                    .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_PASTE))
                     .disabled(!has_clipboard)
                     .action({
                         let c = canvas.clone();
