@@ -2994,7 +2994,6 @@ fn slider_num_row(
         .range(min, max)
         .step(step)
         .precision(precision)
-        .scroll_to_step(true)
         .on_change({
             let cb = Rc::clone(&on_change);
             move |v| cb(v.clamp(min, max))
