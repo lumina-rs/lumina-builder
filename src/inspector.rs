@@ -5163,7 +5163,9 @@ fn build_event_editors(
             spacer().into(),
             widgets::button("\u{00D7}")
                 .variant(widgets::ButtonVariant::Ghost)
+                .size(ControlSize::Small)
                 .build()
+                .label(format!("Remove {event_name}"))
                 .on_click_event({
                     let doc = doc.clone();
                     let id = node_id.to_string();
@@ -5634,6 +5636,7 @@ fn build_event_shortcut_row(
                 .variant(UiButtonVariant::Ghost)
                 .size(ControlSize::Small)
                 .build()
+                .label("Clear shortcut")
                 .on_click({
                     let doc = doc.clone();
                     move || {
@@ -7107,7 +7110,8 @@ mod tests {
                 && let Some(bounds) = tree.get_bounds(v.id())
             {
                 fields.push(bounds);
-            } else if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("\u{00D7}")
+            } else if v.a11y().role == Role::Button
+                && v.a11y().label.as_deref() == Some("Remove on_click")
             {
                 remove_btn = tree.get_bounds(v.id());
             }
@@ -7736,6 +7740,90 @@ mod tests {
         assert!(
             sections.iter().any(|s| s.starts_with("Keyboard Shortcuts")),
             "missing Keyboard Shortcuts section: {sections:?}"
+        );
+    }
+
+    #[test]
+    fn event_remove_and_shortcut_clear_buttons_have_distinct_keys_and_hover() {
+        lumina_ui::reset_build_ids();
+        let inspecting = Inspecting::new(Widget::Button {
+            text: "Action".into(),
+            variant: ButtonVariant::Primary,
+        });
+        let node_id = inspecting.id.clone();
+        inspecting.project.update(|proj| {
+            if let Some(node) = proj.screens[0].root.find_node_mut(&node_id) {
+                node.events
+                    .insert("on_click".into(), EventAction::handler("Action"));
+            }
+            proj.keyboard_shortcuts.push(KeyboardShortcut::new(
+                "n",
+                vec![crate::description::ShortcutModifier::Cmd],
+                "Action",
+            ));
+        });
+        inspecting.inspector.sec_events.set(true);
+
+        let root = View::new()
+            .style(Style::new().width(320.0).height(1200.0))
+            .child(inspecting.inspector.build());
+        let mut tree = ViewTree::new(root).expect("event inspector view");
+        tree.compute_layout_with_text(320.0, 1200.0, &mut FlatMeasurer)
+            .expect("layout");
+
+        let mut remove_btn = None;
+        let mut clear_btn = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::Button {
+                match v.a11y().label.as_deref() {
+                    Some("Remove on_click") => {
+                        remove_btn = Some((v.id(), v.get_key().expect("keyed").to_string()));
+                    }
+                    Some("Clear shortcut") => {
+                        clear_btn = Some((v.id(), v.get_key().expect("keyed").to_string()));
+                    }
+                    _ => {}
+                }
+            }
+        });
+        let (remove_id, remove_key) = remove_btn.expect("Remove on_click button");
+        let (clear_id, clear_key) = clear_btn.expect("Clear shortcut button");
+        assert_ne!(
+            remove_key, clear_key,
+            "the two × buttons must not share a key"
+        );
+
+        let rb = tree.get_bounds(remove_id).expect("remove bounds");
+        let _cb = tree.get_bounds(clear_id).expect("clear bounds");
+        let mut ctx = InteractionContext::new();
+        let rx = rb.x + rb.width * 0.5;
+        let ry = rb.y + rb.height * 0.5;
+        tree.handle_pointer_event(&mut ctx, PointerEvent::new(rx, ry), PointerEventKind::Move);
+        assert!(
+            ctx.is_hovered(&remove_key),
+            "Remove on_click should be hovered"
+        );
+        assert!(
+            !ctx.is_hovered(&clear_key),
+            "Clear shortcut must not steal hover from Remove on_click"
+        );
+
+        tree.handle_pointer_event(&mut ctx, PointerEvent::new(rx, ry), PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, PointerEvent::new(rx, ry), PointerEventKind::Up);
+        let proj = inspecting.project.get_untracked();
+        assert!(
+            proj.screens[0]
+                .root
+                .find_node(&node_id)
+                .unwrap()
+                .events
+                .is_empty(),
+            "clicking Remove on_click must remove the event binding"
+        );
+        assert_eq!(
+            proj.keyboard_shortcuts.len(),
+            1,
+            "clicking Remove on_click must not clear the shortcut"
         );
     }
 }
