@@ -224,7 +224,7 @@ fn content_for(mode: WorkspaceMode) -> ViewGuideContent {
             tips: vec![
                 "Work left to right (DNA \u{2192} Tokens \u{2192} Widgets) and override widgets only when needed."
                     .into(),
-                "Use Split Diff to compare your edits side-by-side against any built-in reference."
+                "Use Split Diff (Curtain wipe or Side-by-Side) to compare your edits against any built-in reference."
                     .into(),
                 "Toggle Preview on Builder to try your theme live on the builder\u{2019}s own chrome."
                     .into(),
