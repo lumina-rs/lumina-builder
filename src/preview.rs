@@ -858,12 +858,15 @@ impl PreviewState {
         app_theme: &dyn Theme,
         app_scheme: ColorScheme,
     ) -> View {
+        // Lift above underlying screen text and built-in widget chrome (e.g.
+        // scrollbars at z=10) so overlay scrims and cards occlude page text.
         let mut host_style = Style::new()
             .absolute()
             .left(0.0)
             .top(0.0)
             .width_percent(100.0)
             .height_percent(100.0)
+            .z_index(20.0)
             .overflow(Overflow::Hidden);
         if overlays.is_empty() {
             host_style = host_style.pointer_events_none();
@@ -873,7 +876,7 @@ impl PreviewState {
         let border_col = app_theme.colors().border;
 
         let mut layer_views = Vec::with_capacity(overlays.len());
-        for ov in overlays {
+        for (stack_idx, ov) in overlays.iter().enumerate() {
             let Some(screen) = proj.screens.get(ov.screen_idx) else {
                 continue;
             };
@@ -892,6 +895,7 @@ impl PreviewState {
                         .top(0.0)
                         .width_percent(100.0)
                         .height_percent(100.0)
+                        .z_index(1.0)
                         .background(Color::BLACK.with_alpha(scrim_alpha)),
                 )
                 .on_click_event({
@@ -1136,6 +1140,8 @@ impl PreviewState {
                     .child(body),
             };
 
+            let presented_card = presented_card.with_style(|s| s.z_index(2.0));
+
             let layer = View::new()
                 .key(format!("preview-ov-{ov_id}"))
                 .style(
@@ -1145,6 +1151,7 @@ impl PreviewState {
                         .top(0.0)
                         .width_percent(100.0)
                         .height_percent(100.0)
+                        .z_index((stack_idx as f32) * 20.0)
                         .overflow(Overflow::Hidden),
                 )
                 .role(Role::Dialog)
@@ -2437,10 +2444,26 @@ mod tests {
         assert_eq!(preview.overlay_depth(), 2);
         assert_eq!(preview.top_overlay_screen(), Some(3));
 
-        // Headless layout verifies overlay stack mounts inside preview-artboard.
+        // Headless layout verifies overlay stack mounts inside preview-artboard
+        // and lifts scrim/cards strictly above underlying screen text.
         let mut tree = ViewTree::new(preview.build()).expect("preview overlay tree");
         tree.compute_layout(900.0, 800.0).expect("layout");
-        assert!(tree.find_view_by_key("preview-overlay-host").is_some());
+        let host_id = tree
+            .find_view_by_key("preview-overlay-host")
+            .expect("preview-overlay-host");
+        let host_z = tree.get_style(host_id).expect("host style").z_index;
+        assert!(
+            host_z > 10.0,
+            "overlay host must lift above underlying screen widgets: {host_z}"
+        );
+        let layer0_id = tree.find_view_by_key("preview-ov-1").expect("layer 0");
+        let layer1_id = tree.find_view_by_key("preview-ov-2").expect("layer 1");
+        let layer0_z = tree.get_style(layer0_id).expect("layer 0 style").z_index;
+        let layer1_z = tree.get_style(layer1_id).expect("layer 1 style").z_index;
+        assert!(
+            layer1_z > layer0_z + 10.0,
+            "stacked overlays must clear earlier overlay chrome: {layer0_z} vs {layer1_z}"
+        );
 
         // DismissOverlay pops ConfirmModal, leaving SettingsSheet.
         preview.fire_action(&EventAction::dismiss_overlay());

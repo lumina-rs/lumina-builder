@@ -671,6 +671,14 @@ impl CanvasState {
         let surface_bg = app_theme.colors().surface;
         let border_col = app_theme.colors().border;
 
+        // Layer z-indices within the artboard stage. Built-in widgets in the
+        // underlying screen can use z up to 10.0 (scrollbars at 10, table
+        // headers at 5, gel shines at 2), and the z-banded compositor paints
+        // same-z text after same-z quads — so scrim and chrome must sit
+        // strictly above 10.0 to occlude underlying screen text and widgets.
+        const OVERLAY_SCRIM_Z: f32 = 20.0;
+        const OVERLAY_CHROME_Z: f32 = 30.0;
+
         let mut layers: Vec<View> = Vec::with_capacity(4);
 
         // 1. Dimmed, read-only underlying screen for visual context.
@@ -690,7 +698,7 @@ impl CanvasState {
             .top(0.0)
             .width(sw)
             .height(sh)
-            .opacity(0.45)
+            .subtree_opacity(0.45)
             .overflow(Overflow::Hidden);
         underneath_style.inert = true;
         layers.push(
@@ -714,6 +722,7 @@ impl CanvasState {
                         .top(0.0)
                         .width(sw)
                         .height(sh)
+                        .z_index(OVERLAY_SCRIM_Z)
                         .background(Color::BLACK.with_alpha(scrim_alpha)),
                 )
                 .on_click_event(move |_| {
@@ -780,6 +789,7 @@ impl CanvasState {
                             .top(0.0)
                             .width(sw)
                             .height(sh)
+                            .z_index(OVERLAY_CHROME_Z)
                             .center()
                             .pointer_events_none(),
                     )
@@ -842,6 +852,7 @@ impl CanvasState {
                     .top((sh - sheet_h).max(0.0))
                     .width(sw)
                     .height(sheet_h)
+                    .z_index(OVERLAY_CHROME_Z)
                     .column()
                     .background(surface_bg)
                     .corner_radii([
@@ -886,6 +897,7 @@ impl CanvasState {
                             .top(y)
                             .width(w)
                             .height(h)
+                            .z_index(OVERLAY_CHROME_Z)
                             .column()
                             .background(surface_bg)
                             .border(1.0, border_col)
@@ -903,6 +915,7 @@ impl CanvasState {
                         .top(0.0)
                         .width(sw)
                         .height(sh)
+                        .z_index(OVERLAY_CHROME_Z)
                         .column()
                         .overflow(Overflow::Hidden),
                 )
@@ -970,7 +983,8 @@ impl CanvasState {
                 .height(8.0)
                 .center()
                 .cursor(cursor),
-        };
+        }
+        .z_index(15.0);
 
         let indicator = View::new().style(if vertical_bar {
             Style::new()
@@ -5537,5 +5551,109 @@ mod tests {
             "drawer height={}",
             db.height
         );
+    }
+
+    #[test]
+    fn overlay_modal_chrome_and_scrim_lift_above_underneath_screen_text() {
+        let mut project = crate::workspace::sample_project();
+        let mut modal = Screen::new_overlay(
+            "BigModal",
+            ScreenPresentation::Modal {
+                max_width: Some(600.0),
+                max_height: Some(580.0),
+            },
+        );
+        modal.width = project.screens[0].width;
+        modal.height = project.screens[0].height;
+        let modal_idx = project.screens.len();
+        project.screens.push(modal);
+
+        let proj_sig = Signal::new(project);
+        let active_screen = Signal::new(modal_idx);
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let canvas = CanvasState::new(proj_sig, active_screen, undo, ToastHost::new());
+
+        struct StubTextMeasurer;
+        impl lumina::TextMeasurer for StubTextMeasurer {
+            fn measure_text(
+                &mut self,
+                text: &str,
+                font_size: f32,
+                line_height: f32,
+                _max_width: Option<f32>,
+                _font_weight: Option<u16>,
+                _font_family: Option<&str>,
+            ) -> (f32, f32) {
+                (text.len() as f32 * font_size * 0.6, line_height)
+            }
+        }
+
+        let root = View::new()
+            .style(Style::new().column().size(1200.0, 900.0))
+            .child(canvas.build_active());
+        let mut tree = ViewTree::new(root).expect("modal tree");
+        tree.compute_layout_with_text(1200.0, 900.0, &mut StubTextMeasurer)
+            .expect("modal layout");
+
+        let underneath_style = tree
+            .find_view_by_key("overlay-underneath")
+            .and_then(|id| tree.get_style(id))
+            .expect("overlay-underneath");
+        assert!(
+            underneath_style.subtree_opacity < 1.0,
+            "underlying screen must use subtree_opacity so its children dim"
+        );
+
+        let scrim_z = tree
+            .find_view_by_key("overlay-scrim")
+            .and_then(|id| tree.get_style(id))
+            .expect("overlay-scrim")
+            .z_index;
+        let host_z = tree
+            .find_view_by_key("overlay-modal-host")
+            .and_then(|id| tree.get_style(id))
+            .expect("overlay-modal-host")
+            .z_index;
+        assert!(
+            scrim_z > 10.0,
+            "scrim must lift above underlying screen text and widgets: {scrim_z}"
+        );
+        assert!(
+            host_z > scrim_z,
+            "modal chrome must lift above scrim: host={host_z} scrim={scrim_z}"
+        );
+
+        // Verify in the generated clipped scene that underlying Taskflow labels
+        // sit strictly below the modal card's quad z-index.
+        let interaction = lumina::InteractionContext::new();
+        let scene = tree.generate_clipped_scene_uncached(&interaction, 0.0);
+        let kpi_texts: Vec<_> = scene
+            .text
+            .iter()
+            .filter(|t| {
+                matches!(
+                    t.text.as_str(),
+                    "Tasks Completed" | "Sprint Progress" | "On Track" | "73%"
+                )
+            })
+            .collect();
+        assert!(
+            !kpi_texts.is_empty(),
+            "expected underlying KPI labels in scene"
+        );
+        for item in &kpi_texts {
+            assert!(
+                item.z_index < scrim_z,
+                "underlying text {:?} at z={} must stay below scrim z={scrim_z}",
+                item.text,
+                item.z_index
+            );
+            assert!(
+                item.z_index < host_z,
+                "underlying text {:?} at z={} must stay below modal z={host_z}",
+                item.text,
+                item.z_index
+            );
+        }
     }
 }
