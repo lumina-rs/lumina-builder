@@ -3414,10 +3414,7 @@ impl Workspace {
             let tree_panel = self.tree_panel.clone();
             move || tree_panel.build()
         }));
-        sidebar_children.push(component("palette", {
-            let ws = self.clone();
-            move || ws.build_left_bottom_panel()
-        }));
+        sidebar_children.push(self.build_left_bottom_panel());
         vstack(sidebar_children)
             .gap(Space::Px(0.0))
             .build()
@@ -3430,6 +3427,44 @@ impl Workspace {
 
     #[inline(never)]
     fn build_left_bottom_panel(&self) -> View {
+        // Switch the active lower-sidebar tab directly in the root build
+        // (matching `self.mode.get()` in `build`) so any child `component(...)`
+        // inside a tab — notably `list_view`'s `virtual_list` component in the
+        // Icons tab — is registered at root-build time and marked installed by
+        // `sync_components`.
+        let active_tab = self.left_bottom_tab.get();
+
+        let tab_bar = component("left_bottom_tabs", {
+            let ws = self.clone();
+            move || ws.build_left_bottom_tabs()
+        });
+
+        let body = match active_tab {
+            LeftBottomTab::Widgets => component("palette_widgets", {
+                let palette = self.palette.clone();
+                move || palette.build()
+            }),
+            LeftBottomTab::Icons => self.icon_browser.build(),
+            LeftBottomTab::Assets => component("asset_sidebar", {
+                let asset_sidebar = self.asset_sidebar.clone();
+                move || asset_sidebar.build()
+            }),
+        };
+
+        vstack(vec![divider().build(), tab_bar, divider().build(), body])
+            .gap(Space::Px(0.0))
+            .build()
+            .key("palette")
+            .with_style(|s| {
+                s.width_percent(100.0)
+                    .flex_grow(1.0)
+                    .min_height(0.0)
+                    .overflow(lumina::Overflow::Hidden)
+            })
+    }
+
+    #[inline(never)]
+    fn build_left_bottom_tabs(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
         let caption = theme.text_style(TextTier::Caption);
@@ -3508,7 +3543,7 @@ impl Workspace {
             "Assets".to_string()
         };
 
-        let tab_bar = lumina_ui::layout::hstack(vec![
+        lumina_ui::layout::hstack(vec![
             make_tab(LeftBottomTab::Widgets, "Widgets".to_string(), false),
             make_tab(LeftBottomTab::Icons, "Icons".to_string(), false),
             make_tab(LeftBottomTab::Assets, assets_label, broken_count > 0),
@@ -3521,23 +3556,7 @@ impl Workspace {
                 .flex_shrink(0.0)
                 .padding_vh(Space::Px(4.0), Space::Px(6.0))
                 .background(tc.surface)
-        });
-
-        let body = match active_tab {
-            LeftBottomTab::Widgets => self.palette.build(),
-            LeftBottomTab::Icons => self.icon_browser.build(),
-            LeftBottomTab::Assets => self.asset_sidebar.build(),
-        };
-
-        vstack(vec![divider().build(), tab_bar, divider().build(), body])
-            .gap(Space::Px(0.0))
-            .build()
-            .with_style(|s| {
-                s.width_percent(100.0)
-                    .flex_grow(1.0)
-                    .min_height(0.0)
-                    .overflow(lumina::Overflow::Hidden)
-            })
+        })
     }
 
     #[inline(never)]
@@ -5066,6 +5085,41 @@ mod tests {
         assert!(
             (layers - palette).abs() < layers.max(palette) * 0.5,
             "panels should share the sidebar, got layers {layers} px and palette {palette} px"
+        );
+    }
+
+    #[test]
+    fn icons_tab_virtual_list_rebuilds_rows_on_scroll() {
+        use lumina::ViewTree;
+
+        let ws = test_workspace();
+        ws.left_bottom_tab.set(LeftBottomTab::Icons);
+        let mut tree = ViewTree::new(ws.build()).expect("workspace view");
+        lumina_ui::sync_components(&tree);
+        tree.compute_layout(1400.0, 900.0).expect("layout");
+
+        // Initially row 0 is built and deep rows (e.g. index 85, Material set) are virtualized out.
+        assert!(
+            tree.id_for_key("icon-browser-list-rows-row-0").is_some(),
+            "first icon row should be built"
+        );
+        assert!(
+            tree.id_for_key("icon-browser-list-rows-row-85").is_none(),
+            "row 85 should start outside the initial virtual window"
+        );
+
+        // Scroll deep into the list (111 items × 30px = 3330px; offset 2550px puts row 85 at top).
+        ws.icon_browser.list_state.rows.scroll_to_index(85, false);
+        let patched = lumina_ui::process_partial_updates(&mut tree, |k, e| {
+            panic!("partial update for {k} failed: {e}");
+        });
+        assert!(
+            patched >= 1,
+            "scrolling icon browser must patch its virtual_list component"
+        );
+        assert!(
+            tree.id_for_key("icon-browser-list-rows-row-85").is_some(),
+            "scrolling down must materialize row 85 instead of empty spacer"
         );
     }
 

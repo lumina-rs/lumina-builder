@@ -47,7 +47,7 @@ pub struct IconBrowserState {
     search: TextFieldState,
     set_index: Signal<Option<usize>>,
     set_open: Signal<bool>,
-    list_state: ListState,
+    pub(crate) list_state: ListState,
 }
 
 impl IconBrowserState {
@@ -278,6 +278,7 @@ impl IconBrowserState {
         // ── Search input ────────────────────────────────────────────────
         let search_text = self.search.get();
         let search_input = text_input(&self.search)
+            .key("icon-browser-search")
             .placeholder("Search icons\u{2026}")
             .consume_vertical_arrows(false)
             .build()
@@ -452,6 +453,7 @@ impl IconBrowserState {
                     st_row.apply_or_insert_icon(icon_ref_click.clone());
                 })
             })
+            .key("icon-browser-list")
             .item_height(30.0)
             .on_activate(move |id| {
                 if let Some(icon_ref) = refs_for_activate.get(id as usize) {
