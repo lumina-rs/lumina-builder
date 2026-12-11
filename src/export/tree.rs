@@ -196,6 +196,19 @@ impl<'a> Lowerer<'a> {
         name
     }
 
+    /// Claims a `UiState` field for a project-level reaction (guard visibility
+    /// signal or `ToastHost`), sharing the same deduper as stateful widgets so
+    /// field names can never collide.
+    pub(super) fn claim_reaction_field(&mut self, base: &str, ty: &str, init: &str) -> String {
+        let name = self.field_names.unique(base);
+        self.fields.push(UiField {
+            name: name.clone(),
+            ty: ty.to_string(),
+            init: init.to_string(),
+        });
+        name
+    }
+
     /// Lowers one screen's root node to the body of its view function.
     pub(super) fn screen(
         &mut self,

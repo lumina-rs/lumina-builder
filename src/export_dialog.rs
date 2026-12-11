@@ -674,7 +674,11 @@ fn build_changes_box(
             .weight(FontWeight::SemiBold)
             .build(),
     ];
-    for change in changes.iter().take(4) {
+    // Show actionable `app.rs` items before informational ones so key
+    // reminders (new events, `UiState` seam) are never truncated off.
+    let mut ordered: Vec<&ExportChange> = changes.iter().collect();
+    ordered.sort_by_key(|c| !c.needs_action());
+    for change in ordered.iter().take(4) {
         let color = if change.needs_action() {
             tc.warning
         } else {

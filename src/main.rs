@@ -204,6 +204,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         })
+        .on_shortcut_key({
+            let ws = ws.clone();
+            move |key, mods| {
+                if ws.inspector.commit_recorded_shortcut(key, mods) {
+                    return true;
+                }
+                if ws.preview.active.get_untracked() {
+                    if shortcuts::preview().matches(key, mods.ctrl, mods.shift, mods.alt, mods.meta)
+                        || shortcuts::quit()
+                            .matches(key, mods.ctrl, mods.shift, mods.alt, mods.meta)
+                    {
+                        return false;
+                    }
+                    ws.preview.handle_shortcut_key(key, mods);
+                    return true;
+                }
+                false
+            }
+        })
         .on_setup({
             let builder_theme = builder_theme.clone();
             let custom_chrome_theme = custom_chrome_theme.clone();
@@ -430,7 +449,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .global_shortcut(shortcuts::dismiss(), "Dismiss", {
             let ws = ws.clone();
             move || {
-                if ws.search_visible.get_untracked() {
+                if ws.inspector.recording_shortcut.get_untracked().is_some() {
+                    ws.inspector.cancel_shortcut_recording();
+                } else if ws.search_visible.get_untracked() {
                     ws.close_search();
                 } else if ws.preview.active.get_untracked() {
                     ws.preview.handle_escape();

@@ -13,6 +13,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::description::Project;
+
 use super::idents::IdentMap;
 
 /// A named event that maps to a user-owned handler function.
@@ -38,11 +40,55 @@ pub struct ExportManifest {
     pub start_screen: Option<String>,
     /// Named events (each with its handler fn), in first-use order.
     pub events: Vec<ExportEvent>,
+    /// Whether `UiState` (and `AppState::ui`) is present in this export.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub has_reaction_state: bool,
+    /// Reachable events that have a configured toast reaction.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub toasted_events: Vec<String>,
+    /// Reachable events that have a configured confirmation guard.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guarded_events: Vec<String>,
+    /// Display strings (`"combo → event"`) for configured app keyboard shortcuts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shortcuts: Vec<String>,
+    /// Reaction event names configured on the project that no trigger reaches.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub orphaned_reactions: Vec<String>,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 impl ExportManifest {
-    /// Derives the manifest from a project's resolved identifiers.
-    pub(super) fn from_idents(idents: &IdentMap) -> Self {
+    /// Derives the manifest from a project, its resolved identifiers, and
+    /// whether the export emitted `UiState`.
+    pub(super) fn from_project(project: &Project, idents: &IdentMap, has_ui_state: bool) -> Self {
+        let mut toasted_events = Vec::new();
+        let mut guarded_events = Vec::new();
+        let mut orphaned_reactions = Vec::new();
+
+        for event in project.toast_reactions.keys() {
+            if idents.has_handler(event) {
+                toasted_events.push(event.clone());
+            } else if !orphaned_reactions.contains(event) {
+                orphaned_reactions.push(event.clone());
+            }
+        }
+        for event in project.confirmation_guards.keys() {
+            if idents.has_handler(event) {
+                guarded_events.push(event.clone());
+            } else if !orphaned_reactions.contains(event) {
+                orphaned_reactions.push(event.clone());
+            }
+        }
+        let shortcuts = project
+            .keyboard_shortcuts
+            .iter()
+            .map(|sc| format!("{} \u{2192} {}", sc.display_string(), sc.event))
+            .collect();
+
         Self {
             screens: idents.screens().iter().map(|s| s.name.clone()).collect(),
             start_screen: idents.start().map(|s| s.name.clone()),
@@ -54,6 +100,11 @@ impl ExportManifest {
                     handler_fn: h.fn_name.clone(),
                 })
                 .collect(),
+            has_reaction_state: has_ui_state,
+            toasted_events,
+            guarded_events,
+            shortcuts,
+            orphaned_reactions,
         }
     }
 }
@@ -91,6 +142,27 @@ pub enum ExportChange {
         /// The handler function that is now dead.
         handler_fn: String,
     },
+    /// `UiState` was introduced to a project previously exported without it.
+    /// The user must add `pub ui: UiState` to `AppState` in `app.rs` once.
+    ReactionStateIntroduced,
+    /// A toast reaction was added for an event (regenerated in `ui.rs`).
+    ToastReactionAdded(String),
+    /// A toast reaction was removed for an event (regenerated in `ui.rs`).
+    ToastReactionRemoved(String),
+    /// A confirmation guard was added for an event (regenerated in `ui.rs`).
+    GuardAdded(String),
+    /// A confirmation guard was removed for an event (regenerated in `ui.rs`).
+    GuardRemoved(String),
+    /// A keyboard shortcut was added (regenerated in `main.rs`).
+    ShortcutAdded(String),
+    /// A keyboard shortcut was removed (regenerated in `main.rs`).
+    ShortcutRemoved(String),
+    /// A reaction is keyed to an event that no widget, shortcut, or reaction
+    /// triggers.
+    OrphanedReaction {
+        /// The unreachable event name.
+        event: String,
+    },
 }
 
 impl ExportChange {
@@ -119,6 +191,30 @@ impl ExportChange {
             ExportChange::EventRemoved { name, handler_fn } => format!(
                 "Event `{name}` removed - its handler `fn {handler_fn}` in app.rs is now unused."
             ),
+            ExportChange::ReactionStateIntroduced => {
+                "UI/reaction state added - add `pub ui: UiState` to `AppState` and `ui: UiState::new()` to `AppState::new` in app.rs.".to_string()
+            }
+            ExportChange::ToastReactionAdded(event) => {
+                format!("Toast reaction added for `{event}` (regenerated in ui.rs).")
+            }
+            ExportChange::ToastReactionRemoved(event) => {
+                format!("Toast reaction removed for `{event}` (regenerated in ui.rs).")
+            }
+            ExportChange::GuardAdded(event) => {
+                format!("Confirmation guard added for `{event}` (regenerated in ui.rs).")
+            }
+            ExportChange::GuardRemoved(event) => {
+                format!("Confirmation guard removed for `{event}` (regenerated in ui.rs).")
+            }
+            ExportChange::ShortcutAdded(desc) => {
+                format!("Shortcut added: {desc} (regenerated in main.rs).")
+            }
+            ExportChange::ShortcutRemoved(desc) => {
+                format!("Shortcut removed: {desc} (regenerated in main.rs).")
+            }
+            ExportChange::OrphanedReaction { event } => {
+                format!("Reaction for `{event}` has no trigger (unused in ui.rs).")
+            }
         }
     }
 
@@ -130,6 +226,7 @@ impl ExportChange {
             ExportChange::StartScreenChanged { .. }
                 | ExportChange::EventAdded { .. }
                 | ExportChange::EventRemoved { .. }
+                | ExportChange::ReactionStateIntroduced
         )
     }
 }
@@ -176,6 +273,49 @@ pub fn diff(previous: &ExportManifest, current: &ExportManifest) -> Vec<ExportCh
         }
     }
 
+    if !previous.has_reaction_state && current.has_reaction_state {
+        changes.push(ExportChange::ReactionStateIntroduced);
+    }
+
+    for event in &current.toasted_events {
+        if !previous.toasted_events.contains(event) {
+            changes.push(ExportChange::ToastReactionAdded(event.clone()));
+        }
+    }
+    for event in &previous.toasted_events {
+        if !current.toasted_events.contains(event) {
+            changes.push(ExportChange::ToastReactionRemoved(event.clone()));
+        }
+    }
+
+    for event in &current.guarded_events {
+        if !previous.guarded_events.contains(event) {
+            changes.push(ExportChange::GuardAdded(event.clone()));
+        }
+    }
+    for event in &previous.guarded_events {
+        if !current.guarded_events.contains(event) {
+            changes.push(ExportChange::GuardRemoved(event.clone()));
+        }
+    }
+
+    for sc in &current.shortcuts {
+        if !previous.shortcuts.contains(sc) {
+            changes.push(ExportChange::ShortcutAdded(sc.clone()));
+        }
+    }
+    for sc in &previous.shortcuts {
+        if !current.shortcuts.contains(sc) {
+            changes.push(ExportChange::ShortcutRemoved(sc.clone()));
+        }
+    }
+
+    for event in &current.orphaned_reactions {
+        changes.push(ExportChange::OrphanedReaction {
+            event: event.clone(),
+        });
+    }
+
     changes
 }
 
@@ -196,6 +336,11 @@ mod tests {
             screens: screens.iter().map(|s| s.to_string()).collect(),
             start_screen: start.map(|s| s.to_string()),
             events,
+            has_reaction_state: false,
+            toasted_events: Vec::new(),
+            guarded_events: Vec::new(),
+            shortcuts: Vec::new(),
+            orphaned_reactions: Vec::new(),
         }
     }
 
@@ -275,5 +420,33 @@ mod tests {
             start_change.message(),
             "Start screen is now `Settings` (was `Home`) - update `AppState::new` in app.rs."
         );
+    }
+
+    #[test]
+    fn detects_reaction_state_introduction_and_reaction_diffs() {
+        let prev = manifest(
+            &["Home"],
+            Some("Home"),
+            vec![event("DeleteItem", "delete_item")],
+        );
+        let mut next = prev.clone();
+        next.has_reaction_state = true;
+        next.toasted_events.push("DeleteItem".to_string());
+        next.guarded_events.push("DeleteItem".to_string());
+        next.shortcuts.push("⌘Delete → DeleteItem".to_string());
+        next.orphaned_reactions.push("Stale".to_string());
+
+        let changes = diff(&prev, &next);
+        assert!(changes.contains(&ExportChange::ReactionStateIntroduced));
+        assert!(ExportChange::ReactionStateIntroduced.needs_action());
+        assert!(changes.contains(&ExportChange::ToastReactionAdded("DeleteItem".to_string())));
+        assert!(!ExportChange::ToastReactionAdded("DeleteItem".to_string()).needs_action());
+        assert!(changes.contains(&ExportChange::GuardAdded("DeleteItem".to_string())));
+        assert!(changes.contains(&ExportChange::ShortcutAdded(
+            "⌘Delete → DeleteItem".to_string()
+        )));
+        assert!(changes.contains(&ExportChange::OrphanedReaction {
+            event: "Stale".to_string()
+        }));
     }
 }

@@ -260,6 +260,16 @@ pub fn validate(project: &Project) -> Result<(), InvalidProject> {
         on_material.material_config("material", &def.config);
     }
 
+    for (event, toast) in &project.toast_reactions {
+        let place = format!("Toast reaction \u{201C}{event}\u{201D}");
+        let mut on_toast = Checker {
+            place: &place,
+            id: None,
+            problems: &mut problems,
+        };
+        on_toast.number("duration_secs", toast.duration_secs, NON_NEGATIVE);
+    }
+
     let mut ids = HashSet::new();
     for screen in &project.screens {
         check_screen(screen, &mut ids, &mut problems);
@@ -1155,5 +1165,16 @@ mod tests {
         );
         let err = validate(&project).expect_err("inverted range should fail");
         assert!(err.to_string().contains("exceeds max"), "got: {err}");
+    }
+
+    #[test]
+    fn negative_or_non_finite_toast_duration_is_rejected() {
+        let mut project = Project::new("ToastCheck");
+        let mut neg = crate::description::ToastReaction::new("Saved");
+        neg.duration_secs = -1.5;
+        project.toast_reactions.insert("Save".to_string(), neg);
+
+        let err = validate(&project).expect_err("negative duration should fail");
+        assert!(err.to_string().contains("duration_secs"), "got: {err}");
     }
 }

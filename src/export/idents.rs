@@ -61,6 +61,10 @@ pub struct HandlerIdent {
     /// The snake_case handler function (`crate::app::{fn_name}`) the generated
     /// view calls and the user owns in `app.rs`.
     pub fn_name: String,
+    /// Generated per-event wrapper (`fire_{fn_name}`) in `ui.rs` when this
+    /// event has a configured toast reaction or confirmation guard; `None`
+    /// when the event has no reactions (zero-overhead direct lowering).
+    pub wrapper_fn: Option<String>,
 }
 
 /// One named material's resolved Rust function identifier.
@@ -112,20 +116,38 @@ impl IdentMap {
             });
         }
 
-        // Collect distinct event names in first-use order.
+        // Collect distinct event names in first-use order:
+        // 1. Visible widget handlers across all screens
+        // 2. Project keyboard shortcuts
+        // 3. Transitive toast-action and guard-cancel follow-on events
         let mut ordered_names: Vec<String> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
         for screen in &project.screens {
             collect_event_names(&screen.root, &mut ordered_names, &mut seen);
         }
-
-        let mut handler_dedup = Deduper::new();
-        let mut handlers = Vec::with_capacity(ordered_names.len());
-        let mut handler_by_name = HashMap::new();
-        for name in ordered_names {
-            let fn_name = handler_dedup.unique(&sanitize_handler(&name));
-            handler_by_name.insert(name.clone(), handlers.len());
-            handlers.push(HandlerIdent { name, fn_name });
+        for shortcut in &project.keyboard_shortcuts {
+            if !shortcut.event.trim().is_empty() && seen.insert(shortcut.event.clone()) {
+                ordered_names.push(shortcut.event.clone());
+            }
+        }
+        let mut cursor = 0;
+        while cursor < ordered_names.len() {
+            let ev = ordered_names[cursor].clone();
+            cursor += 1;
+            if let Some(toast) = project.toast_reactions.get(&ev)
+                && let Some(ref action) = toast.action
+                && !action.event.trim().is_empty()
+                && seen.insert(action.event.clone())
+            {
+                ordered_names.push(action.event.clone());
+            }
+            if let Some(guard) = project.confirmation_guards.get(&ev)
+                && let Some(ref cancel_event) = guard.cancel_event
+                && !cancel_event.trim().is_empty()
+                && seen.insert(cancel_event.clone())
+            {
+                ordered_names.push(cancel_event.clone());
+            }
         }
 
         let mut material_dedup = Deduper::new();
@@ -138,6 +160,35 @@ impl IdentMap {
             materials.push(MaterialIdent {
                 name: name.clone(),
                 fn_name,
+            });
+        }
+
+        // Value-namespace deduper for generated `ui.rs` wrapper fns so a
+        // `fire_<h>` wrapper can never collide with fixed fns, screen views,
+        // or material constructors (§7).
+        let mut wrapper_dedup = Deduper::new();
+        wrapper_dedup.unique("view");
+        wrapper_dedup.unique("screen_label");
+        for s in &screens {
+            wrapper_dedup.unique(&s.view_fn);
+        }
+        for m in &materials {
+            wrapper_dedup.unique(&m.fn_name);
+        }
+
+        let mut handler_dedup = Deduper::new();
+        let mut handlers = Vec::with_capacity(ordered_names.len());
+        let mut handler_by_name = HashMap::new();
+        for name in ordered_names {
+            let fn_name = handler_dedup.unique(&sanitize_handler(&name));
+            let reacts = project.toast_reactions.contains_key(&name)
+                || project.confirmation_guards.contains_key(&name);
+            let wrapper_fn = reacts.then(|| wrapper_dedup.unique(&format!("fire_{fn_name}")));
+            handler_by_name.insert(name.clone(), handlers.len());
+            handlers.push(HandlerIdent {
+                name,
+                fn_name,
+                wrapper_fn,
             });
         }
 
@@ -182,12 +233,25 @@ impl IdentMap {
     }
 
     /// The handler function name for an event name. Present for every named
-    /// event reachable from a screen tree (they were all collected in
-    /// [`build`](Self::build)).
+    /// event reachable from a screen tree, shortcut, or reaction follow-on.
     pub fn handler_fn(&self, event_name: &str) -> Option<&str> {
         self.handler_by_name
             .get(event_name)
             .map(|&i| self.handlers[i].fn_name.as_str())
+    }
+
+    /// The generated wrapper function (`fire_<h>`) in `ui.rs` for an event that
+    /// carries a toast reaction or confirmation guard, or `None` if it lowers
+    /// directly to `crate::app::<h>`.
+    pub fn wrapper_fn(&self, event_name: &str) -> Option<&str> {
+        self.handler_by_name
+            .get(event_name)
+            .and_then(|&i| self.handlers[i].wrapper_fn.as_deref())
+    }
+
+    /// Whether `event_name` is reachable from any widget, shortcut, or reaction.
+    pub fn has_handler(&self, event_name: &str) -> bool {
+        self.handler_by_name.contains_key(event_name)
     }
 
     /// The start screen — the first `is_start` screen, else the first screen,

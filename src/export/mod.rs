@@ -432,6 +432,14 @@ pub enum ExportError {
         /// The widget type that cannot carry it.
         widget: String,
     },
+    /// A project keyboard shortcut names a key that does not map to a
+    /// `lumina::Key` variant (§1.19).
+    UnknownShortcutKey {
+        /// The unrecognized key string from the project file.
+        key: String,
+        /// The event name the shortcut targets.
+        event: String,
+    },
 }
 
 impl std::fmt::Display for ExportError {
@@ -466,6 +474,10 @@ impl std::fmt::Display for ExportError {
                 f,
                 "screen {source_screen:?}: a {widget} has no {event_name} to attach to; remove the binding or move it to a widget that does"
             ),
+            ExportError::UnknownShortcutKey { key, event } => write!(
+                f,
+                "keyboard shortcut for event {event:?} uses unrecognized key {key:?}"
+            ),
         }
     }
 }
@@ -494,7 +506,7 @@ pub fn generate(project: &Project) -> Result<GeneratedProject, ExportError> {
 
     let idents = IdentMap::build(project);
     let files = codegen::render(project, &idents)?;
-    let manifest = ExportManifest::from_idents(&idents);
+    let manifest = ExportManifest::from_project(project, &idents, files.has_ui_state);
 
     Ok(GeneratedProject {
         crate_name: files.crate_name,
@@ -1320,6 +1332,7 @@ mod tests {
         for (label, project) in [
             ("fixture", fixture_project()),
             ("minimal", minimal_project()),
+            ("reactions", reactions_project()),
         ] {
             let generated = generate(&project).unwrap();
             let crate_dir = stage.join(&generated.crate_name);
@@ -1406,6 +1419,7 @@ mod tests {
         for (label, project) in [
             ("fixture", fixture_project()),
             ("minimal", minimal_project()),
+            ("reactions", reactions_project()),
         ] {
             let generated = generate(&project).unwrap();
             let crate_dir = stage.join(&generated.crate_name);
@@ -1930,5 +1944,243 @@ mod tests {
                 "tooltips + validation ui.rs must be rustfmt-clean"
             );
         }
+    }
+
+    fn reactions_project() -> Project {
+        use crate::description::{
+            ConfirmationGuard, GuardVariant, KeyboardShortcut, ShortcutModifier, ToastActionConfig,
+            ToastReaction, ToastVariant,
+        };
+
+        let mut project = Project::new("Inventory");
+        project.screens[0].name = "Inventory".into();
+        let btn = |text: &str, variant: ButtonVariant, event: &str| {
+            let mut n = node(Widget::Button {
+                text: text.into(),
+                variant,
+            });
+            n.events
+                .insert("on_click".into(), EventAction::handler(event));
+            n
+        };
+        project.screens[0].root = parent(
+            node(Widget::VStack { gap: Some(12.0) }),
+            vec![
+                node(Widget::Label {
+                    text: "Inventory".into(),
+                }),
+                btn("Delete Item", ButtonVariant::Danger, "DeleteItem"),
+                btn("Save", ButtonVariant::Primary, "Saved"),
+                btn("Report Error", ButtonVariant::Secondary, "SaveFailed"),
+            ],
+        );
+
+        // Confirm guard + toast with Undo action (worked example §9)
+        project.confirmation_guards.insert(
+            "DeleteItem".into(),
+            ConfirmationGuard {
+                title: "Delete Item".into(),
+                message: "This cannot be undone.".into(),
+                variant: GuardVariant::Confirm,
+                confirm_label: Some("Delete".into()),
+                cancel_label: Some("Keep".into()),
+                destructive: true,
+                cancel_event: Some("DeleteCancelled".into()),
+            },
+        );
+        project.toast_reactions.insert(
+            "DeleteItem".into(),
+            ToastReaction {
+                text: "Item deleted".into(),
+                variant: ToastVariant::Info,
+                duration_secs: 5.0,
+                action: Some(ToastActionConfig {
+                    label: "Undo".into(),
+                    event: "UndoDelete".into(),
+                }),
+            },
+        );
+        // Toast-only sticky reaction
+        project.toast_reactions.insert(
+            "Saved".into(),
+            ToastReaction {
+                text: "Document saved".into(),
+                variant: ToastVariant::Success,
+                duration_secs: 0.0,
+                action: None,
+            },
+        );
+        // Alert guard
+        project.confirmation_guards.insert(
+            "SaveFailed".into(),
+            ConfirmationGuard {
+                title: "Save Failed".into(),
+                message: "Check your connection.".into(),
+                variant: GuardVariant::Alert,
+                confirm_label: Some("Dismiss".into()),
+                cancel_label: None,
+                destructive: false,
+                cancel_event: None,
+            },
+        );
+        // Shortcuts: single mod, multi mod, key-only (shortcut-only event!)
+        project.keyboard_shortcuts.push(KeyboardShortcut::new(
+            "Delete",
+            vec![ShortcutModifier::Cmd],
+            "DeleteItem",
+        ));
+        project.keyboard_shortcuts.push(KeyboardShortcut::new(
+            "z",
+            vec![ShortcutModifier::Cmd, ShortcutModifier::Shift],
+            "UndoDelete",
+        ));
+        project
+            .keyboard_shortcuts
+            .push(KeyboardShortcut::new("F5", vec![], "RefreshAll"));
+        // Orphaned reaction — must not emit dead code in ui.rs, reported in manifest
+        project
+            .toast_reactions
+            .insert("UnusedEvent".into(), ToastReaction::new("Never fires"));
+
+        project
+    }
+
+    #[test]
+    fn reactions_guards_and_shortcuts_export_rustfmt_clean() {
+        let project = reactions_project();
+        let generated = generate(&project).expect("export reactions");
+
+        // ui.rs assertions
+        assert!(generated.ui_rs.contains("use std::time::Duration;"));
+        assert!(
+            generated
+                .ui_rs
+                .contains("pub delete_item_guard: Signal<bool>,")
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("pub save_failed_guard: Signal<bool>,")
+        );
+        assert!(generated.ui_rs.contains("pub toasts: ToastHost,"));
+        assert!(
+            generated
+                .ui_rs
+                .contains("pub fn fire_delete_item(state: &AppState)")
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("pub fn fire_saved(state: &AppState)")
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("pub fn fire_save_failed(state: &AppState)")
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("confirm_dialog(\"Delete Item\", \"This cannot be undone.\")")
+        );
+        assert!(generated.ui_rs.contains(".danger(true)"));
+        assert!(generated.ui_rs.contains(".confirm_label(\"Delete\")"));
+        assert!(generated.ui_rs.contains(".cancel_label(\"Keep\")"));
+        assert!(
+            generated
+                .ui_rs
+                .contains("crate::app::delete_cancelled(&state);")
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("alert_dialog(\"Save Failed\", \"Check your connection.\")")
+        );
+        assert!(generated.ui_rs.contains(".ok_label(\"Dismiss\")"));
+        assert!(generated.ui_rs.contains("Duration::ZERO"));
+        assert!(generated.ui_rs.contains("Duration::from_secs_f32(5.0)"));
+        assert!(generated.ui_rs.contains(".toasts(&state.ui.toasts)"));
+        assert!(!generated.ui_rs.contains("unused_event"));
+
+        // app.rs assertions — unioned event set includes UndoDelete, DeleteCancelled, RefreshAll
+        assert!(generated.app_rs.contains("pub ui: UiState,"));
+        assert!(
+            generated
+                .app_rs
+                .contains("pub fn delete_item(_state: &AppState)")
+        );
+        assert!(
+            generated
+                .app_rs
+                .contains("pub fn undo_delete(_state: &AppState)")
+        );
+        assert!(
+            generated
+                .app_rs
+                .contains("pub fn delete_cancelled(_state: &AppState)")
+        );
+        assert!(
+            generated
+                .app_rs
+                .contains("pub fn refresh_all(_state: &AppState)")
+        );
+
+        // main.rs assertions
+        assert!(
+            generated
+                .main_rs
+                .contains("Shortcut::new(Modifier::Primary, Key::Delete)")
+        );
+        assert!(
+            generated
+                .main_rs
+                .contains("crate::ui::fire_delete_item(&state)")
+        );
+        assert!(
+            generated
+                .main_rs
+                .contains("Shortcut::with_modifiers([Modifier::Primary, Modifier::Shift], Key::Z)")
+        );
+        assert!(
+            generated
+                .main_rs
+                .contains("crate::app::undo_delete(&state)")
+        );
+        assert!(generated.main_rs.contains("Shortcut::key_only(Key::F5)"));
+        assert!(
+            generated
+                .main_rs
+                .contains("crate::app::refresh_all(&state)")
+        );
+
+        // Manifest assertions
+        assert!(generated.manifest.has_reaction_state);
+        assert_eq!(
+            generated.manifest.orphaned_reactions,
+            vec!["UnusedEvent".to_string()]
+        );
+
+        // rustfmt cleanliness on all three generated Rust files
+        for (name, src) in [
+            ("ui.rs", &generated.ui_rs),
+            ("app.rs", &generated.app_rs),
+            ("main.rs", &generated.main_rs),
+        ] {
+            if let Some(formatted) = rustfmt(src) {
+                assert_eq!(src, &formatted, "reactions {name} must be rustfmt-clean");
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_shortcut_key_is_export_error() {
+        use crate::description::KeyboardShortcut;
+
+        let mut project = Project::new("BadKey");
+        project
+            .keyboard_shortcuts
+            .push(KeyboardShortcut::new("MysteryKey", vec![], "DoThing"));
+        let err = generate(&project).expect_err("unknown shortcut key must fail export");
+        assert!(matches!(err, ExportError::UnknownShortcutKey { .. }));
     }
 }

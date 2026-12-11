@@ -9,25 +9,26 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use lumina::{
-    AlignItems, Color, ColorScheme, Dimension, EventResult, FontWeight, JustifyContent, Overflow,
-    Role, Signal, Style, View,
+    AlignItems, Color, ColorScheme, Dimension, EventResult, FontWeight, JustifyContent, Key,
+    Modifiers, Overflow, Role, ShortcutRegistry, Signal, Style, View,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::theme::{Space, StyledText, TextTier, Theme, ThemeContext};
 use lumina_ui::widgets::{
     self, ButtonVariant as UiButtonVariant, ControlSize, NumberInputState, SelectOption,
-    TextFieldState, ToastHost, scroll_view, select_items, select_option,
+    TextFieldState, ToastHost, alert_dialog, confirm_dialog, scroll_view, select_items,
+    select_option, shortcut_overlay,
 };
 use lumina_ui::{
-    FieldRule, NavPath, NavTransition, NavigationStack, Radius, ScrollController, ToastLayerExt,
-    Tooltip, ValidationState,
+    FieldRule, NavPath, NavTransition, NavigationStack, PresentExt, Radius, ScrollController,
+    ToastLayerExt, Tooltip, ValidationState,
 };
 
 use crate::canvas::{apply_node_style, resolve_project_theme_for_pole, resolved_text};
 use crate::description::{
-    BadgeVariant, ButtonVariant, EventAction, FontWeight as DescFontWeight, NavMode,
-    NavTransitionKind, NodeStyle, Project, TextTier as DescTextTier, ValidationRule, Widget,
-    WidgetNode,
+    BadgeVariant, ButtonVariant, ConfirmationGuard, EventAction, FontWeight as DescFontWeight,
+    GuardVariant, NavMode, NavTransitionKind, NodeStyle, Project, TextTier as DescTextTier,
+    ValidationRule, Widget, WidgetNode,
 };
 
 const HUD_H: f32 = 44.0;
@@ -117,6 +118,12 @@ impl PreviewWidgetState {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ActivePreviewGuard {
+    event_name: String,
+    guard: ConfirmationGuard,
+}
+
 /// Reactive state for the builder's interactive Live Preview.
 #[derive(Clone)]
 pub struct PreviewState {
@@ -130,6 +137,9 @@ pub struct PreviewState {
     validation: ValidationState,
     dark_mode: Signal<bool>,
     toasts: ToastHost,
+    active_guard: Signal<Option<ActivePreviewGuard>>,
+    guard_visible: Signal<bool>,
+    shortcut_overlay_visible: Signal<bool>,
 }
 
 impl PreviewState {
@@ -145,7 +155,16 @@ impl PreviewState {
             validation: ValidationState::new(),
             dark_mode: Signal::new(false),
             toasts: ToastHost::new(),
+            active_guard: Signal::new(None),
+            guard_visible: Signal::new(false),
+            shortcut_overlay_visible: Signal::new(false),
         }
+    }
+
+    fn reset_overlays(&self) {
+        self.guard_visible.set(false);
+        self.active_guard.set(None);
+        self.shortcut_overlay_visible.set(false);
     }
 
     /// Opens Live Preview starting at `screen_idx` (or the start screen when `None`).
@@ -159,6 +178,7 @@ impl PreviewState {
         self.pending_edge_fire.set(false);
         self.widget_state.borrow_mut().clear();
         self.validation.clear();
+        self.reset_overlays();
         self.dark_mode
             .set(proj.active_color_scheme() == ColorScheme::Dark);
         self.nav.set_root_with_transition(idx, NavTransition::None);
@@ -189,6 +209,7 @@ impl PreviewState {
         self.pending_edge_fire.set(true);
         self.widget_state.borrow_mut().clear();
         self.validation.clear();
+        self.reset_overlays();
         self.dark_mode
             .set(proj.active_color_scheme() == ColorScheme::Dark);
         self.nav
@@ -203,6 +224,7 @@ impl PreviewState {
         };
         self.widget_state.borrow_mut().clear();
         self.validation.clear();
+        self.reset_overlays();
         self.pending_edge_fire.set(true);
         self.nav
             .set_root_with_transition(replay.source_idx, NavTransition::None);
@@ -212,6 +234,7 @@ impl PreviewState {
     pub fn restart(&self) {
         self.widget_state.borrow_mut().clear();
         self.validation.clear();
+        self.reset_overlays();
         self.pending_edge_fire.set(false);
         self.nav
             .set_root_with_transition(self.start_screen.get(), NavTransition::None);
@@ -220,6 +243,7 @@ impl PreviewState {
     /// Exits Live Preview back to the prior workspace mode.
     pub fn close(&self) {
         self.pending_edge_fire.set(false);
+        self.reset_overlays();
         self.active.set(false);
     }
 
@@ -232,14 +256,50 @@ impl PreviewState {
         }
     }
 
-    /// Escape inside Preview pops the navigation stack when possible, or exits
-    /// Preview when already at the root screen.
+    /// Escape inside Preview dismisses open guards or the shortcut HUD first,
+    /// then pops the navigation stack, or exits Preview at the root screen.
     pub fn handle_escape(&self) {
-        if self.nav.can_pop() {
+        if self.guard_visible.get_untracked() {
+            self.guard_visible.set(false);
+            self.active_guard.set(None);
+        } else if self.shortcut_overlay_visible.get_untracked() {
+            self.shortcut_overlay_visible.set(false);
+        } else if self.nav.can_pop() {
             self.nav.system_back();
         } else {
             self.close();
         }
+    }
+
+    /// Handles a key press while Live Preview is active (§1.19).
+    ///
+    /// Fires the matching user-configured app shortcut (inheriting its guard
+    /// and toast reactions), or toggles the preview shortcut overlay on `Cmd+/`.
+    pub fn handle_shortcut_key(&self, key: Key, mods: Modifiers) -> bool {
+        if !self.active.get_untracked() {
+            return false;
+        }
+        if self.guard_visible.get_untracked() {
+            return true;
+        }
+        let proj = self.project.get_untracked();
+        for sc in &proj.keyboard_shortcuts {
+            if let Some(lumina_sc) = sc.to_lumina_shortcut()
+                && lumina_sc.matches(key, mods.ctrl, mods.shift, mods.alt, mods.meta)
+            {
+                self.shortcut_overlay_visible.set(false);
+                self.fire_named_event(&sc.event);
+                return true;
+            }
+        }
+        if crate::shortcuts::keyboard_directory()
+            .matches(key, mods.ctrl, mods.shift, mods.alt, mods.meta)
+        {
+            let next = !self.shortcut_overlay_visible.get_untracked();
+            self.shortcut_overlay_visible.set(next);
+            return true;
+        }
+        false
     }
 
     /// Current top screen index in the preview stack (primarily for tests/HUD).
@@ -370,6 +430,23 @@ impl PreviewState {
                                     std::time::Duration::from_secs(3),
                                 );
                             }
+                        }
+                    }),
+            );
+        }
+
+        if !proj.keyboard_shortcuts.is_empty() {
+            let count = proj.keyboard_shortcuts.len();
+            hud_items.push(
+                widgets::button(format!("Shortcuts ({count})"))
+                    .variant(UiButtonVariant::Secondary)
+                    .size(ControlSize::Small)
+                    .build()
+                    .key("preview-shortcuts-btn")
+                    .on_click({
+                        let vis = self.shortcut_overlay_visible.clone();
+                        move || {
+                            vis.set(!vis.get_untracked());
                         }
                     }),
             );
@@ -537,7 +614,61 @@ impl PreviewState {
                 stage,
             ]);
 
-        root.toasts(&self.toasts)
+        let guard_theme = Rc::clone(&app_theme);
+        let st_for_guard = self.clone();
+        let shortcuts_for_overlay = proj.keyboard_shortcuts.clone();
+
+        root.modal(&self.guard_visible, move || {
+            let Some(active) = st_for_guard.active_guard.get() else {
+                return View::new();
+            };
+            let g = &active.guard;
+            match g.variant {
+                GuardVariant::Confirm => {
+                    let mut d = confirm_dialog(&g.title, &g.message)
+                        .theme(&*guard_theme)
+                        .danger(g.destructive);
+                    if let Some(ref lbl) = g.confirm_label {
+                        d = d.confirm_label(lbl);
+                    }
+                    if let Some(ref lbl) = g.cancel_label {
+                        d = d.cancel_label(lbl);
+                    }
+                    d.on_confirm({
+                        let st = st_for_guard.clone();
+                        move || st.confirm_active_guard()
+                    })
+                    .on_cancel({
+                        let st = st_for_guard.clone();
+                        move || st.cancel_active_guard()
+                    })
+                    .build()
+                }
+                GuardVariant::Alert => {
+                    let mut d = alert_dialog(&g.title, &g.message).theme(&*guard_theme);
+                    if let Some(ref lbl) = g.confirm_label {
+                        d = d.ok_label(lbl);
+                    }
+                    d.on_confirm({
+                        let st = st_for_guard.clone();
+                        move || st.confirm_active_guard()
+                    })
+                    .build()
+                }
+            }
+        })
+        .modal(&self.shortcut_overlay_visible, move || {
+            let mut reg = ShortcutRegistry::new();
+            for sc in &shortcuts_for_overlay {
+                if let Some(lumina_sc) = sc.to_lumina_shortcut() {
+                    reg.register(lumina_sc, sc.event.clone());
+                }
+            }
+            shortcut_overlay(&reg)
+                .title("App Keyboard Shortcuts")
+                .build()
+        })
+        .toasts(&self.toasts)
     }
 
     // =========================================================================
@@ -554,11 +685,7 @@ impl PreviewState {
                 self.trigger_nav(screen, *mode, *transition);
             }
             EventAction::Handler { name } => {
-                self.toasts.show(
-                    widgets::toast(format!("Event fired: {name}"))
-                        .variant(widgets::ToastVariant::Info),
-                    std::time::Duration::from_secs(3),
-                );
+                self.fire_named_event(name);
             }
             EventAction::ToggleColorScheme => {
                 if self.project.get_untracked().is_adaptive() {
@@ -566,6 +693,92 @@ impl PreviewState {
                     self.dark_mode.set(next);
                 }
             }
+        }
+    }
+
+    /// Fires a named event through the project's configured confirmation guard
+    /// (§1.18) and toast reaction (§1.17), falling back to a debug info toast
+    /// when unconfigured.
+    pub fn fire_named_event(&self, event_name: &str) {
+        let proj = self.project.get_untracked();
+        if let Some(guard) = proj.confirmation_guards.get(event_name).cloned() {
+            match guard.variant {
+                GuardVariant::Confirm => {
+                    self.active_guard.set(Some(ActivePreviewGuard {
+                        event_name: event_name.to_string(),
+                        guard,
+                    }));
+                    self.guard_visible.set(true);
+                    return;
+                }
+                GuardVariant::Alert => {
+                    self.show_event_toast(event_name, &proj, false);
+                    self.active_guard.set(Some(ActivePreviewGuard {
+                        event_name: event_name.to_string(),
+                        guard,
+                    }));
+                    self.guard_visible.set(true);
+                    return;
+                }
+            }
+        }
+        self.show_event_toast(event_name, &proj, true);
+    }
+
+    fn confirm_active_guard(&self) {
+        let active = self.active_guard.get_untracked();
+        self.guard_visible.set(false);
+        self.active_guard.set(None);
+        if let Some(ag) = active
+            && ag.guard.variant == GuardVariant::Confirm
+        {
+            let proj = self.project.get_untracked();
+            self.show_event_toast(&ag.event_name, &proj, true);
+        }
+    }
+
+    fn cancel_active_guard(&self) {
+        let active = self.active_guard.get_untracked();
+        self.guard_visible.set(false);
+        self.active_guard.set(None);
+        if let Some(ag) = active
+            && ag.guard.variant == GuardVariant::Confirm
+            && let Some(ref cancel_event) = ag.guard.cancel_event
+            && !cancel_event.trim().is_empty()
+        {
+            self.fire_named_event(cancel_event);
+        }
+    }
+
+    fn show_event_toast(&self, event_name: &str, proj: &Project, fallback_debug: bool) {
+        if let Some(reaction) = proj.toast_reactions.get(event_name) {
+            let dark = self.dark_mode.get_untracked();
+            let app_theme = resolve_project_theme_for_pole(proj, dark);
+            let mut card = widgets::toast(&reaction.text)
+                .variant(reaction.variant.to_ui())
+                .theme(&*app_theme);
+            if let Some(ref action) = reaction.action
+                && !action.label.trim().is_empty()
+                && !action.event.trim().is_empty()
+            {
+                let st = self.clone();
+                let follow_on = action.event.clone();
+                card = card
+                    .action(&action.label)
+                    .on_action(move || st.fire_named_event(&follow_on));
+            }
+            let duration = if reaction.is_sticky() {
+                std::time::Duration::ZERO
+            } else {
+                std::time::Duration::from_secs_f32(reaction.duration_secs)
+            };
+            self.toasts.show(card, duration);
+        } else if fallback_debug {
+            self.toasts.show(
+                widgets::toast(format!("Event fired: {event_name}"))
+                    .variant(widgets::ToastVariant::Info),
+                std::time::Duration::from_secs(3),
+            );
         }
     }
 
@@ -1626,5 +1839,107 @@ mod tests {
         assert!(ok2);
         assert_eq!(count2, 0);
         assert!(preview.validation.result_untracked(&email_id).is_valid());
+    }
+
+    #[test]
+    fn preview_runs_guards_toasts_and_app_shortcuts() {
+        use crate::description::{
+            KeyboardShortcut, ShortcutModifier, ToastActionConfig, ToastReaction, ToastVariant,
+        };
+
+        let mut proj = Project::new("ReactPreview");
+        proj.confirmation_guards.insert(
+            "DeleteItem".into(),
+            ConfirmationGuard {
+                title: "Delete Item".into(),
+                message: "This cannot be undone.".into(),
+                variant: GuardVariant::Confirm,
+                confirm_label: Some("Delete".into()),
+                cancel_label: None,
+                destructive: true,
+                cancel_event: Some("DeleteCancelled".into()),
+            },
+        );
+        proj.toast_reactions.insert(
+            "DeleteItem".into(),
+            ToastReaction {
+                text: "Item deleted".into(),
+                variant: ToastVariant::Info,
+                duration_secs: 5.0,
+                action: Some(ToastActionConfig {
+                    label: "Undo".into(),
+                    event: "UndoDelete".into(),
+                }),
+            },
+        );
+        proj.toast_reactions.insert(
+            "DeleteCancelled".into(),
+            ToastReaction::new("Deletion cancelled"),
+        );
+        proj.confirmation_guards.insert(
+            "SaveFailed".into(),
+            ConfirmationGuard {
+                title: "Save Failed".into(),
+                message: "Offline".into(),
+                variant: GuardVariant::Alert,
+                confirm_label: Some("OK".into()),
+                cancel_label: None,
+                destructive: false,
+                cancel_event: None,
+            },
+        );
+        proj.keyboard_shortcuts.push(KeyboardShortcut::new(
+            "Delete",
+            vec![ShortcutModifier::Cmd],
+            "DeleteItem",
+        ));
+
+        let preview = PreviewState::new(Signal::new(proj));
+        preview.open_at(Some(0));
+
+        // HUD exposes Shortcuts button when app shortcuts exist.
+        let tree = ViewTree::new(preview.build()).expect("preview tree");
+        assert!(
+            tree.find_view_by_key("preview-shortcuts-btn").is_some(),
+            "Shortcuts button should appear in HUD"
+        );
+
+        // Pressing Cmd+Delete fires DeleteItem → opens Confirm guard (does NOT toast yet).
+        let primary_mods = Modifiers {
+            meta: cfg!(target_os = "macos"),
+            ctrl: !cfg!(target_os = "macos"),
+            shift: false,
+            alt: false,
+        };
+        assert!(preview.handle_shortcut_key(Key::Delete, primary_mods));
+        assert!(preview.guard_visible.get_untracked());
+        assert_eq!(
+            preview.active_guard.get_untracked().map(|g| g.event_name),
+            Some("DeleteItem".to_string())
+        );
+
+        // Cancel closes guard and chains cancel_event (`DeleteCancelled`).
+        preview.cancel_active_guard();
+        assert!(!preview.guard_visible.get_untracked());
+
+        // Confirm closes guard and shows configured toast.
+        preview.fire_named_event("DeleteItem");
+        assert!(preview.guard_visible.get_untracked());
+        preview.confirm_active_guard();
+        assert!(!preview.guard_visible.get_untracked());
+
+        // Alert guard opens and dismisses cleanly on Escape.
+        preview.fire_named_event("SaveFailed");
+        assert!(preview.guard_visible.get_untracked());
+        preview.handle_escape();
+        assert!(!preview.guard_visible.get_untracked());
+        assert!(preview.active.get_untracked());
+
+        // Cmd+/ toggles shortcut overlay and Escape closes it without exiting preview.
+        assert!(preview.handle_shortcut_key(Key::Slash, primary_mods));
+        assert!(preview.shortcut_overlay_visible.get_untracked());
+        preview.handle_escape();
+        assert!(!preview.shortcut_overlay_visible.get_untracked());
+        assert!(preview.active.get_untracked());
     }
 }

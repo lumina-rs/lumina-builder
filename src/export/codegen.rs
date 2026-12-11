@@ -26,7 +26,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::description::{
-    AppTheme, EventAction, NavMode, NavTransitionKind, Project, ThemeFileFormat, WidgetNode,
+    AppTheme, EventAction, GuardVariant, NavMode, NavTransitionKind, Project, ThemeFileFormat,
+    ToastVariant, WidgetNode,
 };
 
 use super::ExportError;
@@ -45,6 +46,7 @@ pub(super) struct RenderedFiles {
     pub(super) main_rs: String,
     pub(super) theme_file: Option<(String, String)>,
     pub(super) dark_theme_file: Option<(String, String)>,
+    pub(super) has_ui_state: bool,
 }
 
 /// Resolves every screen's events, then emits every file of the exported crate.
@@ -69,16 +71,18 @@ pub(super) fn render(project: &Project, idents: &IdentMap) -> Result<RenderedFil
     } else {
         (None, None)
     };
+    let has_ui_state = !resolved.ui_fields.is_empty();
     Ok(RenderedFiles {
         cargo_toml: cargo_toml(project, &crate_name),
         index_html: index_html(project, &crate_name),
         gitignore: gitignore(),
         crate_name,
         ui_rs: ui_rs(&resolved),
-        app_rs: app_rs(idents, !resolved.ui_fields.is_empty()),
-        main_rs: main_rs(project),
+        app_rs: app_rs(idents, has_ui_state),
+        main_rs: main_rs(project, &resolved.shortcuts),
         theme_file,
         dark_theme_file,
+        has_ui_state,
     })
 }
 
@@ -115,6 +119,42 @@ struct ResolvedScreen {
 struct ResolvedMaterial {
     fn_name: String,
     expr: String,
+}
+
+/// One resolved confirmation/alert guard for a reacting event (§1.18).
+struct ResolvedGuard {
+    signal_field: String,
+    title: String,
+    message: String,
+    variant: GuardVariant,
+    confirm_label: Option<String>,
+    cancel_label: Option<String>,
+    destructive: bool,
+    cancel_call: Option<String>,
+}
+
+/// One resolved toast notification for a reacting event (§1.17).
+struct ResolvedToast {
+    text: String,
+    variant: ToastVariant,
+    duration_secs: f32,
+    action: Option<(String, String)>,
+}
+
+/// One reacting named event lowered to its `fire_<h>` wrapper + optional guard/toast.
+struct ResolvedReaction {
+    event_name: String,
+    handler_fn: String,
+    wrapper_fn: String,
+    guard: Option<ResolvedGuard>,
+    toast: Option<ResolvedToast>,
+}
+
+/// One resolved app keyboard shortcut for `main.rs` (§1.19).
+struct ResolvedShortcut {
+    shortcut_expr: String,
+    label: String,
+    target_call: String,
 }
 
 /// Transition lowering plan for a project.
@@ -199,21 +239,24 @@ fn collect_visible_nav_transitions(
     }
 }
 
-/// Every screen resolved, plus the `UiState` the stateful widgets among them
-/// claimed, and any named project materials.
+/// Every screen resolved, plus the `UiState` the stateful widgets and
+/// reactions among them claimed, any named project materials, and app shortcuts.
 struct ResolvedProject {
     screens: Vec<ResolvedScreen>,
     ui_fields: Vec<UiField>,
     validated_fields: Vec<ValidatedField>,
     materials: Vec<ResolvedMaterial>,
+    reactions: Vec<ResolvedReaction>,
+    toast_host_field: Option<String>,
+    shortcuts: Vec<ResolvedShortcut>,
     /// Whether any widget lowered to a stand-in (design §8).
     placeholders: bool,
     transitions: TransitionPlan,
 }
 
 /// Lowers every screen's widget tree, in project order. Fails on the first
-/// broken navigation reference, unregistered handler, or event the widget has
-/// nowhere to attach (each carries the source screen for a clear diagnostic).
+/// broken navigation reference, unregistered handler, unknown shortcut key, or
+/// event the widget has nowhere to attach.
 fn resolve_screens(project: &Project, idents: &IdentMap) -> Result<ResolvedProject, ExportError> {
     let transitions = TransitionPlan::build(project, idents);
     let mut lowerer = Lowerer::new(project, idents, &transitions);
@@ -236,14 +279,135 @@ fn resolve_screens(project: &Project, idents: &IdentMap) -> Result<ResolvedProje
             })
         })
         .collect();
+
+    // Resolve reactions for every reachable named event that has a wrapper.
+    let mut reactions = Vec::new();
+    let mut any_toast = false;
+    for h in idents.handlers() {
+        let Some(ref wrapper_fn) = h.wrapper_fn else {
+            continue;
+        };
+        let guard = project.confirmation_guards.get(&h.name).map(|g| {
+            let signal_field = lowerer.claim_reaction_field(
+                &format!("{}_guard", h.fn_name),
+                "Signal<bool>",
+                "Signal::new(false)",
+            );
+            let cancel_call = g
+                .cancel_event
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .and_then(|ev| event_call_in_ui(idents, ev));
+            ResolvedGuard {
+                signal_field,
+                title: g.title.clone(),
+                message: g.message.clone(),
+                variant: g.variant,
+                confirm_label: g
+                    .confirm_label
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(ToString::to_string),
+                cancel_label: g
+                    .cancel_label
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(ToString::to_string),
+                destructive: g.destructive,
+                cancel_call,
+            }
+        });
+        let toast = project.toast_reactions.get(&h.name).map(|t| {
+            any_toast = true;
+            let action = t.action.as_ref().and_then(|a| {
+                if a.label.trim().is_empty() || a.event.trim().is_empty() {
+                    return None;
+                }
+                event_call_in_ui(idents, &a.event).map(|call| (a.label.clone(), call))
+            });
+            ResolvedToast {
+                text: t.text.clone(),
+                variant: t.variant,
+                duration_secs: t.duration_secs,
+                action,
+            }
+        });
+        if guard.is_some() || toast.is_some() {
+            reactions.push(ResolvedReaction {
+                event_name: h.name.clone(),
+                handler_fn: h.fn_name.clone(),
+                wrapper_fn: wrapper_fn.clone(),
+                guard,
+                toast,
+            });
+        }
+    }
+
+    let toast_host_field =
+        any_toast.then(|| lowerer.claim_reaction_field("toasts", "ToastHost", "ToastHost::new()"));
+
+    // Resolve app keyboard shortcuts for `main.rs`.
+    let mut shortcuts = Vec::with_capacity(project.keyboard_shortcuts.len());
+    for sc in &project.keyboard_shortcuts {
+        let Some((_, key_variant)) = sc.resolve_key() else {
+            return Err(ExportError::UnknownShortcutKey {
+                key: sc.key.clone(),
+                event: sc.event.clone(),
+            });
+        };
+        let target_call = if let Some(wrapper) = idents.wrapper_fn(&sc.event) {
+            format!("crate::ui::{wrapper}(&state)")
+        } else if let Some(handler) = idents.handler_fn(&sc.event) {
+            format!("crate::app::{handler}(&state)")
+        } else {
+            return Err(ExportError::UnresolvedHandler {
+                source_screen: "Keyboard Shortcuts".to_string(),
+                event_name: sc.display_string(),
+                action_name: sc.event.clone(),
+            });
+        };
+        let shortcut_expr = match sc.modifiers.as_slice() {
+            [] => format!("Shortcut::key_only(Key::{key_variant})"),
+            [m] => format!("Shortcut::new({}, Key::{key_variant})", m.rust_expr()),
+            many => {
+                let list = many
+                    .iter()
+                    .map(|m| m.rust_expr())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("Shortcut::with_modifiers([{list}], Key::{key_variant})")
+            }
+        };
+        shortcuts.push(ResolvedShortcut {
+            shortcut_expr,
+            label: sc.event.clone(),
+            target_call,
+        });
+    }
+
     Ok(ResolvedProject {
         screens,
         ui_fields: lowerer.fields().to_vec(),
         validated_fields: lowerer.validated_fields().to_vec(),
         materials,
+        reactions,
+        toast_host_field,
+        shortcuts,
         placeholders: lowerer.has_placeholders(),
         transitions,
     })
+}
+
+/// Returns the call expression inside `ui.rs` to trigger `event_name`
+/// (`fire_<h>(&state)` if reacting, else `crate::app::<h>(&state)`).
+fn event_call_in_ui(idents: &IdentMap, event_name: &str) -> Option<String> {
+    if let Some(wrapper) = idents.wrapper_fn(event_name) {
+        Some(format!("{wrapper}(&state)"))
+    } else {
+        idents
+            .handler_fn(event_name)
+            .map(|h| format!("crate::app::{h}(&state)"))
+    }
 }
 
 /// Lowers one event action to its closure pieces (design §4.4).
@@ -295,17 +459,22 @@ pub(super) fn lower_event(
             })
         }
         EventAction::Handler { name } => {
-            let handler =
-                idents
-                    .handler_fn(name)
-                    .ok_or_else(|| ExportError::UnresolvedHandler {
-                        source_screen: source_screen.to_string(),
-                        event_name: event_name.to_string(),
-                        action_name: name.clone(),
-                    })?;
+            let call = if let Some(wrapper) = idents.wrapper_fn(name) {
+                format!("{wrapper}(&state)")
+            } else {
+                let handler =
+                    idents
+                        .handler_fn(name)
+                        .ok_or_else(|| ExportError::UnresolvedHandler {
+                            source_screen: source_screen.to_string(),
+                            event_name: event_name.to_string(),
+                            action_name: name.clone(),
+                        })?;
+                format!("crate::app::{handler}(&state)")
+            };
             Ok(LoweredEvent {
                 binding: Some("let state = state.clone();".to_string()),
-                call: format!("crate::app::{handler}(&state)"),
+                call,
             })
         }
         EventAction::ToggleColorScheme => Ok(LoweredEvent {
@@ -413,7 +582,8 @@ fn extra_imports(body: &str) -> (String, String) {
 /// Emits `ui.rs`: the `Screen` enum, `UiState`, the `view` stack,
 /// `screen_label`, named material constructors, and one `{name}_view` per screen.
 fn ui_rs(resolved: &ResolvedProject) -> String {
-    let mut bodies = material_fns(resolved);
+    let mut bodies = reaction_wrapper_fns(resolved);
+    bodies.push_str(&material_fns(resolved));
     bodies.push_str(&screen_views(resolved));
     bodies.push_str(&validation_fns(resolved));
 
@@ -423,6 +593,9 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
         out.push_str(UI_HEADER_PLACEHOLDERS);
     }
     out.push('\n');
+    if resolved.toast_host_field.is_some() {
+        out.push_str("use std::time::Duration;\n\n");
+    }
     // Sorted the way `rustfmt` sorts a contiguous run of imports: `lumina`
     // before `lumina_ui`, and `prelude` before `theme` within it.
     let (lumina, lumina_ui_theme) = extra_imports(&bodies);
@@ -486,8 +659,27 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
     }
     out.push_str("        .screen_label(screen_label)\n");
     out.push_str("        .build()\n");
-    out.push_str("    // Overlay presentations (sheets, drawers, modals) attach here when you\n");
-    out.push_str("    // add them.\n");
+    let has_guards = resolved.reactions.iter().any(|r| r.guard.is_some());
+    if has_guards || resolved.toast_host_field.is_some() {
+        for reaction in &resolved.reactions {
+            if let Some(ref guard) = reaction.guard {
+                emit_guard_modal(
+                    &mut out,
+                    reaction,
+                    guard,
+                    resolved.toast_host_field.as_deref(),
+                );
+            }
+        }
+        if let Some(ref toast_field) = resolved.toast_host_field {
+            let _ = writeln!(out, "        .toasts(&state.ui.{toast_field})");
+        }
+    } else {
+        out.push_str(
+            "    // Overlay presentations (sheets, drawers, modals) attach here when you\n",
+        );
+        out.push_str("    // add them.\n");
+    }
     out.push_str("}\n\n");
 
     // screen_label().
@@ -540,6 +732,237 @@ fn emit_ui_state(out: &mut String, fields: &[UiField]) {
     out.push_str("        }\n");
     out.push_str("    }\n");
     out.push_str("}\n\n");
+}
+
+/// Emits one `pub fn fire_<h>(state: &AppState)` wrapper per reacting event.
+fn reaction_wrapper_fns(resolved: &ResolvedProject) -> String {
+    let mut out = String::new();
+    let toast_field = resolved.toast_host_field.as_deref();
+    for r in &resolved.reactions {
+        out.push('\n');
+        let _ = writeln!(
+            out,
+            "/// Fires the `{}` event with its configured reactions.",
+            escape_str(&r.event_name)
+        );
+        let _ = writeln!(out, "pub fn {}(state: &AppState) {{", r.wrapper_fn);
+        match r.guard.as_ref() {
+            Some(g) if g.variant == GuardVariant::Confirm => {
+                let _ = writeln!(out, "    state.ui.{}.set(true);", g.signal_field);
+            }
+            Some(g) => {
+                // Alert guard: handler (and any toast) runs first, then alert opens.
+                let _ = writeln!(out, "    crate::app::{}(state);", r.handler_fn);
+                if let (Some(t), Some(tf)) = (r.toast.as_ref(), toast_field) {
+                    let show = toast_show_expr(tf, t, "state");
+                    let _ = writeln!(out, "    {};", show.render(4));
+                }
+                let _ = writeln!(out, "    state.ui.{}.set(true);", g.signal_field);
+            }
+            None => {
+                let _ = writeln!(out, "    crate::app::{}(state);", r.handler_fn);
+                if let (Some(t), Some(tf)) = (r.toast.as_ref(), toast_field) {
+                    let show = toast_show_expr(tf, t, "state");
+                    let _ = writeln!(out, "    {};", show.render(4));
+                }
+            }
+        }
+        out.push_str("}\n");
+    }
+    out
+}
+
+/// Emits one `.modal(&state.ui.<field>, { ... })` attachment in `view()`.
+fn emit_guard_modal(
+    out: &mut String,
+    reaction: &ResolvedReaction,
+    guard: &ResolvedGuard,
+    toast_host_field: Option<&str>,
+) {
+    let ctor = match guard.variant {
+        GuardVariant::Confirm => "confirm_dialog",
+        GuardVariant::Alert => "alert_dialog",
+    };
+    let mut dialog = Expr::call(
+        ctor,
+        vec![
+            Expr::atom(format!("\"{}\"", escape_str(&guard.title))),
+            Expr::atom(format!("\"{}\"", escape_str(&guard.message))),
+        ],
+    );
+
+    match guard.variant {
+        GuardVariant::Confirm => {
+            if guard.destructive {
+                dialog = dialog.method("danger", vec![Expr::atom("true")]);
+            }
+            if let Some(ref lbl) = guard.confirm_label {
+                dialog = dialog.method(
+                    "confirm_label",
+                    vec![Expr::atom(format!("\"{}\"", escape_str(lbl)))],
+                );
+            }
+            if let Some(ref lbl) = guard.cancel_label {
+                dialog = dialog.method(
+                    "cancel_label",
+                    vec![Expr::atom(format!("\"{}\"", escape_str(lbl)))],
+                );
+            }
+            let mut confirm_stmts = vec![format!("crate::app::{}(&state);", reaction.handler_fn)];
+            if let (Some(t), Some(tf)) = (reaction.toast.as_ref(), toast_host_field) {
+                let show_expr = toast_show_expr(tf, t, "state");
+                // Render at the inner `on_confirm` block's true column (28) so
+                // width wrapping matches rustfmt, then strip the leading indent
+                // on continuation lines because `Expr::Block` prepends it.
+                let rendered = format!("{};", strip_continuation_indent(&show_expr.render(28), 28));
+                confirm_stmts.push(rendered);
+            }
+            let confirm_body = Expr::Block {
+                stmts: confirm_stmts,
+                tail: Box::new(Expr::atom(format!(
+                    "state.ui.{}.set(false)",
+                    guard.signal_field
+                ))),
+            };
+            dialog = dialog.method(
+                "on_confirm",
+                vec![Expr::Block {
+                    stmts: vec!["let state = state.clone();".to_string()],
+                    tail: Box::new(Expr::Closure {
+                        params: "move ||".to_string(),
+                        body: Box::new(confirm_body),
+                    }),
+                }],
+            );
+
+            let cancel_body = if let Some(ref cancel_call) = guard.cancel_call {
+                Expr::Block {
+                    stmts: vec![format!("{cancel_call};")],
+                    tail: Box::new(Expr::atom(format!(
+                        "state.ui.{}.set(false)",
+                        guard.signal_field
+                    ))),
+                }
+            } else {
+                Expr::atom(format!("state.ui.{}.set(false)", guard.signal_field))
+            };
+            dialog = dialog.method(
+                "on_cancel",
+                vec![Expr::Block {
+                    stmts: vec!["let state = state.clone();".to_string()],
+                    tail: Box::new(Expr::Closure {
+                        params: "move ||".to_string(),
+                        body: Box::new(cancel_body),
+                    }),
+                }],
+            );
+        }
+        GuardVariant::Alert => {
+            if let Some(ref lbl) = guard.confirm_label {
+                dialog = dialog.method(
+                    "ok_label",
+                    vec![Expr::atom(format!("\"{}\"", escape_str(lbl)))],
+                );
+            }
+            dialog = dialog.method(
+                "on_confirm",
+                vec![Expr::Block {
+                    stmts: vec!["let state = state.clone();".to_string()],
+                    tail: Box::new(Expr::Closure {
+                        params: "move ||".to_string(),
+                        body: Box::new(Expr::atom(format!(
+                            "state.ui.{}.set(false)",
+                            guard.signal_field
+                        ))),
+                    }),
+                }],
+            );
+        }
+    }
+
+    dialog = dialog.method0("build");
+    let modal_arg = Expr::Block {
+        stmts: vec!["let state = state.clone();".to_string()],
+        tail: Box::new(Expr::Closure {
+            params: "move ||".to_string(),
+            body: Box::new(dialog),
+        }),
+    };
+    let head = format!("        .modal(&state.ui.{}, ", guard.signal_field);
+    if head.len() < 100 {
+        let _ = writeln!(out, "{head}{})", modal_arg.render(8));
+    } else {
+        let _ = writeln!(out, "        .modal(");
+        let _ = writeln!(out, "            &state.ui.{},", guard.signal_field);
+        let _ = writeln!(out, "            {},", modal_arg.render(12));
+        out.push_str("        )\n");
+    }
+}
+
+/// Builds a `state.ui.<toasts>.show(toast(...), Duration::...)` expression.
+fn toast_show_expr(toast_host_field: &str, t: &ResolvedToast, state_ident: &str) -> Expr {
+    let mut card = Expr::call(
+        "toast",
+        vec![Expr::atom(format!("\"{}\"", escape_str(&t.text)))],
+    )
+    .method("variant", vec![Expr::atom(t.variant.rust_expr())]);
+
+    if let Some((ref label, ref action_call)) = t.action {
+        card = card
+            .method(
+                "action",
+                vec![Expr::atom(format!("\"{}\"", escape_str(label)))],
+            )
+            .method(
+                "on_action",
+                vec![Expr::Block {
+                    stmts: vec!["let state = state.clone();".to_string()],
+                    tail: Box::new(Expr::Closure {
+                        params: "move ||".to_string(),
+                        body: Box::new(Expr::atom(action_call.clone())),
+                    }),
+                }],
+            );
+    }
+
+    let duration = if t.duration_secs <= 0.0 {
+        Expr::atom("Duration::ZERO")
+    } else {
+        Expr::call(
+            "Duration::from_secs_f32",
+            vec![Expr::atom(format_f32_literal(t.duration_secs))],
+        )
+    };
+
+    Expr::call(
+        format!("{state_ident}.ui.{toast_host_field}.show"),
+        vec![card, duration],
+    )
+}
+
+fn format_f32_literal(v: f32) -> String {
+    let s = format!("{v}");
+    if s.contains('.') || s.contains('e') || s.contains('E') {
+        s
+    } else {
+        format!("{s}.0")
+    }
+}
+
+fn strip_continuation_indent(rendered: &str, indent: usize) -> String {
+    let prefix = " ".repeat(indent);
+    rendered
+        .lines()
+        .enumerate()
+        .map(|(i, line)| {
+            if i == 0 {
+                line
+            } else {
+                line.strip_prefix(&prefix).unwrap_or(line)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Emits one constructor function per named material in `Project::materials`.
@@ -824,7 +1247,7 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
 
 /// Emits `main.rs`: the module declarations and the `app(..).build(..).run()`
 /// glue, with Escape wired explicitly to navigation back (design §6).
-fn main_rs(project: &Project) -> String {
+fn main_rs(project: &Project, shortcuts: &[ResolvedShortcut]) -> String {
     let title = escape_str(&project.metadata.name);
     let (width, height) = window_size(project);
     let theme_ctor = theme_constructor(&project.app_theme);
@@ -914,6 +1337,29 @@ fn main_rs(project: &Project) -> String {
     out.push_str("                }\n");
     out.push_str("            }\n");
     out.push_str("        })\n");
+    for sc in shortcuts {
+        let label_lit = format!("\"{}\"", escape_str(&sc.label));
+        let block = Expr::Block {
+            stmts: vec!["let state = state.clone();".to_string()],
+            tail: Box::new(Expr::Closure {
+                params: "move ||".to_string(),
+                body: Box::new(Expr::atom(sc.target_call.clone())),
+            }),
+        };
+        let head = format!("        .shortcut({}, {label_lit}, ", sc.shortcut_expr);
+        // Matches rustfmt's `fn_call_width` (60) for the argument prefix before the
+        // trailing block, and `max_width` (100) for the opening line.
+        let args_prefix_len = sc.shortcut_expr.len() + 2 + label_lit.len() + 3;
+        if args_prefix_len <= 60 && head.len() < 100 {
+            let _ = writeln!(out, "{head}{})", block.render(8));
+        } else {
+            out.push_str("        .shortcut(\n");
+            let _ = writeln!(out, "            {},", sc.shortcut_expr);
+            let _ = writeln!(out, "            {label_lit},");
+            let _ = writeln!(out, "            {},", block.render(12));
+            out.push_str("        )\n");
+        }
+    }
     out.push_str("        .build({\n");
     out.push_str("            let state = state.clone();\n");
     out.push_str("            move |_cx| view(&state)\n");
@@ -1505,7 +1951,7 @@ mod tests {
             let mut project = Project::new("ThemeTest");
             project.appearance_mode = crate::description::AppearanceMode::Single;
             project.app_theme = theme.clone();
-            let main = main_rs(&project);
+            let main = main_rs(&project, &[]);
             assert!(
                 main.contains(
                     "#![cfg_attr(not(debug_assertions), windows_subsystem = \"windows\")]"
