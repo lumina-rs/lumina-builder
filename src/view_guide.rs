@@ -91,10 +91,18 @@ impl ViewGuideState {
         self.shared_settings.borrow().editor.seen_view_guide_count()
     }
 
-    /// Opens the guide popover for `mode` and marks `mode` as seen.
+    /// Opens the guide popover for `mode` on `Quick Start` and marks `mode` seen.
     pub fn open_for(&self, mode: WorkspaceMode) {
+        self.active_tab.set(0);
         self.mark_seen(mode);
         self.open.set(true);
+    }
+
+    /// Advances an already-open guide to `mode`, resetting to `Quick Start`
+    /// and marking `mode` as seen.
+    pub fn advance_to(&self, mode: WorkspaceMode) {
+        self.active_tab.set(0);
+        self.mark_seen(mode);
     }
 
     /// Closes the guide popover.
@@ -600,19 +608,28 @@ fn build_steps_rows(steps: &[&'static str], tc: &ThemeColors, small: TextMetrics
         .iter()
         .enumerate()
         .map(|(i, step)| {
-            let num_badge = label(format!("{}", i + 1))
-                .typography(small)
-                .color(tc.primary)
-                .weight(FontWeight::SemiBold)
-                .build()
-                .with_style(move |s| {
-                    s.min_width(18.0)
-                        .padding_vh(Space::Px(0.0), Space::Px(5.0))
+            // Wrap the digit label in a fixed square flex container so `.center()`
+            // centers the measured text glyph inside a true circle (`center()` on
+            // a leaf text node only affects child layout, not its own text).
+            let num_badge = View::new()
+                .key(format!("view-guide-step-badge-{}", i + 1))
+                .style(
+                    Style::new()
+                        .width(18.0)
+                        .height(18.0)
                         .center()
                         .background(tc.primary.with_alpha(0.14))
                         .corner_radius(Radius::Full)
-                        .flex_shrink(0.0)
-                });
+                        .flex_shrink(0.0),
+                )
+                .child(
+                    label(format!("{}", i + 1))
+                        .typography(small)
+                        .color(tc.primary)
+                        .weight(FontWeight::SemiBold)
+                        .build()
+                        .key(format!("view-guide-step-digit-{}", i + 1)),
+                );
 
             let text = label(*step)
                 .typography(small)
@@ -633,21 +650,28 @@ fn build_steps_rows(steps: &[&'static str], tc: &ThemeColors, small: TextMetrics
 fn build_zones_rows(zones: &[ZoneItem], tc: &ThemeColors, small: TextMetrics) -> Vec<View> {
     zones
         .iter()
-        .map(|z| {
-            let area_tag = label(z.area)
-                .typography(small)
-                .color(tc.text)
-                .weight(FontWeight::Medium)
-                .build()
-                .with_style(move |s| {
-                    s.min_width(54.0)
+        .enumerate()
+        .map(|(i, z)| {
+            let area_tag = View::new()
+                .key(format!("view-guide-zone-tag-{i}"))
+                .style(
+                    Style::new()
+                        .min_width(54.0)
                         .padding_vh(Space::Px(1.0), Space::Px(6.0))
                         .center()
                         .background(tc.background)
                         .border(1.0, tc.border)
                         .corner_radius(Radius::Sm)
-                        .flex_shrink(0.0)
-                });
+                        .flex_shrink(0.0),
+                )
+                .child(
+                    label(z.area)
+                        .typography(small)
+                        .color(tc.text)
+                        .weight(FontWeight::Medium)
+                        .build()
+                        .key(format!("view-guide-zone-label-{i}")),
+                );
 
             let detail = label(z.detail)
                 .typography(small)
@@ -715,7 +739,7 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
             .size(ControlSize::Small)
             .build()
             .on_click(move || {
-                next_state.mark_seen(next);
+                next_state.advance_to(next);
                 switch_mode(next);
             })
     } else {
@@ -956,6 +980,97 @@ mod tests {
                     tab_idx
                 );
             }
+        }
+    }
+
+    #[test]
+    fn switching_views_or_reopening_resets_tab_to_quick_start() {
+        let state = test_state();
+        state.open_for(WorkspaceMode::Screens);
+        state.set_tab(2);
+        assert_eq!(state.active_tab.get_untracked(), 2);
+
+        state.advance_to(WorkspaceMode::Flow);
+        assert_eq!(
+            state.active_tab.get_untracked(),
+            0,
+            "Next-view transition should reset to Quick Start"
+        );
+        assert!(!state.has_unseen(WorkspaceMode::Flow));
+
+        state.set_tab(2);
+        state.close();
+        state.open_for(WorkspaceMode::Theme);
+        assert_eq!(
+            state.active_tab.get_untracked(),
+            0,
+            "Reopening guide on another view should start on Quick Start"
+        );
+    }
+
+    #[test]
+    fn step_badges_and_zone_tags_center_their_text_children() {
+        let state = test_state();
+        let actions = noop_actions();
+
+        state.set_tab(0);
+        let mut steps_tree = ViewTree::new(build_guide_popover_content(
+            &state,
+            WorkspaceMode::Screens,
+            &actions,
+        ))
+        .expect("steps popover");
+        steps_tree
+            .compute_layout_with_text(1280.0, 900.0, &mut CharMeasurer)
+            .expect("layout");
+
+        for i in 1..=3 {
+            let (_, badge) = steps_tree
+                .view_by_key(&format!("view-guide-step-badge-{i}"))
+                .expect("step badge");
+            let (_, digit) = steps_tree
+                .view_by_key(&format!("view-guide-step-digit-{i}"))
+                .expect("step digit");
+            assert!(
+                (badge.width - 18.0).abs() < 0.5 && (badge.height - 18.0).abs() < 0.5,
+                "step badge {i} should be a 18x18 circle, got {}x{}",
+                badge.width,
+                badge.height
+            );
+            let badge_cx = badge.x + badge.width * 0.5;
+            let digit_cx = digit.x + digit.width * 0.5;
+            let badge_cy = badge.y + badge.height * 0.5;
+            let digit_cy = digit.y + digit.height * 0.5;
+            assert!(
+                (badge_cx - digit_cx).abs() <= 1.0 && (badge_cy - digit_cy).abs() <= 1.0,
+                "step digit {i} not centered in badge: badge=({badge_cx},{badge_cy}), digit=({digit_cx},{digit_cy})"
+            );
+        }
+
+        state.set_tab(1);
+        let mut zones_tree = ViewTree::new(build_guide_popover_content(
+            &state,
+            WorkspaceMode::Screens,
+            &actions,
+        ))
+        .expect("zones popover");
+        zones_tree
+            .compute_layout_with_text(1280.0, 900.0, &mut CharMeasurer)
+            .expect("layout");
+
+        for i in 0..3 {
+            let (_, tag) = zones_tree
+                .view_by_key(&format!("view-guide-zone-tag-{i}"))
+                .expect("zone tag");
+            let (_, lbl) = zones_tree
+                .view_by_key(&format!("view-guide-zone-label-{i}"))
+                .expect("zone label");
+            let tag_cx = tag.x + tag.width * 0.5;
+            let lbl_cx = lbl.x + lbl.width * 0.5;
+            assert!(
+                (tag_cx - lbl_cx).abs() <= 1.0,
+                "zone label {i} not horizontally centered in tag: tag_cx={tag_cx}, lbl_cx={lbl_cx}"
+            );
         }
     }
 }
