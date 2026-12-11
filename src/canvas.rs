@@ -418,6 +418,7 @@ struct SelectionFrameItem {
     has_tooltip: bool,
     has_validation: bool,
     has_states: bool,
+    repeater_count: Option<usize>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -2652,6 +2653,7 @@ impl CanvasState {
             is_root: bool,
             next_child: usize,
             child_views: Vec<View>,
+            repeater_ctx: Option<RepeaterSampleCtx<'a>>,
         }
 
         if root.hidden {
@@ -2663,6 +2665,7 @@ impl CanvasState {
             is_root: root_is_root,
             next_child: 0,
             child_views: Vec::with_capacity(effective_root.children.len()),
+            repeater_ctx: None,
         };
         let mut parents: Vec<Frame<'_>> = Vec::new();
 
@@ -2690,20 +2693,41 @@ impl CanvasState {
                     continue;
                 }
                 let child = raw_child.resolve_active(&active_states);
+                let child_repeater_ctx = if let Some(rep) = &current.node.repeater {
+                    Some(RepeaterSampleCtx {
+                        item_var: &rep.item_var,
+                        sample: rep.sample_item(0),
+                        copy_index: 0,
+                    })
+                } else {
+                    current.repeater_ctx
+                };
                 let next = Frame {
                     node: child,
                     is_root: false,
                     next_child: 0,
                     child_views: Vec::with_capacity(child.children.len()),
+                    repeater_ctx: child_repeater_ctx,
                 };
                 parents.push(std::mem::replace(&mut current, next));
                 continue;
             }
 
             if current.node.repeater.is_some() {
-                append_repeater_previews(current.node, &mut current.child_views, &ctx);
+                append_repeater_previews(
+                    current.node,
+                    &mut current.child_views,
+                    &ctx,
+                    Some(&self.selection),
+                );
             }
-            let view = self.node_view(current.node, current.child_views, &ctx, current.is_root);
+            let view = self.node_view(
+                current.node,
+                current.child_views,
+                &ctx,
+                current.is_root,
+                current.repeater_ctx,
+            );
             if let Some(mut parent) = parents.pop() {
                 parent.child_views.push(view);
                 current = parent;
@@ -2737,7 +2761,7 @@ impl CanvasState {
             .map(|c| self.render_node(c, app_theme))
             .collect();
         if node.repeater.is_some() {
-            append_repeater_previews(node, &mut views, &ctx);
+            append_repeater_previews(node, &mut views, &ctx, Some(&self.selection));
         }
         views
     }
@@ -2755,8 +2779,9 @@ impl CanvasState {
         child_views: Vec<View>,
         ctx: &RenderContext<'_>,
         is_root: bool,
+        repeater_ctx: Option<RepeaterSampleCtx<'_>>,
     ) -> View {
-        let widget_view = build_node_widget(node, child_views, ctx, is_root);
+        let widget_view = build_node_widget(node, child_views, ctx, is_root, repeater_ctx);
         self.wrap_node_view(node, widget_view, is_root)
     }
 
@@ -2818,6 +2843,9 @@ impl CanvasState {
                     has_tooltip: node.is_some_and(WidgetNode::has_tooltip),
                     has_validation: node.is_some_and(WidgetNode::has_validation),
                     has_states: is_state_root || node.is_some_and(WidgetNode::has_states),
+                    repeater_count: node
+                        .and_then(|n| n.repeater.as_ref())
+                        .map(RepeaterBinding::preview_len),
                 });
             }
         }
@@ -3351,7 +3379,7 @@ pub(crate) fn render_screen_with_theme(
         .get(screen_idx)
         .or_else(|| project.screens.first());
     let content = match screen {
-        Some(s) => render_preview_subtree(&s.root, &ctx),
+        Some(s) => render_preview_subtree(&s.root, &ctx, None),
         None => View::new(),
     };
     View::new()
@@ -3367,12 +3395,21 @@ pub(crate) fn render_screen_with_theme(
         .child(content)
 }
 
+/// Active repeater item context while rendering a template instance on canvas.
+#[derive(Clone, Copy)]
+struct RepeaterSampleCtx<'a> {
+    item_var: &'a str,
+    sample: Option<&'a serde_json::Value>,
+    copy_index: usize,
+}
+
 #[inline(never)]
 fn build_node_widget(
     node: &WidgetNode,
     child_views: Vec<View>,
     ctx: &RenderContext<'_>,
     is_root: bool,
+    repeater_ctx: Option<RepeaterSampleCtx<'_>>,
 ) -> View {
     let preview_validation = if ctx
         .error_preview
@@ -3391,13 +3428,18 @@ fn build_node_widget(
         None
     };
 
+    let bound_widget = repeater_ctx.and_then(|rctx| {
+        crate::description::resolve_bound_widget(node, rctx.item_var, rctx.sample, rctx.copy_index)
+    });
+    let effective_widget = bound_widget.as_ref().unwrap_or(&node.widget);
+
     // Render the widget visual (pointer-events disabled), themed with the app theme.
     // Empty containers get a placeholder instead of the invisible zero-sized widget.
-    let mut widget_view = if node.widget.is_container() && node.children.is_empty() {
-        build_empty_container_placeholder(node.widget.type_name(), ctx.theme)
+    let mut widget_view = if effective_widget.is_container() && node.children.is_empty() {
+        build_empty_container_placeholder(effective_widget.type_name(), ctx.theme)
     } else {
         render_widget_with_validation(
-            &node.widget,
+            effective_widget,
             &node.style,
             child_views,
             ctx,
@@ -3409,7 +3451,7 @@ fn build_node_widget(
     // height-constrained (root artboard, explicit height, or vertical grow).
     if is_root
         || node.style.height.is_some()
-        || (node.style.flex_grow.is_some() && node.widget.is_container())
+        || (node.style.flex_grow.is_some() && effective_widget.is_container())
     {
         widget_view = widget_view.with_style(|mut s| {
             s.flex_grow = 1.0;
@@ -3420,7 +3462,12 @@ fn build_node_widget(
 }
 
 #[inline(never)]
-fn append_repeater_previews(node: &WidgetNode, views: &mut Vec<View>, ctx: &RenderContext<'_>) {
+fn append_repeater_previews(
+    node: &WidgetNode,
+    views: &mut Vec<View>,
+    ctx: &RenderContext<'_>,
+    selection: Option<&Signal<HashSet<String>>>,
+) {
     let Some(repeater) = &node.repeater else {
         return;
     };
@@ -3428,12 +3475,18 @@ fn append_repeater_previews(node: &WidgetNode, views: &mut Vec<View>, ctx: &Rend
     #[cfg(feature = "profiler")]
     let repeater_start = Instant::now();
 
-    for i in 1..repeater.sample_count {
+    let count = repeater.preview_len();
+    for i in 1..count {
+        let rctx = RepeaterSampleCtx {
+            item_var: &repeater.item_var,
+            sample: repeater.sample_item(i),
+            copy_index: i,
+        };
         for child in &node.children {
             if child.hidden {
                 continue;
             }
-            views.push(preview_copy_view(child, i, ctx));
+            views.push(preview_copy_view(child, i, ctx, rctx, selection));
         }
     }
 
@@ -3462,17 +3515,23 @@ fn hidden_node_view() -> View {
 ///
 /// Iterative post-order so a repeater wrapping a maximally deep subtree keeps
 /// O(1) stack usage.
-fn render_preview_subtree(root: &WidgetNode, ctx: &RenderContext<'_>) -> View {
+fn render_preview_subtree(
+    root: &WidgetNode,
+    ctx: &RenderContext<'_>,
+    repeater_ctx: Option<RepeaterSampleCtx<'_>>,
+) -> View {
     struct Frame<'a> {
         node: &'a WidgetNode,
         next_child: usize,
         child_views: Vec<View>,
+        repeater_ctx: Option<RepeaterSampleCtx<'a>>,
     }
 
     let mut current = Frame {
         node: root,
         next_child: 0,
         child_views: Vec::with_capacity(root.children.len()),
+        repeater_ctx,
     };
     let mut parents: Vec<Frame<'_>> = Vec::new();
 
@@ -3490,16 +3549,26 @@ fn render_preview_subtree(root: &WidgetNode, ctx: &RenderContext<'_>) -> View {
         if current.next_child < current.node.children.len() {
             let child = &current.node.children[current.next_child];
             current.next_child += 1;
+            let child_rctx = if let Some(rep) = &current.node.repeater {
+                Some(RepeaterSampleCtx {
+                    item_var: &rep.item_var,
+                    sample: rep.sample_item(0),
+                    copy_index: 0,
+                })
+            } else {
+                current.repeater_ctx
+            };
             let next = Frame {
                 node: child,
                 next_child: 0,
                 child_views: Vec::with_capacity(child.children.len()),
+                repeater_ctx: child_rctx,
             };
             parents.push(std::mem::replace(&mut current, next));
             continue;
         }
 
-        let view = build_preview_node(current.node, current.child_views, ctx);
+        let view = build_preview_node(current.node, current.child_views, ctx, current.repeater_ctx);
         if let Some(mut parent) = parents.pop() {
             parent.child_views.push(view);
             current = parent;
@@ -3510,8 +3579,13 @@ fn render_preview_subtree(root: &WidgetNode, ctx: &RenderContext<'_>) -> View {
 }
 
 #[inline(never)]
-fn build_preview_node(node: &WidgetNode, child_views: Vec<View>, ctx: &RenderContext<'_>) -> View {
-    let widget_view = build_node_widget(node, child_views, ctx, false);
+fn build_preview_node(
+    node: &WidgetNode,
+    child_views: Vec<View>,
+    ctx: &RenderContext<'_>,
+    repeater_ctx: Option<RepeaterSampleCtx<'_>>,
+) -> View {
+    let widget_view = build_node_widget(node, child_views, ctx, false, repeater_ctx);
     wrap_preview_node(node, widget_view)
 }
 
@@ -3523,12 +3597,33 @@ fn wrap_preview_node(node: &WidgetNode, widget_view: View) -> View {
 }
 
 /// One faded copy of a repeater's template child, the `copy`th after the
-/// template itself.
+/// template itself. Clicking any preview copy selects the template node (§1.13).
 #[inline(never)]
-fn preview_copy_view(child: &WidgetNode, copy: usize, ctx: &RenderContext<'_>) -> View {
-    render_preview_subtree(child, ctx)
+fn preview_copy_view(
+    child: &WidgetNode,
+    copy: usize,
+    ctx: &RenderContext<'_>,
+    repeater_ctx: RepeaterSampleCtx<'_>,
+    selection: Option<&Signal<HashSet<String>>>,
+) -> View {
+    let mut view = render_preview_subtree(child, ctx, Some(repeater_ctx))
         .key(format!("rep-{}-{}", copy - 1, child.id.0))
-        .with_style(|s| s.opacity(0.4))
+        .with_style(|mut s| {
+            s.opacity = 0.6;
+            if selection.is_some() {
+                s.inert = false;
+            }
+            s
+        });
+    if let Some(sel) = selection {
+        let sel = sel.clone();
+        let template_id = child.id.0.clone();
+        view = view.on_click_event(move |_| {
+            sel.set(HashSet::from([template_id.clone()]));
+            EventResult::Consume
+        });
+    }
+    view
 }
 
 /// Computes the outer layout/flex style for a canvas selection wrapper so the
@@ -4452,7 +4547,11 @@ fn build_selection_overlay(viewport: Rect, items: &[SelectionFrameItem]) -> View
         if show_handles {
             children.extend(build_selection_handles(rx, ry, rect.width, rect.height));
         }
-        if item.has_tooltip || item.has_validation || item.has_states {
+        if item.has_tooltip
+            || item.has_validation
+            || item.has_states
+            || item.repeater_count.is_some()
+        {
             children.push(build_selection_badges(
                 i,
                 rx,
@@ -4461,6 +4560,7 @@ fn build_selection_overlay(viewport: Rect, items: &[SelectionFrameItem]) -> View
                 item.has_tooltip,
                 item.has_validation,
                 item.has_states,
+                item.repeater_count,
             ));
         }
     }
@@ -4537,8 +4637,9 @@ fn build_selection_handles(x: f32, y: f32, width: f32, height: f32) -> Vec<View>
 }
 
 /// Compact indicator pills anchored just above the top-right corner of a
-/// selected widget's frame when it carries states (§1.16), a tooltip (§1.20),
-/// or validation rules (§1.21).
+/// selected widget's frame when it carries a repeater (§1.13), states (§1.16),
+/// a tooltip (§1.20), or validation rules (§1.21).
+#[allow(clippy::too_many_arguments)]
 fn build_selection_badges(
     frame_idx: usize,
     x: f32,
@@ -4547,12 +4648,21 @@ fn build_selection_badges(
     has_tooltip: bool,
     has_validation: bool,
     has_states: bool,
+    repeater_count: Option<usize>,
 ) -> View {
     const BADGE_SIZE: f32 = 18.0;
     const BADGE_GAP: f32 = 3.0;
     let outset = SELECTION_PADDING + SELECTION_BORDER_WIDTH;
-    let count = usize::from(has_states) + usize::from(has_tooltip) + usize::from(has_validation);
-    let strip_w = count as f32 * BADGE_SIZE + (count.saturating_sub(1)) as f32 * BADGE_GAP;
+    let icon_count =
+        usize::from(has_states) + usize::from(has_tooltip) + usize::from(has_validation);
+    let rep_pill_w = repeater_count.map_or(0.0, |n| {
+        let digits = n.to_string().len() as f32;
+        (16.0 + digits * 7.0).max(26.0)
+    });
+    let total_pills = icon_count + usize::from(repeater_count.is_some());
+    let strip_w = icon_count as f32 * BADGE_SIZE
+        + rep_pill_w
+        + (total_pills.saturating_sub(1)) as f32 * BADGE_GAP;
     let left = (x + width + outset - strip_w).max(x - outset);
     let top = (y - outset - BADGE_SIZE - 4.0).max(2.0);
 
@@ -4572,7 +4682,35 @@ fn build_selection_badges(
             .child(widgets::icon(source).size(11.0).color(Color::WHITE).build())
     };
 
-    let mut pills = Vec::with_capacity(count);
+    let mut pills = Vec::with_capacity(total_pills);
+    if let Some(count) = repeater_count {
+        let key = if frame_idx == 0 {
+            "selection-badge-repeater".to_string()
+        } else {
+            format!("selection-badge-repeater-{frame_idx}")
+        };
+        pills.push(
+            View::new()
+                .key(key)
+                .style(
+                    Style::new()
+                        .height(BADGE_SIZE)
+                        .padding_vh(Space::Px(0.0), Space::Px(5.0))
+                        .background(SELECTION_COLOR)
+                        .corner_radius(Radius::Px(4.0))
+                        .row()
+                        .align(lumina::AlignItems::Center)
+                        .justify(lumina::JustifyContent::Center)
+                        .pointer_events_none(),
+                )
+                .child(
+                    label(format!("\u{00D7}{count}"))
+                        .font_size(10.0)
+                        .color(Color::WHITE)
+                        .build(),
+                ),
+        );
+    }
     if has_states {
         let key = if frame_idx == 0 {
             "selection-badge-states".to_string()
@@ -6872,5 +7010,52 @@ mod tests {
         assert!((inner_bounds.height - 50.0).abs() < 0.5, "{inner_bounds:?}");
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn repeater_selection_badge_and_sample_data_preview_count() {
+        let lbl = WidgetNode::new(Widget::Label {
+            text: "Static".into(),
+        })
+        .with_binding("text", "row.title");
+        let rep = WidgetNode::new(Widget::VStack { gap: Some(6.0) })
+            .with_repeater(RepeaterBinding {
+                collection: "state.rows".into(),
+                item_var: "row".into(),
+                key: Some("id".into()),
+                sample_data: Some(vec![
+                    serde_json::json!({ "id": 1, "title": "Alpha" }),
+                    serde_json::json!({ "id": 2, "title": "Beta" }),
+                    serde_json::json!({ "id": 3, "title": "Gamma" }),
+                ]),
+                sample_count: 1,
+            })
+            .with_child(lbl);
+        let rep_id = rep.id.0.clone();
+        let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(rep.clone());
+
+        let canvas = test_canvas();
+        canvas.project.update(|p| p.screens[0].root = root.clone());
+        let theme = test_theme();
+        // sample_data has 3 entries even though sample_count is 1.
+        assert_eq!(canvas.render_children(&rep, &theme).len(), 3);
+
+        canvas.selection.update(|s| {
+            s.insert(rep_id);
+        });
+        let view = canvas.build(&root, 400.0, 300.0, &theme);
+        let mut tree = ViewTree::new(view).expect("canvas tree");
+        tree.compute_layout(600.0, 400.0).expect("layout");
+        canvas.sync_selection_overlay(&mut tree);
+        let layer = tree
+            .overlay(SELECTION_OVERLAY_KEY)
+            .expect("selection overlay");
+        assert!(
+            layer
+                .tree
+                .find_view_by_key("selection-badge-repeater")
+                .is_some(),
+            "selecting a repeater container must render its ×N badge"
+        );
     }
 }

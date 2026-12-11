@@ -1172,7 +1172,15 @@ pub enum EventAction {
     /// Invokes a user-defined handler. `name` becomes a handler function
     /// `crate::app::{name}` (snake-cased) in the exported app, whose body the
     /// user writes — typically mutating a `Signal` on `AppState`.
-    Handler { name: String },
+    ///
+    /// When the widget lives inside a repeater template (§1.13), `item_args`
+    /// lists item field expressions (e.g., `["item.id"]`) forwarded as extra
+    /// arguments after `&state`.
+    Handler {
+        name: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        item_args: Vec<String>,
+    },
 
     /// Navigates to another screen in the project.
     ///
@@ -1217,6 +1225,16 @@ impl EventAction {
     pub fn handler(name: &str) -> Self {
         Self::Handler {
             name: name.to_string(),
+            item_args: Vec::new(),
+        }
+    }
+
+    /// Convenience constructor for a named-handler event with item-identity
+    /// payload arguments (§1.13).
+    pub fn handler_with_args(name: &str, item_args: Vec<String>) -> Self {
+        Self::Handler {
+            name: name.to_string(),
+            item_args,
         }
     }
 
@@ -1291,7 +1309,13 @@ impl EventAction {
 impl std::fmt::Display for EventAction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            EventAction::Handler { name } => write!(f, "{name}"),
+            EventAction::Handler { name, item_args } => {
+                if item_args.is_empty() {
+                    write!(f, "{name}")
+                } else {
+                    write!(f, "{name}({})", item_args.join(", "))
+                }
+            }
             EventAction::NavigateTo {
                 screen,
                 mode,
@@ -1356,10 +1380,52 @@ pub struct RepeaterBinding {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
 
+    /// Optional design-time preview items (§1.13). When present and non-empty,
+    /// its length drives the preview count and each item resolves bound
+    /// properties on template descendants.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_data: Option<Vec<serde_json::Value>>,
+
     /// How many template copies to show on the canvas when no sample data
     /// is provided.
     #[serde(default = "default_sample_count")]
     pub sample_count: usize,
+}
+
+impl RepeaterBinding {
+    /// Number of instances to render in canvas/preview: the length of
+    /// `sample_data` when non-empty, otherwise `sample_count`.
+    pub fn preview_len(&self) -> usize {
+        self.sample_data
+            .as_ref()
+            .filter(|items| !items.is_empty())
+            .map_or(self.sample_count, Vec::len)
+    }
+
+    /// Returns the sample JSON value for instance `index`, if `sample_data` is
+    /// populated and contains an entry at `index`.
+    pub fn sample_item(&self, index: usize) -> Option<&serde_json::Value> {
+        self.sample_data.as_ref().and_then(|items| items.get(index))
+    }
+
+    /// Sorted, deduplicated top-level field names observed across object
+    /// entries in `sample_data` (plus `key` if configured).
+    pub fn sample_field_names(&self) -> Vec<String> {
+        let mut keys = BTreeSet::new();
+        if let Some(k) = self.key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            keys.insert(k.to_string());
+        }
+        if let Some(items) = &self.sample_data {
+            for item in items {
+                if let Some(obj) = item.as_object() {
+                    for k in obj.keys() {
+                        keys.insert(k.clone());
+                    }
+                }
+            }
+        }
+        keys.into_iter().collect()
+    }
 }
 
 fn default_item_var() -> String {
@@ -1376,9 +1442,284 @@ impl Default for RepeaterBinding {
             collection: String::new(),
             item_var: default_item_var(),
             key: None,
+            sample_data: None,
             sample_count: default_sample_count(),
         }
     }
+}
+
+/// Resolves a binding expression (e.g. `"item.name"`, `"item.meta.count"`,
+/// or bare `"name"`) against one sample JSON item for a repeater whose loop
+/// variable is `item_var`.
+pub fn resolve_binding_value<'a>(
+    expr: &str,
+    item_var: &str,
+    sample: &'a serde_json::Value,
+) -> Option<&'a serde_json::Value> {
+    let trimmed = expr.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let var = item_var.trim();
+    if !var.is_empty() && trimmed == var {
+        return Some(sample);
+    }
+    let rel = if !var.is_empty() {
+        trimmed
+            .strip_prefix(var)
+            .and_then(|rest| rest.strip_prefix('.'))
+            .unwrap_or(trimmed)
+    } else {
+        trimmed
+    };
+    let mut cur = sample;
+    for seg in rel.split('.') {
+        let seg = seg.trim();
+        if seg.is_empty() {
+            return None;
+        }
+        cur = match cur {
+            serde_json::Value::Object(map) => map.get(seg)?,
+            serde_json::Value::Array(arr) => arr.get(seg.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    Some(cur)
+}
+
+/// Formats a resolved JSON sample value for display in a text-bearing widget
+/// or preview event log.
+pub fn json_value_to_display_string(val: &serde_json::Value) -> Option<String> {
+    match val {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        serde_json::Value::Bool(b) => Some(b.to_string()),
+        serde_json::Value::Null => None,
+        other => Some(other.to_string()),
+    }
+}
+
+/// Generates a design-time placeholder string for a bound text property when
+/// no `sample_data` entry resolves it (e.g. `"Item 1"`, `"Subtitle 2"`).
+fn binding_placeholder_string(expr: &str, copy_index: usize) -> String {
+    let leaf = expr.trim().rsplit('.').next().unwrap_or("").trim();
+    let n = copy_index + 1;
+    if leaf.is_empty() || matches!(leaf, "name" | "title" | "label" | "text" | "item") {
+        format!("Item {n}")
+    } else {
+        let mut chars = leaf.chars();
+        let prefix = match chars.next() {
+            Some(c) => format!("{}{}", c.to_ascii_uppercase(), chars.as_str()),
+            None => "Item".to_string(),
+        };
+        format!("{prefix} {n}")
+    }
+}
+
+/// Produces a [`Widget`] with any `node.bindings` resolved against `sample`
+/// (or numbered placeholders when `sample` is `None`). Returns `None` when the
+/// node has no bindings so callers can borrow `&node.widget` with zero clones.
+pub fn resolve_bound_widget(
+    node: &WidgetNode,
+    item_var: &str,
+    sample: Option<&serde_json::Value>,
+    copy_index: usize,
+) -> Option<Widget> {
+    if node.bindings.is_empty() {
+        return None;
+    }
+    let mut widget = node.widget.clone();
+    let resolve_str = |key: &str| -> Option<String> {
+        let expr = node.bindings.get(key)?.trim();
+        if expr.is_empty() {
+            return None;
+        }
+        if let Some(item) = sample
+            && let Some(v) = resolve_binding_value(expr, item_var, item)
+            && let Some(s) = json_value_to_display_string(v)
+        {
+            return Some(s);
+        }
+        Some(binding_placeholder_string(expr, copy_index))
+    };
+    let resolve_f32 = |key: &str| -> Option<f32> {
+        let expr = node.bindings.get(key)?.trim();
+        let item = sample?;
+        let val = resolve_binding_value(expr, item_var, item)?.as_f64()? as f32;
+        val.is_finite().then_some(val)
+    };
+    let resolve_bool = |key: &str| -> Option<bool> {
+        let expr = node.bindings.get(key)?.trim();
+        let item = sample?;
+        resolve_binding_value(expr, item_var, item)?.as_bool()
+    };
+
+    match &mut widget {
+        Widget::Label { text } | Widget::RichLabel { text } => {
+            if let Some(s) = resolve_str("text") {
+                *text = s;
+            }
+        }
+        Widget::Button { text, icon, .. } => {
+            if let Some(s) = resolve_str("text") {
+                *text = s;
+            }
+            if let Some(s) = resolve_str("icon") {
+                *icon = Some(s);
+            }
+        }
+        Widget::Checkbox { label, checked } => {
+            if let Some(s) = resolve_str("label") {
+                *label = s;
+            }
+            if let Some(b) = resolve_bool("checked") {
+                *checked = b;
+            }
+        }
+        Widget::Toggle { label, on } => {
+            if let Some(s) = resolve_str("label") {
+                *label = s;
+            }
+            if let Some(b) = resolve_bool("on") {
+                *on = b;
+            }
+        }
+        Widget::Slider {
+            min,
+            max,
+            value,
+            step,
+        } => {
+            if let Some(v) = resolve_f32("min") {
+                *min = v;
+            }
+            if let Some(v) = resolve_f32("max") {
+                *max = v;
+            }
+            if let Some(v) = resolve_f32("value") {
+                *value = v;
+            }
+            if let Some(v) = resolve_f32("step") {
+                *step = Some(v);
+            }
+        }
+        Widget::TextInput { placeholder, value }
+        | Widget::TextArea {
+            placeholder, value, ..
+        } => {
+            if let Some(s) = resolve_str("value") {
+                *value = s;
+            }
+            if let Some(s) = resolve_str("placeholder") {
+                *placeholder = s;
+            }
+        }
+        Widget::NumberInput {
+            value,
+            min,
+            max,
+            step,
+            ..
+        } => {
+            if let Some(v) = resolve_f32("value") {
+                *value = v;
+            }
+            if let Some(v) = resolve_f32("min") {
+                *min = Some(v);
+            }
+            if let Some(v) = resolve_f32("max") {
+                *max = Some(v);
+            }
+            if let Some(v) = resolve_f32("step") {
+                *step = Some(v);
+            }
+        }
+        Widget::Select { placeholder, .. } => {
+            if let Some(s) = resolve_str("placeholder") {
+                *placeholder = s;
+            }
+        }
+        Widget::ProgressBar { value, label } => {
+            if let Some(v) = resolve_f32("value") {
+                *value = v;
+            }
+            if let Some(s) = resolve_str("label") {
+                *label = Some(s);
+            }
+        }
+        Widget::Badge { text, .. } => {
+            if let Some(s) = resolve_str("text") {
+                *text = s;
+            }
+        }
+        Widget::Chip { text, selected } => {
+            if let Some(s) = resolve_str("text") {
+                *text = s;
+            }
+            if let Some(b) = resolve_bool("selected") {
+                *selected = b;
+            }
+        }
+        Widget::Icon { name, size, color } => {
+            if let Some(s) = resolve_str("name") {
+                *name = s;
+            }
+            if let Some(v) = resolve_f32("size") {
+                *size = Some(v);
+            }
+            if let Some(s) = resolve_str("color") {
+                *color = Some(ColorValue(s));
+            }
+        }
+        Widget::IconButton { icon, label, size } => {
+            if let Some(s) = resolve_str("icon") {
+                *icon = s;
+            }
+            if let Some(s) = resolve_str("label") {
+                *label = s;
+            }
+            if let Some(v) = resolve_f32("size") {
+                *size = Some(v);
+            }
+        }
+        Widget::Image { source, alt, .. } => {
+            if let Some(s) = resolve_str("source") {
+                *source = s;
+            }
+            if let Some(s) = resolve_str("alt") {
+                *alt = s;
+            }
+        }
+        Widget::Spinner { size, label } => {
+            if let Some(v) = resolve_f32("size") {
+                *size = Some(v);
+            }
+            if let Some(s) = resolve_str("label") {
+                *label = Some(s);
+            }
+        }
+        Widget::Custom { properties, .. } => {
+            for (prop_key, expr) in &node.bindings {
+                let expr = expr.trim();
+                if expr.is_empty() {
+                    continue;
+                }
+                if let Some(item) = sample
+                    && let Some(val) = resolve_binding_value(expr, item_var, item)
+                {
+                    properties.insert(prop_key.clone(), val.clone());
+                } else {
+                    properties.insert(
+                        prop_key.clone(),
+                        serde_json::Value::String(binding_placeholder_string(expr, copy_index)),
+                    );
+                }
+            }
+        }
+        _ => {}
+    }
+
+    Some(widget)
 }
 
 // =============================================================================
@@ -2460,6 +2801,13 @@ pub struct WidgetNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeater: Option<RepeaterBinding>,
 
+    /// Data-bound property expressions (§1.13): property key (e.g. `"text"`,
+    /// `"value"`, `"checked"`) mapped to an item field expression (e.g.
+    /// `"item.name"`). Only meaningful inside a repeater template; unbound
+    /// properties fall back to the static fields on `widget`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bindings: BTreeMap<String, String>,
+
     /// Optional hover tooltip configuration (§1.20).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tooltip: Option<TooltipConfig>,
@@ -2571,6 +2919,7 @@ impl WidgetNode {
             hidden: false,
             style: NodeStyle::default(),
             repeater: None,
+            bindings: BTreeMap::new(),
             tooltip: None,
             validation: Vec::new(),
             validation_trigger: ValidationTrigger::default(),
@@ -2749,6 +3098,7 @@ impl WidgetNode {
             || self.hidden != other.hidden
             || self.style != other.style
             || self.repeater != other.repeater
+            || self.bindings != other.bindings
             || self.tooltip != other.tooltip
             || self.validation != other.validation
             || self.validation_trigger != other.validation_trigger
@@ -2884,6 +3234,42 @@ impl WidgetNode {
     pub fn with_repeater(mut self, repeater: RepeaterBinding) -> Self {
         self.repeater = Some(repeater);
         self
+    }
+
+    /// Binds a widget property key (e.g., `"text"`, `"value"`) to an item
+    /// expression (e.g., `"item.name"`) inside a repeater template (§1.13).
+    pub fn with_binding(mut self, prop: impl Into<String>, expr: impl Into<String>) -> Self {
+        self.bindings.insert(prop.into(), expr.into());
+        self
+    }
+
+    /// Returns the innermost enclosing ancestor's [`RepeaterBinding`] for
+    /// `target_id` (excluding `target_id` itself, since a repeater container is
+    /// not inside its own template).
+    pub fn ancestor_repeater(&self, target_id: &str) -> Option<&RepeaterBinding> {
+        self.find_ancestor_repeater(target_id, None)
+    }
+
+    fn find_ancestor_repeater<'a>(
+        &'a self,
+        target_id: &str,
+        current: Option<&'a RepeaterBinding>,
+    ) -> Option<&'a RepeaterBinding> {
+        if self.id.0 == target_id {
+            return current;
+        }
+        let next = self.repeater.as_ref().or(current);
+        for child in &self.children {
+            if let Some(found) = child.find_ancestor_repeater(target_id, next) {
+                return Some(found);
+            }
+        }
+        for variant in self.states.values() {
+            if let Some(found) = variant.find_ancestor_repeater(target_id, current) {
+                return Some(found);
+            }
+        }
+        None
     }
 
     /// Adds a named-handler event binding.
@@ -3985,7 +4371,7 @@ impl Project {
     /// `node`, formatted for display (used to auto-populate §1.20 tooltips).
     pub fn auto_shortcut_hint_for_node(&self, node: &WidgetNode) -> Option<String> {
         for action in node.events.values() {
-            if let EventAction::Handler { name } = action
+            if let EventAction::Handler { name, .. } = action
                 && let Some(sc) = self.shortcut_for_event(name)
             {
                 return Some(sc.display_string());
@@ -4099,7 +4485,7 @@ fn collect_visible_handler_events(node: &WidgetNode, out: &mut BTreeSet<String>)
         return;
     }
     for action in node.events.values() {
-        if let EventAction::Handler { name } = action
+        if let EventAction::Handler { name, .. } = action
             && !name.trim().is_empty()
         {
             out.insert(name.clone());
@@ -4125,7 +4511,7 @@ fn collect_widgets_firing_event(
     if node
         .events
         .values()
-        .any(|a| matches!(a, EventAction::Handler { name } if name == event))
+        .any(|a| matches!(a, EventAction::Handler { name, .. } if name == event))
     {
         out.push((screen_name.to_string(), node.display_name().to_string()));
     }
@@ -6004,5 +6390,72 @@ mod tests {
         for id in cloned_root.all_ids() {
             assert!(!orig_ids.contains(&id), "cloned ID {id} collided");
         }
+    }
+
+    #[test]
+    fn repeater_sample_data_and_binding_resolution() {
+        let lbl = WidgetNode::new(Widget::Label {
+            text: "Static".into(),
+        })
+        .with_binding("text", "item.meta.title");
+        let lbl_id = lbl.id.0.clone();
+
+        let rep_node = WidgetNode::new(Widget::VStack { gap: Some(8.0) })
+            .with_repeater(RepeaterBinding {
+                collection: "state.rows".into(),
+                item_var: "item".into(),
+                key: Some("id".into()),
+                sample_data: Some(vec![
+                    serde_json::json!({ "id": "r1", "meta": { "title": "First" } }),
+                    serde_json::json!({ "id": "r2", "meta": { "title": "Second" } }),
+                ]),
+                sample_count: 5,
+            })
+            .with_child(lbl.clone());
+        let rep_id = rep_node.id.0.clone();
+
+        let rep = rep_node.repeater.as_ref().unwrap();
+        assert_eq!(rep.preview_len(), 2);
+        assert_eq!(rep.sample_field_names(), vec!["id", "meta"]);
+        assert!(rep_node.ancestor_repeater(&rep_id).is_none());
+        assert_eq!(
+            rep_node
+                .ancestor_repeater(&lbl_id)
+                .map(|r| r.item_var.as_str()),
+            Some("item")
+        );
+
+        let resolved_sample =
+            resolve_bound_widget(&lbl, "item", rep.sample_item(1), 1).expect("bound");
+        assert_eq!(
+            resolved_sample,
+            Widget::Label {
+                text: "Second".into()
+            }
+        );
+
+        let resolved_placeholder =
+            resolve_bound_widget(&lbl, "item", None, 2).expect("placeholder");
+        assert_eq!(
+            resolved_placeholder,
+            Widget::Label {
+                text: "Item 3".into()
+            }
+        );
+
+        // Round-trip serialization preserves sample_data, bindings, and item_args.
+        let mut btn = WidgetNode::new(Widget::Button {
+            text: "Go".into(),
+            variant: ButtonVariant::Primary,
+            icon: None,
+        });
+        btn.events.insert(
+            "on_click".into(),
+            EventAction::handler_with_args("SelectRow", vec!["item.id".into()]),
+        );
+        let root = rep_node.with_child(btn);
+        let json = serde_json::to_string(&root).unwrap();
+        let back: WidgetNode = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, root);
     }
 }

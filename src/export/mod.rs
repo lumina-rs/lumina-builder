@@ -2763,4 +2763,147 @@ mod tests {
         let _ = std::fs::remove_dir_all(&proj_dir);
         let _ = std::fs::remove_dir_all(&export_dir);
     }
+
+    #[test]
+    fn repeater_export_with_bindings_item_args_and_rustfmt() {
+        use crate::description::{
+            ButtonVariant, ConfirmationGuard, EventAction, GuardVariant, RepeaterBinding,
+            ToastReaction, ToastVariant, Widget, WidgetNode,
+        };
+
+        let mut project = Project::new("RepeaterApp");
+        let row = WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+            .with_name("Param Row")
+            .with_child(
+                WidgetNode::new(Widget::Label {
+                    text: "Label".into(),
+                })
+                .with_binding("text", "param.name"),
+            )
+            .with_child(
+                WidgetNode::new(Widget::Slider {
+                    min: 0.0,
+                    max: 1.0,
+                    value: 0.5,
+                    step: None,
+                })
+                .with_binding("value", "param.value")
+                .with_binding("min", "param.min")
+                .with_binding("max", "param.max")
+                .with_event("on_change", "ParamChanged"),
+            )
+            .with_child(
+                WidgetNode::new(Widget::Checkbox {
+                    label: "Active".into(),
+                    checked: false,
+                })
+                .with_binding("label", "param.name")
+                .with_binding("checked", "param.enabled"),
+            )
+            .with_child({
+                let mut btn = WidgetNode::new(Widget::Button {
+                    text: "Delete".into(),
+                    variant: ButtonVariant::Danger,
+                    icon: None,
+                });
+                btn.events.insert(
+                    "on_click".into(),
+                    EventAction::handler_with_args("DeleteParam", vec!["param.id".into()]),
+                );
+                btn
+            });
+
+        let repeater = WidgetNode::new(Widget::VStack { gap: Some(12.0) })
+            .with_name("Parameters")
+            .with_repeater(RepeaterBinding {
+                collection: "state.parameters".into(),
+                item_var: "param".into(),
+                key: Some("id".into()),
+                sample_data: Some(vec![
+                    serde_json::json!({
+                        "id": "p1",
+                        "name": "Gain",
+                        "value": 0.75,
+                        "min": 0.0,
+                        "max": 1.0,
+                        "enabled": true
+                    }),
+                    serde_json::json!({
+                        "id": "p2",
+                        "name": "Cutoff",
+                        "value": 0.3,
+                        "min": 0.0,
+                        "max": 1.0,
+                        "enabled": false
+                    }),
+                ]),
+                sample_count: 3,
+            })
+            .with_child(row);
+
+        project.screens[0].root =
+            WidgetNode::new(Widget::VStack { gap: Some(16.0) }).with_child(repeater);
+        project.confirmation_guards.insert(
+            "DeleteParam".into(),
+            ConfirmationGuard {
+                title: "Delete parameter?".into(),
+                message: "This cannot be undone.".into(),
+                variant: GuardVariant::Confirm,
+                confirm_label: Some("Delete".into()),
+                cancel_label: None,
+                destructive: true,
+                cancel_event: None,
+            },
+        );
+        project.toast_reactions.insert(
+            "DeleteParam".into(),
+            ToastReaction {
+                text: "Parameter removed".into(),
+                variant: ToastVariant::Info,
+                duration_secs: 3.0,
+                action: None,
+            },
+        );
+
+        let generated = generate(&project).unwrap();
+        assert!(generated.ui_rs.contains(".parameters"));
+        assert!(generated.ui_rs.contains(".iter()"));
+        assert!(generated.ui_rs.contains(".map(|param|"));
+        assert!(generated.ui_rs.contains(".collect::<Vec<_>>()"));
+        assert!(generated.ui_rs.contains("label(&param.name)"));
+        assert!(generated.ui_rs.contains("slider(&param.value)"));
+        assert!(generated.ui_rs.contains(".range(param.min, param.max)"));
+        assert!(
+            generated
+                .ui_rs
+                .contains("checkbox(param.enabled, &param.name)")
+        );
+        assert!(generated.ui_rs.contains(".key(format!(\"{}\", param.id))"));
+        assert!(generated.ui_rs.contains("let id = param.id.clone();"));
+        assert!(
+            generated
+                .ui_rs
+                .contains("fire_delete_param(&state, id.clone())")
+        );
+        assert!(generated.app_rs.contains("pub struct ParamItem"));
+        assert!(generated.app_rs.contains("pub parameters: Vec<ParamItem>"));
+        assert!(
+            generated
+                .app_rs
+                .contains("pub fn delete_param(_state: &AppState, _id: String)")
+        );
+
+        for (name, src) in [
+            ("ui.rs", &generated.ui_rs),
+            ("app.rs", &generated.app_rs),
+            ("main.rs", &generated.main_rs),
+        ] {
+            if let Some(formatted) = rustfmt(src) {
+                assert_eq!(
+                    src, &formatted,
+                    "repeater export {name} must be rustfmt-clean"
+                );
+            }
+        }
+    }
 }

@@ -32,7 +32,7 @@ use crate::description::{
 
 use super::ExportError;
 use super::expr::Expr;
-use super::idents::{IdentMap, NodeStateIdent, crate_slug};
+use super::idents::{HandlerParam, IdentMap, NodeStateIdent, crate_slug, item_arg_capture_names};
 use super::tree::{
     ExportAssetEntry, LoweredTree, Lowerer, UiField, ValidatedField, ValidatedInputKind,
 };
@@ -232,6 +232,7 @@ struct ResolvedMaterial {
 /// One resolved confirmation/alert guard for a reacting event (§1.18).
 struct ResolvedGuard {
     signal_field: String,
+    args_field: Option<String>,
     title: String,
     message: String,
     variant: GuardVariant,
@@ -254,6 +255,7 @@ struct ResolvedReaction {
     event_name: String,
     handler_fn: String,
     wrapper_fn: String,
+    params: Vec<HandlerParam>,
     guard: Option<ResolvedGuard>,
     toast: Option<ResolvedToast>,
 }
@@ -493,6 +495,26 @@ fn resolve_screens(
                 "Signal<bool>",
                 "Signal::new(false)",
             );
+            let args_field =
+                (g.variant == GuardVariant::Confirm && !h.params.is_empty()).then(|| {
+                    let tuple_ty = if h.params.len() == 1 {
+                        h.params[0].ty.clone()
+                    } else {
+                        format!(
+                            "({})",
+                            h.params
+                                .iter()
+                                .map(|p| p.ty.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    };
+                    lowerer.claim_reaction_field(
+                        &format!("{}_guard_args", h.fn_name),
+                        &format!("Signal<Option<{tuple_ty}>>"),
+                        "Signal::new(None)",
+                    )
+                });
             let cancel_call = g
                 .cancel_event
                 .as_deref()
@@ -500,6 +522,7 @@ fn resolve_screens(
                 .and_then(|ev| event_call_in_ui(idents, ev));
             ResolvedGuard {
                 signal_field,
+                args_field,
                 title: g.title.clone(),
                 message: g.message.clone(),
                 variant: g.variant,
@@ -537,6 +560,7 @@ fn resolve_screens(
                 event_name: h.name.clone(),
                 handler_fn: h.fn_name.clone(),
                 wrapper_fn: wrapper_fn.clone(),
+                params: h.params.clone(),
                 guard,
                 toast,
             });
@@ -754,9 +778,31 @@ pub(super) fn lower_event(
                 })
             }
         }
-        EventAction::Handler { name } => {
+        EventAction::Handler { name, item_args } => {
+            let mut bindings = vec!["let state = state.clone();".to_string()];
+            let non_empty_args: Vec<&str> = item_args
+                .iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let capture_names = item_arg_capture_names(item_args);
+            for (cap, expr) in capture_names.iter().zip(non_empty_args.iter()) {
+                bindings.push(format!("let {cap} = {expr}.clone();"));
+            }
+            let call_args = if capture_names.is_empty() {
+                "&state".to_string()
+            } else {
+                format!(
+                    "&state, {}",
+                    capture_names
+                        .iter()
+                        .map(|c| format!("{c}.clone()"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
             let call = if let Some(wrapper) = idents.wrapper_fn(name) {
-                format!("{wrapper}(&state)")
+                format!("{wrapper}({call_args})")
             } else {
                 let handler =
                     idents
@@ -766,10 +812,10 @@ pub(super) fn lower_event(
                             event_name: event_name.to_string(),
                             action_name: name.clone(),
                         })?;
-                format!("crate::app::{handler}(&state)")
+                format!("crate::app::{handler}({call_args})")
             };
             Ok(LoweredEvent {
-                bindings: vec!["let state = state.clone();".to_string()],
+                bindings,
                 pre_stmts: Vec::new(),
                 call,
                 block_body: false,
@@ -1098,7 +1144,7 @@ fn emit_ui_state(out: &mut String, fields: &[UiField]) {
     out.push_str("}\n\n");
 }
 
-/// Emits one `pub fn fire_<h>(state: &AppState)` wrapper per reacting event.
+/// Emits one `pub fn fire_<h>(state: &AppState, ...)` wrapper per reacting event.
 fn reaction_wrapper_fns(resolved: &ResolvedProject) -> String {
     let mut out = String::new();
     let toast_field = resolved.toast_host_field.as_deref();
@@ -1109,14 +1155,53 @@ fn reaction_wrapper_fns(resolved: &ResolvedProject) -> String {
             "/// Fires the `{}` event with its configured reactions.",
             escape_str(&r.event_name)
         );
-        let _ = writeln!(out, "pub fn {}(state: &AppState) {{", r.wrapper_fn);
+        let sig_params = if r.params.is_empty() {
+            "state: &AppState".to_string()
+        } else {
+            format!(
+                "state: &AppState, {}",
+                r.params
+                    .iter()
+                    .map(|p| format!("{}: {}", p.param_name, p.ty))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        let forward_args = if r.params.is_empty() {
+            "state".to_string()
+        } else {
+            format!(
+                "state, {}",
+                r.params
+                    .iter()
+                    .map(|p| p.param_name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        let _ = writeln!(out, "pub fn {}({sig_params}) {{", r.wrapper_fn);
         match r.guard.as_ref() {
             Some(g) if g.variant == GuardVariant::Confirm => {
+                if let Some(ref af) = g.args_field {
+                    let tuple_val = if r.params.len() == 1 {
+                        r.params[0].param_name.clone()
+                    } else {
+                        format!(
+                            "({})",
+                            r.params
+                                .iter()
+                                .map(|p| p.param_name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    };
+                    let _ = writeln!(out, "    state.ui.{af}.set(Some({tuple_val}));");
+                }
                 let _ = writeln!(out, "    state.ui.{}.set(true);", g.signal_field);
             }
             Some(g) => {
                 // Alert guard: handler (and any toast) runs first, then alert opens.
-                let _ = writeln!(out, "    crate::app::{}(state);", r.handler_fn);
+                let _ = writeln!(out, "    crate::app::{}({forward_args});", r.handler_fn);
                 if let (Some(t), Some(tf)) = (r.toast.as_ref(), toast_field) {
                     let show = toast_show_expr(tf, t, "state");
                     let _ = writeln!(out, "    {};", show.render(4));
@@ -1124,7 +1209,7 @@ fn reaction_wrapper_fns(resolved: &ResolvedProject) -> String {
                 let _ = writeln!(out, "    state.ui.{}.set(true);", g.signal_field);
             }
             None => {
-                let _ = writeln!(out, "    crate::app::{}(state);", r.handler_fn);
+                let _ = writeln!(out, "    crate::app::{}({forward_args});", r.handler_fn);
                 if let (Some(t), Some(tf)) = (r.toast.as_ref(), toast_field) {
                     let show = toast_show_expr(tf, t, "state");
                     let _ = writeln!(out, "    {};", show.render(4));
@@ -1328,7 +1413,33 @@ fn emit_guard_modal(
                     vec![Expr::atom(format!("\"{}\"", escape_str(lbl)))],
                 );
             }
-            let mut confirm_stmts = vec![format!("crate::app::{}(&state);", reaction.handler_fn)];
+            let mut confirm_stmts = if let Some(ref af) = guard.args_field {
+                let pat = if reaction.params.len() == 1 {
+                    reaction.params[0].param_name.clone()
+                } else {
+                    format!(
+                        "({})",
+                        reaction
+                            .params
+                            .iter()
+                            .map(|p| p.param_name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                };
+                let args = reaction
+                    .params
+                    .iter()
+                    .map(|p| p.param_name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                vec![format!(
+                    "if let Some({pat}) = state.ui.{af}.get_untracked() {{\n    crate::app::{}(&state, {args});\n}}",
+                    reaction.handler_fn
+                )]
+            } else {
+                vec![format!("crate::app::{}(&state);", reaction.handler_fn)]
+            };
             if let (Some(t), Some(tf)) = (reaction.toast.as_ref(), toast_host_field) {
                 let show_expr = toast_show_expr(tf, t, "state");
                 // Render at the inner `on_confirm` block's true column (28) so
@@ -1700,6 +1811,12 @@ fn emit_read_value_stmt(out: &mut String, f: &ValidatedField, var: &str) -> Stri
 /// grows `UiState` in `ui.rs` and leaves this scaffold alone.
 fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
     let start_variant = idents.start().map(|s| s.variant.as_str()).unwrap_or("");
+    let repeaters = idents.repeater_scaffolds();
+    let needs_prelude = repeaters.iter().any(|r| {
+        r.fields.iter().any(|f| {
+            f.ty.starts_with("Signal<") || f.ty == "TextFieldState" || f.ty == "NumberInputState"
+        })
+    });
 
     let mut out = String::new();
     out.push_str("//! Application state and event handlers - scaffolded once, yours to edit.\n");
@@ -1709,11 +1826,26 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
     out.push_str("//! and fill in the event handlers below. On re-export the builder only\n");
     out.push_str("//! reports changes here (new or removed events, a moved start screen); it\n");
     out.push_str("//! never edits your code.\n\n");
-    out.push_str("use lumina_ui::NavPath;\n\n");
+    if needs_prelude {
+        out.push_str("use lumina_ui::NavPath;\n");
+        out.push_str("use lumina_ui::prelude::*;\n\n");
+    } else {
+        out.push_str("use lumina_ui::NavPath;\n\n");
+    }
     if has_ui_state {
         out.push_str("use crate::ui::{Screen, UiState};\n\n");
     } else {
         out.push_str("use crate::ui::Screen;\n\n");
+    }
+
+    for rep in repeaters {
+        let _ = writeln!(out, "/// One item in `AppState::{}`.", rep.field_name);
+        out.push_str("#[derive(Clone)]\n");
+        let _ = writeln!(out, "pub struct {} {{", rep.struct_name);
+        for f in &rep.fields {
+            let _ = writeln!(out, "    pub {}: {},", f.name, f.ty);
+        }
+        out.push_str("}\n\n");
     }
 
     out.push_str("/// The application state. Every field is a cheap, cloneable handle (a\n");
@@ -1728,6 +1860,14 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
         out.push_str("    /// The designed controls' values, generated from the design. Read\n");
         out.push_str("    /// them here; the builder regenerates the struct, never this field.\n");
         out.push_str("    pub ui: UiState,\n");
+    }
+    for rep in repeaters {
+        let _ = writeln!(
+            out,
+            "    /// Collection backing the `{}` repeater.",
+            rep.field_name
+        );
+        let _ = writeln!(out, "    pub {}: Vec<{}>,", rep.field_name, rep.struct_name);
     }
     out.push_str("    // Your fields go below (use `Signal<T>` for reactive state); re-export\n");
     out.push_str("    // never touches them.\n");
@@ -1744,6 +1884,9 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
     if has_ui_state {
         out.push_str("            ui: UiState::new(),\n");
     }
+    for rep in repeaters {
+        let _ = writeln!(out, "            {}: Vec::new(),", rep.field_name);
+    }
     out.push_str("        }\n");
     out.push_str("    }\n");
     out.push_str("}\n");
@@ -1759,7 +1902,20 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
         for handler in handlers {
             out.push('\n');
             let _ = writeln!(out, "/// Handles the `{}` event.", handler.name);
-            let _ = writeln!(out, "pub fn {}(_state: &AppState) {{", handler.fn_name);
+            let params_str = if handler.params.is_empty() {
+                "_state: &AppState".to_string()
+            } else {
+                format!(
+                    "_state: &AppState, {}",
+                    handler
+                        .params
+                        .iter()
+                        .map(|p| format!("_{}: {}", p.param_name, p.ty))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            let _ = writeln!(out, "pub fn {}({params_str}) {{", handler.fn_name);
             let _ = writeln!(out, "    // TODO: handle {}", handler.name);
             out.push_str("}\n");
         }

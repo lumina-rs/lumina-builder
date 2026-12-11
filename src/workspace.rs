@@ -644,6 +644,48 @@ fn tasks_screen() -> WidgetNode {
                                     collection: "state.tasks".into(),
                                     item_var: "task".into(),
                                     key: Some("id".into()),
+                                    sample_data: Some(vec![
+                                        serde_json::json!({
+                                            "id": "t1",
+                                            "title": "Finalize design tokens",
+                                            "done": false,
+                                            "assignee": "Alex Chen",
+                                            "status": "In Progress",
+                                            "tag": "Design"
+                                        }),
+                                        serde_json::json!({
+                                            "id": "t2",
+                                            "title": "Wire repeater data bindings",
+                                            "done": true,
+                                            "assignee": "Sam Patel",
+                                            "status": "Done",
+                                            "tag": "Builder"
+                                        }),
+                                        serde_json::json!({
+                                            "id": "t3",
+                                            "title": "Audit keyboard shortcuts",
+                                            "done": false,
+                                            "assignee": "Maya Lin",
+                                            "status": "Review",
+                                            "tag": "UX"
+                                        }),
+                                        serde_json::json!({
+                                            "id": "t4",
+                                            "title": "Ship custom widget manifests",
+                                            "done": false,
+                                            "assignee": "Jordan Wu",
+                                            "status": "Queued",
+                                            "tag": "Export"
+                                        }),
+                                        serde_json::json!({
+                                            "id": "t5",
+                                            "title": "Verify dark-theme contrast",
+                                            "done": true,
+                                            "assignee": "Alex Chen",
+                                            "status": "Done",
+                                            "tag": "A11y"
+                                        }),
+                                    ]),
                                     sample_count: 5,
                                 })
                                 .with_style(NodeStyle {
@@ -663,6 +705,8 @@ fn tasks_screen() -> WidgetNode {
                                                 label: "Finalize design tokens".into(),
                                                 checked: false,
                                             })
+                                            .with_binding("label", "task.title")
+                                            .with_binding("checked", "task.done")
                                             .with_event("on_change", "toggle_task"),
                                         )
                                         .with_child(WidgetNode::new(Widget::Spacer {
@@ -672,20 +716,27 @@ fn tasks_screen() -> WidgetNode {
                                             WidgetNode::new(Widget::Label {
                                                 text: "Alex Chen".into(),
                                             })
+                                            .with_binding("text", "task.assignee")
                                             .with_style(NodeStyle {
                                                 text_tier: Some(DescTextTier::Caption),
                                                 opacity: Some(0.68),
                                                 ..Default::default()
                                             }),
                                         )
-                                        .with_child(WidgetNode::new(Widget::Badge {
-                                            text: "In Progress".into(),
-                                            variant: BadgeVariant::Warning,
-                                        }))
-                                        .with_child(WidgetNode::new(Widget::Chip {
-                                            text: "Design".into(),
-                                            selected: false,
-                                        })),
+                                        .with_child(
+                                            WidgetNode::new(Widget::Badge {
+                                                text: "In Progress".into(),
+                                                variant: BadgeVariant::Warning,
+                                            })
+                                            .with_binding("text", "task.status"),
+                                        )
+                                        .with_child(
+                                            WidgetNode::new(Widget::Chip {
+                                                text: "Design".into(),
+                                                selected: false,
+                                            })
+                                            .with_binding("text", "task.tag"),
+                                        ),
                                 ),
                         ),
                 ),

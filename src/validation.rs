@@ -396,7 +396,7 @@ fn check_screen<'a>(screen: &'a Screen, ids: &mut HashSet<&'a str>, problems: &m
 fn preview_copies(node: &WidgetNode) -> usize {
     node.repeater
         .as_ref()
-        .map_or(1, |repeater| repeater.sample_count.max(1))
+        .map_or(1, |repeater| repeater.preview_len().max(1))
 }
 
 /// How many arrays and objects `value` opens, itself included.
@@ -744,6 +744,15 @@ impl Checker<'_> {
 
     fn repeater(&mut self, repeater: &RepeaterBinding) {
         self.count("sample_count", repeater.sample_count, PREVIEW_COUNT);
+        if let Some(items) = &repeater.sample_data {
+            self.count("sample_data.len", items.len(), PREVIEW_COUNT);
+            let deepest = items.iter().map(json_depth).max().unwrap_or(0);
+            if deepest > MAX_JSON_DEPTH {
+                self.report(format!(
+                    "sample_data nests {deepest} levels deep; the limit is {MAX_JSON_DEPTH}"
+                ));
+            }
+        }
     }
 
     fn validation_rules(&mut self, rules: &[ValidationRule]) {
