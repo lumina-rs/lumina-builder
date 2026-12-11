@@ -16,3 +16,12 @@ path = "src/main.rs"
 [dependencies]
 lumina = { package = "lumina-engine", path = "../lumina" }
 lumina-ui = { path = "../lumina-ui" }
+
+# Cargo ignores [profile.release] in dependencies, so every app crate sets its
+# own flags for lean native and WebAssembly release bundles.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

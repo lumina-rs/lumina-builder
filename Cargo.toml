@@ -53,11 +53,16 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
-# A panic ends the process where it happens. Nothing catches one, the web build
-# aborts whatever is set here, and the reactive graph is not coherent after a
-# panic has crossed it.
+# Cargo ignores [profile.release] in dependency crates, so the app sets its own
+# release optimization flags for both native and WebAssembly bundles. A panic
+# ends the process where it happens (nothing catches one, web aborts regardless,
+# and the reactive graph is not coherent after a panic has crossed it).
 [profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
 panic = "abort"
+strip = "symbols"
 
 [lints.rust]
 # `forbid`, not `deny`: no `#[allow]` inside the crate can lift it, and the

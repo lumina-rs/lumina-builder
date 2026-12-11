@@ -1087,6 +1087,18 @@ fn cargo_toml(project: &Project, crate_name: &str) -> String {
     } else {
         out.push_str("lumina-ui = { path = \"../lumina-ui\" }\n");
     }
+
+    out.push('\n');
+    out.push_str(
+        "# Cargo ignores [profile.release] in dependencies, so every app crate sets its\n",
+    );
+    out.push_str("# own flags for lean native and WebAssembly release bundles.\n");
+    out.push_str("[profile.release]\n");
+    out.push_str("opt-level = \"s\"\n");
+    out.push_str("lto = \"fat\"\n");
+    out.push_str("codegen-units = 1\n");
+    out.push_str("panic = \"abort\"\n");
+    out.push_str("strip = \"symbols\"\n");
     out
 }
 
