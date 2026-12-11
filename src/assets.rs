@@ -1212,6 +1212,7 @@ pub struct LoadedImage {
     pub bytes: Arc<[u8]>,
     pub kind: ImageKind,
     pub byte_len: usize,
+    pub dimensions: Option<(u32, u32)>,
 }
 
 /// Resolution status of a `Widget::Image` source path.
@@ -1323,10 +1324,12 @@ impl AssetStore {
                     ImageKind::Raster
                 };
                 let byte_len = raw.len();
+                let dimensions = parse_image_dimensions(&raw, kind);
                 let loaded = LoadedImage {
                     bytes: Arc::from(raw),
                     kind,
                     byte_len,
+                    dimensions,
                 };
                 self.images.insert(
                     path,
@@ -1485,6 +1488,359 @@ pub fn render_icon_by_name(registry: &IconRegistry, name: &str, size: f32, color
     icon(IconSource::glyph(ch)).size(size).color(color).build()
 }
 
+/// Reads the intrinsic `(width, height)` in pixels from an image file on disk.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn image_dimensions_from_file(path: &Path) -> Option<(u32, u32)> {
+    let raw = std::fs::read(path).ok()?;
+    let kind = if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+        || is_svg_bytes(&raw)
+    {
+        ImageKind::Svg
+    } else {
+        ImageKind::Raster
+    };
+    parse_image_dimensions(&raw, kind)
+}
+
+/// Computes initial widget dimensions from an image's intrinsic pixel size,
+/// keeping exact dimensions when within `max_extent` and scaling proportionally
+/// (preserving aspect ratio) when larger.
+pub fn image_initial_dimensions(
+    dimensions: Option<(u32, u32)>,
+    max_extent: (f32, f32),
+) -> (f32, f32) {
+    let Some((iw, ih)) = dimensions.filter(|&(w, h)| w > 0 && h > 0) else {
+        return (160.0, 110.0);
+    };
+    let (w, h) = (iw as f32, ih as f32);
+    let max_w = max_extent.0.max(1.0);
+    let max_h = max_extent.1.max(1.0);
+    if w <= max_w && h <= max_h {
+        (w, h)
+    } else {
+        let scale = (max_w / w).min(max_h / h);
+        ((w * scale).round().max(1.0), (h * scale).round().max(1.0))
+    }
+}
+
+/// Parses intrinsic `(width, height)` pixel dimensions from common raster formats
+/// (PNG, JPEG, GIF, WebP, BMP, ICO) and SVG `viewBox` / `width`+`height` headers.
+#[cfg(any(not(target_arch = "wasm32"), test))]
+pub fn parse_image_dimensions(bytes: &[u8], kind: ImageKind) -> Option<(u32, u32)> {
+    match kind {
+        ImageKind::Svg => parse_svg_dimensions(bytes),
+        ImageKind::Raster => parse_png_dimensions(bytes)
+            .or_else(|| parse_gif_dimensions(bytes))
+            .or_else(|| parse_webp_dimensions(bytes))
+            .or_else(|| parse_jpeg_dimensions(bytes))
+            .or_else(|| parse_bmp_dimensions(bytes))
+            .or_else(|| parse_ico_dimensions(bytes)),
+    }
+}
+
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn parse_png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    const PNG_SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    if bytes.len() < 24 || &bytes[..8] != PNG_SIG || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn parse_gif_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 10 || (&bytes[..6] != b"GIF87a" && &bytes[..6] != b"GIF89a") {
+        return None;
+    }
+    let w = u32::from(u16::from_le_bytes([bytes[6], bytes[7]]));
+    let h = u32::from(u16::from_le_bytes([bytes[8], bytes[9]]));
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn parse_bmp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 26 || &bytes[..2] != b"BM" {
+        return None;
+    }
+    let w = i32::from_le_bytes([bytes[18], bytes[19], bytes[20], bytes[21]]).unsigned_abs();
+    let h = i32::from_le_bytes([bytes[22], bytes[23], bytes[24], bytes[25]]).unsigned_abs();
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn parse_ico_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 22 || &bytes[..4] != b"\x00\x00\x01\x00" {
+        return None;
+    }
+    let count = usize::from(u16::from_le_bytes([bytes[4], bytes[5]]));
+    let mut best: Option<(u32, u32)> = None;
+    for idx in 0..count {
+        let base = 6 + idx * 16;
+        if base + 2 > bytes.len() {
+            break;
+        }
+        let w = if bytes[base] == 0 {
+            256
+        } else {
+            u32::from(bytes[base])
+        };
+        let h = if bytes[base + 1] == 0 {
+            256
+        } else {
+            u32::from(bytes[base + 1])
+        };
+        if best.is_none_or(|(bw, bh)| w * h > bw * bh) {
+            best = Some((w, h));
+        }
+    }
+    best
+}
+
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn parse_webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 30 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
+        return None;
+    }
+    match &bytes[12..16] {
+        b"VP8X" => {
+            let w = 1
+                + (u32::from(bytes[24])
+                    | (u32::from(bytes[25]) << 8)
+                    | (u32::from(bytes[26]) << 16));
+            let h = 1
+                + (u32::from(bytes[27])
+                    | (u32::from(bytes[28]) << 8)
+                    | (u32::from(bytes[29]) << 16));
+            Some((w, h))
+        }
+        b"VP8 " => {
+            if bytes.len() < 30 || &bytes[23..26] != b"\x9d\x01\x2a" {
+                return None;
+            }
+            let w = u32::from(u16::from_le_bytes([bytes[26], bytes[27]]) & 0x3FFF);
+            let h = u32::from(u16::from_le_bytes([bytes[28], bytes[29]]) & 0x3FFF);
+            (w > 0 && h > 0).then_some((w, h))
+        }
+        b"VP8L" => {
+            if bytes.len() < 25 || bytes[20] != 0x2F {
+                return None;
+            }
+            let bits = u32::from_le_bytes([bytes[21], bytes[22], bytes[23], bytes[24]]);
+            let w = (bits & 0x3FFF) + 1;
+            let h = ((bits >> 14) & 0x3FFF) + 1;
+            Some((w, h))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn parse_jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return None;
+    }
+    let mut i = 2usize;
+    while i + 3 < bytes.len() {
+        while i < bytes.len() && bytes[i] != 0xFF {
+            i += 1;
+        }
+        while i < bytes.len() && bytes[i] == 0xFF {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let marker = bytes[i];
+        i += 1;
+        // Standalone markers without length payloads.
+        if marker == 0xD9 || marker == 0xDA {
+            break;
+        }
+        if marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
+            continue;
+        }
+        if i + 2 > bytes.len() {
+            break;
+        }
+        let seg_len = usize::from(u16::from_be_bytes([bytes[i], bytes[i + 1]]));
+        if seg_len < 2 || i + seg_len > bytes.len() {
+            break;
+        }
+        let is_sof = matches!(
+            marker,
+            0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF
+        );
+        if is_sof && seg_len >= 7 && i + 7 <= bytes.len() {
+            let h = u32::from(u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]));
+            let w = u32::from(u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]));
+            if w > 0 && h > 0 {
+                return Some((w, h));
+            }
+        }
+        i += seg_len;
+    }
+    None
+}
+
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn parse_svg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let lower = text.to_ascii_lowercase();
+    let svg_start = lower.find("<svg")?;
+    let svg_end = lower[svg_start..].find('>')? + svg_start;
+    let tag = &text[svg_start..=svg_end];
+
+    let width = extract_svg_attr(tag, "width").and_then(parse_svg_number);
+    let height = extract_svg_attr(tag, "height").and_then(parse_svg_number);
+    if let (Some(w), Some(h)) = (width, height)
+        && w > 0.0
+        && h > 0.0
+    {
+        return Some((w.round().max(1.0) as u32, h.round().max(1.0) as u32));
+    }
+
+    if let Some(vb) = extract_svg_attr(tag, "viewBox").or_else(|| extract_svg_attr(tag, "viewbox"))
+    {
+        let nums: Vec<f32> = vb
+            .split(|c: char| c.is_ascii_whitespace() || c == ',')
+            .filter(|s| !s.is_empty())
+            .filter_map(|s| s.parse::<f32>().ok())
+            .collect();
+        if nums.len() == 4 && nums[2] > 0.0 && nums[3] > 0.0 {
+            return Some((
+                nums[2].round().max(1.0) as u32,
+                nums[3].round().max(1.0) as u32,
+            ));
+        }
+    }
+    None
+}
+
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn extract_svg_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let lower = tag.to_ascii_lowercase();
+    let needle = format!("{name}=").to_ascii_lowercase();
+    let mut search_from = 0usize;
+    while let Some(rel) = lower[search_from..].find(&needle) {
+        let pos = search_from + rel;
+        let boundary_ok = pos == 0
+            || tag.as_bytes()[pos - 1].is_ascii_whitespace()
+            || tag.as_bytes()[pos - 1] == b'<';
+        let after = pos + needle.len();
+        if boundary_ok && after < tag.len() {
+            let quote = tag.as_bytes()[after];
+            if quote == b'"' || quote == b'\'' {
+                let start = after + 1;
+                if let Some(end_rel) = tag[start..].find(quote as char) {
+                    return Some(&tag[start..start + end_rel]);
+                }
+            }
+        }
+        search_from = after;
+    }
+    None
+}
+
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn parse_svg_number(raw: &str) -> Option<f32> {
+    let trimmed = raw.trim();
+    if trimmed.ends_with('%') {
+        return None;
+    }
+    let num = trimmed.trim_end_matches("px").trim();
+    num.parse::<f32>()
+        .ok()
+        .filter(|v| v.is_finite() && *v > 0.0)
+}
+
+/// How [`render_image_view`] sizes its returned `View` on each axis.
+#[derive(Debug, Clone, Copy)]
+pub struct ImageBoxSizing {
+    pub width: lumina::Dimension,
+    pub height: lumina::Dimension,
+}
+
+impl ImageBoxSizing {
+    /// Fixed pixel box (thumbnails in Inspector and Asset Sidebar).
+    pub fn fixed(width: f32, height: f32) -> Self {
+        Self {
+            width: lumina::Dimension::Px(width),
+            height: lumina::Dimension::Px(height),
+        }
+    }
+
+    /// Sizing for a canvas `Widget::Image` rendered inside its outer selection
+    /// wrapper (which carries `style.width`, `style.height`, and `flex_grow`).
+    ///
+    /// Axes controlled by the wrapper fill `100%` so resizing the widget in the
+    /// Inspector immediately resizes the image and re-applies `ImageFit`.
+    pub fn for_canvas_node(
+        style: &crate::description::NodeStyle,
+        status: &ImageAssetStatus,
+    ) -> Self {
+        let dims = match status {
+            ImageAssetStatus::Loaded(loaded) => loaded.dimensions,
+            _ => None,
+        };
+        let (nat_w, nat_h) = image_initial_dimensions(dims, (360.0, 360.0));
+        let grows = style.flex_grow.is_some_and(|g| g > 0.0);
+
+        let width = if style.width.is_some() || grows {
+            lumina::Dimension::Percent(100.0)
+        } else if let Some(lumina::Dimension::Px(h)) = style.height {
+            lumina::Dimension::Px((h * nat_w / nat_h).round().max(1.0))
+        } else {
+            lumina::Dimension::Px(nat_w)
+        };
+
+        let height = if style.height.is_some() || grows {
+            lumina::Dimension::Percent(100.0)
+        } else if let Some(lumina::Dimension::Px(w)) = style.width {
+            lumina::Dimension::Px((w * nat_h / nat_w).round().max(1.0))
+        } else {
+            lumina::Dimension::Px(nat_h)
+        };
+
+        Self { width, height }
+    }
+
+    /// Intrinsic fallback dimensions for Live Preview, where `apply_outer_layout_style`
+    /// overwrites explicit `style.width` / `style.height` directly on the image view.
+    pub fn for_preview_node(
+        style: &crate::description::NodeStyle,
+        status: &ImageAssetStatus,
+    ) -> Self {
+        let dims = match status {
+            ImageAssetStatus::Loaded(loaded) => loaded.dimensions,
+            _ => None,
+        };
+        let (nat_w, nat_h) = image_initial_dimensions(dims, (360.0, 360.0));
+        let w = match (style.width, style.height) {
+            (Some(w), _) => w,
+            (None, Some(lumina::Dimension::Px(h))) => {
+                lumina::Dimension::Px((h * nat_w / nat_h).round().max(1.0))
+            }
+            (None, _) => lumina::Dimension::Px(nat_w),
+        };
+        let h = match (style.width, style.height) {
+            (_, Some(h)) => h,
+            (Some(lumina::Dimension::Px(w)), None) => {
+                lumina::Dimension::Px((w * nat_h / nat_w).round().max(1.0))
+            }
+            (_, None) => lumina::Dimension::Px(nat_h),
+        };
+        Self {
+            width: w,
+            height: h,
+        }
+    }
+}
+
 /// Renders a `Widget::Image` (or thumbnail preview) from its [`ImageAssetStatus`].
 #[allow(clippy::too_many_arguments)]
 pub fn render_image_view(
@@ -1494,7 +1850,7 @@ pub fn render_image_view(
     fit: Option<ImageFit>,
     tint: Option<&ColorValue>,
     corner_radius: Option<f32>,
-    default_size: (f32, f32),
+    sizing: ImageBoxSizing,
     theme: &dyn Theme,
 ) -> View {
     let tc = theme.colors();
@@ -1502,30 +1858,32 @@ pub fn render_image_view(
     let resolved_tint = tint.and_then(ColorValue::to_color);
     let lumina_fit = to_lumina_fit(fit);
 
+    let apply_sizing = move |mut s: Style| -> Style {
+        s.width = sizing.width;
+        s.height = sizing.height;
+        s.min_width = lumina::Dimension::Px(0.0);
+        s.min_height = lumina::Dimension::Px(0.0);
+        s
+    };
+
     match status {
         ImageAssetStatus::Loaded(loaded) => {
             let mut view = match loaded.kind {
                 ImageKind::Raster => {
                     let mut img = image_bytes(loaded.bytes.clone())
                         .fit(lumina_fit)
-                        .corner_radius(radius)
-                        .width(default_size.0)
-                        .height(default_size.1);
+                        .corner_radius(radius);
                     if !alt.is_empty() {
                         img = img.alt(alt);
                     }
-                    img.build()
+                    img.build().with_style(apply_sizing)
                 }
                 ImageKind::Svg => {
                     let mut v = View::new()
                         .svg_image(loaded.bytes.clone(), false)
                         .image_fit(lumina_fit)
                         .role(Role::Image)
-                        .with_style(|s| {
-                            s.width(default_size.0)
-                                .height(default_size.1)
-                                .corner_radius(radius)
-                        });
+                        .with_style(|s| apply_sizing(s).corner_radius(radius));
                     if !alt.is_empty() {
                         v = v.label(alt);
                     }
@@ -1550,9 +1908,7 @@ pub fn render_image_view(
             };
             View::new()
                 .style(
-                    Style::new()
-                        .width(default_size.0)
-                        .height(default_size.1)
+                    apply_sizing(Style::new())
                         .background(tc.error.with_alpha(0.08))
                         .border(1.0, tc.error.with_alpha(0.6))
                         .corner_radius(radius)
@@ -1578,9 +1934,7 @@ pub fn render_image_view(
             let caption = if alt.is_empty() { "Image" } else { alt };
             View::new()
                 .style(
-                    Style::new()
-                        .width(default_size.0)
-                        .height(default_size.1)
+                    apply_sizing(Style::new())
                         .background(tc.surface)
                         .border(1.0, tc.border)
                         .corner_radius(radius)
@@ -1640,15 +1994,29 @@ pub fn render_image_thumbnail(
     theme: &dyn Theme,
 ) -> View {
     let tc = theme.colors();
-    let preview = render_image_view(status, source, "", fit, tint, corner_radius, size, theme);
+    let preview = render_image_view(
+        status,
+        source,
+        "",
+        fit,
+        tint,
+        corner_radius,
+        ImageBoxSizing::fixed(size.0, size.1),
+        theme,
+    );
     let meta_text = match status {
-        ImageAssetStatus::Loaded(loaded) => {
-            format!(
+        ImageAssetStatus::Loaded(loaded) => match loaded.dimensions {
+            Some((w, h)) => format!(
+                "{} \u{00b7} {w}\u{00d7}{h} \u{00b7} {}",
+                loaded.kind.label(),
+                format_bytes(loaded.byte_len)
+            ),
+            None => format!(
                 "{} \u{00b7} {}",
                 loaded.kind.label(),
                 format_bytes(loaded.byte_len)
-            )
-        }
+            ),
+        },
         ImageAssetStatus::Missing { reason } => reason.clone(),
         ImageAssetStatus::Empty => "No image selected — drop a file or browse".to_string(),
     };
@@ -2243,5 +2611,58 @@ mod tests {
         assert_eq!(rel3, "assets/banner-2.svg");
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn parse_image_dimensions_handles_png_gif_bmp_webp_jpeg_and_svg() {
+        // Minimal PNG header (320x180).
+        let mut png = Vec::from(&b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"[..]);
+        png.extend_from_slice(&320u32.to_be_bytes());
+        png.extend_from_slice(&180u32.to_be_bytes());
+        assert_eq!(
+            parse_image_dimensions(&png, ImageKind::Raster),
+            Some((320, 180))
+        );
+
+        // Minimal GIF89a header (64x48).
+        let mut gif = Vec::from(&b"GIF89a"[..]);
+        gif.extend_from_slice(&64u16.to_le_bytes());
+        gif.extend_from_slice(&48u16.to_le_bytes());
+        assert_eq!(
+            parse_image_dimensions(&gif, ImageKind::Raster),
+            Some((64, 48))
+        );
+
+        // Minimal JPEG SOF0 (640x400).
+        let jpeg = [
+            0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x01, 0x90, 0x02, 0x80, 0x01, 0x01, 0x11,
+            0x00, 0xFF, 0xD9,
+        ];
+        assert_eq!(
+            parse_image_dimensions(&jpeg, ImageKind::Raster),
+            Some((640, 400))
+        );
+
+        // SVG with viewBox only and SVG with explicit px width/height.
+        let svg_vb = b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 120\"></svg>";
+        assert_eq!(
+            parse_image_dimensions(svg_vb, ImageKind::Svg),
+            Some((240, 120))
+        );
+        let svg_wh = b"<svg width=\"96px\" height=\"48px\"></svg>";
+        assert_eq!(
+            parse_image_dimensions(svg_wh, ImageKind::Svg),
+            Some((96, 48))
+        );
+
+        // Initial sizing keeps small images exact and scales oversized ones proportionally.
+        assert_eq!(
+            image_initial_dimensions(Some((240, 120)), (360.0, 360.0)),
+            (240.0, 120.0)
+        );
+        assert_eq!(
+            image_initial_dimensions(Some((1920, 1080)), (360.0, 360.0)),
+            (360.0, 203.0)
+        );
     }
 }

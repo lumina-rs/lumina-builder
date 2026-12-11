@@ -2872,9 +2872,30 @@ impl CanvasState {
         let is_container = node.widget.is_container();
         let is_locked = node.locked;
 
+        let mut wrapper_style = wrapper_layout_style(&node.widget, &node.style, is_root);
+        // Keep an unsized `Widget::Image` wrapper matched to the image's own
+        // intrinsic width so a default `Stretch` `VStack` does not pull the
+        // selection box wider than the image.
+        if let Widget::Image { source, .. } = &node.widget
+            && node.style.width.is_none()
+            && !node.style.flex_grow.is_some_and(|g| g > 0.0)
+        {
+            #[cfg(not(target_arch = "wasm32"))]
+            let status = {
+                let dir = self.project_dir();
+                self.assets.borrow_mut().load_image(source, dir.as_deref())
+            };
+            #[cfg(target_arch = "wasm32")]
+            let status = self.assets.borrow_mut().load_image(source);
+            let sizing = crate::assets::ImageBoxSizing::for_canvas_node(&node.style, &status);
+            if matches!(sizing.width, Dimension::Px(_)) {
+                wrapper_style.width = sizing.width;
+            }
+        }
+
         let mut wrapper = View::new()
             .key(canvas_node_key(&id))
-            .style(wrapper_layout_style(&node.widget, &node.style, is_root))
+            .style(wrapper_style)
             .child(widget_view)
             .on_pointer_down({
                 let selection = self.selection.clone();
@@ -2937,6 +2958,9 @@ impl CanvasState {
                 let selection = self.selection.clone();
                 let undo = self.undo.clone();
                 let toasts = self.toasts.clone();
+                let assets = self.assets.clone();
+                #[cfg(not(target_arch = "wasm32"))]
+                let project_file = self.project_file.clone();
                 let container_id = id;
                 move |data, _x, _y| {
                     if let Some(payload) = data.get::<CanvasDragPayload>() {
@@ -3033,6 +3057,42 @@ impl CanvasState {
                             .next()
                             .unwrap_or("Image")
                             .to_string();
+                        let idx = active_screen.get_untracked();
+                        let max_extent = project
+                            .get_untracked()
+                            .screens
+                            .get(idx)
+                            .map(|s| {
+                                (
+                                    (s.width - 48.0).clamp(120.0, 360.0),
+                                    (s.height - 48.0).clamp(120.0, 360.0),
+                                )
+                            })
+                            .unwrap_or((360.0, 360.0));
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let img_dims = {
+                            let dir = project_file.as_ref().and_then(|pf| {
+                                pf.borrow()
+                                    .path
+                                    .as_deref()
+                                    .and_then(|p| p.parent())
+                                    .map(|p| p.to_path_buf())
+                            });
+                            match assets
+                                .borrow_mut()
+                                .load_image(&payload.source, dir.as_deref())
+                            {
+                                crate::assets::ImageAssetStatus::Loaded(l) => l.dimensions,
+                                _ => None,
+                            }
+                        };
+                        #[cfg(target_arch = "wasm32")]
+                        let img_dims = {
+                            let _ = &assets;
+                            None
+                        };
+                        let (init_w, init_h) =
+                            crate::assets::image_initial_dimensions(img_dims, max_extent);
                         let new_node = WidgetNode::new(Widget::Image {
                             source: payload.source.clone(),
                             fit: Some(crate::description::ImageFit::Contain),
@@ -3041,12 +3101,11 @@ impl CanvasState {
                             corner_radius: None,
                         })
                         .with_style(NodeStyle {
-                            width: Some(crate::description::Dimension::Px(200.0)),
-                            height: Some(crate::description::Dimension::Px(150.0)),
+                            width: Some(crate::description::Dimension::Px(init_w)),
+                            height: Some(crate::description::Dimension::Px(init_h)),
                             ..Default::default()
                         });
                         let new_id = new_node.id.0.clone();
-                        let idx = active_screen.get_untracked();
                         let target_id = container_id.clone();
                         if edit::commit(&project, &undo, &toasts, move |proj| {
                             if let Some(screen) = proj.screens.get_mut(idx)
@@ -3926,6 +3985,7 @@ fn render_display_and_chrome_widget(
             let status = ctx.assets.borrow_mut().load_image(source, ctx.project_dir);
             #[cfg(target_arch = "wasm32")]
             let status = ctx.assets.borrow_mut().load_image(source);
+            let sizing = crate::assets::ImageBoxSizing::for_canvas_node(style, &status);
             crate::assets::render_image_view(
                 &status,
                 source,
@@ -3933,7 +3993,7 @@ fn render_display_and_chrome_widget(
                 *fit,
                 tint.as_ref(),
                 *corner_radius,
-                (160.0, 110.0),
+                sizing,
                 theme,
             )
         }
@@ -6612,5 +6672,129 @@ mod tests {
                 .unwrap()
                 .has_states()
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn image_widget_matches_intrinsic_bounds_and_resizes_inner_view_when_style_changes() {
+        let tmp = std::env::temp_dir().join(format!(
+            "lumina-builder-canvas-img-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let img_path = tmp.join("wide.svg");
+        std::fs::write(
+            &img_path,
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 120\"><rect width=\"240\" height=\"120\" fill=\"#3b82f6\"/></svg>",
+        )
+        .unwrap();
+
+        let mut proj = Project::new("ImageBounds");
+        let img_node = WidgetNode::new(Widget::Image {
+            source: img_path.to_string_lossy().into_owned(),
+            fit: Some(crate::description::ImageFit::Contain),
+            alt: "Wide".into(),
+            tint: None,
+            corner_radius: None,
+        });
+        let img_id = img_node.id.0.clone();
+        proj.screens[0].root.children.push(img_node);
+
+        let project = Signal::new(proj);
+        let active_screen = Signal::new(0usize);
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let toasts = ToastHost::new();
+        let canvas = CanvasState::new(project.clone(), active_screen, undo, toasts);
+        let node_key = canvas_node_key(&img_id);
+
+        fn find_first_child_id(view: &View, target: lumina::ViewId) -> Option<lumina::ViewId> {
+            if view.id() == target {
+                return view.child_views().first().map(View::id);
+            }
+            for child in view.child_views() {
+                if let Some(found) = find_first_child_id(child, target) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+
+        // 1. Unsized image matches its intrinsic 240x120 dimensions on BOTH wrapper and inner image.
+        let mut tree = ViewTree::new(canvas.build_active()).expect("canvas tree");
+        tree.compute_layout(900.0, 700.0).expect("canvas layout");
+        let wrapper_id = tree.find_view_by_key(&node_key).expect("wrapper");
+        let wrapper_bounds = tree.get_bounds(wrapper_id).expect("wrapper bounds");
+        let inner_id = find_first_child_id(tree.root(), wrapper_id).expect("inner view");
+        let inner_bounds = tree.get_bounds(inner_id).expect("inner bounds");
+        assert!(
+            (wrapper_bounds.width - 240.0).abs() < 0.5,
+            "{wrapper_bounds:?}"
+        );
+        assert!(
+            (wrapper_bounds.height - 120.0).abs() < 0.5,
+            "{wrapper_bounds:?}"
+        );
+        assert!((inner_bounds.width - 240.0).abs() < 0.5, "{inner_bounds:?}");
+        assert!(
+            (inner_bounds.height - 120.0).abs() < 0.5,
+            "{inner_bounds:?}"
+        );
+
+        // 2. Shrinking width to 80px (with height 120px) resizes the inner image to 80x120 with Contain.
+        project.update(|p| {
+            let n = p.screens[0].root.find_node_mut(&img_id).unwrap();
+            n.style.width = Some(Dimension::Px(80.0));
+            n.style.height = Some(Dimension::Px(120.0));
+        });
+        let mut tree = ViewTree::new(canvas.build_active()).expect("canvas tree resized");
+        tree.compute_layout(900.0, 700.0)
+            .expect("canvas layout resized");
+        let wrapper_id = tree.find_view_by_key(&node_key).expect("wrapper");
+        let wrapper_bounds = tree.get_bounds(wrapper_id).expect("wrapper bounds");
+        let inner_id = find_first_child_id(tree.root(), wrapper_id).expect("inner view");
+        let inner_bounds = tree.get_bounds(inner_id).expect("inner bounds");
+        assert!(
+            (wrapper_bounds.width - 80.0).abs() < 0.5,
+            "{wrapper_bounds:?}"
+        );
+        assert!(
+            (wrapper_bounds.height - 120.0).abs() < 0.5,
+            "{wrapper_bounds:?}"
+        );
+        assert!((inner_bounds.width - 80.0).abs() < 0.5, "{inner_bounds:?}");
+        assert!(
+            (inner_bounds.height - 120.0).abs() < 0.5,
+            "{inner_bounds:?}"
+        );
+        assert_eq!(
+            tree.get_style(inner_id).expect("inner style").image_fit,
+            lumina::ImageFit::Contain
+        );
+
+        // 3. Setting only width=100px (height=None) scales height proportionally to 50px (2:1 aspect).
+        project.update(|p| {
+            let n = p.screens[0].root.find_node_mut(&img_id).unwrap();
+            n.style.width = Some(Dimension::Px(100.0));
+            n.style.height = None;
+        });
+        let mut tree = ViewTree::new(canvas.build_active()).expect("canvas tree aspect");
+        tree.compute_layout(900.0, 700.0)
+            .expect("canvas layout aspect");
+        let wrapper_id = tree.find_view_by_key(&node_key).expect("wrapper");
+        let wrapper_bounds = tree.get_bounds(wrapper_id).expect("wrapper bounds");
+        let inner_id = find_first_child_id(tree.root(), wrapper_id).expect("inner view");
+        let inner_bounds = tree.get_bounds(inner_id).expect("inner bounds");
+        assert!(
+            (wrapper_bounds.width - 100.0).abs() < 0.5,
+            "{wrapper_bounds:?}"
+        );
+        assert!(
+            (wrapper_bounds.height - 50.0).abs() < 0.5,
+            "{wrapper_bounds:?}"
+        );
+        assert!((inner_bounds.width - 100.0).abs() < 0.5, "{inner_bounds:?}");
+        assert!((inner_bounds.height - 50.0).abs() < 0.5, "{inner_bounds:?}");
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

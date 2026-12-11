@@ -2792,6 +2792,25 @@ fn build_property_editors(
                                             .and_then(|s| s.to_str())
                                             .unwrap_or("Image")
                                             .to_string();
+                                        let dims =
+                                            crate::assets::image_dimensions_from_file(&picked);
+                                        let max_extent = doc_browse
+                                            .project
+                                            .get_untracked()
+                                            .screens
+                                            .get(doc_browse.active_screen.get_untracked())
+                                            .map(|s| {
+                                                (
+                                                    (s.width - 48.0).clamp(120.0, 360.0),
+                                                    (s.height - 48.0).clamp(120.0, 360.0),
+                                                )
+                                            })
+                                            .unwrap_or((360.0, 360.0));
+                                        let init_size = dims.map(|_| {
+                                            crate::assets::image_initial_dimensions(
+                                                dims, max_extent,
+                                            )
+                                        });
                                         doc_browse.update_node(&nid, move |n| {
                                             if let Widget::Image { source, alt, .. } = &mut n.widget
                                             {
@@ -2799,6 +2818,15 @@ fn build_property_editors(
                                                 if alt_is_default {
                                                     *alt = stem;
                                                 }
+                                            }
+                                            if n.style.width.is_none()
+                                                && n.style.height.is_none()
+                                                && let Some((w, h)) = init_size
+                                            {
+                                                n.style.width =
+                                                    Some(crate::description::Dimension::Px(w));
+                                                n.style.height =
+                                                    Some(crate::description::Dimension::Px(h));
                                             }
                                         });
                                         doc_browse

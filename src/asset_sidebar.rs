@@ -474,7 +474,7 @@ impl AssetSidebarState {
                                 Some(ImageFit::Cover),
                                 None,
                                 Some(3.0),
-                                (18.0, 18.0),
+                                crate::assets::ImageBoxSizing::fixed(18.0, 18.0),
                                 &*t,
                             )
                             .with_style(|s| s.flex_shrink(0.0))

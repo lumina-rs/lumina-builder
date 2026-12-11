@@ -4909,11 +4909,26 @@ fn import_images_into_screen(
         .and_then(|p| p.parent())
         .map(|p| p.to_path_buf());
 
-    let mut imported: Vec<(String, String)> = Vec::new();
+    let screen_idx = active_screen.get_untracked();
+    let max_extent = project
+        .get_untracked()
+        .screens
+        .get(screen_idx)
+        .map(|s| {
+            (
+                (s.width - 48.0).clamp(120.0, 360.0),
+                (s.height - 48.0).clamp(120.0, 360.0),
+            )
+        })
+        .unwrap_or((360.0, 360.0));
+
+    let mut imported: Vec<(String, String, (f32, f32))> = Vec::new();
     for path in paths {
         if !crate::assets::is_supported_image_path(&path) {
             continue;
         }
+        let dims = crate::assets::image_dimensions_from_file(&path);
+        let initial_size = crate::assets::image_initial_dimensions(dims, max_extent);
         match crate::assets::import_image_into_project(&path, project_dir.as_deref()) {
             Ok(rel_source) => {
                 let alt = path
@@ -4921,7 +4936,7 @@ fn import_images_into_screen(
                     .and_then(|s| s.to_str())
                     .unwrap_or("Image")
                     .to_string();
-                imported.push((rel_source, alt));
+                imported.push((rel_source, alt, initial_size));
             }
             Err(err) => {
                 toasts.show(
@@ -4935,12 +4950,11 @@ fn import_images_into_screen(
         return;
     }
 
-    let screen_idx = active_screen.get_untracked();
     let selected_id = selection.get_untracked().iter().next().cloned();
     let mut new_ids: Vec<String> = Vec::with_capacity(imported.len());
     let nodes: Vec<WidgetNode> = imported
         .iter()
-        .map(|(source, alt)| {
+        .map(|(source, alt, (init_w, init_h))| {
             let node = WidgetNode::new(Widget::Image {
                 source: source.clone(),
                 fit: Some(crate::description::ImageFit::Contain),
@@ -4949,8 +4963,8 @@ fn import_images_into_screen(
                 corner_radius: None,
             })
             .with_style(crate::description::NodeStyle {
-                width: Some(crate::description::Dimension::Px(200.0)),
-                height: Some(crate::description::Dimension::Px(150.0)),
+                width: Some(crate::description::Dimension::Px(*init_w)),
+                height: Some(crate::description::Dimension::Px(*init_h)),
                 ..Default::default()
             });
             new_ids.push(node.id.0.clone());

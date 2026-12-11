@@ -2114,6 +2114,7 @@ impl PreviewState {
                 };
                 #[cfg(target_arch = "wasm32")]
                 let status = self.assets.borrow_mut().load_image(source);
+                let sizing = crate::assets::ImageBoxSizing::for_preview_node(&node.style, &status);
                 crate::assets::render_image_view(
                     &status,
                     source,
@@ -2121,7 +2122,7 @@ impl PreviewState {
                     *fit,
                     tint.as_ref(),
                     *corner_radius,
-                    (160.0, 110.0),
+                    sizing,
                     theme,
                 )
             }
