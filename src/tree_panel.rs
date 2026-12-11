@@ -8,7 +8,7 @@
 //! Built on top of lumina-ui's `tree_view` widget with `trailing_actions` for
 //! the visibility and lock toggles, and `on_context_menu` for the layer actions.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
@@ -58,6 +58,8 @@ struct NodeData {
     locked: bool,
     /// If this container is a repeater, its preview copy count (shown as `×N`).
     repeater_count: Option<usize>,
+    /// Compact state indicator for stateful nodes: active state name or state count (§1.16).
+    state_badge: Option<String>,
 }
 
 // =============================================================================
@@ -167,7 +169,13 @@ impl TreePanelState {
     /// the helper is testable without a theme context. The viewport height is
     /// read from the scroll controller, which the app runner measures after
     /// every layout; reveal scrolls only once a real viewport has been measured.
-    fn reveal_selection(&self, root: &WidgetNode, selection: &HashSet<String>, item_height: f32) {
+    fn reveal_selection(
+        &self,
+        root: &WidgetNode,
+        active_states: &BTreeMap<String, String>,
+        selection: &HashSet<String>,
+        item_height: f32,
+    ) {
         let single = if selection.len() == 1 {
             selection.iter().next().cloned()
         } else {
@@ -184,7 +192,7 @@ impl TreePanelState {
 
         // Expand collapsed ancestors so the target row exists in the flattened
         // tree. Skipped when the node is already visible (no ancestors to open).
-        let ancestors = ancestor_hashes(root, &id);
+        let ancestors = ancestor_hashes(root, active_states, &id);
         if !ancestors.is_empty() {
             self.expanded.update(|set| set.extend(ancestors));
         }
@@ -196,7 +204,9 @@ impl TreePanelState {
         if viewport_height <= 0.0 {
             return;
         }
-        if let Some(index) = visible_row_index(root, &self.expanded.get_untracked(), &id) {
+        if let Some(index) =
+            visible_row_index(root, active_states, &self.expanded.get_untracked(), &id)
+        {
             let mut scroll = signal.get_untracked();
             scroll.scroll_to_item_ex(index, item_height, viewport_height, true);
             signal.set_quiet(scroll);
@@ -223,12 +233,15 @@ impl TreePanelState {
                 .with_style(|s| s.width_percent(100.0));
         };
 
-        // Convert WidgetNode tree → TreeNode<NodeData> tree.
+        let active_states = self.canvas.active_states.get();
+
+        // Convert WidgetNode tree → TreeNode<NodeData> tree (resolving active states).
         let mut id_map: HashMap<u64, String> = HashMap::new();
-        let tree_nodes = vec![convert_node(&screen.root, &mut id_map)];
+        let tree_nodes = vec![convert_node(&screen.root, &active_states, &mut id_map)];
 
         // Auto-expand the root node on first render.
-        let root_hash = hash_id(&screen.root.id.0);
+        let effective_root = screen.root.resolve_active(&active_states);
+        let root_hash = hash_id(&effective_root.id.0);
         if !self.expanded.get_untracked().contains(&root_hash) {
             self.expanded.update(|set| {
                 set.insert(root_hash);
@@ -242,7 +255,12 @@ impl TreePanelState {
         // Keep the tree in sync with the canvas: reveal a freshly selected node
         // (expand its ancestors + scroll it into view). Runs before the tree is
         // assembled below so any ancestor expansion is reflected this build.
-        self.reveal_selection(&screen.root, &canvas_sel, theme.list().item_height);
+        self.reveal_selection(
+            &screen.root,
+            &active_states,
+            &canvas_sel,
+            theme.list().item_height,
+        );
 
         // Resolve icon sets from ambient state.
         let widget_icons = WidgetIcons::current();
@@ -313,7 +331,7 @@ impl TreePanelState {
                 .typography(small)
                 .color(color)
                 .build();
-            if let Some(count) = data.repeater_count {
+            if data.repeater_count.is_some() || data.state_badge.is_some() {
                 let badge_bg = if is_selected {
                     Color::WHITE.with_alpha(0.18)
                 } else {
@@ -324,23 +342,32 @@ impl TreePanelState {
                 } else {
                     tc.primary
                 };
-                let badge = View::new()
-                    .style(
-                        Style::new()
-                            .padding_left(Space::Px(5.0))
-                            .padding_right(Space::Px(5.0))
-                            .padding_top(Space::Px(1.0))
-                            .padding_bottom(Space::Px(1.0))
-                            .corner_radius(Radius::Px(4.0))
-                            .background(badge_bg)
-                            .flex_shrink(0.0),
-                    )
-                    .child(
-                        label(format!("\u{00D7}{count}"))
-                            .font_size((small.size - 1.0).max(9.0))
-                            .color(badge_fg)
-                            .build(),
-                    );
+                let make_badge = |text: String| {
+                    View::new()
+                        .style(
+                            Style::new()
+                                .padding_left(Space::Px(5.0))
+                                .padding_right(Space::Px(5.0))
+                                .padding_top(Space::Px(1.0))
+                                .padding_bottom(Space::Px(1.0))
+                                .corner_radius(Radius::Px(4.0))
+                                .background(badge_bg)
+                                .flex_shrink(0.0),
+                        )
+                        .child(
+                            label(text)
+                                .font_size((small.size - 1.0).max(9.0))
+                                .color(badge_fg)
+                                .build(),
+                        )
+                };
+                let mut row_items = vec![name_view];
+                if let Some(ref st_label) = data.state_badge {
+                    row_items.push(make_badge(st_label.clone()));
+                }
+                if let Some(count) = data.repeater_count {
+                    row_items.push(make_badge(format!("\u{00D7}{count}")));
+                }
                 View::new()
                     .style(
                         Style::new()
@@ -348,7 +375,7 @@ impl TreePanelState {
                             .align(AlignItems::Center)
                             .gap(Space::Px(6.0)),
                     )
-                    .children(vec![name_view, badge])
+                    .children(row_items)
             } else {
                 name_view
             }
@@ -708,8 +735,25 @@ fn hash_id(s: &str) -> u64 {
     hasher.finish()
 }
 
-/// Recursively converts a `WidgetNode` tree to a `TreeNode<NodeData>` tree.
-fn convert_node(node: &WidgetNode, id_map: &mut HashMap<u64, String>) -> TreeNode<NodeData> {
+/// Recursively converts a `WidgetNode` tree to a `TreeNode<NodeData>` tree,
+/// resolving active node states so the Layers panel stays in lockstep with the canvas.
+fn convert_node(
+    raw_node: &WidgetNode,
+    active_states: &BTreeMap<String, String>,
+    id_map: &mut HashMap<u64, String>,
+) -> TreeNode<NodeData> {
+    let active_state_name = active_states
+        .get(&raw_node.id.0)
+        .filter(|name| raw_node.states.contains_key(name.as_str()));
+    let node = raw_node.resolve_active(active_states);
+    let state_badge = if let Some(name) = active_state_name {
+        Some(name.clone())
+    } else if raw_node.has_states() {
+        Some(format!("+{}", raw_node.states.len()))
+    } else {
+        None
+    };
+
     let hash = hash_id(&node.id.0);
     id_map.insert(hash, node.id.0.clone());
 
@@ -720,12 +764,13 @@ fn convert_node(node: &WidgetNode, id_map: &mut HashMap<u64, String>) -> TreeNod
         hidden: node.hidden,
         locked: node.locked,
         repeater_count: node.repeater.as_ref().map(|r| r.sample_count),
+        state_badge,
     };
 
     let children: Vec<TreeNode<NodeData>> = node
         .children
         .iter()
-        .map(|child| convert_node(child, id_map))
+        .map(|child| convert_node(child, active_states, id_map))
         .collect();
 
     if children.is_empty() {
@@ -739,21 +784,31 @@ fn convert_node(node: &WidgetNode, id_map: &mut HashMap<u64, String>) -> TreeNod
 /// itself), walking from the node up to the root. Returns an empty vec when the
 /// target is the root or isn't present. Used to expand collapsed branches so a
 /// canvas-selected node's row is rendered.
-fn ancestor_hashes(root: &WidgetNode, target: &str) -> Vec<u64> {
+fn ancestor_hashes(
+    root: &WidgetNode,
+    active_states: &BTreeMap<String, String>,
+    target: &str,
+) -> Vec<u64> {
     let mut acc = Vec::new();
-    collect_ancestors(root, target, &mut acc);
+    collect_ancestors(root, active_states, target, &mut acc);
     acc
 }
 
 /// Pushes `node`'s hash onto `acc` when `node` is an ancestor of `target`.
 /// Returns whether `target` lies within `node`'s subtree. Ancestors accumulate
 /// nearest-first; order is irrelevant since the caller unions them into a set.
-fn collect_ancestors(node: &WidgetNode, target: &str, acc: &mut Vec<u64>) -> bool {
+fn collect_ancestors(
+    raw_node: &WidgetNode,
+    active_states: &BTreeMap<String, String>,
+    target: &str,
+    acc: &mut Vec<u64>,
+) -> bool {
+    let node = raw_node.resolve_active(active_states);
     if node.id.0 == target {
         return true;
     }
     for child in &node.children {
-        if collect_ancestors(child, target, acc) {
+        if collect_ancestors(child, active_states, target, acc) {
             acc.push(hash_id(&node.id.0));
             return true;
         }
@@ -765,27 +820,34 @@ fn collect_ancestors(node: &WidgetNode, target: &str, acc: &mut Vec<u64>) -> boo
 /// `None` if it sits under a collapsed ancestor (callers expand first). The
 /// pre-order walk mirrors how `tree_view` flattens rows, so the index lines up
 /// with the rendered row positions that drive `scroll_to_item`.
-fn visible_row_index(root: &WidgetNode, expanded: &HashSet<u64>, target: &str) -> Option<usize> {
+fn visible_row_index(
+    root: &WidgetNode,
+    active_states: &BTreeMap<String, String>,
+    expanded: &HashSet<u64>,
+    target: &str,
+) -> Option<usize> {
     let mut row = 0usize;
-    find_visible_row(root, expanded, target, &mut row)
+    find_visible_row(root, active_states, expanded, target, &mut row)
 }
 
 /// Pre-order walk where each node occupies one row and a node's children are
 /// only visited when it is expanded. `row` carries the running row count;
 /// returns the target's row index once reached.
 fn find_visible_row(
-    node: &WidgetNode,
+    raw_node: &WidgetNode,
+    active_states: &BTreeMap<String, String>,
     expanded: &HashSet<u64>,
     target: &str,
     row: &mut usize,
 ) -> Option<usize> {
+    let node = raw_node.resolve_active(active_states);
     if node.id.0 == target {
         return Some(*row);
     }
     *row += 1;
     if expanded.contains(&hash_id(&node.id.0)) {
         for child in &node.children {
-            if let Some(found) = find_visible_row(child, expanded, target, row) {
+            if let Some(found) = find_visible_row(child, active_states, expanded, target, row) {
                 return Some(found);
             }
         }
@@ -855,7 +917,8 @@ mod tests {
             }));
 
         let mut id_map = HashMap::new();
-        let tree = convert_node(&root, &mut id_map);
+        let active_states = BTreeMap::new();
+        let tree = convert_node(&root, &active_states, &mut id_map);
 
         assert_eq!(tree.children.len(), 2);
         assert_eq!(id_map.len(), 3);
@@ -1060,19 +1123,27 @@ mod tests {
     #[test]
     fn ancestor_hashes_root_has_none() {
         let (root, [root_id, ..]) = sample_tree();
-        assert!(ancestor_hashes(&root, &root_id).is_empty());
+        let states = BTreeMap::new();
+        assert!(ancestor_hashes(&root, &states, &root_id).is_empty());
     }
 
     #[test]
     fn ancestor_hashes_direct_child_is_root() {
         let (root, [root_id, a_id, ..]) = sample_tree();
-        assert_eq!(ancestor_hashes(&root, &a_id), vec![hash_id(&root_id)]);
+        let states = BTreeMap::new();
+        assert_eq!(
+            ancestor_hashes(&root, &states, &a_id),
+            vec![hash_id(&root_id)]
+        );
     }
 
     #[test]
     fn ancestor_hashes_nested_collects_full_path() {
         let (root, [root_id, a_id, a1_id, ..]) = sample_tree();
-        let got: HashSet<u64> = ancestor_hashes(&root, &a1_id).into_iter().collect();
+        let states = BTreeMap::new();
+        let got: HashSet<u64> = ancestor_hashes(&root, &states, &a1_id)
+            .into_iter()
+            .collect();
         let want: HashSet<u64> = [hash_id(&a_id), hash_id(&root_id)].into_iter().collect();
         assert_eq!(got, want);
     }
@@ -1080,18 +1151,29 @@ mod tests {
     #[test]
     fn ancestor_hashes_missing_node_is_empty() {
         let (root, _) = sample_tree();
-        assert!(ancestor_hashes(&root, "does-not-exist").is_empty());
+        let states = BTreeMap::new();
+        assert!(ancestor_hashes(&root, &states, "does-not-exist").is_empty());
     }
 
     #[test]
     fn visible_row_index_all_expanded_is_preorder() {
         let (root, [root_id, a_id, a1_id, a2_id, b_id]) = sample_tree();
+        let states = BTreeMap::new();
         let expanded: HashSet<u64> = [hash_id(&root_id), hash_id(&a_id)].into_iter().collect();
-        assert_eq!(visible_row_index(&root, &expanded, &root_id), Some(0));
-        assert_eq!(visible_row_index(&root, &expanded, &a_id), Some(1));
-        assert_eq!(visible_row_index(&root, &expanded, &a1_id), Some(2));
-        assert_eq!(visible_row_index(&root, &expanded, &a2_id), Some(3));
-        assert_eq!(visible_row_index(&root, &expanded, &b_id), Some(4));
+        assert_eq!(
+            visible_row_index(&root, &states, &expanded, &root_id),
+            Some(0)
+        );
+        assert_eq!(visible_row_index(&root, &states, &expanded, &a_id), Some(1));
+        assert_eq!(
+            visible_row_index(&root, &states, &expanded, &a1_id),
+            Some(2)
+        );
+        assert_eq!(
+            visible_row_index(&root, &states, &expanded, &a2_id),
+            Some(3)
+        );
+        assert_eq!(visible_row_index(&root, &states, &expanded, &b_id), Some(4));
     }
 
     #[test]
@@ -1099,28 +1181,34 @@ mod tests {
         // root expanded, `a` collapsed → rows: root(0), a(1), b(2); a's
         // children are not rendered and have no index.
         let (root, [root_id, a_id, a1_id, _a2_id, b_id]) = sample_tree();
+        let states = BTreeMap::new();
         let expanded: HashSet<u64> = [hash_id(&root_id)].into_iter().collect();
-        assert_eq!(visible_row_index(&root, &expanded, &a_id), Some(1));
-        assert_eq!(visible_row_index(&root, &expanded, &b_id), Some(2));
-        assert_eq!(visible_row_index(&root, &expanded, &a1_id), None);
+        assert_eq!(visible_row_index(&root, &states, &expanded, &a_id), Some(1));
+        assert_eq!(visible_row_index(&root, &states, &expanded, &b_id), Some(2));
+        assert_eq!(visible_row_index(&root, &states, &expanded, &a1_id), None);
     }
 
     #[test]
     fn visible_row_index_collapsed_root_hides_descendants() {
         let (root, [root_id, a_id, ..]) = sample_tree();
+        let states = BTreeMap::new();
         let expanded: HashSet<u64> = HashSet::new();
-        assert_eq!(visible_row_index(&root, &expanded, &root_id), Some(0));
-        assert_eq!(visible_row_index(&root, &expanded, &a_id), None);
+        assert_eq!(
+            visible_row_index(&root, &states, &expanded, &root_id),
+            Some(0)
+        );
+        assert_eq!(visible_row_index(&root, &states, &expanded, &a_id), None);
     }
 
     #[test]
     fn reveal_selection_expands_ancestors() {
         let panel = test_panel();
         let (root, [root_id, a_id, a1_id, ..]) = sample_tree();
+        let states = BTreeMap::new();
         assert!(panel.expanded.get_untracked().is_empty());
 
         let sel: HashSet<String> = [a1_id.clone()].into_iter().collect();
-        panel.reveal_selection(&root, &sel, 28.0);
+        panel.reveal_selection(&root, &states, &sel, 28.0);
 
         let expanded = panel.expanded.get_untracked();
         assert!(
@@ -1139,15 +1227,16 @@ mod tests {
     fn reveal_selection_latches_per_selection() {
         let panel = test_panel();
         let (root, [_root_id, a_id, ..]) = sample_tree();
+        let states = BTreeMap::new();
         let sel: HashSet<String> = [a_id.clone()].into_iter().collect();
 
-        panel.reveal_selection(&root, &sel, 28.0);
+        panel.reveal_selection(&root, &states, &sel, 28.0);
         assert_eq!(panel.last_revealed.get_untracked(), Some(a_id));
 
         // Re-revealing the same selection must be a no-op: collapse everything,
         // reveal again, and confirm nothing re-expands.
         panel.expanded.update(|s| s.clear());
-        panel.reveal_selection(&root, &sel, 28.0);
+        panel.reveal_selection(&root, &states, &sel, 28.0);
         assert!(
             panel.expanded.get_untracked().is_empty(),
             "an unchanged selection must not re-trigger reveal"
@@ -1158,9 +1247,10 @@ mod tests {
     fn reveal_selection_ignores_multiselect() {
         let panel = test_panel();
         let (root, [_root_id, a_id, _a1, _a2, b_id]) = sample_tree();
+        let states = BTreeMap::new();
         let sel: HashSet<String> = [a_id, b_id].into_iter().collect();
 
-        panel.reveal_selection(&root, &sel, 28.0);
+        panel.reveal_selection(&root, &states, &sel, 28.0);
 
         assert!(
             panel.expanded.get_untracked().is_empty(),
@@ -1173,6 +1263,7 @@ mod tests {
     fn reveal_selection_scrolls_offscreen_row_into_view() {
         let panel = test_panel();
         let (root, [_root_id, _a_id, _a1_id, _a2_id, b_id]) = sample_tree();
+        let states = BTreeMap::new();
 
         // A one-row viewport over five rows of content, so the bottom row starts
         // off-screen. A manual clock makes the reveal's animated scroll advance
@@ -1184,7 +1275,7 @@ mod tests {
         panel.scroll.scroll_signal().set(scroll);
 
         let sel: HashSet<String> = [b_id].into_iter().collect();
-        panel.reveal_selection(&root, &sel, 28.0);
+        panel.reveal_selection(&root, &states, &sel, 28.0);
 
         // Advance the scroll physics; the offset must move down from 0 to bring
         // the off-screen row into view. (Guards the scroll wiring itself, which

@@ -76,9 +76,25 @@ pub struct MaterialIdent {
     pub fn_name: String,
 }
 
+/// One stateful node's resolved Rust enum and `UiState` field identifiers (§1.16).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeStateIdent {
+    /// The owning `WidgetNode`'s ID.
+    pub node_id: String,
+    /// The node's user-facing display name (for comments and manifest diffs).
+    pub node_label: String,
+    /// The PascalCase state enum name in `ui.rs` (e.g. `TaskListState`).
+    pub enum_name: String,
+    /// The snake_case base field name on `UiState` (e.g. `task_list_state`).
+    pub field_base: String,
+    /// Named states in `BTreeMap` key order: `(state_key, PascalVariant)`.
+    /// `Default` is always emitted first implicitly.
+    pub variants: Vec<(String, String)>,
+}
+
 /// The resolved identifier maps for a whole project: screens (route + view fn),
-/// event handlers, and named materials, plus name → ident lookups used during
-/// lowering.
+/// event handlers, named materials, and node state enums, plus name → ident
+/// lookups used during lowering.
 #[derive(Debug, Clone)]
 pub struct IdentMap {
     screens: Vec<ScreenIdent>,
@@ -87,6 +103,8 @@ pub struct IdentMap {
     handler_by_name: HashMap<String, usize>,
     materials: Vec<MaterialIdent>,
     material_by_name: HashMap<String, usize>,
+    node_states: Vec<NodeStateIdent>,
+    node_state_by_id: HashMap<String, usize>,
 }
 
 impl IdentMap {
@@ -192,6 +210,21 @@ impl IdentMap {
             });
         }
 
+        let mut state_enum_dedup = Deduper::new();
+        state_enum_dedup.unique("Screen");
+        state_enum_dedup.unique("UiState");
+        state_enum_dedup.unique("AppState");
+        let mut node_states = Vec::new();
+        let mut node_state_by_id = HashMap::new();
+        for screen in &project.screens {
+            collect_node_states(
+                &screen.root,
+                &mut state_enum_dedup,
+                &mut node_states,
+                &mut node_state_by_id,
+            );
+        }
+
         Self {
             screens,
             route_by_name,
@@ -199,7 +232,21 @@ impl IdentMap {
             handler_by_name,
             materials,
             material_by_name,
+            node_states,
+            node_state_by_id,
         }
+    }
+
+    /// The resolved node-state enums, in deterministic screen/tree order (§1.16).
+    pub fn node_states(&self) -> &[NodeStateIdent] {
+        &self.node_states
+    }
+
+    /// The resolved node-state identifiers for a stateful node ID.
+    pub fn node_state(&self, node_id: &str) -> Option<&NodeStateIdent> {
+        self.node_state_by_id
+            .get(node_id)
+            .map(|&i| &self.node_states[i])
     }
 
     /// The resolved named materials, in `BTreeMap` key order.
@@ -281,6 +328,66 @@ fn collect_event_names(node: &WidgetNode, ordered: &mut Vec<String>, seen: &mut 
         if !child.hidden {
             collect_event_names(child, ordered, seen);
         }
+    }
+    for variant in node.states.values() {
+        if !variant.hidden {
+            collect_event_names(variant, ordered, seen);
+        }
+    }
+}
+
+/// Walks a visible widget subtree pre-order, allocating a unique PascalCase
+/// state enum and variant set for every node that carries named states (§1.16).
+fn collect_node_states(
+    node: &WidgetNode,
+    enum_dedup: &mut Deduper,
+    out: &mut Vec<NodeStateIdent>,
+    by_id: &mut HashMap<String, usize>,
+) {
+    if node.hidden {
+        return;
+    }
+    if !node.states.is_empty() {
+        let base_label = node.display_name();
+        let pascal_base = sanitize_variant(base_label, "Node");
+        let enum_base = if pascal_base.ends_with("State") {
+            pascal_base.clone()
+        } else {
+            format!("{pascal_base}State")
+        };
+        let enum_name = enum_dedup.unique(&enum_base);
+        let snake_base = to_snake(&pascal_base);
+        let field_base = if snake_base.ends_with("_state") {
+            snake_base
+        } else if snake_base.is_empty() {
+            "node_state".to_string()
+        } else {
+            format!("{snake_base}_state")
+        };
+        let mut variant_dedup = Deduper::new();
+        variant_dedup.unique("Default");
+        let variants: Vec<(String, String)> = node
+            .states
+            .keys()
+            .map(|key| {
+                let var = variant_dedup.unique(&sanitize_variant(key, "State"));
+                (key.clone(), var)
+            })
+            .collect();
+        by_id.insert(node.id.0.clone(), out.len());
+        out.push(NodeStateIdent {
+            node_id: node.id.0.clone(),
+            node_label: base_label.to_string(),
+            enum_name,
+            field_base,
+            variants,
+        });
+    }
+    for child in &node.children {
+        collect_node_states(child, enum_dedup, out, by_id);
+    }
+    for variant in node.states.values() {
+        collect_node_states(variant, enum_dedup, out, by_id);
     }
 }
 

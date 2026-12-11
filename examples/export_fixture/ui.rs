@@ -23,6 +23,16 @@ pub enum Screen {
     Profile,
 }
 
+/// Visual states for `Activity Card`.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ActivityCardState {
+    #[default]
+    Default,
+    Error,
+    Loading,
+}
+
 /// The widget state the generated view owns: one field per control that
 /// holds a value. Every field is a cheap, cloneable handle, so `UiState`
 /// is `Clone` and every clone observes the same cells. Read them from your
@@ -48,6 +58,7 @@ pub struct UiState {
     pub settings_section: Signal<usize>,
     pub profile_recent: ListState,
     pub profile_body: Signal<ScrollState>,
+    pub activity_card_state: Signal<ActivityCardState>,
 }
 
 impl UiState {
@@ -73,6 +84,7 @@ impl UiState {
             settings_section: Signal::new(0),
             profile_recent: ListState::new(),
             profile_body: Signal::new(ScrollState::new()),
+            activity_card_state: Signal::new(ActivityCardState::Default),
         }
     }
 }
@@ -434,6 +446,22 @@ fn profile_view(state: &AppState) -> View {
         panel().build(vec![label("Image: Profile photo").build()]),
         panel().build(vec![label("Custom widget: SparkLine").build()]),
         status_bar().left(vec![label("Ready").build()]).build(),
+        match state.ui.activity_card_state.get() {
+            ActivityCardState::Default => panel().build(vec![label("All caught up").build()]),
+            ActivityCardState::Error => panel().build(vec![
+                label("Failed to load activity").build(),
+                button("Retry")
+                    .variant(ButtonVariant::Secondary)
+                    .build()
+                    .on_click({
+                        let state = state.clone();
+                        move || crate::app::retry_load(&state)
+                    }),
+            ]),
+            ActivityCardState::Loading => {
+                panel().build(vec![spinner().label("Loading activity...").build()])
+            }
+        },
         {
             let ts = theme.text_style(TextTier::Control);
             button("Sign out")

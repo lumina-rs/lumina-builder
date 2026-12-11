@@ -506,7 +506,12 @@ pub fn generate(project: &Project) -> Result<GeneratedProject, ExportError> {
 
     let idents = IdentMap::build(project);
     let files = codegen::render(project, &idents)?;
-    let manifest = ExportManifest::from_project(project, &idents, files.has_ui_state);
+    let manifest = ExportManifest::from_project(
+        project,
+        &idents,
+        files.has_ui_state,
+        &files.node_state_fields,
+    );
 
     Ok(GeneratedProject {
         crate_name: files.crate_name,
@@ -927,6 +932,42 @@ mod tests {
         );
         heading.style.disabled = Some(true);
 
+        let activity_card = parent(
+            named("Activity Card", Widget::Panel { glass: None }),
+            vec![node(Widget::Label {
+                text: "All caught up".to_string(),
+            })],
+        )
+        .with_state(
+            "loading",
+            parent(
+                named("Activity Card", Widget::Panel { glass: None }),
+                vec![node(Widget::Spinner {
+                    label: Some("Loading activity...".to_string()),
+                    size: None,
+                })],
+            ),
+        )
+        .with_state(
+            "error",
+            parent(
+                named("Activity Card", Widget::Panel { glass: None }),
+                vec![
+                    node(Widget::Label {
+                        text: "Failed to load activity".to_string(),
+                    }),
+                    wired(
+                        node(Widget::Button {
+                            text: "Retry".to_string(),
+                            variant: ButtonVariant::Secondary,
+                        }),
+                        "on_click",
+                        EventAction::handler("RetryLoad"),
+                    ),
+                ],
+            ),
+        );
+
         vec![
             node(Widget::Breadcrumb {
                 segments: vec!["Home".to_string(), "Profile".to_string()],
@@ -1009,6 +1050,7 @@ mod tests {
                     text: "Ready".to_string(),
                 })],
             ),
+            activity_card,
             heading,
             button("on_click", EventAction::handler("LoggedOut")),
         ]
@@ -1085,6 +1127,10 @@ mod tests {
                 ExportEvent {
                     name: "LoggedOut".to_string(),
                     handler_fn: "logged_out".to_string(),
+                },
+                ExportEvent {
+                    name: "RetryLoad".to_string(),
+                    handler_fn: "retry_load".to_string(),
                 },
             ]
         );
@@ -2380,5 +2426,129 @@ mod tests {
         ));
         let err = generate(&project).expect_err("dangling PresentOverlay must fail export");
         assert!(matches!(err, ExportError::BrokenNavRef { .. }));
+    }
+
+    #[test]
+    fn node_states_export_enum_match_manifest_and_rustfmt() {
+        let mut project = Project::new("StatesDemo");
+        let task_list = parent(
+            named("Task List", Widget::VStack { gap: Some(8.0) }),
+            vec![node(Widget::Label {
+                text: "3 tasks".to_string(),
+            })],
+        )
+        .with_state(
+            "loading",
+            node(Widget::Spinner {
+                label: Some("Loading...".to_string()),
+                size: None,
+            }),
+        )
+        .with_state(
+            "empty",
+            node(Widget::Label {
+                text: "No tasks yet".to_string(),
+            }),
+        )
+        .with_state(
+            "error",
+            parent(
+                node(Widget::VStack { gap: Some(4.0) }),
+                vec![
+                    node(Widget::Label {
+                        text: "Something went wrong".to_string(),
+                    }),
+                    wired(
+                        node(Widget::Button {
+                            text: "Retry".to_string(),
+                            variant: ButtonVariant::Primary,
+                        }),
+                        "on_click",
+                        EventAction::handler("RetryLoadTasks"),
+                    ),
+                ],
+            ),
+        );
+        project.screens[0].root.children.push(task_list);
+
+        let generated = generate(&project).expect("node states export must succeed");
+        assert!(generated.ui_rs.contains("pub enum TaskListState {"));
+        assert!(generated.ui_rs.contains("Default,"));
+        assert!(generated.ui_rs.contains("Empty,"));
+        assert!(generated.ui_rs.contains("Error,"));
+        assert!(generated.ui_rs.contains("Loading,"));
+        assert!(
+            generated
+                .ui_rs
+                .contains("pub task_list_state: Signal<TaskListState>,")
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("task_list_state: Signal::new(TaskListState::Default),")
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("match state.ui.task_list_state.get() {")
+        );
+        assert!(generated.ui_rs.contains("TaskListState::Default =>"));
+        assert!(generated.ui_rs.contains("TaskListState::Loading =>"));
+        assert!(generated.ui_rs.contains("TaskListState::Error =>"));
+        assert!(generated.ui_rs.contains("TaskListState::Empty =>"));
+        assert!(
+            generated
+                .ui_rs
+                .contains("crate::app::retry_load_tasks(&state)")
+        );
+        assert!(
+            generated
+                .app_rs
+                .contains("pub fn retry_load_tasks(_state: &AppState)")
+        );
+
+        assert_eq!(generated.manifest.node_states.len(), 1);
+        assert_eq!(generated.manifest.node_states[0].enum_name, "TaskListState");
+        assert_eq!(
+            generated.manifest.node_states[0].field_name,
+            "task_list_state"
+        );
+        assert_eq!(
+            generated.manifest.node_states[0].variants,
+            vec!["Empty", "Error", "Loading"]
+        );
+
+        // Re-export diff detects variant change and state removal.
+        let mut updated_project = project.clone();
+        updated_project.screens[0].root.children[0]
+            .states
+            .remove("empty");
+        let updated = generate(&updated_project).unwrap();
+        let changes = diff(&generated.manifest, &updated.manifest);
+        assert!(changes.iter().any(|c| matches!(
+            c,
+            ExportChange::NodeStateVariantsChanged { enum_name, variants }
+                if enum_name == "TaskListState" && variants == &["Error", "Loading"]
+        )));
+
+        let mut cleared_project = project.clone();
+        cleared_project.screens[0].root.children[0].states.clear();
+        let cleared = generate(&cleared_project).unwrap();
+        let removed_changes = diff(&generated.manifest, &cleared.manifest);
+        assert!(removed_changes.iter().any(|c| matches!(
+            c,
+            ExportChange::NodeStateRemoved { enum_name, field_name }
+                if enum_name == "TaskListState" && field_name == "task_list_state"
+        )));
+
+        for (name, src) in [
+            ("ui.rs", &generated.ui_rs),
+            ("app.rs", &generated.app_rs),
+            ("main.rs", &generated.main_rs),
+        ] {
+            if let Some(formatted) = rustfmt(src) {
+                assert_eq!(src, &formatted, "node-states {name} must be rustfmt-clean");
+            }
+        }
     }
 }

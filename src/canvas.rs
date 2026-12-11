@@ -28,7 +28,7 @@ use lumina_ui::widgets::{
 use crate::description::{
     AppTheme, BadgeVariant, ButtonVariant, DrawerEdgeKind, FontWeight as DescFontWeight,
     MaterialDef, NodeStyle, Project, RepeaterBinding, Screen, ScreenPresentation, SheetDetent,
-    Widget, WidgetNode,
+    Widget, WidgetNode, state_variant_name, validate_state_name,
 };
 use crate::edit;
 use crate::preferences::{CanvasBackground, LiveAppearance, parse_hex_color};
@@ -417,6 +417,7 @@ struct SelectionFrameItem {
     rect: Rect,
     has_tooltip: bool,
     has_validation: bool,
+    has_states: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -520,6 +521,10 @@ pub struct CanvasState {
     /// Node IDs currently toggled into design-time validation error preview (§1.21).
     pub error_preview_nodes: Signal<HashSet<String>>,
 
+    /// Active named state per stateful node (`owner_node_id -> state_name`).
+    /// Absence means the node's implicit `Default` state is active (§1.16).
+    pub active_states: Signal<BTreeMap<String, String>>,
+
     /// Last rendered selection overlay geometry for skipping redundant rebuilds.
     selection_overlay_cache: Rc<RefCell<Option<SelectionOverlaySnapshot>>>,
 
@@ -558,6 +563,7 @@ impl CanvasState {
             default_zoom: Signal::new(1.0),
             preview_pole: Signal::new(crate::theme_editor::ThemePole::Light),
             error_preview_nodes: Signal::new(HashSet::new()),
+            active_states: Signal::new(BTreeMap::new()),
             selection_overlay_cache: Rc::new(RefCell::new(None)),
             overlay_resize: Rc::new(RefCell::new(None)),
         }
@@ -598,6 +604,212 @@ impl CanvasState {
                 viewport_h,
             );
         }
+    }
+
+    /// Switches the active visual state of a stateful node (`None` = Default,
+    /// `Some(name)` = named state variant) and moves canvas selection to that
+    /// state's root node so the Inspector immediately edits it (§1.16).
+    pub fn set_node_state(&self, owner_id: &str, state_name: Option<&str>) {
+        let target_sel = {
+            let proj = self.project.get_untracked();
+            let idx = self.active_screen.get_untracked();
+            let Some(owner) = proj
+                .screens
+                .get(idx)
+                .and_then(|s| s.root.find_node(owner_id))
+            else {
+                return;
+            };
+            match state_name {
+                None => Some(owner.id.0.clone()),
+                Some(name) => owner.states.get(name).map(|v| v.id.0.clone()),
+            }
+        };
+        let Some(sel_id) = target_sel else {
+            return;
+        };
+        self.active_states.update(|map| match state_name {
+            None => {
+                map.remove(owner_id);
+            }
+            Some(name) => {
+                map.insert(owner_id.to_string(), name.to_string());
+            }
+        });
+        self.selection.update(|s| {
+            s.clear();
+            s.insert(sel_id);
+        });
+    }
+
+    /// Activates every enclosing state boundary needed so `node_id` is visible
+    /// on the canvas (e.g. when jumping to a Search hit inside a state variant).
+    pub fn activate_states_for_node(&self, screen: &Screen, node_id: &str) {
+        let ancestry = screen.root.state_ancestry(node_id);
+        if ancestry.is_empty() {
+            return;
+        }
+        self.active_states.update(|map| {
+            for (owner, state_name) in ancestry {
+                map.insert(owner.id.0.clone(), state_name.to_string());
+            }
+        });
+    }
+
+    /// Removes stale entries from `active_states` whose owner node or state name
+    /// no longer exists in the project (called after undo/redo/restore/delete).
+    pub fn prune_active_states(&self) {
+        let proj = self.project.get_untracked();
+        self.active_states.update(|map| {
+            map.retain(|owner_id, state_name| {
+                proj.find_node(owner_id)
+                    .is_some_and(|n| n.states.contains_key(state_name))
+            });
+        });
+    }
+
+    /// Creates a new named state on `owner_id` initialized from a deep clone of
+    /// its default subtree, then switches the canvas and selection to it (§1.16).
+    pub fn add_node_state(&self, owner_id: &str, raw_name: &str) -> Result<(), String> {
+        let name = raw_name.trim();
+        validate_state_name(name).map_err(str::to_string)?;
+        let new_variant = state_variant_name(name);
+
+        let proj = self.project.get_untracked();
+        let idx = self.active_screen.get_untracked();
+        let Some(owner) = proj
+            .screens
+            .get(idx)
+            .and_then(|s| s.root.find_node(owner_id))
+        else {
+            return Err("Selected widget not found".to_string());
+        };
+        if owner.states.contains_key(name) {
+            return Err(format!("State `{name}` already exists"));
+        }
+        if owner
+            .states
+            .keys()
+            .any(|k| state_variant_name(k) == new_variant)
+        {
+            return Err(format!(
+                "State `{name}` collides with existing enum variant `{new_variant}`"
+            ));
+        }
+
+        let variant_subtree = owner.clone_as_state_variant();
+        let variant_root_id = variant_subtree.id.0.clone();
+        let owner_owned = owner_id.to_string();
+        let name_owned = name.to_string();
+
+        let committed = self.edit_active_root(move |root| {
+            if let Some(target) = root.find_node_mut(&owner_owned) {
+                target.states.insert(name_owned, variant_subtree);
+            }
+        });
+        if !committed {
+            return Err("Could not add state (project validation failed)".to_string());
+        }
+        self.active_states.update(|map| {
+            map.insert(owner_id.to_string(), name.to_string());
+        });
+        self.selection.update(|s| {
+            s.clear();
+            s.insert(variant_root_id);
+        });
+        Ok(())
+    }
+
+    /// Removes a named state from `owner_id` and falls back to the default state
+    /// if that state was active (§1.16).
+    pub fn remove_node_state(&self, owner_id: &str, name: &str) {
+        let owner_owned = owner_id.to_string();
+        let name_owned = name.to_string();
+        let was_active = self
+            .active_states
+            .get_untracked()
+            .get(owner_id)
+            .is_some_and(|s| s == name);
+
+        let removed = self.edit_active_root(move |root| {
+            if let Some(owner) = root.find_node_mut(&owner_owned) {
+                owner.states.remove(&name_owned);
+            }
+        });
+        if !removed {
+            return;
+        }
+        if was_active {
+            self.active_states.update(|map| {
+                map.remove(owner_id);
+            });
+            self.selection.update(|s| {
+                s.clear();
+                s.insert(owner_id.to_string());
+            });
+        }
+        self.prune_active_states();
+    }
+
+    /// Renames a named state on `owner_id`, updating `active_states` if active (§1.16).
+    pub fn rename_node_state(
+        &self,
+        owner_id: &str,
+        old_name: &str,
+        raw_new_name: &str,
+    ) -> Result<(), String> {
+        let new_name = raw_new_name.trim();
+        if new_name == old_name {
+            return Ok(());
+        }
+        validate_state_name(new_name).map_err(str::to_string)?;
+        let new_variant = state_variant_name(new_name);
+
+        let proj = self.project.get_untracked();
+        let idx = self.active_screen.get_untracked();
+        let Some(owner) = proj
+            .screens
+            .get(idx)
+            .and_then(|s| s.root.find_node(owner_id))
+        else {
+            return Err("Selected widget not found".to_string());
+        };
+        if !owner.states.contains_key(old_name) {
+            return Err(format!("State `{old_name}` not found"));
+        }
+        if owner.states.contains_key(new_name) {
+            return Err(format!("State `{new_name}` already exists"));
+        }
+        if owner
+            .states
+            .keys()
+            .filter(|k| k.as_str() != old_name)
+            .any(|k| state_variant_name(k) == new_variant)
+        {
+            return Err(format!(
+                "State `{new_name}` collides with existing enum variant `{new_variant}`"
+            ));
+        }
+
+        let owner_owned = owner_id.to_string();
+        let old_owned = old_name.to_string();
+        let new_owned = new_name.to_string();
+        let committed = self.edit_active_root(move |root| {
+            if let Some(target) = root.find_node_mut(&owner_owned)
+                && let Some(subtree) = target.states.remove(&old_owned)
+            {
+                target.states.insert(new_owned, subtree);
+            }
+        });
+        if !committed {
+            return Err("Could not rename state".to_string());
+        }
+        self.active_states.update(|map| {
+            if map.get(owner_id).is_some_and(|s| s == old_name) {
+                map.insert(owner_id.to_string(), new_name.to_string());
+            }
+        });
+        Ok(())
     }
 
     /// Builds the canvas view for the active screen.
@@ -1192,6 +1404,11 @@ impl CanvasState {
             CursorStyle::Default
         };
 
+        let mut vp_children = vec![surface, marquee_overlay];
+        if let Some(switcher) = self.build_state_switcher_bar() {
+            vp_children.push(switcher);
+        }
+
         let composed = View::new()
             .key("canvas-viewport")
             .user_data(ctx_registration)
@@ -1203,13 +1420,168 @@ impl CanvasState {
                     .background(pasteboard)
                     .cursor(viewport_cursor),
             )
-            .children(vec![surface, marquee_overlay]);
+            .children(vp_children);
         let composed = self.attach_viewport_handlers(composed, screen_width, screen_height);
 
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("canvas:compose", compose_start.elapsed());
 
         composed
+    }
+
+    /// Floating segmented state switcher pill anchored at top-center of the
+    /// canvas viewport whenever the selected widget has named states or lives
+    /// inside an active state variant (§1.16).
+    #[inline(never)]
+    fn build_state_switcher_bar(&self) -> Option<View> {
+        let sel = self.selection.get();
+        if sel.len() != 1 {
+            return None;
+        }
+        let selected_id = sel.iter().next()?;
+        let proj = self.project.get();
+        let idx = self.active_screen.get();
+        let screen = proj.screens.get(idx)?;
+        let active_states = self.active_states.get();
+
+        let (owner, active_name): (&WidgetNode, Option<String>) = if let Some(node) =
+            screen.root.find_node(selected_id)
+            && node.has_states()
+        {
+            (node, active_states.get(&node.id.0).cloned())
+        } else if let Some((owner, state_name)) = screen.root.find_state_owner(selected_id) {
+            (owner, Some(state_name.to_string()))
+        } else {
+            return None;
+        };
+
+        if !owner.has_states() {
+            return None;
+        }
+
+        let theme = ThemeContext::current_theme();
+        let tc = theme.colors();
+        let owner_id = owner.id.0.clone();
+        let owner_label = owner.display_name().to_string();
+
+        let mut segments: Vec<View> = Vec::with_capacity(owner.states.len() + 3);
+        segments.push(
+            hstack(vec![
+                widgets::icon(crate::icons::STATES_BADGE_ICON)
+                    .size(12.0)
+                    .color(tc.primary)
+                    .build(),
+                label(&owner_label)
+                    .typography(theme.text_style(TextTier::Caption))
+                    .color(tc.text_secondary)
+                    .weight(FontWeight::Medium)
+                    .build(),
+            ])
+            .gap(Space::Xs)
+            .build()
+            .with_style(|s| s.padding_vh(Space::Px(0.0), Space::Xs).flex_shrink(0.0)),
+        );
+
+        let make_seg =
+            |key: String, text: String, is_active: bool, target_state: Option<String>| {
+                let canvas = self.clone();
+                let owner_id = owner_id.clone();
+                let bg = if is_active {
+                    tc.primary
+                } else {
+                    Color::TRANSPARENT
+                };
+                let fg = if is_active {
+                    theme.button().primary_text.unwrap_or(Color::WHITE)
+                } else {
+                    tc.text
+                };
+                let hover_bg = if is_active {
+                    tc.primary
+                } else {
+                    tc.hover_overlay
+                };
+                View::new()
+                    .key(key)
+                    .role(lumina::Role::Tab)
+                    .label(format!("State {text}"))
+                    .style(
+                        Style::new()
+                            .row()
+                            .align(lumina::AlignItems::Center)
+                            .min_height(24.0)
+                            .padding_vh(Space::Px(4.0), Space::Px(10.0))
+                            .corner_radius(Radius::Md)
+                            .background(bg)
+                            .cursor(CursorStyle::Pointer)
+                            .flex_shrink(0.0),
+                    )
+                    .hover_style(StyleOverride::new().background(hover_bg))
+                    .child(
+                        label(&text)
+                            .typography(theme.text_style(TextTier::Caption))
+                            .color(fg)
+                            .weight(if is_active {
+                                FontWeight::SemiBold
+                            } else {
+                                FontWeight::Normal
+                            })
+                            .build(),
+                    )
+                    .on_click(move || {
+                        canvas.set_node_state(&owner_id, target_state.as_deref());
+                    })
+            };
+
+        segments.push(make_seg(
+            "canvas-state-pill-default".to_string(),
+            "Default".to_string(),
+            active_name.is_none(),
+            None,
+        ));
+        for state_name in owner.states.keys() {
+            let is_active = active_name.as_deref() == Some(state_name.as_str());
+            segments.push(make_seg(
+                format!("canvas-state-pill-{state_name}"),
+                state_name.clone(),
+                is_active,
+                Some(state_name.clone()),
+            ));
+        }
+
+        let pill = View::new()
+            .key("canvas-state-switcher")
+            .role(lumina::Role::TabList)
+            .label(format!("{owner_label} states"))
+            .style(
+                Style::new()
+                    .row()
+                    .align(lumina::AlignItems::Center)
+                    .gap(Space::Px(2.0))
+                    .padding(Space::Xs)
+                    .background(tc.surface_elevated)
+                    .border(1.0, tc.border)
+                    .corner_radius(Radius::Lg)
+                    .pointer_events(true),
+            )
+            .on_pointer_down(|_| EventResult::Consume)
+            .children(segments);
+
+        Some(
+            View::new()
+                .key("canvas-state-switcher-host")
+                .style(
+                    Style::new()
+                        .absolute()
+                        .left(0.0)
+                        .top(10.0)
+                        .width_percent(100.0)
+                        .row()
+                        .justify(lumina::JustifyContent::Center)
+                        .pointer_events_none(),
+                )
+                .child(pill),
+        )
     }
 
     #[inline(never)]
@@ -1566,6 +1938,7 @@ impl CanvasState {
                 let selection = self.selection.clone();
                 let project = self.project.clone();
                 let active_screen = self.active_screen.clone();
+                let active_states = self.active_states.clone();
                 let pan_dragging = self.pan_dragging.clone();
                 move |_event| {
                     // End pan-drag if active
@@ -1589,9 +1962,17 @@ impl CanvasState {
                     // rendered node bounds via ViewTree::get_bounds().
                     let proj = project.get_untracked();
                     let idx = active_screen.get_untracked();
+                    let active_states = active_states.get_untracked();
                     if let Some(screen) = proj.screens.get(idx) {
+                        let current_sel = selection.get_untracked();
+                        let scope_root = current_sel
+                            .iter()
+                            .next()
+                            .and_then(|id| screen.root.find_state_owner(id))
+                            .and_then(|(owner, name)| owner.states.get(name))
+                            .unwrap_or(&screen.root);
                         let mut ids = Vec::new();
-                        collect_selectable_ids(&screen.root, &mut ids);
+                        collect_selectable_ids(scope_root, &active_states, &mut ids);
                         selection.update(|s| {
                             if !m.additive {
                                 s.clear();
@@ -1806,14 +2187,28 @@ impl CanvasState {
         let ids_to_delete: Vec<String> = sel
             .iter()
             .filter(|id| {
-                screen
-                    .root
-                    .find_node(id)
-                    .map(|n| !n.locked)
-                    .unwrap_or(false)
+                screen.root.find_state_root_owner(id).is_none()
+                    && screen
+                        .root
+                        .find_node(id)
+                        .map(|n| !n.locked)
+                        .unwrap_or(false)
             })
             .cloned()
             .collect();
+
+        if ids_to_delete.is_empty()
+            && sel
+                .iter()
+                .any(|id| screen.root.find_state_root_owner(id).is_some())
+        {
+            self.toasts.show(
+                widgets::toast("Remove a state variant from the Inspector's States section")
+                    .variant(widgets::ToastVariant::Info),
+                std::time::Duration::from_secs(3),
+            );
+            return;
+        }
 
         if !ids_to_delete.is_empty() {
             self.edit_active_root(|root| {
@@ -1821,6 +2216,7 @@ impl CanvasState {
                     root.remove_node(id);
                 }
             });
+            self.prune_active_states();
         }
         self.selection.update(|s| s.clear());
     }
@@ -1855,12 +2251,28 @@ impl CanvasState {
         self.edit_active_root(|root| {
             let cloned: Vec<WidgetNode> = cb.nodes.iter().map(|n| n.deep_clone()).collect();
             // Try to paste into selected container
-            if let Some(ref tid) = target_id
-                && let Some(node) = root.find_node_mut(tid)
-                && node.widget.is_container()
-            {
-                node.children.extend(cloned);
-                return;
+            if let Some(ref tid) = target_id {
+                if let Some(node) = root.find_node_mut(tid)
+                    && node.widget.is_container()
+                {
+                    node.children.extend(cloned);
+                    return;
+                }
+                // State isolation: if the selection lives inside a state variant,
+                // fall back to that variant's root container rather than escaping
+                // to the screen root.
+                if let Some((owner, state_name)) = root.find_state_owner(tid) {
+                    let owner_id = owner.id.0.clone();
+                    let state_name = state_name.to_string();
+                    if let Some(owner_mut) = root.find_node_mut(&owner_id)
+                        && let Some(variant) = owner_mut.states.get_mut(&state_name)
+                        && variant.widget.is_container()
+                    {
+                        variant.children.extend(cloned);
+                        return;
+                    }
+                    return;
+                }
             }
             // Fallback: paste into root
             root.children.extend(cloned);
@@ -2116,6 +2528,7 @@ impl CanvasState {
         let preview_dark =
             self.preview_pole.get_untracked() == crate::theme_editor::ThemePole::Dark;
         let error_preview_nodes = self.error_preview_nodes.get();
+        let active_states = self.active_states.get();
         let ctx = RenderContext {
             theme: app_theme,
             materials: &project_snapshot.materials,
@@ -2130,11 +2543,15 @@ impl CanvasState {
             child_views: Vec<View>,
         }
 
+        if root.hidden {
+            return hidden_node_view();
+        }
+        let effective_root = root.resolve_active(&active_states);
         let mut current = Frame {
-            node: root,
+            node: effective_root,
             is_root: root_is_root,
             next_child: 0,
-            child_views: Vec::with_capacity(root.children.len()),
+            child_views: Vec::with_capacity(effective_root.children.len()),
         };
         let mut parents: Vec<Frame<'_>> = Vec::new();
 
@@ -2155,8 +2572,13 @@ impl CanvasState {
             }
 
             if current.next_child < current.node.children.len() {
-                let child = &current.node.children[current.next_child];
+                let raw_child = &current.node.children[current.next_child];
                 current.next_child += 1;
+                if raw_child.hidden {
+                    current.child_views.push(hidden_node_view());
+                    continue;
+                }
+                let child = raw_child.resolve_active(&active_states);
                 let next = Frame {
                     node: child,
                     is_root: false,
@@ -2266,10 +2688,13 @@ impl CanvasState {
                 && (bounds.width > 0.0 || bounds.height > 0.0)
             {
                 let node = screen_root.and_then(|r| r.find_node(id));
+                let is_state_root =
+                    screen_root.is_some_and(|r| r.find_state_root_owner(id).is_some());
                 items.push(SelectionFrameItem {
                     rect: bounds,
                     has_tooltip: node.is_some_and(WidgetNode::has_tooltip),
                     has_validation: node.is_some_and(WidgetNode::has_validation),
+                    has_states: is_state_root || node.is_some_and(WidgetNode::has_states),
                 });
             }
         }
@@ -2410,6 +2835,26 @@ impl CanvasState {
                             let Some(screen) = proj.screens.get_mut(idx) else {
                                 return;
                             };
+                            // State isolation: forbid dragging a state variant root out
+                            // of its owner or dragging widgets across state boundaries.
+                            if screen.root.find_state_root_owner(&dragged_id).is_some() {
+                                return;
+                            }
+                            let dragged_scope: Vec<(String, String)> = screen
+                                .root
+                                .state_ancestry(&dragged_id)
+                                .into_iter()
+                                .map(|(o, s)| (o.id.0.clone(), s.to_string()))
+                                .collect();
+                            let target_scope: Vec<(String, String)> = screen
+                                .root
+                                .state_ancestry(&target_id)
+                                .into_iter()
+                                .map(|(o, s)| (o.id.0.clone(), s.to_string()))
+                                .collect();
+                            if dragged_scope != target_scope {
+                                return;
+                            }
                             if screen
                                 .root
                                 .find_node(&dragged_id)
@@ -3505,13 +3950,21 @@ pub(crate) fn apply_node_style(
 // =============================================================================
 
 /// Collects IDs of all visible, non-locked leaf and container nodes (excluding
-/// the root itself) for marquee selection.
-fn collect_selectable_ids(node: &WidgetNode, ids: &mut Vec<String>) {
-    for child in &node.children {
+/// the root itself) for marquee selection, resolving active node states.
+fn collect_selectable_ids(
+    node: &WidgetNode,
+    active_states: &BTreeMap<String, String>,
+    ids: &mut Vec<String>,
+) {
+    for raw_child in &node.children {
+        if raw_child.hidden {
+            continue;
+        }
+        let child = raw_child.resolve_active(active_states);
         if !child.hidden && !child.locked {
             ids.push(child.id.0.clone());
         }
-        collect_selectable_ids(child, ids);
+        collect_selectable_ids(child, active_states, ids);
     }
 }
 
@@ -3545,7 +3998,7 @@ fn build_selection_overlay(viewport: Rect, items: &[SelectionFrameItem]) -> View
         if show_handles {
             children.extend(build_selection_handles(rx, ry, rect.width, rect.height));
         }
-        if item.has_tooltip || item.has_validation {
+        if item.has_tooltip || item.has_validation || item.has_states {
             children.push(build_selection_badges(
                 i,
                 rx,
@@ -3553,6 +4006,7 @@ fn build_selection_overlay(viewport: Rect, items: &[SelectionFrameItem]) -> View
                 rect.width,
                 item.has_tooltip,
                 item.has_validation,
+                item.has_states,
             ));
         }
     }
@@ -3629,8 +4083,8 @@ fn build_selection_handles(x: f32, y: f32, width: f32, height: f32) -> Vec<View>
 }
 
 /// Compact indicator pills anchored just above the top-right corner of a
-/// selected widget's frame when it carries a tooltip (§1.20) or validation
-/// rules (§1.21).
+/// selected widget's frame when it carries states (§1.16), a tooltip (§1.20),
+/// or validation rules (§1.21).
 fn build_selection_badges(
     frame_idx: usize,
     x: f32,
@@ -3638,11 +4092,12 @@ fn build_selection_badges(
     width: f32,
     has_tooltip: bool,
     has_validation: bool,
+    has_states: bool,
 ) -> View {
     const BADGE_SIZE: f32 = 18.0;
     const BADGE_GAP: f32 = 3.0;
     let outset = SELECTION_PADDING + SELECTION_BORDER_WIDTH;
-    let count = usize::from(has_tooltip) + usize::from(has_validation);
+    let count = usize::from(has_states) + usize::from(has_tooltip) + usize::from(has_validation);
     let strip_w = count as f32 * BADGE_SIZE + (count.saturating_sub(1)) as f32 * BADGE_GAP;
     let left = (x + width + outset - strip_w).max(x - outset);
     let top = (y - outset - BADGE_SIZE - 4.0).max(2.0);
@@ -3664,6 +4119,14 @@ fn build_selection_badges(
     };
 
     let mut pills = Vec::with_capacity(count);
+    if has_states {
+        let key = if frame_idx == 0 {
+            "selection-badge-states".to_string()
+        } else {
+            format!("selection-badge-states-{frame_idx}")
+        };
+        pills.push(pill(key, crate::icons::STATES_BADGE_ICON));
+    }
     if has_tooltip {
         let key = if frame_idx == 0 {
             "selection-badge-tooltip".to_string()
@@ -5655,5 +6118,105 @@ mod tests {
                 item.z_index
             );
         }
+    }
+
+    #[test]
+    fn canvas_node_states_switch_isolate_and_layout_switcher() {
+        let mut proj = Project::new("CanvasStates");
+        let card = WidgetNode::new(Widget::VStack { gap: Some(8.0) })
+            .with_name("Task Card")
+            .with_child(WidgetNode::new(Widget::Label {
+                text: "Default body".into(),
+            }));
+        let card_id = card.id.0.clone();
+        proj.screens[0].root.children.push(card);
+
+        let project = Signal::new(proj);
+        let active_screen = Signal::new(0);
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let canvas = CanvasState::new(project.clone(), active_screen, undo, ToastHost::new());
+
+        // Add "loading" state — clones default, activates "loading", selects variant root.
+        assert!(canvas.add_node_state(&card_id, "loading").is_ok());
+        assert_eq!(
+            canvas
+                .active_states
+                .get_untracked()
+                .get(&card_id)
+                .map(String::as_str),
+            Some("loading")
+        );
+        let loading_root_id = project.get_untracked().screens[0]
+            .root
+            .find_node(&card_id)
+            .unwrap()
+            .states["loading"]
+            .id
+            .0
+            .clone();
+        assert!(canvas.selection.get_untracked().contains(&loading_root_id));
+
+        // Build canvas & verify switcher pill + active variant root render and lay out cleanly.
+        let mut tree = ViewTree::new(canvas.build_active()).expect("canvas tree");
+        tree.compute_layout(900.0, 700.0).expect("canvas layout");
+        assert!(tree.find_view_by_key("canvas-state-switcher").is_some());
+        assert!(tree.find_view_by_key("canvas-state-pill-default").is_some());
+        assert!(tree.find_view_by_key("canvas-state-pill-loading").is_some());
+        assert!(
+            tree.find_view_by_key(&canvas_node_key(&loading_root_id))
+                .is_some(),
+            "active loading variant must render in place of default"
+        );
+        let sw_bounds = tree
+            .get_bounds(tree.find_view_by_key("canvas-state-switcher").unwrap())
+            .expect("switcher bounds");
+        assert!(
+            sw_bounds.width > 40.0 && sw_bounds.height >= 24.0,
+            "unexpected switcher bounds: {sw_bounds:?}"
+        );
+
+        // State isolation: Delete on state variant root is refused (does not remove state).
+        canvas.delete_selected();
+        assert!(
+            project.get_untracked().screens[0]
+                .root
+                .find_node(&loading_root_id)
+                .is_some()
+        );
+
+        // Rename state updates active_states map; invalid name rejected.
+        assert!(
+            canvas
+                .rename_node_state(&card_id, "loading", "123bad")
+                .is_err()
+        );
+        assert!(
+            canvas
+                .rename_node_state(&card_id, "loading", "fetching")
+                .is_ok()
+        );
+        assert_eq!(
+            canvas
+                .active_states
+                .get_untracked()
+                .get(&card_id)
+                .map(String::as_str),
+            Some("fetching")
+        );
+
+        // Switching to Default restores card_id selection.
+        canvas.set_node_state(&card_id, None);
+        assert!(!canvas.active_states.get_untracked().contains_key(&card_id));
+        assert!(canvas.selection.get_untracked().contains(&card_id));
+
+        // Removing state cleans up states map.
+        canvas.remove_node_state(&card_id, "fetching");
+        assert!(
+            !project.get_untracked().screens[0]
+                .root
+                .find_node(&card_id)
+                .unwrap()
+                .has_states()
+        );
     }
 }

@@ -5,13 +5,13 @@
 //! `NavTransition` animations clipped cleanly inside the artboard frame.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use lumina::{
-    AlignItems, ChildAnimation, Color, ColorScheme, Dimension, EventResult, FontWeight,
-    JustifyContent, Key, Modifiers, Overflow, PanAxis, PanGesture, PanPhase, Role,
-    ShortcutRegistry, Signal, Style, View, ViewTransition,
+    AlignItems, ChildAnimation, Color, ColorScheme, CursorStyle, Dimension, EventResult,
+    FontWeight, JustifyContent, Key, Modifiers, Overflow, PanAxis, PanGesture, PanPhase, Role,
+    ShortcutRegistry, Signal, Style, StyleOverride, View, ViewTransition,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::theme::{Space, StyledText, TextTier, Theme, ThemeContext};
@@ -152,6 +152,8 @@ pub struct PreviewState {
     active_guard: Signal<Option<ActivePreviewGuard>>,
     guard_visible: Signal<bool>,
     shortcut_overlay_visible: Signal<bool>,
+    /// Active named state per stateful node during preview (`owner_node_id -> state_name`) (§1.16).
+    node_states: Signal<BTreeMap<String, String>>,
 }
 
 impl PreviewState {
@@ -173,6 +175,7 @@ impl PreviewState {
             active_guard: Signal::new(None),
             guard_visible: Signal::new(false),
             shortcut_overlay_visible: Signal::new(false),
+            node_states: Signal::new(BTreeMap::new()),
         }
     }
 
@@ -181,6 +184,68 @@ impl PreviewState {
         self.guard_visible.set(false);
         self.active_guard.set(None);
         self.shortcut_overlay_visible.set(false);
+        self.node_states.set(BTreeMap::new());
+    }
+
+    /// Sets the active preview state for a stateful node (`None` = Default) (§1.16).
+    pub fn set_node_state(&self, owner_id: &str, state_name: Option<&str>) {
+        self.node_states.update(|map| match state_name {
+            None => {
+                map.remove(owner_id);
+            }
+            Some(name) => {
+                map.insert(owner_id.to_string(), name.to_string());
+            }
+        });
+    }
+
+    /// Advances `owner_id` to its next visual state (`Default → s0 → s1 → … → Default`) (§1.16).
+    pub fn cycle_node_state(&self, owner_id: &str) {
+        let proj = self.project.get_untracked();
+        let Some(owner) = proj.find_node(owner_id) else {
+            return;
+        };
+        if owner.states.is_empty() {
+            return;
+        }
+        let keys: Vec<&String> = owner.states.keys().collect();
+        let current = self.node_states.get_untracked().get(owner_id).cloned();
+        let next: Option<String> = match current {
+            None => keys.first().map(|s| (*s).clone()),
+            Some(cur) => {
+                let pos = keys.iter().position(|k| **k == cur);
+                match pos {
+                    Some(i) if i + 1 < keys.len() => Some(keys[i + 1].clone()),
+                    _ => None,
+                }
+            }
+        };
+        self.set_node_state(owner_id, next.as_deref());
+    }
+
+    /// Cycles the active state of every visible stateful node on the current
+    /// preview screen (or topmost overlay screen). Returns `true` if any state changed.
+    pub fn cycle_visible_states(&self) -> bool {
+        let proj = self.project.get_untracked();
+        let active_states = self.node_states.get_untracked();
+        let target_screen_idx = self
+            .overlay_stack
+            .get_untracked()
+            .last()
+            .map(|o| o.screen_idx)
+            .or_else(|| self.nav.top());
+        let Some(screen) = target_screen_idx.and_then(|i| proj.screens.get(i)) else {
+            return false;
+        };
+        let mut owners = Vec::new();
+        collect_visible_stateful_nodes(&screen.root, &active_states, &mut owners);
+        if owners.is_empty() {
+            return false;
+        }
+        for (owner_id, _, _) in owners {
+            self.cycle_node_state(&owner_id);
+        }
+        true
     }
 
     fn push_overlay_entry(
@@ -428,6 +493,10 @@ impl PreviewState {
             self.shortcut_overlay_visible.set(next);
             return true;
         }
+        // Alt+S cycles visual states on the visible preview screen (§1.16).
+        if key == Key::S && mods.alt && !mods.ctrl && !mods.meta && !mods.shift {
+            return self.cycle_visible_states();
+        }
         false
     }
 
@@ -528,10 +597,11 @@ impl PreviewState {
             spacer().into(),
         ];
 
+        let active_node_states = self.node_states.get();
         let current_has_validation = proj
             .screens
             .get(current_idx)
-            .is_some_and(|s| subtree_has_validation(&s.root));
+            .is_some_and(|s| subtree_has_validation(&s.root, &active_node_states));
 
         if current_has_validation {
             hud_items.push(
@@ -718,19 +788,38 @@ impl PreviewState {
             .label("Preview artboard")
             .children(vec![nav_stack, overlay_host]);
 
+        // Floating state-cycling bar above the artboard when the active screen
+        // (or top overlay) contains stateful nodes (§1.16).
+        let state_source_idx = active_overlays
+            .last()
+            .map(|o| o.screen_idx)
+            .unwrap_or(current_idx);
+        let state_bar = proj
+            .screens
+            .get(state_source_idx)
+            .and_then(|s| self.build_preview_state_bar(&s.root, &active_node_states, &*studio));
+
+        let mut stage_children = Vec::with_capacity(2);
+        if let Some(bar) = state_bar {
+            stage_children.push(bar);
+        }
+        stage_children.push(artboard_frame);
+
         let stage = View::new()
             .key("preview-stage")
             .style(
                 Style::new()
+                    .column()
                     .width_percent(100.0)
                     .flex_grow(1.0)
                     .min_height(0.0)
                     .center()
+                    .gap(Space::Sm)
                     .padding(Space::Lg)
                     .background(stc.background)
                     .overflow(Overflow::Hidden),
             )
-            .child(artboard_frame);
+            .children(stage_children);
 
         let root = View::new()
             .style(
@@ -1263,12 +1352,22 @@ impl PreviewState {
         let Some(screen) = proj.screens.get(screen_idx) else {
             return (true, 0);
         };
+        let active_states = self.node_states.get_untracked();
         let mut errors = 0usize;
-        self.validate_subtree(&screen.root, &mut errors);
+        self.validate_subtree(&screen.root, &active_states, &mut errors);
         (errors == 0, errors)
     }
 
-    fn validate_subtree(&self, node: &WidgetNode, errors: &mut usize) {
+    fn validate_subtree(
+        &self,
+        raw_node: &WidgetNode,
+        active_states: &BTreeMap<String, String>,
+        errors: &mut usize,
+    ) {
+        if raw_node.hidden {
+            return;
+        }
+        let node = raw_node.resolve_active(active_states);
         if node.hidden {
             return;
         }
@@ -1284,7 +1383,7 @@ impl PreviewState {
             }
         }
         for child in &node.children {
-            self.validate_subtree(child, errors);
+            self.validate_subtree(child, active_states, errors);
         }
     }
 
@@ -1330,12 +1429,17 @@ impl PreviewState {
     #[inline(never)]
     fn render_interactive_node(
         &self,
-        node: &WidgetNode,
+        raw_node: &WidgetNode,
         is_root: bool,
         proj: &Project,
         theme: &dyn Theme,
         scheme: ColorScheme,
     ) -> View {
+        if raw_node.hidden {
+            return View::new();
+        }
+        let active_states = self.node_states.get();
+        let node = raw_node.resolve_active(&active_states);
         if node.hidden {
             return View::new();
         }
@@ -2039,13 +2143,202 @@ impl PreviewState {
             }
         }
     }
+    /// Builds the compact floating state switcher/cycler bar shown above the
+    /// preview artboard whenever the visible screen contains stateful nodes (§1.16).
+    fn build_preview_state_bar(
+        &self,
+        root: &WidgetNode,
+        active_states: &BTreeMap<String, String>,
+        studio: &dyn Theme,
+    ) -> Option<View> {
+        let mut stateful = Vec::new();
+        collect_visible_stateful_nodes(root, active_states, &mut stateful);
+        if stateful.is_empty() {
+            return None;
+        }
+        let stc = studio.colors();
+        let caption = studio.text_style(TextTier::Caption);
+
+        let mut bar_items: Vec<View> = Vec::new();
+        bar_items.push(
+            hstack(vec![
+                widgets::icon(crate::icons::STATES_BADGE_ICON)
+                    .size(12.0)
+                    .color(stc.primary)
+                    .build(),
+                label("States")
+                    .typography(caption)
+                    .color(stc.text_secondary)
+                    .weight(FontWeight::Medium)
+                    .build(),
+            ])
+            .gap(Space::Xs)
+            .build()
+            .with_style(|s| s.flex_shrink(0.0)),
+        );
+
+        if stateful.len() == 1 {
+            let (owner_id, owner_label, state_names) = &stateful[0];
+            let current = active_states.get(owner_id).map(String::as_str);
+            bar_items.push(
+                label(owner_label)
+                    .typography(caption)
+                    .color(stc.text)
+                    .weight(FontWeight::SemiBold)
+                    .build(),
+            );
+            let make_seg = |key: String, text: String, is_active: bool, target: Option<String>| {
+                let st = self.clone();
+                let oid = owner_id.clone();
+                View::new()
+                    .key(key)
+                    .role(Role::Tab)
+                    .label(format!("Preview state {text}"))
+                    .style(
+                        Style::new()
+                            .row()
+                            .align(AlignItems::Center)
+                            .min_height(22.0)
+                            .padding_vh(Space::Px(3.0), Space::Px(8.0))
+                            .corner_radius(Radius::Md)
+                            .background(if is_active {
+                                stc.primary
+                            } else {
+                                Color::TRANSPARENT
+                            })
+                            .cursor(CursorStyle::Pointer)
+                            .flex_shrink(0.0),
+                    )
+                    .hover_style(StyleOverride::new().background(if is_active {
+                        stc.primary
+                    } else {
+                        stc.hover_overlay
+                    }))
+                    .child(
+                        label(&text)
+                            .typography(caption)
+                            .color(if is_active {
+                                studio.button().primary_text.unwrap_or(Color::WHITE)
+                            } else {
+                                stc.text
+                            })
+                            .weight(if is_active {
+                                FontWeight::SemiBold
+                            } else {
+                                FontWeight::Normal
+                            })
+                            .build(),
+                    )
+                    .on_click(move || st.set_node_state(&oid, target.as_deref()))
+            };
+            bar_items.push(make_seg(
+                "preview-state-pill-default".to_string(),
+                "Default".to_string(),
+                current.is_none(),
+                None,
+            ));
+            for name in state_names {
+                bar_items.push(make_seg(
+                    format!("preview-state-pill-{name}"),
+                    name.clone(),
+                    current == Some(name.as_str()),
+                    Some(name.clone()),
+                ));
+            }
+        } else {
+            for (owner_id, owner_label, _) in &stateful {
+                let current_label = active_states
+                    .get(owner_id)
+                    .map(String::as_str)
+                    .unwrap_or("Default");
+                let st = self.clone();
+                let oid = owner_id.clone();
+                bar_items.push(
+                    widgets::button(format!("{owner_label}: {current_label} \u{25B8}"))
+                        .variant(UiButtonVariant::Secondary)
+                        .size(ControlSize::Small)
+                        .build()
+                        .key(format!("preview-cycle-state-{owner_id}"))
+                        .on_click(move || st.cycle_node_state(&oid)),
+                );
+            }
+        }
+
+        let st_cycle = self.clone();
+        bar_items.push(
+            Tooltip::new("Cycle states (Alt+S)")
+                .key("preview-cycle-all-tooltip")
+                .trigger(
+                    widgets::button("Cycle")
+                        .variant(UiButtonVariant::Ghost)
+                        .size(ControlSize::Small)
+                        .build()
+                        .key("preview-cycle-states-btn")
+                        .on_click(move || {
+                            st_cycle.cycle_visible_states();
+                        }),
+                )
+                .build(),
+        );
+
+        Some(
+            View::new()
+                .key("preview-state-bar")
+                .role(Role::Toolbar)
+                .label("Preview node states")
+                .style(
+                    Style::new()
+                        .row()
+                        .flex_shrink(0.0)
+                        .align(AlignItems::Center)
+                        .gap(Space::Xs)
+                        .padding_vh(Space::Xs, Space::Sm)
+                        .background(stc.surface)
+                        .border(1.0, stc.border)
+                        .corner_radius(Radius::Lg),
+                )
+                .children(bar_items),
+        )
+    }
 }
 
-fn subtree_has_validation(node: &WidgetNode) -> bool {
+fn collect_visible_stateful_nodes(
+    raw_node: &WidgetNode,
+    active_states: &BTreeMap<String, String>,
+    out: &mut Vec<(String, String, Vec<String>)>,
+) {
+    if raw_node.hidden {
+        return;
+    }
+    if raw_node.has_states() {
+        out.push((
+            raw_node.id.0.clone(),
+            raw_node.display_name().to_string(),
+            raw_node.states.keys().cloned().collect(),
+        ));
+    }
+    let effective = raw_node.resolve_active(active_states);
+    if effective.hidden {
+        return;
+    }
+    for child in &effective.children {
+        collect_visible_stateful_nodes(child, active_states, out);
+    }
+}
+
+fn subtree_has_validation(raw_node: &WidgetNode, active_states: &BTreeMap<String, String>) -> bool {
+    if raw_node.hidden {
+        return false;
+    }
+    let node = raw_node.resolve_active(active_states);
     if node.hidden {
         return false;
     }
-    node.has_validation() || node.children.iter().any(subtree_has_validation)
+    node.has_validation()
+        || node
+            .children
+            .iter()
+            .any(|c| subtree_has_validation(c, active_states))
 }
 
 fn apply_nav_op(
@@ -2491,5 +2784,80 @@ mod tests {
         assert_eq!(preview.overlay_depth(), 0);
         preview.restart();
         assert_eq!(preview.top_overlay_screen(), Some(2));
+    }
+
+    #[test]
+    fn preview_cycles_node_states_and_renders_state_bar() {
+        let mut proj = Project::new("PreviewStates");
+        let card = WidgetNode::new(Widget::Panel { glass: None })
+            .with_name("Feed")
+            .with_child(WidgetNode::new(Widget::Label {
+                text: "Feed items".into(),
+            }))
+            .with_state(
+                "loading",
+                WidgetNode::new(Widget::Spinner {
+                    label: Some("Loading...".into()),
+                    size: None,
+                }),
+            )
+            .with_state(
+                "error",
+                WidgetNode::new(Widget::Button {
+                    text: "Retry".into(),
+                    variant: ButtonVariant::Primary,
+                })
+                .with_event("on_click", "RetryFeed"),
+            );
+        let card_id = card.id.0.clone();
+        proj.screens[0].root.children.push(card);
+
+        let preview = PreviewState::new(Signal::new(proj));
+        preview.open_at(Some(0));
+
+        // Floating state bar mounts with Default, error, loading pills.
+        let mut tree = ViewTree::new(preview.build()).expect("preview states tree");
+        tree.compute_layout(900.0, 800.0).expect("layout");
+        assert!(tree.find_view_by_key("preview-state-bar").is_some());
+        assert!(
+            tree.find_view_by_key("preview-state-pill-default")
+                .is_some()
+        );
+        assert!(tree.find_view_by_key("preview-state-pill-error").is_some());
+        assert!(
+            tree.find_view_by_key("preview-state-pill-loading")
+                .is_some()
+        );
+
+        // Alt+S cycles Default -> error -> loading -> Default (BTreeMap order).
+        let alt_mods = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        assert!(preview.handle_shortcut_key(Key::S, alt_mods));
+        assert_eq!(
+            preview
+                .node_states
+                .get_untracked()
+                .get(&card_id)
+                .map(String::as_str),
+            Some("error")
+        );
+        assert!(preview.handle_shortcut_key(Key::S, alt_mods));
+        assert_eq!(
+            preview
+                .node_states
+                .get_untracked()
+                .get(&card_id)
+                .map(String::as_str),
+            Some("loading")
+        );
+        assert!(preview.handle_shortcut_key(Key::S, alt_mods));
+        assert!(preview.node_states.get_untracked().is_empty());
+
+        // Restart resets node states to Default.
+        preview.set_node_state(&card_id, Some("error"));
+        preview.restart();
+        assert!(preview.node_states.get_untracked().is_empty());
     }
 }

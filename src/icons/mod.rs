@@ -39,6 +39,7 @@ const DISTRIBUTE_V_SVG: &[u8] = include_bytes!("distribute_v.svg");
 const HELP_SVG: &[u8] = include_bytes!("help.svg");
 const TOOLTIP_BADGE_SVG: &[u8] = include_bytes!("tooltip_badge.svg");
 const VALIDATION_BADGE_SVG: &[u8] = include_bytes!("validation_badge.svg");
+const STATES_BADGE_SVG: &[u8] = include_bytes!("states_badge.svg");
 const SIDEBAR_RIGHT_SVG: &[u8] = include_bytes!("sidebar_right.svg");
 const OVERLAY_MODAL_SVG: &[u8] = include_bytes!("overlay_modal.svg");
 const OVERLAY_SHEET_SVG: &[u8] = include_bytes!("overlay_sheet.svg");
@@ -50,6 +51,9 @@ pub const TOOLTIP_BADGE_ICON: IconSource = IconSource::Svg(TOOLTIP_BADGE_SVG);
 
 /// Shield-check badge icon shown on selected canvas input widgets with validation rules (§1.21).
 pub const VALIDATION_BADGE_ICON: IconSource = IconSource::Svg(VALIDATION_BADGE_SVG);
+
+/// Layered-squares badge icon shown on selected canvas widgets that have named states (§1.16).
+pub const STATES_BADGE_ICON: IconSource = IconSource::Svg(STATES_BADGE_SVG);
 
 /// Rectangle with right partition — toggles the right inspector panel.
 pub const SIDEBAR_RIGHT_ICON: IconSource = IconSource::Svg(SIDEBAR_RIGHT_SVG);

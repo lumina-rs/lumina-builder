@@ -23,7 +23,7 @@ use crate::canvas::MAX_ZOOM;
 use crate::description::{
     ColorValue, Edges, EventAction, MaterialRef, NodeStyle, Project, RepeaterBinding,
     SCHEMA_VERSION, Screen, ScreenPresentation, SheetDetent, ValidationRule, ValidationType,
-    Widget, WidgetNode,
+    Widget, WidgetNode, state_variant_name, validate_state_name,
 };
 
 // =============================================================================
@@ -334,9 +334,31 @@ fn check_screen<'a>(screen: &'a Screen, ids: &mut HashSet<&'a str>, problems: &m
             }
         }
 
+        let mut seen_state_variants: HashSet<String> = HashSet::new();
+        for state_name in node.states.keys() {
+            if let Err(reason) = validate_state_name(state_name) {
+                on_node.report(format!(
+                    "state \u{201C}{state_name}\u{201D} is invalid: {reason}"
+                ));
+            } else {
+                let variant = state_variant_name(state_name);
+                if variant.is_empty()
+                    || variant == "Default"
+                    || !seen_state_variants.insert(variant)
+                {
+                    on_node.report(format!(
+                        "state \u{201C}{state_name}\u{201D} collides with another state's enum variant name"
+                    ));
+                }
+            }
+        }
+
         let child_copies = copies.saturating_mul(preview_copies(node));
         for child in &node.children {
             pending.push((child, depth + 1, child_copies));
+        }
+        for variant in node.states.values() {
+            pending.push((variant, depth + 1, copies));
         }
     }
 
@@ -1254,5 +1276,57 @@ mod tests {
         assert!(msg.contains("presentation.max_height"), "got: {msg}");
         assert!(msg.contains("presentation.detent"), "got: {msg}");
         assert!(msg.contains("presentation.size"), "got: {msg}");
+    }
+
+    #[test]
+    fn node_state_names_collisions_and_duplicate_ids_are_validated() {
+        // Valid stateful node passes
+        let mut ok_proj = Project::new("ValidStates");
+        let card = WidgetNode::new(Widget::Panel { glass: None }).with_state(
+            "loading",
+            WidgetNode::new(Widget::Spinner {
+                label: Some("Loading".into()),
+                size: None,
+            }),
+        );
+        ok_proj.screens[0].root.children.push(card);
+        assert!(validate(&ok_proj).is_ok());
+
+        // Invalid state name + colliding variant name fail
+        let mut bad_names = Project::new("BadStateNames");
+        let bad = WidgetNode::new(Widget::Panel { glass: None })
+            .with_state(
+                "123bad",
+                WidgetNode::new(Widget::Label { text: "A".into() }),
+            )
+            .with_state(
+                "default",
+                WidgetNode::new(Widget::Label { text: "B".into() }),
+            )
+            .with_state(
+                "loading",
+                WidgetNode::new(Widget::Label { text: "C".into() }),
+            )
+            .with_state(
+                "Loading",
+                WidgetNode::new(Widget::Label { text: "D".into() }),
+            );
+        bad_names.screens[0].root.children.push(bad);
+        let msg = validate(&bad_names).unwrap_err().to_string();
+        assert!(msg.contains("123bad"), "got: {msg}");
+        assert!(msg.contains("default"), "got: {msg}");
+        assert!(msg.contains("collides"), "got: {msg}");
+
+        // Duplicate NodeId between default node and state variant fails
+        let mut dup_proj = Project::new("DupStateId");
+        let base = WidgetNode::new(Widget::Label {
+            text: "Base".into(),
+        });
+        let dup_variant = base.clone();
+        let mut node = base;
+        node.states.insert("loading".into(), dup_variant);
+        dup_proj.screens[0].root.children.push(node);
+        let dup_msg = validate(&dup_proj).unwrap_err().to_string();
+        assert!(dup_msg.contains("shares its id"), "got: {dup_msg}");
     }
 }

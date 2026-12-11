@@ -50,6 +50,11 @@ pub(super) enum Expr {
     Block { stmts: Vec<String>, tail: Box<Expr> },
     /// `move |args| body`.
     Closure { params: String, body: Box<Expr> },
+    /// `match scrutinee { Pattern => body, ... }` — emitted for stateful nodes (§1.16).
+    Match {
+        scrutinee: String,
+        arms: Vec<(String, Expr)>,
+    },
 }
 
 /// One `.name(args)` step of a [`Expr::Chain`].
@@ -119,7 +124,7 @@ impl Expr {
                 }
                 Some(out)
             }
-            Expr::Block { .. } => None,
+            Expr::Block { .. } | Expr::Match { .. } => None,
             Expr::Closure { params, body } => Some(format!("{params} {}", body.flat()?)),
         }
     }
@@ -129,7 +134,7 @@ impl Expr {
     /// willing to leave hanging off the opening line.
     fn overflows(&self) -> bool {
         match self {
-            Expr::Block { .. } | Expr::Vector(_) | Expr::Slice(_) => true,
+            Expr::Block { .. } | Expr::Match { .. } | Expr::Vector(_) | Expr::Slice(_) => true,
             // A closure body can always be wrapped in braces, so a closure can
             // always hang off the line that opens it.
             Expr::Closure { .. } => true,
@@ -175,6 +180,44 @@ impl Expr {
                 Some(flat) if indent + flat.len() <= MAX_WIDTH => flat,
                 _ => self.render_overflowed(indent),
             },
+            Expr::Match { scrutinee, arms } => {
+                let arm_indent = indent + STEP;
+                let arm_pad = pad(arm_indent);
+                let mut out = format!("match {scrutinee} {{\n");
+                for (pat, body) in arms {
+                    if matches!(body, Expr::Block { .. } | Expr::Match { .. }) {
+                        out.push_str(&arm_pad);
+                        out.push_str(pat);
+                        out.push_str(" => ");
+                        out.push_str(&body.render(arm_indent));
+                        out.push('\n');
+                    } else {
+                        let rendered_inline = body.render(arm_indent);
+                        let is_multiline = rendered_inline.contains('\n');
+                        let first_line_len = rendered_inline.lines().next().map_or(0, str::len);
+                        let trailing = usize::from(!is_multiline);
+                        if arm_indent + pat.len() + 4 + first_line_len + trailing <= MAX_WIDTH {
+                            out.push_str(&arm_pad);
+                            out.push_str(pat);
+                            out.push_str(" => ");
+                            out.push_str(&rendered_inline);
+                            out.push_str(",\n");
+                        } else {
+                            out.push_str(&arm_pad);
+                            out.push_str(pat);
+                            out.push_str(" => {\n");
+                            out.push_str(&pad(arm_indent + STEP));
+                            out.push_str(&body.render(arm_indent + STEP));
+                            out.push('\n');
+                            out.push_str(&arm_pad);
+                            out.push_str("}\n");
+                        }
+                    }
+                }
+                out.push_str(&pad(indent));
+                out.push('}');
+                out
+            }
         }
     }
 

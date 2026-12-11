@@ -5,13 +5,16 @@
 //! to the document signal and the canvas updates in real time.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 #[cfg(feature = "profiler")]
 use web_time::Instant;
 
-use lumina::{Color, EventResult, FontWeight, KeyEvent, Overflow, Role, Signal, Style, View};
+use lumina::{
+    AlignItems as LuminaAlignItems, Color, CursorStyle, EventResult, FontWeight, Key, KeyEvent,
+    Overflow, Role, Signal, Style, StyleOverride, View,
+};
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextTier};
@@ -21,7 +24,7 @@ use lumina_ui::widgets::{
     disclosure_group, disclosure_group_controlled, panel, scroll_view, select_items, select_option,
     text_input,
 };
-use lumina_ui::{Radius, ScrollController, ScrollState, Tooltip};
+use lumina_ui::{PresentExt, Radius, ScrollController, ScrollState, Tooltip};
 
 use crate::canvas::resolve_project_theme;
 use crate::description::{
@@ -32,6 +35,7 @@ use crate::description::{
     SheetDetent, TableColumnDef, TextTier as DescTextTier, ToastActionConfig, ToastReaction,
     ToastVariant, TooltipConfig, TooltipPlacement, ValidationRule, ValidationTrigger,
     ValidationType, Widget, WidgetNode, default_toast_duration, is_destructive_event_name,
+    state_variant_name, validate_state_name,
 };
 use crate::edit;
 use crate::materials::unique_material_name;
@@ -173,6 +177,7 @@ pub struct InspectorState {
     sec_tooltip: Signal<bool>,
     sec_validation: Signal<bool>,
     sec_events: Signal<bool>,
+    sec_states: Signal<bool>,
     sec_artboard: Signal<bool>,
     sec_presentation: Signal<bool>,
     sec_navigation: Signal<bool>,
@@ -185,6 +190,19 @@ pub struct InspectorState {
     pub recording_shortcut: Signal<Option<ShortcutRecordTarget>>,
     /// Shared signal of node IDs currently previewing their validation error state on the canvas.
     error_preview_nodes: Signal<HashSet<String>>,
+    /// Shared map of active node states (`owner_node_id -> state_name`) synced with the canvas (§1.16).
+    active_states: Signal<BTreeMap<String, String>>,
+    /// Inline add-state form visibility, text buffer, and validation error (§1.16).
+    adding_state: Signal<bool>,
+    new_state_name: TextFieldState,
+    new_state_error: Signal<Option<String>>,
+    /// Inline rename-state target `(owner_id, old_name)`, text buffer, and error (§1.16).
+    renaming_state: Signal<Option<(String, String)>>,
+    rename_state_buf: TextFieldState,
+    rename_state_error: Signal<Option<String>>,
+    /// Pending confirmation dialog when deleting a modified state variant (§1.16).
+    pending_delete_state: Signal<Option<(String, String)>>,
+    delete_state_modal_visible: Signal<bool>,
     /// Scroll state for the inspector panel.
     pub scroll: ScrollController,
     /// Optional callback invoked by the Material picker's "Edit in Materials"
@@ -213,6 +231,7 @@ impl InspectorState {
             sec_tooltip: Signal::new(false),
             sec_validation: Signal::new(false),
             sec_events: Signal::new(true),
+            sec_states: Signal::new(false),
             sec_artboard: Signal::new(true),
             sec_presentation: Signal::new(true),
             sec_navigation: Signal::new(true),
@@ -223,6 +242,15 @@ impl InspectorState {
             sec_bulk_actions: Signal::new(true),
             recording_shortcut: Signal::new(None),
             error_preview_nodes: Signal::new(HashSet::new()),
+            active_states: Signal::new(BTreeMap::new()),
+            adding_state: Signal::new(false),
+            new_state_name: TextFieldState::new(""),
+            new_state_error: Signal::new(None),
+            renaming_state: Signal::new(None),
+            rename_state_buf: TextFieldState::new(""),
+            rename_state_error: Signal::new(None),
+            pending_delete_state: Signal::new(None),
+            delete_state_modal_visible: Signal::new(false),
             scroll: ScrollController::new(0.0, 0.0).key_prefix("inspector"),
             on_edit_material: None,
         }
@@ -289,6 +317,195 @@ impl InspectorState {
     pub fn with_error_preview(mut self, error_preview_nodes: Signal<HashSet<String>>) -> Self {
         self.error_preview_nodes = error_preview_nodes;
         self
+    }
+
+    /// Shares the canvas's active node states map so the States section and
+    /// canvas state switcher stay in lockstep (§1.16).
+    pub fn with_active_states(mut self, active_states: Signal<BTreeMap<String, String>>) -> Self {
+        self.active_states = active_states;
+        self
+    }
+
+    /// Switches `owner_id` to `state_name` (`None` = Default) and updates
+    /// selection to that state's root node (§1.16).
+    pub fn select_node_state(&self, owner_id: &str, state_name: Option<&str>) {
+        let target_sel = {
+            let proj = self.project.get_untracked();
+            let idx = self.active_screen.get_untracked();
+            let Some(owner) = proj
+                .screens
+                .get(idx)
+                .and_then(|s| s.root.find_node(owner_id))
+            else {
+                return;
+            };
+            match state_name {
+                None => Some(owner.id.0.clone()),
+                Some(name) => owner.states.get(name).map(|v| v.id.0.clone()),
+            }
+        };
+        let Some(sel_id) = target_sel else {
+            return;
+        };
+        self.active_states.update(|map| match state_name {
+            None => {
+                map.remove(owner_id);
+            }
+            Some(name) => {
+                map.insert(owner_id.to_string(), name.to_string());
+            }
+        });
+        self.selection.update(|s| {
+            s.clear();
+            s.insert(sel_id);
+        });
+    }
+
+    /// Creates a new state on `owner_id` from a deep clone of its default subtree.
+    pub fn add_node_state(&self, owner_id: &str, raw_name: &str) -> Result<(), String> {
+        let name = raw_name.trim();
+        validate_state_name(name).map_err(str::to_string)?;
+        let new_variant = state_variant_name(name);
+
+        let proj = self.project.get_untracked();
+        let idx = self.active_screen.get_untracked();
+        let Some(owner) = proj
+            .screens
+            .get(idx)
+            .and_then(|s| s.root.find_node(owner_id))
+        else {
+            return Err("Selected widget not found".to_string());
+        };
+        if owner.states.contains_key(name) {
+            return Err(format!("State `{name}` already exists"));
+        }
+        if owner
+            .states
+            .keys()
+            .any(|k| state_variant_name(k) == new_variant)
+        {
+            return Err(format!(
+                "Collides with existing enum variant `{new_variant}`"
+            ));
+        }
+
+        let variant_subtree = owner.clone_as_state_variant();
+        let variant_root_id = variant_subtree.id.0.clone();
+        let owner_owned = owner_id.to_string();
+        let name_owned = name.to_string();
+
+        let committed = edit::commit(&self.project, &self.undo, &self.toasts, move |proj| {
+            if let Some(screen) = proj.screens.get_mut(idx)
+                && let Some(target) = screen.root.find_node_mut(&owner_owned)
+            {
+                target.states.insert(name_owned, variant_subtree);
+            }
+        });
+        if !committed {
+            return Err("Could not add state".to_string());
+        }
+        self.active_states.update(|map| {
+            map.insert(owner_id.to_string(), name.to_string());
+        });
+        self.selection.update(|s| {
+            s.clear();
+            s.insert(variant_root_id);
+        });
+        Ok(())
+    }
+
+    /// Removes `state_name` from `owner_id` immediately (caller checks confirmation first).
+    pub fn remove_node_state(&self, owner_id: &str, state_name: &str) {
+        let idx = self.active_screen.get_untracked();
+        let owner_owned = owner_id.to_string();
+        let name_owned = state_name.to_string();
+        let was_active = self
+            .active_states
+            .get_untracked()
+            .get(owner_id)
+            .is_some_and(|s| s == state_name);
+
+        let committed = edit::commit(&self.project, &self.undo, &self.toasts, move |proj| {
+            if let Some(screen) = proj.screens.get_mut(idx)
+                && let Some(owner) = screen.root.find_node_mut(&owner_owned)
+            {
+                owner.states.remove(&name_owned);
+            }
+        });
+        if !committed {
+            return;
+        }
+        if was_active {
+            self.active_states.update(|map| {
+                map.remove(owner_id);
+            });
+            self.selection.update(|s| {
+                s.clear();
+                s.insert(owner_id.to_string());
+            });
+        }
+    }
+
+    /// Renames `old_name` to `raw_new_name` on `owner_id`.
+    pub fn rename_node_state(
+        &self,
+        owner_id: &str,
+        old_name: &str,
+        raw_new_name: &str,
+    ) -> Result<(), String> {
+        let new_name = raw_new_name.trim();
+        if new_name == old_name {
+            return Ok(());
+        }
+        validate_state_name(new_name).map_err(str::to_string)?;
+        let new_variant = state_variant_name(new_name);
+
+        let proj = self.project.get_untracked();
+        let idx = self.active_screen.get_untracked();
+        let Some(owner) = proj
+            .screens
+            .get(idx)
+            .and_then(|s| s.root.find_node(owner_id))
+        else {
+            return Err("Selected widget not found".to_string());
+        };
+        if !owner.states.contains_key(old_name) {
+            return Err(format!("State `{old_name}` not found"));
+        }
+        if owner.states.contains_key(new_name) {
+            return Err(format!("State `{new_name}` already exists"));
+        }
+        if owner
+            .states
+            .keys()
+            .filter(|k| k.as_str() != old_name)
+            .any(|k| state_variant_name(k) == new_variant)
+        {
+            return Err(format!(
+                "Collides with existing enum variant `{new_variant}`"
+            ));
+        }
+
+        let owner_owned = owner_id.to_string();
+        let old_owned = old_name.to_string();
+        let new_owned = new_name.to_string();
+        let committed = edit::commit(&self.project, &self.undo, &self.toasts, move |proj| {
+            if let Some(screen) = proj.screens.get_mut(idx)
+                && let Some(owner) = screen.root.find_node_mut(&owner_owned)
+                && let Some(subtree) = owner.states.remove(&old_owned)
+            {
+                owner.states.insert(new_owned, subtree);
+            }
+        });
+        if !committed {
+            return Err("Could not rename state".to_string());
+        }
+        self.active_states.update(|map| {
+            if map.get(owner_id).is_some_and(|s| s == old_name) {
+                map.insert(owner_id.to_string(), new_name.to_string());
+            }
+        });
+        Ok(())
     }
 
     /// Registers a callback that opens the dedicated Materials view for the
@@ -403,6 +620,25 @@ impl InspectorState {
         #[cfg(feature = "profiler")]
         let cache_start = Instant::now();
 
+        let state_root_owner = doc.find_state_root_owner(id);
+        let enclosing_state = doc.find_state_owner(id);
+        let states_owner: &WidgetNode = state_root_owner.map(|(owner, _)| owner).unwrap_or(node);
+        let active_state_for_owner: Option<String> = state_root_owner
+            .map(|(_, s)| s.to_string())
+            .or_else(|| self.active_states.get().get(&states_owner.id.0).cloned());
+        let nesting_depth = doc.state_nesting_depth(id);
+
+        // When editing a non-default state variant, reflect it in the Inspector header (§1.16).
+        let header = if let Some((_, state_name)) = enclosing_state {
+            label(format!("Inspector \u{2014} {state_name} state"))
+                .typography(theme.text_style(TextTier::Subheading))
+                .color(tc.text)
+                .build()
+                .role(Role::Heading { level: 2 })
+        } else {
+            header
+        };
+
         {
             let mut cache = self.cache.borrow_mut();
             let node_changed = cache.node_id.as_deref() != Some(id);
@@ -413,6 +649,11 @@ impl InspectorState {
                     .set_quiet(initial_expanded_style_sections(&node.style));
                 self.sec_tooltip.set_quiet(node.has_tooltip());
                 self.sec_validation.set_quiet(node.has_validation());
+                self.sec_states.set_quiet(states_owner.has_states());
+                self.adding_state.set_quiet(false);
+                self.new_state_error.set_quiet(None);
+                self.renaming_state.set_quiet(None);
+                self.rename_state_error.set_quiet(None);
             }
         }
 
@@ -420,6 +661,45 @@ impl InspectorState {
         lumina_ui::record_build_phase("inspector:cache_invalidation", cache_start.elapsed());
 
         let mut sections: Vec<View> = Vec::new();
+
+        // When editing a descendant inside a non-default state variant, surface
+        // which state is active with a one-click return to Default.
+        if let Some((enc_owner, enc_state)) = enclosing_state
+            && state_root_owner.is_none()
+        {
+            let enc_owner_id = enc_owner.id.0.clone();
+            let enc_owner_name = enc_owner.display_name().to_string();
+            let insp = self.clone();
+            sections.push(
+                hstack(vec![
+                    widgets::icon(crate::icons::STATES_BADGE_ICON)
+                        .size(12.0)
+                        .color(tc.primary)
+                        .build(),
+                    label(format!("{enc_owner_name} \u{00B7} {enc_state}"))
+                        .typography(small)
+                        .color(tc.primary)
+                        .weight(FontWeight::Medium)
+                        .build(),
+                    spacer().into(),
+                    button("Default")
+                        .variant(UiButtonVariant::Ghost)
+                        .size(ControlSize::Small)
+                        .theme(&*theme)
+                        .build()
+                        .on_click(move || insp.select_node_state(&enc_owner_id, None)),
+                ])
+                .gap(Space::Xs)
+                .build()
+                .with_style(|s| {
+                    s.width_percent(100.0)
+                        .padding_vh(Space::Xs, Space::Sm)
+                        .background(tc.primary.with_alpha(0.10))
+                        .border(1.0, tc.primary.with_alpha(0.28))
+                        .corner_radius(Radius::Md)
+                }),
+            );
+        }
 
         // Identity section: widget type badge + name editor
         let identity = vstack(vec![
@@ -514,7 +794,7 @@ impl InspectorState {
             ));
         }
 
-        // Events section — right above Style Overrides whenever this widget
+        // Events section — above States and Style Overrides whenever this widget
         // supports events or already has bindings.
         let avail_events = available_events(&node.widget);
         if !avail_events.is_empty() || !node.events.is_empty() {
@@ -537,6 +817,28 @@ impl InspectorState {
                 "Events",
                 &self.sec_events,
                 ev_editors,
+                &*theme,
+            ));
+        }
+
+        // States section — below Events, above Style Overrides (§1.16).
+        {
+            let states_editors = build_states_editors(
+                self,
+                states_owner,
+                active_state_for_owner.as_deref(),
+                state_root_owner.is_none() && nesting_depth >= 1,
+                &*theme,
+            );
+            let title = if states_owner.has_states() {
+                format!("States ({})", states_owner.states.len() + 1)
+            } else {
+                "States".to_string()
+            };
+            primary_groups.push(section_disclosure(
+                &title,
+                &self.sec_states,
+                states_editors,
                 &*theme,
             ));
         }
@@ -579,11 +881,47 @@ impl InspectorState {
         lumina_ui::record_build_phase("inspector:style_editors", style_start.elapsed());
 
         let result = build_panel(header, sections, &self.scroll);
+        let result = self.attach_delete_state_modal(result);
 
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("inspector:build", build_start.elapsed());
 
         result
+    }
+
+    /// Attaches the confirmation modal shown when removing a modified state variant (§1.16).
+    fn attach_delete_state_modal(&self, view: View) -> View {
+        let pending = self.pending_delete_state.clone();
+        let visible = self.delete_state_modal_visible.clone();
+        let insp = self.clone();
+        view.modal(&self.delete_state_modal_visible, move || {
+            let Some((owner_id, state_name)) = pending.get_untracked() else {
+                return View::new();
+            };
+            let msg = format!(
+                "State `{state_name}` has been modified from the default subtree. Remove it and discard its widgets?"
+            );
+            let insp_confirm = insp.clone();
+            let pending_confirm = pending.clone();
+            let vis_confirm = visible.clone();
+            let owner_confirm = owner_id.clone();
+            let state_confirm = state_name.clone();
+            let pending_cancel = pending.clone();
+            let vis_cancel = visible.clone();
+            confirm_dialog("Remove State", &msg)
+                .danger(true)
+                .confirm_label("Remove")
+                .on_confirm(move || {
+                    insp_confirm.remove_node_state(&owner_confirm, &state_confirm);
+                    pending_confirm.set(None);
+                    vis_confirm.set(false);
+                })
+                .on_cancel(move || {
+                    pending_cancel.set(None);
+                    vis_cancel.set(false);
+                })
+                .build()
+        })
     }
 }
 
@@ -5654,6 +5992,430 @@ fn build_validation_editors(
 }
 
 // =============================================================================
+// Node States Editors (§1.16)
+// =============================================================================
+
+fn build_states_editors(
+    inspector: &InspectorState,
+    owner: &WidgetNode,
+    active_state: Option<&str>,
+    discourage_nesting: bool,
+    theme: &dyn lumina_ui::theme::Theme,
+) -> Vec<View> {
+    let tc = theme.colors();
+    let small = theme.text_style(TextTier::Caption);
+    let body = theme.text_style(TextTier::Body);
+    let owner_id = owner.id.0.clone();
+    let mut items: Vec<View> = Vec::new();
+
+    if discourage_nesting {
+        items.push(
+            label("Already inside a state variant \u{2014} avoid nesting states deeper than one level.")
+                .typography(small)
+                .color(tc.warning)
+                .build(),
+        );
+    }
+
+    // Default state row (always first, cannot be renamed or removed).
+    {
+        let is_active = active_state.is_none();
+        let insp = inspector.clone();
+        let oid = owner_id.clone();
+        let row_bg = if is_active {
+            tc.primary.with_alpha(0.14)
+        } else {
+            Color::TRANSPARENT
+        };
+        let row_border = if is_active {
+            tc.primary.with_alpha(0.45)
+        } else {
+            tc.border.with_alpha(0.5)
+        };
+        let dot_color = if is_active {
+            tc.primary
+        } else {
+            tc.text_secondary.with_alpha(0.4)
+        };
+        items.push(
+            View::new()
+                .key("inspector-state-row-default")
+                .role(Role::Tab)
+                .label("Default state")
+                .style(
+                    Style::new()
+                        .row()
+                        .width_percent(100.0)
+                        .min_height(28.0)
+                        .align(LuminaAlignItems::Center)
+                        .gap(Space::Sm)
+                        .padding_vh(Space::Xs, Space::Sm)
+                        .background(row_bg)
+                        .border(1.0, row_border)
+                        .corner_radius(Radius::Md)
+                        .cursor(CursorStyle::Pointer),
+                )
+                .hover_style(StyleOverride::new().background(if is_active {
+                    tc.primary.with_alpha(0.18)
+                } else {
+                    tc.hover_overlay
+                }))
+                .children(vec![
+                    View::new().style(
+                        Style::new()
+                            .size(7.0, 7.0)
+                            .corner_radius(Radius::Full)
+                            .background(dot_color)
+                            .flex_shrink(0.0),
+                    ),
+                    label("Default")
+                        .typography(body)
+                        .color(if is_active { tc.primary } else { tc.text })
+                        .weight(if is_active {
+                            FontWeight::SemiBold
+                        } else {
+                            FontWeight::Normal
+                        })
+                        .build(),
+                    spacer().into(),
+                    label("base")
+                        .typography(small)
+                        .color(tc.text_secondary)
+                        .build(),
+                ])
+                .on_click(move || insp.select_node_state(&oid, None)),
+        );
+    }
+
+    // Named state rows.
+    let renaming = inspector.renaming_state.get();
+    for state_name in owner.states.keys() {
+        let is_active = active_state == Some(state_name.as_str());
+        let is_renaming = renaming
+            .as_ref()
+            .is_some_and(|(oid, old)| oid == &owner_id && old == state_name);
+
+        if is_renaming {
+            let insp_submit = inspector.clone();
+            let insp_save = inspector.clone();
+            let insp_cancel = inspector.clone();
+            let insp_esc = inspector.clone();
+            let oid_sub = owner_id.clone();
+            let old_sub = state_name.clone();
+            let oid_save = owner_id.clone();
+            let old_save = state_name.clone();
+            let rename_buf = inspector.rename_state_buf.clone();
+            let rename_buf_save = inspector.rename_state_buf.clone();
+            let rename_err = inspector.rename_state_error.get();
+
+            let mut form: Vec<View> = vec![
+                View::new()
+                    .style(Style::new().width_percent(100.0))
+                    .focusable(false)
+                    .child(
+                        text_input(&rename_buf)
+                            .key("inspector-rename-state-input")
+                            .placeholder("state_name")
+                            .request_focus()
+                            .on_submit(move |text: &str| {
+                                match insp_submit.rename_node_state(&oid_sub, &old_sub, text) {
+                                    Ok(()) => {
+                                        insp_submit.renaming_state.set(None);
+                                        insp_submit.rename_state_error.set(None);
+                                    }
+                                    Err(err) => insp_submit.rename_state_error.set(Some(err)),
+                                }
+                            })
+                            .theme(theme)
+                            .build()
+                            .with_style(|s| s.width_percent(100.0)),
+                    )
+                    .on_key_down(move |e: &KeyEvent| match e {
+                        KeyEvent::Down {
+                            key: Key::Escape, ..
+                        } => {
+                            insp_esc.renaming_state.set(None);
+                            insp_esc.rename_state_error.set(None);
+                            EventResult::Consume
+                        }
+                        _ => EventResult::Propagate,
+                    }),
+            ];
+            if let Some(err) = rename_err {
+                form.push(label(&err).typography(small).color(tc.error).build());
+            }
+            form.push(
+                hstack(vec![
+                    button("Save")
+                        .variant(UiButtonVariant::Primary)
+                        .size(ControlSize::Small)
+                        .theme(theme)
+                        .build()
+                        .on_click(move || {
+                            let next = rename_buf_save.get();
+                            match insp_save.rename_node_state(&oid_save, &old_save, &next) {
+                                Ok(()) => {
+                                    insp_save.renaming_state.set(None);
+                                    insp_save.rename_state_error.set(None);
+                                }
+                                Err(err) => insp_save.rename_state_error.set(Some(err)),
+                            }
+                        }),
+                    button("Cancel")
+                        .variant(UiButtonVariant::Ghost)
+                        .size(ControlSize::Small)
+                        .theme(theme)
+                        .build()
+                        .on_click(move || {
+                            insp_cancel.renaming_state.set(None);
+                            insp_cancel.rename_state_error.set(None);
+                        }),
+                ])
+                .gap(Space::Xs)
+                .build(),
+            );
+            items.push(vstack(form).gap(Space::Xs).build().with_style(|s| {
+                s.width_percent(100.0)
+                    .padding(Space::Sm)
+                    .background(tc.surface_elevated)
+                    .border(1.0, tc.primary.with_alpha(0.5))
+                    .corner_radius(Radius::Md)
+            }));
+            continue;
+        }
+
+        let row_bg = if is_active {
+            tc.primary.with_alpha(0.14)
+        } else {
+            Color::TRANSPARENT
+        };
+        let row_border = if is_active {
+            tc.primary.with_alpha(0.45)
+        } else {
+            tc.border.with_alpha(0.5)
+        };
+        let dot_color = if is_active {
+            tc.primary
+        } else {
+            tc.text_secondary.with_alpha(0.4)
+        };
+        let is_modified = owner.is_state_modified(state_name);
+
+        let insp_sel = inspector.clone();
+        let oid_sel = owner_id.clone();
+        let sname_sel = state_name.clone();
+
+        let insp_ren = inspector.clone();
+        let oid_ren = owner_id.clone();
+        let sname_ren = state_name.clone();
+
+        let insp_del = inspector.clone();
+        let oid_del = owner_id.clone();
+        let sname_del = state_name.clone();
+
+        let select_hit = View::new()
+            .key(format!("inspector-state-row-{state_name}"))
+            .role(Role::Tab)
+            .label(format!("State {state_name}"))
+            .style(
+                Style::new()
+                    .row()
+                    .flex_grow(1.0)
+                    .min_width(0.0)
+                    .min_height(22.0)
+                    .align(LuminaAlignItems::Center)
+                    .gap(Space::Sm)
+                    .cursor(CursorStyle::Pointer),
+            )
+            .children(vec![
+                View::new().style(
+                    Style::new()
+                        .size(7.0, 7.0)
+                        .corner_radius(Radius::Full)
+                        .background(dot_color)
+                        .flex_shrink(0.0),
+                ),
+                label(state_name)
+                    .typography(body)
+                    .color(if is_active { tc.primary } else { tc.text })
+                    .weight(if is_active {
+                        FontWeight::SemiBold
+                    } else {
+                        FontWeight::Normal
+                    })
+                    .build(),
+            ])
+            .on_click(move || insp_sel.select_node_state(&oid_sel, Some(&sname_sel)));
+
+        let rename_btn = button("Rename")
+            .variant(UiButtonVariant::Ghost)
+            .size(ControlSize::Small)
+            .theme(theme)
+            .build()
+            .key(format!("inspector-state-rename-{state_name}"))
+            .on_click(move || {
+                insp_ren.adding_state.set(false);
+                insp_ren.rename_state_buf.set(&sname_ren);
+                insp_ren.rename_state_error.set(None);
+                insp_ren
+                    .renaming_state
+                    .set(Some((oid_ren.clone(), sname_ren.clone())));
+            });
+
+        let remove_btn = close_icon_btn(format!("Remove state {state_name}"), theme)
+            .key(format!("inspector-state-remove-{state_name}"))
+            .on_click(move || {
+                if is_modified {
+                    insp_del
+                        .pending_delete_state
+                        .set(Some((oid_del.clone(), sname_del.clone())));
+                    insp_del.delete_state_modal_visible.set(true);
+                } else {
+                    insp_del.remove_node_state(&oid_del, &sname_del);
+                }
+            });
+
+        items.push(
+            View::new()
+                .style(
+                    Style::new()
+                        .row()
+                        .width_percent(100.0)
+                        .min_height(28.0)
+                        .align(LuminaAlignItems::Center)
+                        .gap(Space::Xs)
+                        .padding_vh(Space::Xs, Space::Sm)
+                        .background(row_bg)
+                        .border(1.0, row_border)
+                        .corner_radius(Radius::Md),
+                )
+                .hover_style(StyleOverride::new().background(if is_active {
+                    tc.primary.with_alpha(0.18)
+                } else {
+                    tc.hover_overlay
+                }))
+                .children(vec![select_hit, rename_btn, remove_btn]),
+        );
+    }
+
+    // Add State inline form or button.
+    if inspector.adding_state.get() {
+        let insp_sub = inspector.clone();
+        let insp_add = inspector.clone();
+        let insp_cancel = inspector.clone();
+        let insp_esc = inspector.clone();
+        let oid_sub = owner_id.clone();
+        let oid_add = owner_id.clone();
+        let buf = inspector.new_state_name.clone();
+        let buf_add = inspector.new_state_name.clone();
+        let err = inspector.new_state_error.get();
+
+        let mut form: Vec<View> = vec![
+            View::new()
+                .style(Style::new().width_percent(100.0))
+                .focusable(false)
+                .child(
+                    text_input(&buf)
+                        .key("inspector-new-state-input")
+                        .placeholder("e.g. loading, error, empty")
+                        .request_focus()
+                        .on_submit(move |text: &str| {
+                            match insp_sub.add_node_state(&oid_sub, text) {
+                                Ok(()) => {
+                                    insp_sub.adding_state.set(false);
+                                    insp_sub.new_state_error.set(None);
+                                    insp_sub.new_state_name.set("");
+                                }
+                                Err(msg) => insp_sub.new_state_error.set(Some(msg)),
+                            }
+                        })
+                        .theme(theme)
+                        .build()
+                        .with_style(|s| s.width_percent(100.0)),
+                )
+                .on_key_down(move |e: &KeyEvent| match e {
+                    KeyEvent::Down {
+                        key: Key::Escape, ..
+                    } => {
+                        insp_esc.adding_state.set(false);
+                        insp_esc.new_state_error.set(None);
+                        EventResult::Consume
+                    }
+                    _ => EventResult::Propagate,
+                }),
+        ];
+        if let Some(msg) = err {
+            form.push(label(&msg).typography(small).color(tc.error).build());
+        } else {
+            form.push(
+                label("Must be a valid Rust identifier (becomes an enum variant).")
+                    .typography(small)
+                    .color(tc.text_secondary)
+                    .build(),
+            );
+        }
+        form.push(
+            hstack(vec![
+                button("Add")
+                    .variant(UiButtonVariant::Primary)
+                    .size(ControlSize::Small)
+                    .theme(theme)
+                    .build()
+                    .key("inspector-confirm-add-state-btn")
+                    .on_click(move || {
+                        let text = buf_add.get();
+                        match insp_add.add_node_state(&oid_add, &text) {
+                            Ok(()) => {
+                                insp_add.adding_state.set(false);
+                                insp_add.new_state_error.set(None);
+                                insp_add.new_state_name.set("");
+                            }
+                            Err(msg) => insp_add.new_state_error.set(Some(msg)),
+                        }
+                    }),
+                button("Cancel")
+                    .variant(UiButtonVariant::Ghost)
+                    .size(ControlSize::Small)
+                    .theme(theme)
+                    .build()
+                    .on_click(move || {
+                        insp_cancel.adding_state.set(false);
+                        insp_cancel.new_state_error.set(None);
+                    }),
+            ])
+            .gap(Space::Xs)
+            .build(),
+        );
+        items.push(vstack(form).gap(Space::Xs).build().with_style(|s| {
+            s.width_percent(100.0)
+                .padding(Space::Sm)
+                .background(tc.surface_elevated)
+                .border(1.0, tc.border)
+                .corner_radius(Radius::Md)
+        }));
+    } else {
+        let insp = inspector.clone();
+        items.push(
+            button("+ Add State")
+                .variant(UiButtonVariant::Secondary)
+                .size(ControlSize::Small)
+                .theme(theme)
+                .build()
+                .key("inspector-add-state-btn")
+                .with_style(|s| s.width_percent(100.0))
+                .on_click(move || {
+                    insp.renaming_state.set(None);
+                    insp.new_state_name.set("");
+                    insp.new_state_error.set(None);
+                    insp.adding_state.set(true);
+                }),
+        );
+    }
+
+    items
+}
+
+// =============================================================================
 // Event Editors
 // =============================================================================
 
@@ -8587,5 +9349,78 @@ mod tests {
             1,
             "clicking Remove on_click must not clear the shortcut"
         );
+    }
+
+    #[test]
+    fn inspector_states_section_header_add_rename_and_layout() {
+        let mut proj = Project::new("InspStates");
+        let card = WidgetNode::new(Widget::Panel { glass: None })
+            .with_name("Order Card")
+            .with_child(WidgetNode::new(Widget::Label {
+                text: "Orders".into(),
+            }));
+        let card_id = card.id.0.clone();
+        proj.screens[0].root.children.push(card);
+
+        let project = Signal::new(proj);
+        let active_screen = Signal::new(0);
+        let selection = Signal::new(HashSet::from([card_id.clone()]));
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let active_states = Signal::new(BTreeMap::new());
+        let insp = InspectorState::new(
+            project.clone(),
+            active_screen,
+            selection.clone(),
+            undo,
+            ToastHost::new(),
+        )
+        .with_active_states(active_states.clone());
+
+        // Invalid state name rejected, valid name accepted and activates new state.
+        assert!(insp.add_node_state(&card_id, "default").is_err());
+        assert!(insp.add_node_state(&card_id, "loading").is_ok());
+        assert_eq!(
+            active_states
+                .get_untracked()
+                .get(&card_id)
+                .map(String::as_str),
+            Some("loading")
+        );
+
+        // Inspector build shows the state-specific header and state rows cleanly.
+        let mut tree = ViewTree::new(insp.build()).expect("inspector states tree");
+        tree.compute_layout(300.0, 800.0).expect("inspector layout");
+        assert!(
+            tree.find_view_by_key("inspector-state-row-default")
+                .is_some()
+        );
+        assert!(
+            tree.find_view_by_key("inspector-state-row-loading")
+                .is_some()
+        );
+        assert!(tree.find_view_by_key("inspector-add-state-btn").is_some());
+        let row_bounds = tree
+            .get_bounds(
+                tree.find_view_by_key("inspector-state-row-loading")
+                    .unwrap(),
+            )
+            .expect("loading row bounds");
+        assert!(
+            row_bounds.width > 40.0 && row_bounds.height >= 20.0,
+            "unexpected state row bounds: {row_bounds:?}"
+        );
+
+        // Rename and remove work cleanly.
+        assert!(insp.rename_node_state(&card_id, "loading", "empty").is_ok());
+        assert_eq!(
+            active_states
+                .get_untracked()
+                .get(&card_id)
+                .map(String::as_str),
+            Some("empty")
+        );
+        insp.remove_node_state(&card_id, "empty");
+        assert!(active_states.get_untracked().is_empty());
+        assert!(selection.get_untracked().contains(&card_id));
     }
 }

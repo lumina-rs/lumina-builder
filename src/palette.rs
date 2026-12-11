@@ -552,6 +552,22 @@ fn add_widget_to_project(
                 parent.children.push(node);
                 return;
             }
+            // State isolation: if the selected leaf sits inside a state variant,
+            // insert into that variant's root container rather than escaping to
+            // the screen root.
+            if let Some((owner, state_name)) = root.find_state_owner(id) {
+                let owner_id = owner.id.0.clone();
+                let state_name = state_name.to_string();
+                if let Some(owner_mut) = root.find_node_mut(&owner_id)
+                    && let Some(variant) = owner_mut.states.get_mut(&state_name)
+                    && variant.widget.is_container()
+                {
+                    variant.children.push(node);
+                    return;
+                }
+                new_id.set(None);
+                return;
+            }
         }
 
         // Fall back: add to root

@@ -32,7 +32,7 @@ use crate::description::{
 
 use super::ExportError;
 use super::expr::Expr;
-use super::idents::{IdentMap, crate_slug};
+use super::idents::{IdentMap, NodeStateIdent, crate_slug};
 use super::tree::{LoweredTree, Lowerer, UiField, ValidatedField, ValidatedInputKind};
 
 /// The generated files that make up a standalone Cargo crate.
@@ -47,6 +47,7 @@ pub(super) struct RenderedFiles {
     pub(super) theme_file: Option<(String, String)>,
     pub(super) dark_theme_file: Option<(String, String)>,
     pub(super) has_ui_state: bool,
+    pub(super) node_state_fields: std::collections::HashMap<String, String>,
 }
 
 /// Resolves every screen's events, then emits every file of the exported crate.
@@ -72,17 +73,20 @@ pub(super) fn render(project: &Project, idents: &IdentMap) -> Result<RenderedFil
         (None, None)
     };
     let has_ui_state = !resolved.ui_fields.is_empty();
+    let ui_rs_src = ui_rs(&resolved);
+    let node_state_fields = resolved.node_state_fields;
     Ok(RenderedFiles {
         cargo_toml: cargo_toml(project, &crate_name),
         index_html: index_html(project, &crate_name),
         gitignore: gitignore(),
         crate_name,
-        ui_rs: ui_rs(&resolved),
+        ui_rs: ui_rs_src,
         app_rs: app_rs(idents, has_ui_state),
         main_rs: main_rs(project, &resolved.shortcuts),
         theme_file,
         dark_theme_file,
         has_ui_state,
+        node_state_fields,
     })
 }
 
@@ -149,6 +153,9 @@ fn collect_visible_nav_targets(node: &WidgetNode, out: &mut HashSet<String>) {
     for child in &node.children {
         collect_visible_nav_targets(child, out);
     }
+    for variant in node.states.values() {
+        collect_visible_nav_targets(variant, out);
+    }
 }
 
 fn collect_visible_overlay_targets(
@@ -171,6 +178,9 @@ fn collect_visible_overlay_targets(
     }
     for child in &node.children {
         collect_visible_overlay_targets(child, out);
+    }
+    for variant in node.states.values() {
+        collect_visible_overlay_targets(variant, out);
     }
 }
 
@@ -316,6 +326,9 @@ fn collect_visible_nav_transitions(
     for child in &node.children {
         collect_visible_nav_transitions(source_screen, child, default_transition, out);
     }
+    for variant in node.states.values() {
+        collect_visible_nav_transitions(source_screen, variant, default_transition, out);
+    }
 }
 
 /// Every screen resolved, plus the `UiState` the stateful widgets and
@@ -323,6 +336,8 @@ fn collect_visible_nav_transitions(
 struct ResolvedProject {
     screens: Vec<ResolvedScreen>,
     overlays: Vec<ResolvedOverlay>,
+    node_states: Vec<NodeStateIdent>,
+    node_state_fields: std::collections::HashMap<String, String>,
     ui_fields: Vec<UiField>,
     validated_fields: Vec<ValidatedField>,
     materials: Vec<ResolvedMaterial>,
@@ -542,6 +557,8 @@ fn resolve_screens(project: &Project, idents: &IdentMap) -> Result<ResolvedProje
     Ok(ResolvedProject {
         screens,
         overlays: overlay_plan.overlays,
+        node_states: idents.node_states().to_vec(),
+        node_state_fields: lowerer.node_state_fields().clone(),
         ui_fields: lowerer.fields().to_vec(),
         validated_fields: lowerer.validated_fields().to_vec(),
         materials,
@@ -861,6 +878,8 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
     }
     out.push_str("}\n\n");
 
+    emit_node_state_enums(&mut out, &resolved.node_states);
+
     emit_ui_state(&mut out, &resolved.ui_fields);
 
     // view().
@@ -948,6 +967,30 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
 
     out.push_str(&bodies);
     out
+}
+
+/// Emits one `pub enum <Name>State` per stateful widget node (§1.16).
+///
+/// Variants are transitioned from user handlers in `app.rs` (e.g.
+/// `state.ui.task_list_state.set(TaskListState::Loading)`), so `#[allow(dead_code)]`
+/// keeps freshly exported apps warning-clean before handlers are written.
+fn emit_node_state_enums(out: &mut String, node_states: &[NodeStateIdent]) {
+    for st in node_states {
+        let _ = writeln!(
+            out,
+            "/// Visual states for `{}`.",
+            escape_str(&st.node_label)
+        );
+        out.push_str("#[allow(dead_code)]\n");
+        out.push_str("#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]\n");
+        let _ = writeln!(out, "pub enum {} {{", st.enum_name);
+        out.push_str("    #[default]\n");
+        out.push_str("    Default,\n");
+        for (_, variant) in &st.variants {
+            let _ = writeln!(out, "    {variant},");
+        }
+        out.push_str("}\n\n");
+    }
 }
 
 /// Emits `UiState` — one field per stateful widget in the design — and its

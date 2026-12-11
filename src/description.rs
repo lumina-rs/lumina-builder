@@ -2465,6 +2465,75 @@ pub struct WidgetNode {
     /// Ordered child nodes (for containers like VStack, Panel, etc.).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<WidgetNode>,
+
+    /// Named visual states — complete alternate subtrees that replace this node
+    /// at runtime based on application state (§1.16). The node itself is the
+    /// implicit `Default` state.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub states: BTreeMap<String, WidgetNode>,
+}
+
+/// Rust strict and reserved keywords (2024 edition) disallowed as node state names.
+const STATE_NAME_KEYWORDS: &[&str] = &[
+    "as", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "false", "fn",
+    "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref",
+    "return", "self", "Self", "static", "struct", "super", "trait", "true", "type", "unsafe",
+    "use", "where", "while", "async", "await", "abstract", "become", "box", "do", "final", "gen",
+    "macro", "override", "priv", "try", "typeof", "unsized", "virtual", "yield",
+];
+
+/// Validates a node state key (§1.16).
+///
+/// State names become Rust enum variants in exported code, so they must be
+/// valid ASCII Rust identifiers, not a Rust keyword, and not `"default"`
+/// (reserved for the node's own base subtree).
+pub fn validate_state_name(name: &str) -> Result<(), &'static str> {
+    if name.is_empty() {
+        return Err("State name cannot be empty");
+    }
+    if name == "_" {
+        return Err("State name cannot be `_`");
+    }
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return Err("State name cannot be empty");
+    };
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return Err("State name must start with a letter or `_`");
+    }
+    if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err("State name may only contain ASCII letters, digits, and `_`");
+    }
+    if name.eq_ignore_ascii_case("default") {
+        return Err("`default` is reserved for the node's base state");
+    }
+    if STATE_NAME_KEYWORDS.contains(&name) {
+        return Err("State name cannot be a Rust keyword");
+    }
+    Ok(())
+}
+
+/// Converts a validated state key (e.g. `"loading"`, `"empty_list"`) to its
+/// PascalCase Rust enum variant name (`"Loading"`, `"EmptyList"`).
+pub fn state_variant_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut cap_next = true;
+    let mut prev_lower_or_digit = false;
+    for ch in name.chars() {
+        if ch == '_' {
+            cap_next = true;
+            prev_lower_or_digit = false;
+            continue;
+        }
+        if cap_next || (prev_lower_or_digit && ch.is_ascii_uppercase()) {
+            out.push(ch.to_ascii_uppercase());
+            cap_next = false;
+        } else {
+            out.push(ch.to_ascii_lowercase());
+        }
+        prev_lower_or_digit = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+    }
+    out
 }
 
 fn is_false(v: &bool) -> bool {
@@ -2487,6 +2556,7 @@ impl WidgetNode {
             validation_trigger: ValidationTrigger::default(),
             events: BTreeMap::new(),
             children: Vec::new(),
+            states: BTreeMap::new(),
         }
     }
 
@@ -2497,25 +2567,41 @@ impl WidgetNode {
             .unwrap_or_else(|| self.widget.type_name())
     }
 
-    /// Finds a node by ID in the tree (immutable).
+    /// Finds a node by ID in the tree (immutable), searching children and state subtrees.
     pub fn find_node(&self, id: &str) -> Option<&WidgetNode> {
         if self.id.0 == id {
             return Some(self);
         }
-        self.children.iter().find_map(|child| child.find_node(id))
+        self.children
+            .iter()
+            .find_map(|child| child.find_node(id))
+            .or_else(|| {
+                self.states
+                    .values()
+                    .find_map(|variant| variant.find_node(id))
+            })
     }
 
-    /// Finds a node by ID in the tree (mutable).
+    /// Finds a node by ID in the tree (mutable), searching children and state subtrees.
     pub fn find_node_mut(&mut self, id: &str) -> Option<&mut WidgetNode> {
         if self.id.0 == id {
             return Some(self);
         }
-        self.children
+        if let Some(found) = self
+            .children
             .iter_mut()
             .find_map(|child| child.find_node_mut(id))
+        {
+            return Some(found);
+        }
+        self.states
+            .values_mut()
+            .find_map(|variant| variant.find_node_mut(id))
     }
 
     /// Finds the parent of a node by ID. Returns the parent node and the child's index.
+    /// Searches inside state variant subtrees as well; returns `None` for a state variant's
+    /// own root node (which lives in its owner's `states` map, not a `children` vec).
     pub fn find_parent_of(&self, id: &str) -> Option<(&WidgetNode, usize)> {
         for (i, child) in self.children.iter().enumerate() {
             if child.id.0 == id {
@@ -2525,10 +2611,16 @@ impl WidgetNode {
                 return Some(result);
             }
         }
+        for variant in self.states.values() {
+            if let Some(result) = variant.find_parent_of(id) {
+                return Some(result);
+            }
+        }
         None
     }
 
-    /// Finds the parent's children vec and child index for mutation.
+    /// Finds the parent's children vec and child index for mutation, searching
+    /// across children and state variant subtrees.
     pub fn find_parent_of_mut(&mut self, id: &str) -> Option<(&mut Vec<WidgetNode>, usize)> {
         // Check direct children first
         for (i, child) in self.children.iter().enumerate() {
@@ -2539,6 +2631,12 @@ impl WidgetNode {
         // Recurse into children
         for child in &mut self.children {
             if let Some(result) = child.find_parent_of_mut(id) {
+                return Some(result);
+            }
+        }
+        // Recurse into state variant subtrees
+        for variant in self.states.values_mut() {
+            if let Some(result) = variant.find_parent_of_mut(id) {
                 return Some(result);
             }
         }
@@ -2553,30 +2651,181 @@ impl WidgetNode {
         None
     }
 
-    /// Deep clones this subtree with fresh IDs on every node.
+    /// Deep clones this subtree with fresh IDs on every node (including state subtrees).
     pub fn deep_clone(&self) -> WidgetNode {
         let mut cloned = self.clone();
         assign_fresh_ids(&mut cloned);
         cloned
     }
 
-    /// Collects all node IDs in this subtree.
+    /// Creates a deep clone of this node's default subtree suitable for use as a
+    /// new named state variant: fresh IDs everywhere, and `states` cleared on
+    /// the variant root so sibling states are not duplicated inside it.
+    pub fn clone_as_state_variant(&self) -> WidgetNode {
+        let mut cloned = self.clone();
+        cloned.states.clear();
+        assign_fresh_ids(&mut cloned);
+        cloned
+    }
+
+    /// Collects all node IDs in this subtree, including every state variant subtree.
     pub fn all_ids(&self) -> Vec<String> {
         let mut ids = vec![self.id.0.clone()];
         for child in &self.children {
             ids.extend(child.all_ids());
         }
+        for variant in self.states.values() {
+            ids.extend(variant.all_ids());
+        }
         ids
     }
 
-    /// Returns true if the node with `id` is a descendant of this node.
+    /// Returns true if the node with `id` is a descendant of this node (via
+    /// children or state variant subtrees).
     pub fn is_ancestor_of(&self, id: &str) -> bool {
         for child in &self.children {
             if child.id.0 == id || child.is_ancestor_of(id) {
                 return true;
             }
         }
+        for variant in self.states.values() {
+            if variant.id.0 == id || variant.is_ancestor_of(id) {
+                return true;
+            }
+        }
         false
+    }
+
+    /// Returns `true` when this node has one or more named state variants (§1.16).
+    pub fn has_states(&self) -> bool {
+        !self.states.is_empty()
+    }
+
+    /// Resolves the active subtree for this node given `active_states` (mapping
+    /// `owner_node_id -> state_name`). Returns `self` when the default state is active.
+    pub fn resolve_active<'a>(
+        &'a self,
+        active_states: &BTreeMap<String, String>,
+    ) -> &'a WidgetNode {
+        if let Some(state_name) = active_states.get(&self.id.0)
+            && let Some(variant) = self.states.get(state_name)
+        {
+            return variant;
+        }
+        self
+    }
+
+    /// Compares two subtrees structurally while ignoring `NodeId` values.
+    /// When `ignore_root_states` is true, the root nodes' `states` maps are
+    /// ignored (used to detect whether a state variant was modified from default).
+    pub fn structurally_eq_ignoring_ids(
+        &self,
+        other: &WidgetNode,
+        ignore_root_states: bool,
+    ) -> bool {
+        if self.widget != other.widget
+            || self.name != other.name
+            || self.locked != other.locked
+            || self.hidden != other.hidden
+            || self.style != other.style
+            || self.repeater != other.repeater
+            || self.tooltip != other.tooltip
+            || self.validation != other.validation
+            || self.validation_trigger != other.validation_trigger
+            || self.events != other.events
+            || self.children.len() != other.children.len()
+        {
+            return false;
+        }
+        if !ignore_root_states {
+            if self.states.len() != other.states.len() {
+                return false;
+            }
+            for ((k1, v1), (k2, v2)) in self.states.iter().zip(other.states.iter()) {
+                if k1 != k2 || !v1.structurally_eq_ignoring_ids(v2, false) {
+                    return false;
+                }
+            }
+        }
+        self.children
+            .iter()
+            .zip(other.children.iter())
+            .all(|(a, b)| a.structurally_eq_ignoring_ids(b, false))
+    }
+
+    /// Returns `true` if the named state variant differs structurally from this
+    /// node's default subtree (ignoring `NodeId`s and the owner's `states` map).
+    pub fn is_state_modified(&self, state_name: &str) -> bool {
+        self.states
+            .get(state_name)
+            .is_some_and(|variant| !self.structurally_eq_ignoring_ids(variant, true))
+    }
+
+    /// If `id` is the root of one of a node's named states, returns `(owner, state_name)`.
+    pub fn find_state_root_owner(&self, id: &str) -> Option<(&WidgetNode, &str)> {
+        for (name, variant) in &self.states {
+            if variant.id.0 == id {
+                return Some((self, name.as_str()));
+            }
+            if let Some(found) = variant.find_state_root_owner(id) {
+                return Some(found);
+            }
+        }
+        for child in &self.children {
+            if let Some(found) = child.find_state_root_owner(id) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    /// Returns the outer-to-inner chain of `(owner_node, state_name)` state
+    /// boundaries that enclose `id` (including when `id` is a state variant root).
+    pub fn state_ancestry(&self, id: &str) -> Vec<(&WidgetNode, &str)> {
+        let mut chain = Vec::new();
+        self.collect_state_ancestry(id, &mut chain);
+        chain
+    }
+
+    fn collect_state_ancestry<'a>(
+        &'a self,
+        id: &str,
+        chain: &mut Vec<(&'a WidgetNode, &'a str)>,
+    ) -> bool {
+        if self.id.0 == id {
+            return true;
+        }
+        for child in &self.children {
+            if child.collect_state_ancestry(id, chain) {
+                return true;
+            }
+        }
+        for (name, variant) in &self.states {
+            let start = chain.len();
+            chain.push((self, name.as_str()));
+            if variant.collect_state_ancestry(id, chain) {
+                return true;
+            }
+            chain.truncate(start);
+        }
+        false
+    }
+
+    /// Returns the innermost `(owner_node, state_name)` containing `id`, if `id`
+    /// lives inside a named state variant (either as its root or as a descendant).
+    pub fn find_state_owner(&self, id: &str) -> Option<(&WidgetNode, &str)> {
+        self.state_ancestry(id).pop()
+    }
+
+    /// Returns how many state-variant boundaries enclose `id` (`0` = default tree).
+    pub fn state_nesting_depth(&self, id: &str) -> usize {
+        self.state_ancestry(id).len()
+    }
+
+    /// Attaches a named state variant subtree (§1.16).
+    pub fn with_state(mut self, name: impl Into<String>, subtree: WidgetNode) -> Self {
+        self.states.insert(name.into(), subtree);
+        self
     }
 
     // ── Builder methods ────────────────────────────────────────────────
@@ -2666,11 +2915,14 @@ impl WidgetNode {
     }
 }
 
-/// Recursively assigns fresh IDs to every node in the subtree.
+/// Recursively assigns fresh IDs to every node in the subtree (including state subtrees).
 fn assign_fresh_ids(node: &mut WidgetNode) {
     node.id = NodeId::new();
     for child in &mut node.children {
         assign_fresh_ids(child);
+    }
+    for variant in node.states.values_mut() {
+        assign_fresh_ids(variant);
     }
 }
 
@@ -3470,6 +3722,18 @@ impl Project {
         self.screens.iter().find(|s| s.name == name)
     }
 
+    /// Finds a node by ID across all screens and all state subtrees.
+    pub fn find_node(&self, id: &str) -> Option<&WidgetNode> {
+        self.screens.iter().find_map(|s| s.root.find_node(id))
+    }
+
+    /// Finds a node by ID mutably across all screens and all state subtrees.
+    pub fn find_node_mut(&mut self, id: &str) -> Option<&mut WidgetNode> {
+        self.screens
+            .iter_mut()
+            .find_map(|s| s.root.find_node_mut(id))
+    }
+
     /// Renames a screen and updates all `NavigateTo`, `PresentOverlay`, and
     /// `preview_underneath` references across the project.
     /// Returns `false` if the old name wasn't found.
@@ -3817,6 +4081,9 @@ fn collect_visible_handler_events(node: &WidgetNode, out: &mut BTreeSet<String>)
     for child in &node.children {
         collect_visible_handler_events(child, out);
     }
+    for variant in node.states.values() {
+        collect_visible_handler_events(variant, out);
+    }
 }
 
 fn collect_widgets_firing_event(
@@ -3837,6 +4104,9 @@ fn collect_widgets_firing_event(
     }
     for child in &node.children {
         collect_widgets_firing_event(screen_name, child, event, out);
+    }
+    for variant in node.states.values() {
+        collect_widgets_firing_event(screen_name, variant, event, out);
     }
 }
 
@@ -3904,6 +4174,16 @@ fn collect_nav_edges(
             out,
         );
     }
+    for variant in node.states.values() {
+        collect_nav_edges(
+            source_screen_idx,
+            source_screen_name,
+            variant,
+            screens,
+            default_transition,
+            out,
+        );
+    }
 }
 
 /// A single match returned by [`Project::search`].
@@ -3960,6 +4240,9 @@ fn collect_hits(
 
     for child in &node.children {
         collect_hits(needle, screen_idx, screen_name, child, hits);
+    }
+    for variant in node.states.values() {
+        collect_hits(needle, screen_idx, screen_name, variant, hits);
     }
 }
 
@@ -4064,6 +4347,9 @@ fn collect_overlay_refs(
     for child in &node.children {
         collect_overlay_refs(source_screen_idx, source_screen_name, child, screens, out);
     }
+    for variant in node.states.values() {
+        collect_overlay_refs(source_screen_idx, source_screen_name, variant, screens, out);
+    }
 }
 
 fn subtree_has_visible_dismiss(node: &WidgetNode) -> bool {
@@ -4095,6 +4381,9 @@ fn update_nav_refs(node: &mut WidgetNode, old_name: &str, new_name: &str) {
     for child in &mut node.children {
         update_nav_refs(child, old_name, new_name);
     }
+    for variant in node.states.values_mut() {
+        update_nav_refs(variant, old_name, new_name);
+    }
 }
 
 /// Recursively collects broken navigation references.
@@ -4119,6 +4408,9 @@ fn collect_broken_refs(
     for child in &node.children {
         collect_broken_refs(source_screen, child, valid_screens, broken);
     }
+    for variant in node.states.values() {
+        collect_broken_refs(source_screen, variant, valid_screens, broken);
+    }
 }
 
 /// Recursively collects widgets carrying [`EventAction::ToggleColorScheme`].
@@ -4138,6 +4430,9 @@ fn collect_color_scheme_toggles(
     }
     for child in &node.children {
         collect_color_scheme_toggles(source_screen, child, out);
+    }
+    for variant in node.states.values() {
+        collect_color_scheme_toggles(source_screen, variant, out);
     }
 }
 
@@ -5548,5 +5843,112 @@ mod tests {
             Some("Dashboard")
         );
         assert_eq!(proj.resolve_preview_underneath(1), Some(0));
+    }
+
+    #[test]
+    fn node_states_serde_traversal_validation_and_helpers() {
+        // State name validation
+        assert!(validate_state_name("loading").is_ok());
+        assert!(validate_state_name("empty_list").is_ok());
+        assert!(validate_state_name("error404").is_ok());
+        assert!(validate_state_name("").is_err());
+        assert!(validate_state_name("_").is_err());
+        assert!(validate_state_name("123bad").is_err());
+        assert!(validate_state_name("default").is_err());
+        assert!(validate_state_name("Default").is_err());
+        assert!(validate_state_name("match").is_err());
+        assert!(validate_state_name("has-dash").is_err());
+        assert_eq!(state_variant_name("empty_list"), "EmptyList");
+        assert_eq!(state_variant_name("loading"), "Loading");
+
+        // Empty states are omitted from serialized JSON
+        let plain = WidgetNode::new(Widget::Label {
+            text: "Plain".into(),
+        });
+        let plain_json = serde_json::to_string(&plain).unwrap();
+        assert!(!plain_json.contains("\"states\""));
+
+        // Stateful node with cloned variant + modified variant
+        let mut card = WidgetNode::new(Widget::Panel { glass: None })
+            .with_name("Task Card")
+            .with_child(WidgetNode::new(Widget::Label {
+                text: "Loaded".into(),
+            }));
+        let card_id = card.id.0.clone();
+
+        let loading = card.clone_as_state_variant();
+        let loading_id = loading.id.0.clone();
+        assert_ne!(loading_id, card_id);
+        assert!(loading.states.is_empty());
+        card.states.insert("loading".to_string(), loading);
+        assert!(
+            !card.is_state_modified("loading"),
+            "fresh clone should match default"
+        );
+
+        let retry_btn = WidgetNode::new(Widget::Button {
+            text: "Retry".into(),
+            variant: ButtonVariant::Primary,
+        })
+        .with_event("on_click", "RetryTasks")
+        .with_navigation("on_submit", "Details");
+        let retry_id = retry_btn.id.0.clone();
+        let error_variant = WidgetNode::new(Widget::Panel { glass: None })
+            .with_name("Task Card")
+            .with_child(retry_btn);
+        let error_id = error_variant.id.0.clone();
+        card.states.insert("error".to_string(), error_variant);
+        assert!(card.is_state_modified("error"));
+
+        // Round-trip JSON
+        let json = serde_json::to_string(&card).unwrap();
+        assert!(json.contains("\"states\""));
+        let decoded: WidgetNode = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, card);
+
+        // Traversal across states
+        let mut proj = Project::new("StatesTest");
+        proj.screens.push(Screen::new("Details"));
+        proj.screens[0].root.children.push(card);
+
+        assert!(proj.find_node(&loading_id).is_some());
+        assert!(proj.find_node(&retry_id).is_some());
+        assert!(proj.find_node_mut(&retry_id).is_some());
+        assert!(proj.screens[0].root.all_ids().contains(&retry_id));
+        assert!(proj.screens[0].root.is_ancestor_of(&retry_id));
+        assert_eq!(
+            proj.screens[0]
+                .root
+                .find_state_root_owner(&error_id)
+                .map(|(o, s)| (o.id.0.as_str(), s)),
+            Some((card_id.as_str(), "error"))
+        );
+        assert_eq!(
+            proj.screens[0]
+                .root
+                .find_state_owner(&retry_id)
+                .map(|(o, s)| (o.id.0.as_str(), s)),
+            Some((card_id.as_str(), "error"))
+        );
+        assert_eq!(proj.screens[0].root.state_nesting_depth(&retry_id), 1);
+
+        // Project-level queries traverse state variants
+        assert!(proj.widget_fired_events().contains("RetryTasks"));
+        assert_eq!(proj.nav_edges().len(), 1);
+        assert!(proj.search("Retry").iter().any(|h| h.node_id == retry_id));
+
+        assert!(proj.rename_screen("Details", "TaskDetails"));
+        assert!(proj.broken_nav_refs().is_empty());
+        assert_eq!(
+            proj.find_node(&retry_id).unwrap().events.get("on_submit"),
+            Some(&EventAction::navigate_to("TaskDetails"))
+        );
+
+        // Deep clone assigns fresh IDs across states too
+        let cloned_root = proj.screens[0].root.deep_clone();
+        let orig_ids: HashSet<String> = proj.screens[0].root.all_ids().into_iter().collect();
+        for id in cloned_root.all_ids() {
+            assert!(!orig_ids.contains(&id), "cloned ID {id} collided");
+        }
     }
 }

@@ -26,6 +26,19 @@ pub struct ExportEvent {
     pub handler_fn: String,
 }
 
+/// One stateful node's generated enum and `UiState` signal field (§1.16).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportNodeState {
+    /// The node's display name.
+    pub node_label: String,
+    /// The generated enum type in `ui.rs` (e.g. `TaskListState`).
+    pub enum_name: String,
+    /// The `Signal<Enum>` field name on `UiState` (e.g. `task_list_state`).
+    pub field_name: String,
+    /// Named enum variants excluding `Default` (e.g. `["Empty", "Error", "Loading"]`).
+    pub variants: Vec<String>,
+}
+
 /// A snapshot of the user-facing surface of one export: the screens, which one
 /// is the start screen, and the named events. Stored alongside the exported
 /// project and compared on re-export.
@@ -55,6 +68,9 @@ pub struct ExportManifest {
     /// Reaction event names configured on the project that no trigger reaches.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub orphaned_reactions: Vec<String>,
+    /// Stateful widget nodes with generated state enums and `UiState` signals (§1.16).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub node_states: Vec<ExportNodeState>,
 }
 
 fn is_false(v: &bool) -> bool {
@@ -64,7 +80,12 @@ fn is_false(v: &bool) -> bool {
 impl ExportManifest {
     /// Derives the manifest from a project, its resolved identifiers, and
     /// whether the export emitted `UiState`.
-    pub(super) fn from_project(project: &Project, idents: &IdentMap, has_ui_state: bool) -> Self {
+    pub(super) fn from_project(
+        project: &Project,
+        idents: &IdentMap,
+        has_ui_state: bool,
+        node_state_fields: &std::collections::HashMap<String, String>,
+    ) -> Self {
         let mut toasted_events = Vec::new();
         let mut guarded_events = Vec::new();
         let mut orphaned_reactions = Vec::new();
@@ -88,6 +109,19 @@ impl ExportManifest {
             .iter()
             .map(|sc| format!("{} \u{2192} {}", sc.display_string(), sc.event))
             .collect();
+        let node_states = idents
+            .node_states()
+            .iter()
+            .map(|ns| ExportNodeState {
+                node_label: ns.node_label.clone(),
+                enum_name: ns.enum_name.clone(),
+                field_name: node_state_fields
+                    .get(&ns.node_id)
+                    .cloned()
+                    .unwrap_or_else(|| ns.field_base.clone()),
+                variants: ns.variants.iter().map(|(_, v)| v.clone()).collect(),
+            })
+            .collect();
 
         Self {
             screens: idents.screens().iter().map(|s| s.name.clone()).collect(),
@@ -105,6 +139,7 @@ impl ExportManifest {
             guarded_events,
             shortcuts,
             orphaned_reactions,
+            node_states,
         }
     }
 }
@@ -163,6 +198,21 @@ pub enum ExportChange {
         /// The unreachable event name.
         event: String,
     },
+    /// A stateful node enum + `UiState` signal was added (§1.16).
+    NodeStateAdded {
+        enum_name: String,
+        field_name: String,
+    },
+    /// A stateful node enum + `UiState` signal was removed (§1.16).
+    NodeStateRemoved {
+        enum_name: String,
+        field_name: String,
+    },
+    /// The set of variants on a stateful node enum changed (§1.16).
+    NodeStateVariantsChanged {
+        enum_name: String,
+        variants: Vec<String>,
+    },
 }
 
 impl ExportChange {
@@ -215,6 +265,25 @@ impl ExportChange {
             ExportChange::OrphanedReaction { event } => {
                 format!("Reaction for `{event}` has no trigger (unused in ui.rs).")
             }
+            ExportChange::NodeStateAdded {
+                enum_name,
+                field_name,
+            } => format!(
+                "Node state `{enum_name}` added - transition via `state.ui.{field_name}.set({enum_name}::...)` in app.rs."
+            ),
+            ExportChange::NodeStateRemoved {
+                enum_name,
+                field_name,
+            } => format!(
+                "Node state `{enum_name}` removed - `state.ui.{field_name}` was removed from ui.rs."
+            ),
+            ExportChange::NodeStateVariantsChanged {
+                enum_name,
+                variants,
+            } => format!(
+                "Node state `{enum_name}` variants updated (Default, {}) in ui.rs.",
+                variants.join(", ")
+            ),
         }
     }
 
@@ -227,6 +296,7 @@ impl ExportChange {
                 | ExportChange::EventAdded { .. }
                 | ExportChange::EventRemoved { .. }
                 | ExportChange::ReactionStateIntroduced
+                | ExportChange::NodeStateRemoved { .. }
         )
     }
 }
@@ -316,6 +386,38 @@ pub fn diff(previous: &ExportManifest, current: &ExportManifest) -> Vec<ExportCh
         });
     }
 
+    for ns in &current.node_states {
+        match previous
+            .node_states
+            .iter()
+            .find(|p| p.enum_name == ns.enum_name)
+        {
+            None => changes.push(ExportChange::NodeStateAdded {
+                enum_name: ns.enum_name.clone(),
+                field_name: ns.field_name.clone(),
+            }),
+            Some(prev) if prev.variants != ns.variants => {
+                changes.push(ExportChange::NodeStateVariantsChanged {
+                    enum_name: ns.enum_name.clone(),
+                    variants: ns.variants.clone(),
+                });
+            }
+            Some(_) => {}
+        }
+    }
+    for prev in &previous.node_states {
+        if !current
+            .node_states
+            .iter()
+            .any(|ns| ns.enum_name == prev.enum_name)
+        {
+            changes.push(ExportChange::NodeStateRemoved {
+                enum_name: prev.enum_name.clone(),
+                field_name: prev.field_name.clone(),
+            });
+        }
+    }
+
     changes
 }
 
@@ -341,6 +443,7 @@ mod tests {
             guarded_events: Vec::new(),
             shortcuts: Vec::new(),
             orphaned_reactions: Vec::new(),
+            node_states: Vec::new(),
         }
     }
 

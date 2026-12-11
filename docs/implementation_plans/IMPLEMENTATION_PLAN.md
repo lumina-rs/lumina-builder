@@ -97,7 +97,7 @@ The serializable UI tree that is the source of truth for every design.
   - [ ] ~~`Dialog`~~ — **removed from Widget enum**. Standard confirm/alert dialogs are ephemeral, event-driven UI — not canvas widgets. Confirm dialogs are configured as confirmation guards on named events; alerts as acknowledgment reactions (see §1.18 Confirmation Guards). Custom-content modals use overlay screens (§1.14).
   - [x] `Menu` — popup menu with items, sections, separators, keyboard shortcuts. Context menus, action menus on buttons.
   - [x] `MenuBar` — horizontal menu bar with dropdown menus. App-level navigation for desktop UIs.
-- [ ] **Node states**: `states: BTreeMap<String, WidgetNode>` on `WidgetNode` — named visual variants that replace the node's subtree at runtime based on application state. The node itself is the default state; named states are complete alternate subtrees (e.g., "loading", "error", "empty"). Empty by default, `serde(skip_serializing_if = "BTreeMap::is_empty")`. See §1.16 for the full design.
+- [x] **Node states**: `states: BTreeMap<String, WidgetNode>` on `WidgetNode` — named visual variants that replace the node's subtree at runtime based on application state. The node itself is the default state; named states are complete alternate subtrees (e.g., "loading", "error", "empty"). Empty by default, `serde(skip_serializing_if = "BTreeMap::is_empty")`. See §1.16 for the full design.
 - [ ] **Repeater binding**: `repeater: RepeaterBinding` on container nodes — marks the container as iterating over a named collection (see §1.13). `serde(skip_serializing_if)` when unset.
 - [ ] **Property binding**: `PropertyValue` enum — `Static(value)` or `Bound(item_path)` — allows widget properties inside a repeater template to reference fields on the loop variable (e.g., `item.name`, `item.value`)
 
@@ -207,7 +207,7 @@ Template-based Rust code generation.
 - [ ] On re-export: regenerate `ui.rs` and `main.rs`, detect new/removed named events and screens, and **report** the `app.rs` changes needed (add/remove handler fns, stale start-screen seed) — never edit user code
 - [ ] **Custom widget export**: manifested widgets export as builder-pattern calls with configured properties; slots export as `slots::name(state)` calls to a user-owned `slots.rs` (see §1.12)
 - [ ] **Repeater export**: containers with `RepeaterBinding` export as `for` loops over the bound collection. Bound properties resolve to `item.field` expressions. Named events inside repeaters pass the item identity to their handler (see §1.13)
-- [ ] **Node state export**: nodes with states export as `match` expressions on a generated state enum. Each state variant renders the alternate subtree designed for that state. The state enum and an initial value are scaffolded in `app.rs`; the user transitions between states in their event handlers (see §1.16)
+- [x] **Node state export**: nodes with states export as `match` expressions on a generated state enum (`pub enum <Node>State` with `Default` first) driven by `Signal<<Node>State>` in `UiState`. Each state variant renders the alternate subtree designed for that state; user handlers transition states via `state.ui.<node>_state.set(..)`, and re-export diffs report added/removed/changed state enums (see §1.16).
 - [x] **Reaction export (toasts, guards, shortcuts)**: a named event with a reaction lowers to a generated per-event wrapper `fire_<event>` that composes the reaction around the handler call, so it fires everywhere the event is wired. Reaction state (guard visibility signals, the toast host) lives in a **generated** `UiState` embedded in `AppState` as `state.ui` — *not* a `ToastManager`/`DialogManager` in user-owned `app.rs`. See §1.17/§1.18/§1.19 and `docs/implementation_plans/export-reactions-codegen.md`.
   - Toast: the wrapper calls `state.ui.toasts.show(..)` after the handler — **blocked on a `ToastHost` lumina-ui primitive** (not yet built)
   - Confirmation guard: the wrapper opens a declarative `.modal(&state.ui.<event>_guard, || confirm_dialog(..))`; confirm runs the handler, cancel does nothing (presentation is declarative — no interceptor)
@@ -838,50 +838,50 @@ This is deliberately general. Loading/loaded/error is the motivating case, but t
 
 #### Description Format
 
-- [ ] `WidgetNode` gains `states: BTreeMap<String, WidgetNode>` — empty by default, `serde(skip_serializing_if = "BTreeMap::is_empty")`. Keys are state names (lowercase, user-defined). Values are complete `WidgetNode` subtrees with their own children, styles, and events.
-- [ ] State subtrees have independent `NodeId`s — `deep_clone` and tree traversal operate across all states. `all_ids()` includes IDs from every state subtree.
-- [ ] State subtrees can themselves have states (nested state machines), though the inspector should discourage more than one level of nesting in practice.
-- [ ] `Project::find_node()` and `find_node_mut()` search across all state subtrees — a selected node inside a state variant is still reachable.
-- [ ] **State name validation**: state names must be valid Rust identifiers (enforced in the inspector) since they become enum variants in export.
+- [x] `WidgetNode` gains `states: BTreeMap<String, WidgetNode>` — empty by default, `serde(skip_serializing_if = "BTreeMap::is_empty")`. Keys are state names (lowercase, user-defined). Values are complete `WidgetNode` subtrees with their own children, styles, and events.
+- [x] State subtrees have independent `NodeId`s — `deep_clone` and tree traversal operate across all states. `all_ids()` includes IDs from every state subtree.
+- [x] State subtrees can themselves have states (nested state machines), though the inspector should discourage more than one level of nesting in practice.
+- [x] `Project::find_node()` and `find_node_mut()` search across all state subtrees — a selected node inside a state variant is still reachable.
+- [x] **State name validation**: state names must be valid Rust identifiers (enforced in the inspector) since they become enum variants in export.
 
 #### Canvas
 
-- [ ] **State switcher**: when a node with states is selected, the canvas toolbar (or a floating pill above the selection) shows a segmented control with the state names. The default state is always first. Clicking a state name switches the canvas to render that state's subtree in place of the default.
-- [ ] **Active state indicator**: nodes with states show a small state icon (e.g., a diamond or layered-squares badge) on their selection frame, visible even when the state switcher isn't open. Distinguishes stateful nodes from static ones at a glance.
-- [ ] **State isolation**: when editing a state variant, only that state's subtree is editable. The rest of the screen renders normally. Canvas operations (delete, copy/paste, drag) apply within the active state's subtree.
-- [ ] **Default state editing**: selecting "Default" in the state switcher returns to the node's own subtree — the `WidgetNode` itself, not a states entry. This is the normal editing mode.
+- [x] **State switcher**: when a node with states is selected, the canvas toolbar (or a floating pill above the selection) shows a segmented control with the state names. The default state is always first. Clicking a state name switches the canvas to render that state's subtree in place of the default.
+- [x] **Active state indicator**: nodes with states show a small state icon (e.g., a diamond or layered-squares badge) on their selection frame, visible even when the state switcher isn't open. Distinguishes stateful nodes from static ones at a glance.
+- [x] **State isolation**: when editing a state variant, only that state's subtree is editable. The rest of the screen renders normally. Canvas operations (delete, copy/paste, drag) apply within the active state's subtree.
+- [x] **Default state editing**: selecting "Default" in the state switcher returns to the node's own subtree — the `WidgetNode` itself, not a states entry. This is the normal editing mode.
 
 #### Inspector
 
-- [ ] **States section**: when a node is selected, a collapsible "States" section appears in the inspector (below events, above style overrides). Shows the list of named states with the active state highlighted.
-- [ ] **Add state**: button at the bottom of the states list. Prompts for a name (validated as a Rust identifier). Creates a new state with a deep clone of the default subtree as a starting point — the designer then modifies it.
-- [ ] **Remove state**: each state has a delete button. Removing a state deletes its subtree. Confirmation dialog if the subtree has been modified from the default.
-- [ ] **Rename state**: inline rename in the states list. Updates all references (canvas switcher, export enum variants).
-- [ ] **State-specific property editing**: when a non-default state is active, the inspector edits that state's subtree properties. The section header shows which state is being edited (e.g., "Inspector — loading state").
+- [x] **States section**: when a node is selected, a collapsible "States" section appears in the inspector (below events, above style overrides). Shows the list of named states with the active state highlighted.
+- [x] **Add state**: button at the bottom of the states list. Prompts for a name (validated as a Rust identifier). Creates a new state with a deep clone of the default subtree as a starting point — the designer then modifies it.
+- [x] **Remove state**: each state has a delete button. Removing a state deletes its subtree. Confirmation dialog if the subtree has been modified from the default.
+- [x] **Rename state**: inline rename in the states list. Updates all references (canvas switcher, export enum variants).
+- [x] **State-specific property editing**: when a non-default state is active, the inspector edits that state's subtree properties. The section header shows which state is being edited (e.g., "Inspector — loading state").
 
 #### Export
 
-- [ ] **State enum generation**: for each node with states, export generates a state enum in `ui.rs`:
+- [x] **State enum generation**: for each node with states, export generates a state enum in `ui.rs`:
   ```rust
   pub enum TaskListState { Default, Loading, Error, Empty }
   ```
   The variant names are derived from the state keys (title-cased). `Default` is always first and represents the node's own subtree.
-- [ ] **Match expression in view**: the node's position in the view tree becomes a `match` on the state field:
+- [x] **Match expression in view**: the node's position in the view tree becomes a `match` on the state field (`state.ui.task_list_state.get()`):
   ```rust
-  match state.task_list_state {
+  match state.ui.task_list_state.get() {
       TaskListState::Default => { /* default subtree */ },
       TaskListState::Loading => { /* loading subtree */ },
       TaskListState::Error => { /* error subtree */ },
       TaskListState::Empty => { /* empty subtree */ },
   }
   ```
-- [ ] **AppState scaffolding**: `app.rs` scaffold includes a `Signal` field per stateful node (e.g., `task_list_state: Signal<TaskListState>`) initialized to `Default`. The user transitions states in their handlers (`state.task_list_state.set(..)`); the view rebuilds reactively.
-- [ ] **Re-export**: adding or removing states updates the enum and match arms in `ui.rs`. New state fields are reported for `AppState` with a comment. Existing user logic in `app.rs` is never touched.
+- [x] **UiState integration**: node state signals live on the generated `UiState` (`pub task_list_state: Signal<TaskListState>` initialized to `TaskListState::Default`), matching overlays, stateful widgets, guards, and validation so adding/removing states regenerates `ui.rs` without touching user-owned `app.rs`. The user transitions states in their handlers (`state.ui.task_list_state.set(..)`); the view rebuilds reactively.
+- [x] **Re-export**: adding or removing states updates the enum, `UiState` field, and match arms in `ui.rs`, and `ExportManifest` diffing reports `NodeStateAdded` / `NodeStateRemoved` / `NodeStateVariantsChanged` (plus `ReactionStateIntroduced` if `UiState` was newly added). Existing user logic in `app.rs` is never touched.
 
 #### Live Preview (§1.11 integration)
 
-- [ ] **State cycling**: in preview mode, stateful nodes show a floating control (or respond to a keyboard shortcut) that cycles through states. This lets the designer verify all visual variants without writing handler logic.
-- [ ] **Event-driven transitions**: if the designer has wired events that match state transition patterns (e.g., a "Retry" button in the error state that fires `RetryLoadTasks`), preview mode shows a toast naming the event — the same as non-stateful named events.
+- [x] **State cycling**: in preview mode, stateful nodes show a floating control (and `Alt+S` keyboard shortcut) that cycles through states. This lets the designer verify all visual variants without writing handler logic.
+- [x] **Event-driven transitions**: if the designer has wired events that match state transition patterns (e.g., a "Retry" button in the error state that fires `RetryLoadTasks`), preview mode shows a toast naming the event — the same as non-stateful named events.
 
 #### Interactions with Other Sections
 

@@ -124,6 +124,8 @@ pub(super) struct Lowerer<'a> {
     field_names: Deduper,
     validation_field: Option<String>,
     validated_fields: Vec<ValidatedField>,
+    /// Resolved `UiState` field name for each stateful node (`node_id -> field_name`) (§1.16).
+    node_state_fields: std::collections::HashMap<String, String>,
     placeholders: bool,
 }
 
@@ -144,6 +146,7 @@ impl<'a> Lowerer<'a> {
             field_names: Deduper::new(),
             validation_field: None,
             validated_fields: Vec::new(),
+            node_state_fields: std::collections::HashMap::new(),
             placeholders: false,
         }
     }
@@ -178,6 +181,11 @@ impl<'a> Lowerer<'a> {
     /// which the generated header warns the reader about.
     pub(super) fn has_placeholders(&self) -> bool {
         self.placeholders
+    }
+
+    /// Resolved `UiState` field name per stateful node ID (§1.16).
+    pub(super) fn node_state_fields(&self) -> &std::collections::HashMap<String, String> {
+        &self.node_state_fields
     }
 
     /// Ensures `UiState` owns a `ValidationState` field and returns its name.
@@ -231,9 +239,52 @@ impl<'a> Lowerer<'a> {
         })
     }
 
-    /// Lowers one node and its children. Hidden nodes render nothing on the
-    /// canvas and so export nothing.
+    /// Lowers one node and its children. If the node defines named states
+    /// (§1.16), wraps the default subtree and every state variant in a `match`
+    /// expression driven by a generated `Signal<Enum>` on `UiState`.
     fn node(
+        &mut self,
+        node: &WidgetNode,
+        overlays: &OverlayPlan,
+        ctx: &mut NodeContext,
+    ) -> Result<Expr, ExportError> {
+        if !node.states.is_empty()
+            && let Some(st) = self.idents.node_state(&node.id.0).cloned()
+        {
+            let field = self.claim_reaction_field(
+                &st.field_base,
+                &format!("Signal<{}>", st.enum_name),
+                &format!("Signal::new({}::Default)", st.enum_name),
+            );
+            self.node_state_fields
+                .insert(st.node_id.clone(), field.clone());
+            ctx.uses_state = true;
+
+            let mut arms = Vec::with_capacity(st.variants.len() + 1);
+            let default_expr = self.node_body(node, overlays, ctx)?;
+            arms.push((format!("{}::Default", st.enum_name), default_expr));
+
+            for (state_key, variant_ident) in &st.variants {
+                if let Some(variant_node) = node.states.get(state_key) {
+                    let arm_expr = if variant_node.hidden {
+                        Expr::call0("View::new")
+                    } else {
+                        self.node(variant_node, overlays, ctx)?
+                    };
+                    arms.push((format!("{}::{variant_ident}", st.enum_name), arm_expr));
+                }
+            }
+
+            return Ok(Expr::Match {
+                scrutinee: format!("state.ui.{field}.get()"),
+                arms,
+            });
+        }
+        self.node_body(node, overlays, ctx)
+    }
+
+    /// Lowers one node's own widget, children, style overrides, and tooltip.
+    fn node_body(
         &mut self,
         node: &WidgetNode,
         overlays: &OverlayPlan,

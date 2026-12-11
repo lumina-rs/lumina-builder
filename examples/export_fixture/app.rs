@@ -48,3 +48,8 @@ pub fn saved(_state: &AppState) {
 pub fn logged_out(_state: &AppState) {
     // TODO: handle LoggedOut
 }
+
+/// Handles the `RetryLoad` event.
+pub fn retry_load(_state: &AppState) {
+    // TODO: handle RetryLoad
+}

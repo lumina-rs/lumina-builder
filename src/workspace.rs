@@ -1357,6 +1357,7 @@ impl Workspace {
             toasts.clone(),
         )
         .with_error_preview(canvas.error_preview_nodes.clone())
+        .with_active_states(canvas.active_states.clone())
         .with_edit_material({
             let mv = materials_view.clone();
             move |mat_ref, screen_idx, node_id| {
@@ -1733,6 +1734,7 @@ impl Workspace {
                 sel.retain(|id| screen.root.find_node(id).is_some());
             });
         }
+        self.canvas.prune_active_states();
     }
 
     // ── File operations ────────────────────────────────────────────────────
@@ -4397,11 +4399,12 @@ impl Workspace {
     /// zooms-to-selection so it lands in view, and closes the palette.
     fn pick_search_hit(&self, hit: &crate::description::SearchHit) {
         let proj = self.project.get_untracked();
-        if proj.screens.get(hit.screen_idx).is_none() {
+        let Some(screen) = proj.screens.get(hit.screen_idx) else {
             // Result stale — refuse rather than panic.
             return;
-        }
+        };
         self.active_screen.set_unchecked(hit.screen_idx);
+        self.canvas.activate_states_for_node(screen, &hit.node_id);
         let mut sel = std::collections::HashSet::new();
         sel.insert(hit.node_id.clone());
         self.canvas.selection.set(sel);
