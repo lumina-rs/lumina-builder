@@ -1470,6 +1470,10 @@ impl Workspace {
             move |mat_ref, screen_idx, node_id| {
                 mv.open_for_ref(mat_ref, screen_idx, node_id);
             }
+        })
+        .with_fit_canvas({
+            let canvas = canvas.clone();
+            move || canvas.zoom_to_fit()
         });
         let tree_panel = TreePanelState::new(canvas.clone());
         let app_theme_idx = Signal::new(Some(project.get_untracked().app_theme.index()));
@@ -1603,6 +1607,10 @@ impl Workspace {
     /// Undoes the last action, restoring the previous project state.
     pub fn undo(&self) {
         let current = self.project.get_untracked();
+        let old_dims = current
+            .screens
+            .get(self.active_screen.get_untracked())
+            .map(|s| (s.width, s.height));
         let was_dirty = self.file.borrow().is_dirty(&current);
         // Borrow must be dropped before project.set() triggers a rebuild.
         let restored = self.undo.borrow_mut().undo(current);
@@ -1612,6 +1620,15 @@ impl Workspace {
             self.project.set(restored);
             self.app_theme_idx.set(Some(theme_idx));
             self.validate_selection();
+            let new_dims = self
+                .project
+                .get_untracked()
+                .screens
+                .get(self.active_screen.get_untracked())
+                .map(|s| (s.width, s.height));
+            if old_dims != new_dims {
+                self.canvas.zoom_to_fit();
+            }
             // Dirty-state changed (e.g. undid back to saved baseline, or
             // re-dirtied after a save): bump file_revision for the title bar.
             if was_dirty != now_dirty {
@@ -1624,6 +1641,10 @@ impl Workspace {
     /// Redoes the last undone action.
     pub fn redo(&self) {
         let current = self.project.get_untracked();
+        let old_dims = current
+            .screens
+            .get(self.active_screen.get_untracked())
+            .map(|s| (s.width, s.height));
         let was_dirty = self.file.borrow().is_dirty(&current);
         let restored = self.undo.borrow_mut().redo(current);
         if let Some(restored) = restored {
@@ -1632,6 +1653,15 @@ impl Workspace {
             self.project.set(restored);
             self.app_theme_idx.set(Some(theme_idx));
             self.validate_selection();
+            let new_dims = self
+                .project
+                .get_untracked()
+                .screens
+                .get(self.active_screen.get_untracked())
+                .map(|s| (s.width, s.height));
+            if old_dims != new_dims {
+                self.canvas.zoom_to_fit();
+            }
             if was_dirty != now_dirty {
                 self.file_revision.update(|r| *r += 1);
                 self.bump_assets();
@@ -5861,5 +5891,93 @@ mod tests {
 
         ws.undo();
         assert_eq!(ws.project.get_untracked().screens.len(), initial_len);
+    }
+
+    #[test]
+    fn switching_screen_presets_fits_and_centers_canvas_and_undo_restores() {
+        use lumina::{InteractionContext, PointerEvent, PointerEventKind, Role, ViewTree};
+
+        lumina_ui::reset_build_ids();
+        let ws = test_workspace();
+        let (vw, vh) = (1000.0, 800.0);
+        ws.canvas.center_in_viewport(vw, vh);
+
+        let expected_fit = |w: f32, h: f32| -> (f32, f32, f32) {
+            let z = ((vw - 64.0) / w).min((vh - 64.0) / h).min(1.0);
+            (z, (vw - w * z) / 2.0, (vh - h * z) / 2.0)
+        };
+        let assert_fitted = |w: f32, h: f32| {
+            let (ez, ex, ey) = expected_fit(w, h);
+            assert!(
+                (ws.canvas.zoom.get_untracked() - ez).abs() < 0.001,
+                "expected zoom {ez}, got {}",
+                ws.canvas.zoom.get_untracked()
+            );
+            assert!((ws.canvas.pan_x.get_untracked() - ex).abs() < 0.01);
+            assert!((ws.canvas.pan_y.get_untracked() - ey).abs() < 0.01);
+        };
+
+        let click_preset = |name: &str| {
+            let root = View::new()
+                .style(Style::new().width(300.0).height(900.0))
+                .child(ws.inspector.build());
+            let mut tree = ViewTree::new(root).expect("inspector view");
+            tree.compute_layout(300.0, 900.0).expect("layout");
+            let mut btn_bounds = None;
+            tree.for_each_view(|v| {
+                if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some(name) {
+                    btn_bounds = tree.get_bounds(v.id());
+                }
+            });
+            let btn = btn_bounds.unwrap_or_else(|| panic!("{name} preset button"));
+            let mut ctx = InteractionContext::new();
+            let click = PointerEvent::new(btn.x + btn.width / 2.0, btn.y + btn.height / 2.0);
+            tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+            tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+        };
+
+        // Switch to Mobile (390×844) — fits vertically in 800px viewport and centers.
+        ws.canvas.zoom.set(1.5);
+        ws.canvas.pan_x.set(10.0);
+        ws.canvas.pan_y.set(10.0);
+        click_preset("Mobile");
+        assert_fitted(390.0, 844.0);
+
+        // Switch to Wide (1280×800) — fits horizontally in 1000px viewport and centers.
+        click_preset("Wide");
+        assert_fitted(1280.0, 800.0);
+
+        // Pan/zoom away and click already-active Wide — re-fits & centers without adding an undo step.
+        let depth_before = ws.undo.borrow().undo_depth();
+        ws.canvas.zoom.set(1.5);
+        ws.canvas.pan_x.set(123.0);
+        ws.canvas.pan_y.set(-45.0);
+        click_preset("Wide");
+        assert_eq!(ws.undo.borrow().undo_depth(), depth_before);
+        assert_fitted(1280.0, 800.0);
+
+        // Switch to Desktop (880×620) — fits at 100% and centers.
+        click_preset("Desktop");
+        assert_fitted(880.0, 620.0);
+
+        // Undo back to Wide — fits and centers Wide.
+        ws.undo();
+        assert_fitted(1280.0, 800.0);
+
+        // Redo back to Desktop — fits and centers Desktop.
+        ws.redo();
+        assert_fitted(880.0, 620.0);
+
+        // Undoing a non-resize edit preserves zoom and pan.
+        ws.do_action(|p| {
+            p.metadata.name = "Renamed".into();
+        });
+        ws.canvas.zoom.set(1.25);
+        ws.canvas.pan_x.set(77.0);
+        ws.canvas.pan_y.set(33.0);
+        ws.undo();
+        assert_eq!(ws.canvas.zoom.get_untracked(), 1.25);
+        assert_eq!(ws.canvas.pan_x.get_untracked(), 77.0);
+        assert_eq!(ws.canvas.pan_y.get_untracked(), 33.0);
     }
 }

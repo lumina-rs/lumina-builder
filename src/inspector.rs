@@ -216,6 +216,8 @@ pub struct InspectorState {
     project_file: Option<Rc<RefCell<crate::project_file::ProjectFile>>>,
     /// Optional callback that switches the left sidebar to the Icon Browser tab.
     on_open_icon_browser: Option<Rc<dyn Fn()>>,
+    /// Optional callback that fits and centers the canvas viewport on the active screen.
+    on_fit_canvas: Option<Rc<dyn Fn()>>,
 }
 
 impl InspectorState {
@@ -265,6 +267,7 @@ impl InspectorState {
             assets_revision: Signal::new(0),
             project_file: None,
             on_open_icon_browser: None,
+            on_fit_canvas: None,
         }
     }
 
@@ -284,6 +287,12 @@ impl InspectorState {
     /// Connects the Inspector's "Browse Icons" actions to open the Icon Browser tab.
     pub fn with_open_icon_browser(mut self, f: impl Fn() + 'static) -> Self {
         self.on_open_icon_browser = Some(Rc::new(f));
+        self
+    }
+
+    /// Connects the Inspector's screen size presets to fit and center the canvas.
+    pub fn with_fit_canvas(mut self, f: impl Fn() + 'static) -> Self {
+        self.on_fit_canvas = Some(Rc::new(f));
         self
     }
 
@@ -1213,13 +1222,26 @@ fn build_screen_inspector(
                 .build()
                 .on_click_event({
                     let doc = doc.clone();
+                    let on_fit = inspector.on_fit_canvas.clone();
                     move |_| {
-                        doc.update_project(move |proj| {
-                            if let Some(s) = proj.screens.get_mut(screen_idx) {
-                                s.width = pw;
-                                s.height = ph;
-                            }
-                        });
+                        let needs_resize = {
+                            let proj = doc.project.get_untracked();
+                            proj.screens.get(screen_idx).is_some_and(|s| {
+                                (s.width - pw).abs() > f32::EPSILON
+                                    || (s.height - ph).abs() > f32::EPSILON
+                            })
+                        };
+                        if needs_resize {
+                            doc.update_project(move |proj| {
+                                if let Some(s) = proj.screens.get_mut(screen_idx) {
+                                    s.width = pw;
+                                    s.height = ph;
+                                }
+                            });
+                        }
+                        if let Some(fit) = &on_fit {
+                            fit();
+                        }
                         EventResult::Consume
                     }
                 })

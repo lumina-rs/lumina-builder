@@ -629,7 +629,7 @@ impl CanvasState {
     /// Centers the artboard in the given viewport dimensions at the current zoom.
     pub fn center_in_viewport(&self, viewport_w: f32, viewport_h: f32) {
         self.viewport_size.set([viewport_w, viewport_h]);
-        let proj = self.project.get();
+        let proj = self.project.get_untracked();
         let idx = self.active_screen.get_untracked();
         let zoom = self.zoom.get_untracked();
         if let Some(screen) = proj.screens.get(idx) {
@@ -644,6 +644,15 @@ impl CanvasState {
                 viewport_w,
                 viewport_h,
             );
+        }
+    }
+
+    /// Re-centers the active screen artboard in the last known canvas viewport
+    /// at the current zoom. No-ops until a viewport size has been recorded.
+    pub fn recenter(&self) {
+        let [vw, vh] = self.viewport_size.get_untracked();
+        if vw > 0.0 && vh > 0.0 {
+            self.center_in_viewport(vw, vh);
         }
     }
 
@@ -2161,10 +2170,7 @@ impl CanvasState {
             return;
         }
         self.zoom.set(1.0);
-        let [vw, vh] = self.viewport_size.get_untracked();
-        if vw > 0.0 && vh > 0.0 {
-            self.center_in_viewport(vw, vh);
-        }
+        self.recenter();
     }
 
     // ── Alignment Operations ──────────────────────────────────────────
@@ -2776,6 +2782,13 @@ impl CanvasState {
             self.clear_selection_overlay(tree);
             return;
         };
+
+        if viewport.width > 0.0 && viewport.height > 0.0 {
+            let [cur_w, cur_h] = self.viewport_size.get_untracked();
+            if (cur_w - viewport.width).abs() > 0.5 || (cur_h - viewport.height).abs() > 0.5 {
+                self.viewport_size.set([viewport.width, viewport.height]);
+            }
+        }
 
         let sel = self.selection.get_untracked();
         if sel.is_empty() {
@@ -4824,6 +4837,69 @@ mod tests {
         canvas.zoom_to_selection();
         // Zoom unchanged when no selection
         assert_eq!(canvas.zoom.get_untracked(), 2.0);
+    }
+
+    #[test]
+    fn recenter_uses_last_viewport_and_preserves_zoom() {
+        let canvas = test_canvas();
+        // No-op until a viewport size has been recorded.
+        canvas.pan_x.set(42.0);
+        canvas.pan_y.set(-18.0);
+        canvas.recenter();
+        assert_eq!(canvas.pan_x.get_untracked(), 42.0);
+        assert_eq!(canvas.pan_y.get_untracked(), -18.0);
+
+        // Once a viewport size is recorded, recenter centers at the current zoom.
+        canvas.viewport_size.set([1000.0, 800.0]);
+        canvas.zoom.set(0.5);
+        canvas.project.update(|p| {
+            p.screens[0].width = 390.0;
+            p.screens[0].height = 844.0;
+        });
+        canvas.recenter();
+        assert_eq!(canvas.zoom.get_untracked(), 0.5);
+        assert!((canvas.pan_x.get_untracked() - (1000.0 - 390.0 * 0.5) / 2.0).abs() < 0.01);
+        assert!((canvas.pan_y.get_untracked() - (800.0 - 844.0 * 0.5) / 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn sync_selection_overlay_records_viewport_size_without_selection() {
+        lumina_ui::reset_build_ids();
+        let canvas = test_canvas();
+        assert_eq!(canvas.viewport_size.get_untracked(), [0.0, 0.0]);
+
+        let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) });
+        let theme = test_theme();
+        let sidebar = View::new().style(
+            Style::new()
+                .width(200.0)
+                .height_percent(100.0)
+                .flex_shrink(0.0),
+        );
+        let canvas_view = canvas.build(&root, 880.0, 620.0, &theme).key("canvas");
+        let wrapped = View::new()
+            .style(Style::new().row().width(1000.0).height(700.0))
+            .child(sidebar)
+            .child(canvas_view);
+        let mut tree = ViewTree::new(wrapped).expect("workspace tree");
+        tree.compute_layout(1000.0, 700.0).expect("layout");
+        canvas.sync_selection_overlay(&mut tree);
+
+        let vp_bounds = tree
+            .get_rendered_bounds(tree.find_view_by_key("canvas").expect("viewport"))
+            .expect("viewport bounds");
+        let [vw, vh] = canvas.viewport_size.get_untracked();
+        assert!(vw > 0.0 && vh > 0.0);
+        assert!(
+            (vw - vp_bounds.width).abs() < 0.01,
+            "expected viewport width {}, got {vw}",
+            vp_bounds.width
+        );
+        assert!(
+            (vh - vp_bounds.height).abs() < 0.01,
+            "expected viewport height {}, got {vh}",
+            vp_bounds.height
+        );
     }
 
     #[test]
