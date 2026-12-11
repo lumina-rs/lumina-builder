@@ -506,27 +506,21 @@ fn recent_row(
         .build()
         .with_style(|s| s.flex_shrink(0.0));
 
-    let remove_btn = label("\u{00D7}")
-        .typography(body)
-        .color(tc.text_tertiary)
-        .build()
-        .with_style(|s| {
-            s.padding_vh(Space::Px(2.0), Space::Px(6.0))
-                .corner_radius(Radius::Px(4.0))
-                .cursor(CursorStyle::Pointer)
-                .flex_shrink(0.0)
-        })
-        .hover_style(StyleOverride::new().background(tc.hover_overlay))
-        .role(Role::Button)
-        .label(format!("Remove {name} from recent projects"))
-        .on_click_event({
-            let path = path.clone();
-            let forget = actions.forget_recent.clone();
-            move |_| {
-                forget(path.clone());
-                EventResult::Consume
-            }
-        });
+    let remove_btn = lumina_ui::widgets::icon_button(
+        lumina_ui::WidgetIcons::builtin().close,
+        format!("Remove {name} from recent projects"),
+    )
+    .size(12.0)
+    .color(tc.text_tertiary)
+    .build()
+    .on_click_event({
+        let path = path.clone();
+        let forget = actions.forget_recent.clone();
+        move |_| {
+            forget(path.clone());
+            EventResult::Consume
+        }
+    });
 
     let left = vstack(vec![title_view, path_view])
         .gap(Space::Px(2.0))

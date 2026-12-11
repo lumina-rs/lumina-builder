@@ -7,9 +7,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use lumina::{
-    AlignItems, CursorStyle, DragData, EventResult, Role, Signal, Style, StyleOverride, View,
-};
+use lumina::{AlignItems, CursorStyle, DragData, EventResult, Role, Signal, Style, View};
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::ThemeContext;
@@ -341,26 +339,20 @@ impl PaletteState {
         let search_bar = if search_text.is_empty() {
             search_input.with_style(|s| s.width_percent(100.0))
         } else {
-            let clear_btn = label("\u{00D7}")
-                .typography(body)
-                .color(tc.text_secondary)
-                .build()
-                .with_style(|s| {
-                    s.padding_vh(Space::Px(2.0), Space::Px(6.0))
-                        .corner_radius(Radius::Px(4.0))
-                        .cursor(CursorStyle::Pointer)
-                        .flex_shrink(0.0)
-                })
-                .hover_style(StyleOverride::new().background(tc.hover_overlay))
-                .role(Role::Button)
-                .label("Clear widget search")
-                .on_click_event({
-                    let search = self.search.clone();
-                    move |_| {
-                        search.set("");
-                        EventResult::Consume
-                    }
-                });
+            let clear_btn = lumina_ui::widgets::icon_button(
+                lumina_ui::WidgetIcons::builtin().close,
+                "Clear widget search",
+            )
+            .size(12.0)
+            .color(tc.text_secondary)
+            .build()
+            .on_click_event({
+                let search = self.search.clone();
+                move |_| {
+                    search.set("");
+                    EventResult::Consume
+                }
+            });
             hstack(vec![search_input, clear_btn])
                 .gap(Space::Xs)
                 .align(AlignItems::Center)

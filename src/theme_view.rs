@@ -1841,13 +1841,17 @@ impl ThemeViewState {
                 .gap(Space::Px(0.0))
                 .build()
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-                widgets::button("\u{00D7}")
-                    .variant(ButtonVariant::Ghost)
-                    .build()
-                    .on_click(move || {
-                        let k = name_del.clone();
-                        st_del.edit_doc(|d, _| d.remove_palette_entry(&k));
-                    }),
+                widgets::icon_button(
+                    lumina_ui::WidgetIcons::builtin().close,
+                    format!("Remove palette entry {name_del}"),
+                )
+                .size(12.0)
+                .color(tc.text_secondary)
+                .build()
+                .on_click(move || {
+                    let k = name_del.clone();
+                    st_del.edit_doc(|d, _| d.remove_palette_entry(&k));
+                }),
             ])
             .gap(Space::Xs)
             .align(AlignItems::Center)
@@ -3227,14 +3231,17 @@ impl ThemeViewState {
                     .truncate()
                     .build()
                     .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-                    widgets::button("\u{00D7}")
-                        .variant(ButtonVariant::Ghost)
-                        .size(ControlSize::Small)
-                        .build()
-                        .on_click(move || {
-                            dismiss.set(None);
-                            hl_clear.set(None);
-                        }),
+                    widgets::icon_button(
+                        lumina_ui::WidgetIcons::builtin().close,
+                        "Dismiss contrast detail",
+                    )
+                    .size(12.0)
+                    .color(tc.text_secondary)
+                    .build()
+                    .on_click(move || {
+                        dismiss.set(None);
+                        hl_clear.set(None);
+                    }),
                 ])
                 .align(AlignItems::Center)
                 .build(),

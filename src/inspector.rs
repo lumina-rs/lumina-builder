@@ -2234,6 +2234,15 @@ impl DocRef {
     }
 }
 
+/// Compact vector close/remove icon button (never a text `"×"` glyph).
+fn close_icon_btn(label: impl Into<String>, theme: &dyn lumina_ui::theme::Theme) -> View {
+    widgets::icon_button(lumina_ui::WidgetIcons::builtin().close, label)
+        .size(12.0)
+        .color(theme.colors().text_secondary)
+        .theme(theme)
+        .build()
+}
+
 // =============================================================================
 // Editor Helpers
 // =============================================================================
@@ -2281,19 +2290,16 @@ fn optional_number_editor(
             })
             .build()
             .with_style(|s| s.flex_grow(1.0).min_width(0.0));
-        let reset = widgets::button("\u{00D7}")
-            .variant(widgets::ButtonVariant::Ghost)
-            .build()
-            .on_click_event({
-                let doc = doc.clone();
-                let id = node_id.to_string();
-                move |_| {
-                    doc.update_node(&id, move |node| {
-                        updater(&mut node.widget, None);
-                    });
-                    EventResult::Consume
-                }
-            });
+        let reset = close_icon_btn(format!("Clear {label_text}"), theme).on_click_event({
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            move |_| {
+                doc.update_node(&id, move |node| {
+                    updater(&mut node.widget, None);
+                });
+                EventResult::Consume
+            }
+        });
         let row = hstack(vec![input, reset])
             .gap(Space::Xs)
             .build()
@@ -2577,22 +2583,19 @@ fn string_list_editor(
 
         let mut row_children = vec![input];
         if can_remove {
-            let remove = widgets::button("\u{00D7}")
-                .variant(widgets::ButtonVariant::Ghost)
-                .build()
-                .on_click_event({
-                    let doc = doc.clone();
-                    let id = node_id.to_string();
-                    let snapshot = items_owned.clone();
-                    move |_| {
-                        let mut next = snapshot.clone();
-                        if i < next.len() {
-                            next.remove(i);
-                        }
-                        doc.update_node(&id, move |node| updater(&mut node.widget, next));
-                        EventResult::Consume
+            let remove = close_icon_btn("Remove option", theme).on_click_event({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                let snapshot = items_owned.clone();
+                move |_| {
+                    let mut next = snapshot.clone();
+                    if i < next.len() {
+                        next.remove(i);
                     }
-                });
+                    doc.update_node(&id, move |node| updater(&mut node.widget, next));
+                    EventResult::Consume
+                }
+            });
             row_children.push(remove);
         }
 
@@ -2705,23 +2708,20 @@ fn table_columns_editor(
             .build()
             .with_style(|s| s.width(68.0).flex_shrink(0.0));
 
-        let remove = widgets::button("\u{00D7}")
-            .variant(widgets::ButtonVariant::Ghost)
-            .build()
-            .on_click_event({
-                let doc = doc.clone();
-                let id = node_id.to_string();
-                move |_| {
-                    doc.update_node(&id, move |node| {
-                        if let Widget::Table { columns, .. } = &mut node.widget
-                            && i < columns.len()
-                        {
-                            columns.remove(i);
-                        }
-                    });
-                    EventResult::Consume
-                }
-            });
+        let remove = close_icon_btn("Remove column", theme).on_click_event({
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            move |_| {
+                doc.update_node(&id, move |node| {
+                    if let Widget::Table { columns, .. } = &mut node.widget
+                        && i < columns.len()
+                    {
+                        columns.remove(i);
+                    }
+                });
+                EventResult::Consume
+            }
+        });
 
         rows.push(
             hstack(vec![h_input, w_input, remove])
@@ -4725,10 +4725,7 @@ fn build_validation_editors(
             .build()
             .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
-        let remove_btn = button("\u{00D7}")
-            .variant(UiButtonVariant::Ghost)
-            .size(ControlSize::Small)
-            .build()
+        let remove_btn = close_icon_btn("Remove rule", theme)
             .on_click({
                 let doc = doc.clone();
                 let id = node_id.to_string();
@@ -5161,23 +5158,18 @@ fn build_event_editors(
                 .weight(FontWeight::Medium)
                 .build(),
             spacer().into(),
-            widgets::button("\u{00D7}")
-                .variant(widgets::ButtonVariant::Ghost)
-                .size(ControlSize::Small)
-                .build()
-                .label(format!("Remove {event_name}"))
-                .on_click_event({
-                    let doc = doc.clone();
-                    let id = node_id.to_string();
-                    let ev = event_name.clone();
-                    move |_| {
-                        let ev = ev.clone();
-                        doc.update_node(&id, move |node| {
-                            node.events.remove(&ev);
-                        });
-                        EventResult::Consume
-                    }
-                }),
+            close_icon_btn(format!("Remove {event_name}"), theme).on_click_event({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                let ev = event_name.clone();
+                move |_| {
+                    let ev = ev.clone();
+                    doc.update_node(&id, move |node| {
+                        node.events.remove(&ev);
+                    });
+                    EventResult::Consume
+                }
+            }),
         ])
         .gap(Space::Xs)
         .build()
@@ -5631,22 +5623,15 @@ fn build_event_shortcut_row(
     ];
     if bound.is_some() {
         let ev_name = handler_name.to_string();
-        row_items.push(
-            button("\u{00D7}")
-                .variant(UiButtonVariant::Ghost)
-                .size(ControlSize::Small)
-                .build()
-                .label("Clear shortcut")
-                .on_click({
-                    let doc = doc.clone();
-                    move || {
-                        let ev = ev_name.clone();
-                        doc.update_project(move |p| {
-                            p.keyboard_shortcuts.retain(|s| s.event != ev);
-                        });
-                    }
-                }),
-        );
+        row_items.push(close_icon_btn("Clear shortcut", theme).on_click({
+            let doc = doc.clone();
+            move || {
+                let ev = ev_name.clone();
+                doc.update_project(move |p| {
+                    p.keyboard_shortcuts.retain(|s| s.event != ev);
+                });
+            }
+        }));
     }
 
     out.push(
@@ -6399,20 +6384,16 @@ fn build_project_toast_list(
                         .typography(small)
                         .color(tc.text_secondary)
                         .build(),
-                    button("\u{00D7}")
-                        .variant(UiButtonVariant::Ghost)
-                        .size(ControlSize::Small)
-                        .build()
-                        .on_click({
-                            let doc = doc.clone();
-                            let ev = event.clone();
-                            move || {
-                                let ev = ev.clone();
-                                doc.update_project(move |p| {
-                                    p.toast_reactions.remove(&ev);
-                                });
-                            }
-                        }),
+                    close_icon_btn(format!("Remove toast for {event}"), theme).on_click({
+                        let doc = doc.clone();
+                        let ev = event.clone();
+                        move || {
+                            let ev = ev.clone();
+                            doc.update_project(move |p| {
+                                p.toast_reactions.remove(&ev);
+                            });
+                        }
+                    }),
                 ])
                 .gap(Space::Xs)
                 .build()
@@ -6545,20 +6526,16 @@ fn build_project_guard_list(
                         tc.text_secondary
                     })
                     .build(),
-                    button("\u{00D7}")
-                        .variant(UiButtonVariant::Ghost)
-                        .size(ControlSize::Small)
-                        .build()
-                        .on_click({
-                            let doc = doc.clone();
-                            let ev = event.clone();
-                            move || {
-                                let ev = ev.clone();
-                                doc.update_project(move |p| {
-                                    p.confirmation_guards.remove(&ev);
-                                });
-                            }
-                        }),
+                    close_icon_btn(format!("Remove guard for {event}"), theme).on_click({
+                        let doc = doc.clone();
+                        let ev = event.clone();
+                        move || {
+                            let ev = ev.clone();
+                            doc.update_project(move |p| {
+                                p.confirmation_guards.remove(&ev);
+                            });
+                        }
+                    }),
                 ])
                 .gap(Space::Xs)
                 .build()
@@ -6756,20 +6733,16 @@ fn build_project_shortcut_list(
                         .truncate()
                         .build()
                         .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-                    button("\u{00D7}")
-                        .variant(UiButtonVariant::Ghost)
-                        .size(ControlSize::Small)
-                        .build()
-                        .on_click({
-                            let doc = doc.clone();
-                            move || {
-                                doc.update_project(move |p| {
-                                    if i < p.keyboard_shortcuts.len() {
-                                        p.keyboard_shortcuts.remove(i);
-                                    }
-                                });
-                            }
-                        }),
+                    close_icon_btn(format!("Remove shortcut for {}", sc.event), theme).on_click({
+                        let doc = doc.clone();
+                        move || {
+                            doc.update_project(move |p| {
+                                if i < p.keyboard_shortcuts.len() {
+                                    p.keyboard_shortcuts.remove(i);
+                                }
+                            });
+                        }
+                    }),
                 ])
                 .gap(Space::Xs)
                 .build()
@@ -7321,7 +7294,9 @@ mod tests {
             .expect("layout");
         let mut clear_btn = None;
         tree.for_each_view(|v| {
-            if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("\u{00D7}") {
+            if v.a11y().role == Role::Button
+                && v.a11y().label.as_deref() == Some("Clear Glass Blur")
+            {
                 clear_btn = tree.get_bounds(v.id());
             }
         });
