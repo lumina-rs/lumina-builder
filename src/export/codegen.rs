@@ -1197,7 +1197,7 @@ fn index_html(project: &Project, fallback_title: &str) -> String {
          \x20   </style>\n\
          </head>\n\
          <body>\n\
-         \x20   <link data-trunk rel=\"rust\" data-wasm-opt=\"z\" />\n\
+         \x20   <link data-trunk rel=\"rust\" data-wasm-opt=\"z\" data-wasm-opt-params=\"--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals\" />\n\
          </body>\n\
          </html>\n"
     )
