@@ -9,8 +9,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use lumina::{
-    AlignItems, Color, ColorScheme, Dimension, EventResult, FontWeight, JustifyContent, Key,
-    Modifiers, Overflow, Role, ShortcutRegistry, Signal, Style, View,
+    AlignItems, ChildAnimation, Color, ColorScheme, Dimension, EventResult, FontWeight,
+    JustifyContent, Key, Modifiers, Overflow, PanAxis, PanGesture, PanPhase, Role,
+    ShortcutRegistry, Signal, Style, View, ViewTransition,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::theme::{Space, StyledText, TextTier, Theme, ThemeContext};
@@ -26,9 +27,9 @@ use lumina_ui::{
 
 use crate::canvas::{apply_node_style, resolve_project_theme_for_pole, resolved_text};
 use crate::description::{
-    BadgeVariant, ButtonVariant, ConfirmationGuard, EventAction, FontWeight as DescFontWeight,
-    GuardVariant, NavMode, NavTransitionKind, NodeStyle, Project, TextTier as DescTextTier,
-    ValidationRule, Widget, WidgetNode,
+    BadgeVariant, ButtonVariant, ConfirmationGuard, DrawerEdgeKind, EventAction,
+    FontWeight as DescFontWeight, GuardVariant, NavMode, NavTransitionKind, NodeStyle, Project,
+    ScreenPresentation, TextTier as DescTextTier, ValidationRule, Widget, WidgetNode,
 };
 
 const HUD_H: f32 = 44.0;
@@ -118,6 +119,14 @@ impl PreviewWidgetState {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct ActivePreviewOverlay {
+    id: u64,
+    screen_idx: usize,
+    presentation: ScreenPresentation,
+    dismiss_on_backdrop: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ActivePreviewGuard {
     event_name: String,
@@ -131,12 +140,15 @@ pub struct PreviewState {
     pub project: Signal<Project>,
     nav: NavPath<usize>,
     start_screen: Rc<Cell<usize>>,
+    initial_overlay: Rc<Cell<Option<usize>>>,
     edge_replay: Rc<RefCell<Option<EdgeReplay>>>,
     pending_edge_fire: Rc<Cell<bool>>,
     widget_state: Rc<RefCell<PreviewWidgetState>>,
     validation: ValidationState,
     dark_mode: Signal<bool>,
     toasts: ToastHost,
+    overlay_stack: Signal<Vec<ActivePreviewOverlay>>,
+    next_overlay_id: Rc<Cell<u64>>,
     active_guard: Signal<Option<ActivePreviewGuard>>,
     guard_visible: Signal<bool>,
     shortcut_overlay_visible: Signal<bool>,
@@ -149,12 +161,15 @@ impl PreviewState {
             project,
             nav: NavPath::new(0),
             start_screen: Rc::new(Cell::new(0)),
+            initial_overlay: Rc::new(Cell::new(None)),
             edge_replay: Rc::new(RefCell::new(None)),
             pending_edge_fire: Rc::new(Cell::new(false)),
             widget_state: Rc::new(RefCell::new(PreviewWidgetState::default())),
             validation: ValidationState::new(),
             dark_mode: Signal::new(false),
             toasts: ToastHost::new(),
+            overlay_stack: Signal::new(Vec::new()),
+            next_overlay_id: Rc::new(Cell::new(1)),
             active_guard: Signal::new(None),
             guard_visible: Signal::new(false),
             shortcut_overlay_visible: Signal::new(false),
@@ -162,18 +177,95 @@ impl PreviewState {
     }
 
     fn reset_overlays(&self) {
+        self.overlay_stack.set(Vec::new());
         self.guard_visible.set(false);
         self.active_guard.set(None);
         self.shortcut_overlay_visible.set(false);
     }
 
+    fn push_overlay_entry(
+        &self,
+        screen_idx: usize,
+        presentation: ScreenPresentation,
+        dismiss_on_backdrop: bool,
+    ) {
+        let id = self.next_overlay_id.get();
+        self.next_overlay_id.set(id.wrapping_add(1));
+        self.overlay_stack.update(|stack| {
+            stack.push(ActivePreviewOverlay {
+                id,
+                screen_idx,
+                presentation,
+                dismiss_on_backdrop,
+            });
+        });
+    }
+
+    /// Presents a target screen as an overlay on top of the preview stack (§1.14).
+    pub fn present_overlay(&self, target_name: &str, override_pres: Option<&ScreenPresentation>) {
+        let proj = self.project.get_untracked();
+        let Some(target_idx) = proj.screens.iter().position(|s| s.name == target_name) else {
+            self.toasts.show(
+                widgets::toast(format!("Missing overlay screen: {target_name}"))
+                    .variant(widgets::ToastVariant::Warning),
+                std::time::Duration::from_secs(3),
+            );
+            return;
+        };
+        let screen = &proj.screens[target_idx];
+        let presentation = override_pres
+            .filter(|p| p.is_overlay())
+            .cloned()
+            .or_else(|| screen.is_overlay().then(|| screen.presentation.clone()))
+            .unwrap_or_else(ScreenPresentation::modal);
+        let dismiss_on_backdrop = if override_pres.is_some_and(ScreenPresentation::is_overlay) {
+            presentation.default_dismiss_on_backdrop()
+        } else {
+            screen.effective_dismiss_on_backdrop()
+        };
+        self.push_overlay_entry(target_idx, presentation, dismiss_on_backdrop);
+    }
+
+    /// Dismisses the topmost overlay screen on the preview stack (§1.14).
+    pub fn dismiss_top_overlay(&self) {
+        self.overlay_stack.update(|stack| {
+            stack.pop();
+        });
+    }
+
+    fn dismiss_overlay_by_id(&self, id: u64) {
+        self.overlay_stack.update(|stack| {
+            if let Some(pos) = stack.iter().rposition(|o| o.id == id) {
+                stack.remove(pos);
+            }
+        });
+    }
+
+    /// Current overlay stack depth (primarily for tests/HUD).
+    #[cfg(test)]
+    pub fn overlay_depth(&self) -> usize {
+        self.overlay_stack.get_untracked().len()
+    }
+
+    /// Top overlay screen index, if any (primarily for tests).
+    #[cfg(test)]
+    pub fn top_overlay_screen(&self) -> Option<usize> {
+        self.overlay_stack
+            .get_untracked()
+            .last()
+            .map(|o| o.screen_idx)
+    }
+
     /// Opens Live Preview starting at `screen_idx` (or the start screen when `None`).
+    ///
+    /// If the chosen screen is an overlay screen, Preview opens on its
+    /// underlying page (`preview_underneath` or start screen) with the overlay
+    /// immediately presented on top so it can be tested in context.
     pub fn open_at(&self, screen_idx: Option<usize>) {
         let proj = self.project.get_untracked();
         let idx = screen_idx
             .filter(|&i| i < proj.screens.len())
             .unwrap_or_else(|| proj.screens.iter().position(|s| s.is_start).unwrap_or(0));
-        self.start_screen.set(idx);
         *self.edge_replay.borrow_mut() = None;
         self.pending_edge_fire.set(false);
         self.widget_state.borrow_mut().clear();
@@ -181,7 +273,25 @@ impl PreviewState {
         self.reset_overlays();
         self.dark_mode
             .set(proj.active_color_scheme() == ColorScheme::Dark);
-        self.nav.set_root_with_transition(idx, NavTransition::None);
+
+        if let Some(screen) = proj.screens.get(idx)
+            && screen.is_overlay()
+            && let Some(base_idx) = proj.resolve_preview_underneath(idx)
+        {
+            self.start_screen.set(base_idx);
+            self.initial_overlay.set(Some(idx));
+            self.nav
+                .set_root_with_transition(base_idx, NavTransition::None);
+            self.push_overlay_entry(
+                idx,
+                screen.presentation.clone(),
+                screen.effective_dismiss_on_backdrop(),
+            );
+        } else {
+            self.start_screen.set(idx);
+            self.initial_overlay.set(None);
+            self.nav.set_root_with_transition(idx, NavTransition::None);
+        }
         self.active.set(true);
     }
 
@@ -238,6 +348,18 @@ impl PreviewState {
         self.pending_edge_fire.set(false);
         self.nav
             .set_root_with_transition(self.start_screen.get(), NavTransition::None);
+        if let Some(ov_idx) = self.initial_overlay.get() {
+            let proj = self.project.get_untracked();
+            if let Some(screen) = proj.screens.get(ov_idx)
+                && screen.is_overlay()
+            {
+                self.push_overlay_entry(
+                    ov_idx,
+                    screen.presentation.clone(),
+                    screen.effective_dismiss_on_backdrop(),
+                );
+            }
+        }
     }
 
     /// Exits Live Preview back to the prior workspace mode.
@@ -256,14 +378,21 @@ impl PreviewState {
         }
     }
 
-    /// Escape inside Preview dismisses open guards or the shortcut HUD first,
-    /// then pops the navigation stack, or exits Preview at the root screen.
+    /// Escape inside Preview dismisses open guards, shortcut HUD, or topmost
+    /// dismissible overlay first, then pops the navigation stack, or exits
+    /// Preview at the root screen.
     pub fn handle_escape(&self) {
         if self.guard_visible.get_untracked() {
             self.guard_visible.set(false);
             self.active_guard.set(None);
         } else if self.shortcut_overlay_visible.get_untracked() {
             self.shortcut_overlay_visible.set(false);
+        } else if let Some(top) = self.overlay_stack.get_untracked().last().cloned() {
+            let dismiss_on_escape = !matches!(top.presentation, ScreenPresentation::Fullscreen)
+                || top.dismiss_on_backdrop;
+            if dismiss_on_escape {
+                self.dismiss_top_overlay();
+            }
         } else if self.nav.can_pop() {
             self.nav.system_back();
         } else {
@@ -572,12 +701,22 @@ impl PreviewState {
         frame_style.max_width = Dimension::Percent(96.0);
         frame_style.max_height = Dimension::Percent(94.0);
 
+        let active_overlays = self.overlay_stack.get();
+        let overlay_host = self.build_overlay_stack_layer(
+            &active_overlays,
+            &proj,
+            artboard_w,
+            artboard_h,
+            &*app_theme,
+            app_scheme,
+        );
+
         let artboard_frame = View::new()
             .key("preview-artboard")
             .style(frame_style)
             .role(Role::Group)
             .label("Preview artboard")
-            .child(nav_stack);
+            .children(vec![nav_stack, overlay_host]);
 
         let stage = View::new()
             .key("preview-stage")
@@ -684,6 +823,18 @@ impl PreviewState {
             } => {
                 self.trigger_nav(screen, *mode, *transition);
             }
+            EventAction::NavigateBack => {
+                self.nav.back();
+            }
+            EventAction::PresentOverlay {
+                screen,
+                presentation,
+            } => {
+                self.present_overlay(screen, presentation.as_ref());
+            }
+            EventAction::DismissOverlay => {
+                self.dismiss_top_overlay();
+            }
             EventAction::Handler { name } => {
                 self.fire_named_event(name);
             }
@@ -694,6 +845,319 @@ impl PreviewState {
                 }
             }
         }
+    }
+
+    /// Renders the artboard-scoped preview overlay stack with spring transitions,
+    /// backdrop-tap dismiss, and Sheet/Drawer swipe-to-dismiss gestures (§1.14).
+    fn build_overlay_stack_layer(
+        &self,
+        overlays: &[ActivePreviewOverlay],
+        proj: &Project,
+        artboard_w: f32,
+        artboard_h: f32,
+        app_theme: &dyn Theme,
+        app_scheme: ColorScheme,
+    ) -> View {
+        let mut host_style = Style::new()
+            .absolute()
+            .left(0.0)
+            .top(0.0)
+            .width_percent(100.0)
+            .height_percent(100.0)
+            .overflow(Overflow::Hidden);
+        if overlays.is_empty() {
+            host_style = host_style.pointer_events_none();
+        }
+
+        let surface_bg = app_theme.colors().surface;
+        let border_col = app_theme.colors().border;
+
+        let mut layer_views = Vec::with_capacity(overlays.len());
+        for ov in overlays {
+            let Some(screen) = proj.screens.get(ov.screen_idx) else {
+                continue;
+            };
+            let body =
+                self.render_interactive_node(&screen.root, true, proj, app_theme, app_scheme);
+            let ov_id = ov.id;
+            let dismiss_on_backdrop = ov.dismiss_on_backdrop;
+            let scrim_alpha = ov.presentation.backdrop_scrim_alpha();
+
+            let scrim = View::new()
+                .key(format!("preview-ov-scrim-{ov_id}"))
+                .style(
+                    Style::new()
+                        .absolute()
+                        .left(0.0)
+                        .top(0.0)
+                        .width_percent(100.0)
+                        .height_percent(100.0)
+                        .background(Color::BLACK.with_alpha(scrim_alpha)),
+                )
+                .on_click_event({
+                    let st = self.clone();
+                    move |_| {
+                        if dismiss_on_backdrop {
+                            st.dismiss_overlay_by_id(ov_id);
+                        }
+                        EventResult::Consume
+                    }
+                });
+
+            let presented_card: View = match &ov.presentation {
+                ScreenPresentation::Modal {
+                    max_width,
+                    max_height,
+                } => {
+                    let mw = max_width
+                        .map(|w| w.min(artboard_w))
+                        .unwrap_or_else(|| (artboard_w - 48.0).clamp(160.0, 420.0).min(artboard_w));
+                    let mh = max_height
+                        .map(|h| h.min(artboard_h))
+                        .unwrap_or_else(|| (artboard_h - 48.0).max(80.0));
+                    let card = View::new()
+                        .key(format!("preview-ov-card-{ov_id}"))
+                        .style(
+                            Style::new()
+                                .column()
+                                .width(mw)
+                                .max_width(artboard_w)
+                                .max_height(mh)
+                                .background(surface_bg)
+                                .corner_radius(Radius::Px(12.0))
+                                .border(1.0, border_col)
+                                .overflow(Overflow::Hidden)
+                                .pointer_events(true),
+                        )
+                        .transition_in(ViewTransition::scale_and_fade(0.95))
+                        .transition_out(ViewTransition::scale_and_fade(0.95))
+                        .child(body);
+                    View::new()
+                        .style(
+                            Style::new()
+                                .absolute()
+                                .left(0.0)
+                                .top(0.0)
+                                .width_percent(100.0)
+                                .height_percent(100.0)
+                                .center()
+                                .pointer_events_none(),
+                        )
+                        .child(card)
+                }
+
+                ScreenPresentation::Sheet { detent, grabber } => {
+                    let sheet_h = detent
+                        .map(|d| d.resolve(artboard_h))
+                        .unwrap_or(0.5 * artboard_h)
+                        .clamp(80.0, artboard_h);
+                    let mut children = Vec::with_capacity(2);
+                    if *grabber {
+                        let pill = View::new().style(
+                            Style::new()
+                                .width(36.0)
+                                .height(4.0)
+                                .corner_radius(Radius::Px(2.0))
+                                .background(border_col),
+                        );
+                        children.push(
+                            View::new()
+                                .style(
+                                    Style::new()
+                                        .width_percent(100.0)
+                                        .height(20.0)
+                                        .flex_shrink(0.0)
+                                        .center(),
+                                )
+                                .child(pill),
+                        );
+                    }
+                    children.push(
+                        View::new()
+                            .style(
+                                Style::new()
+                                    .column()
+                                    .width_percent(100.0)
+                                    .flex_grow(1.0)
+                                    .min_height(0.0),
+                            )
+                            .child(body),
+                    );
+                    let sheet_style = Style::new()
+                        .absolute()
+                        .left(0.0)
+                        .bottom(0.0)
+                        .width_percent(100.0)
+                        .height(sheet_h)
+                        .column()
+                        .background(surface_bg)
+                        .corner_radii([
+                            Radius::Px(14.0),
+                            Radius::Px(14.0),
+                            Radius::None,
+                            Radius::None,
+                        ])
+                        .border(1.0, border_col)
+                        .overflow(Overflow::Hidden);
+
+                    let st_swipe = self.clone();
+                    View::new()
+                        .key(format!("preview-ov-card-{ov_id}"))
+                        .style(sheet_style)
+                        .transition_in(ViewTransition::offset(0.0, sheet_h))
+                        .transition_out(ViewTransition::offset(0.0, sheet_h))
+                        .on_pan(
+                            PanGesture::new(PanAxis::Vertical),
+                            move |phase| match phase {
+                                PanPhase::End {
+                                    translation_y,
+                                    velocity_y,
+                                    ..
+                                } => {
+                                    if translation_y > 60.0 || velocity_y > 400.0 {
+                                        st_swipe.dismiss_overlay_by_id(ov_id);
+                                    }
+                                    EventResult::Release
+                                }
+                                PanPhase::Begin { .. } | PanPhase::Update { .. } => {
+                                    EventResult::Consume
+                                }
+                                PanPhase::Cancel => EventResult::Release,
+                            },
+                        )
+                        .children(children)
+                }
+
+                ScreenPresentation::Drawer { edge, size } => {
+                    let axis_len = if edge.is_horizontal() {
+                        artboard_w
+                    } else {
+                        artboard_h
+                    };
+                    let clamped = size.clamp(120.0, axis_len);
+                    let (mut style, slide, pan_axis, dismiss_sign) = match edge {
+                        DrawerEdgeKind::Leading => (
+                            Style::new()
+                                .absolute()
+                                .left(0.0)
+                                .top(0.0)
+                                .width(clamped)
+                                .height_percent(100.0),
+                            ViewTransition::offset(-clamped, 0.0),
+                            PanAxis::Horizontal,
+                            -1.0_f32,
+                        ),
+                        DrawerEdgeKind::Trailing => (
+                            Style::new()
+                                .absolute()
+                                .right(0.0)
+                                .top(0.0)
+                                .width(clamped)
+                                .height_percent(100.0),
+                            ViewTransition::offset(clamped, 0.0),
+                            PanAxis::Horizontal,
+                            1.0_f32,
+                        ),
+                        DrawerEdgeKind::Top => (
+                            Style::new()
+                                .absolute()
+                                .left(0.0)
+                                .top(0.0)
+                                .width_percent(100.0)
+                                .height(clamped),
+                            ViewTransition::offset(0.0, -clamped),
+                            PanAxis::Vertical,
+                            -1.0_f32,
+                        ),
+                        DrawerEdgeKind::Bottom => (
+                            Style::new()
+                                .absolute()
+                                .left(0.0)
+                                .bottom(0.0)
+                                .width_percent(100.0)
+                                .height(clamped),
+                            ViewTransition::offset(0.0, clamped),
+                            PanAxis::Vertical,
+                            1.0_f32,
+                        ),
+                    };
+                    style = style
+                        .column()
+                        .background(surface_bg)
+                        .border(1.0, border_col)
+                        .overflow(Overflow::Hidden);
+
+                    let st_swipe = self.clone();
+                    View::new()
+                        .key(format!("preview-ov-card-{ov_id}"))
+                        .style(style)
+                        .transition_in(slide.clone())
+                        .transition_out(slide)
+                        .on_pan(PanGesture::new(pan_axis), move |phase| match phase {
+                            PanPhase::End {
+                                translation_x,
+                                translation_y,
+                                velocity_x,
+                                velocity_y,
+                                ..
+                            } => {
+                                let (t, v) = match pan_axis {
+                                    PanAxis::Horizontal => (translation_x, velocity_x),
+                                    PanAxis::Vertical => (translation_y, velocity_y),
+                                };
+                                if t * dismiss_sign > 60.0 || v * dismiss_sign > 400.0 {
+                                    st_swipe.dismiss_overlay_by_id(ov_id);
+                                }
+                                EventResult::Release
+                            }
+                            PanPhase::Begin { .. } | PanPhase::Update { .. } => {
+                                EventResult::Consume
+                            }
+                            PanPhase::Cancel => EventResult::Release,
+                        })
+                        .child(body)
+                }
+
+                ScreenPresentation::Fullscreen | ScreenPresentation::Replace => View::new()
+                    .key(format!("preview-ov-card-{ov_id}"))
+                    .style(
+                        Style::new()
+                            .absolute()
+                            .left(0.0)
+                            .top(0.0)
+                            .width_percent(100.0)
+                            .height_percent(100.0)
+                            .column()
+                            .background(app_theme.colors().background)
+                            .overflow(Overflow::Hidden),
+                    )
+                    .transition_in(ViewTransition::fade())
+                    .transition_out(ViewTransition::fade())
+                    .child(body),
+            };
+
+            let layer = View::new()
+                .key(format!("preview-ov-{ov_id}"))
+                .style(
+                    Style::new()
+                        .absolute()
+                        .left(0.0)
+                        .top(0.0)
+                        .width_percent(100.0)
+                        .height_percent(100.0)
+                        .overflow(Overflow::Hidden),
+                )
+                .role(Role::Dialog)
+                .label(&screen.name)
+                .children(vec![scrim, presented_card]);
+            layer_views.push(layer);
+        }
+
+        View::new()
+            .key("preview-overlay-host")
+            .style(host_style)
+            .animate_children(ChildAnimation::new())
+            .children(layer_views)
     }
 
     /// Fires a named event through the project's configured confirmation guard
@@ -1941,5 +2405,68 @@ mod tests {
         preview.handle_escape();
         assert!(!preview.shortcut_overlay_visible.get_untracked());
         assert!(preview.active.get_untracked());
+    }
+
+    #[test]
+    fn preview_navigate_back_and_stacked_overlay_lifecycle() {
+        let mut proj = Project::new("OverlayPreview");
+        proj.screens = vec![
+            Screen::start("Home"),
+            Screen::new("Detail"),
+            Screen::new_overlay("SettingsSheet", ScreenPresentation::sheet()),
+            Screen::new_overlay("ConfirmModal", ScreenPresentation::modal()),
+            Screen::new_overlay("Onboarding", ScreenPresentation::Fullscreen),
+        ];
+
+        let preview = PreviewState::new(Signal::new(proj));
+        preview.open_at(Some(0));
+        assert_eq!(preview.current_screen(), Some(0));
+        assert_eq!(preview.overlay_depth(), 0);
+
+        // NavigateTo pushes Detail, NavigateBack pops back to Home.
+        preview.fire_action(&EventAction::navigate_to("Detail"));
+        assert_eq!(preview.current_screen(), Some(1));
+        assert_eq!(preview.stack_depth(), 2);
+        preview.fire_action(&EventAction::navigate_back());
+        assert_eq!(preview.current_screen(), Some(0));
+        assert_eq!(preview.stack_depth(), 1);
+
+        // Stack two overlays (Sheet, then Modal on top) and pop LIFO.
+        preview.fire_action(&EventAction::present_overlay("SettingsSheet"));
+        preview.fire_action(&EventAction::present_overlay("ConfirmModal"));
+        assert_eq!(preview.overlay_depth(), 2);
+        assert_eq!(preview.top_overlay_screen(), Some(3));
+
+        // Headless layout verifies overlay stack mounts inside preview-artboard.
+        let mut tree = ViewTree::new(preview.build()).expect("preview overlay tree");
+        tree.compute_layout(900.0, 800.0).expect("layout");
+        assert!(tree.find_view_by_key("preview-overlay-host").is_some());
+
+        // DismissOverlay pops ConfirmModal, leaving SettingsSheet.
+        preview.fire_action(&EventAction::dismiss_overlay());
+        assert_eq!(preview.overlay_depth(), 1);
+        assert_eq!(preview.top_overlay_screen(), Some(2));
+
+        // Escape dismisses SettingsSheet without exiting preview.
+        preview.handle_escape();
+        assert_eq!(preview.overlay_depth(), 0);
+        assert!(preview.active.get_untracked());
+
+        // Fullscreen overlay is explicit-dismiss only — Escape does NOT dismiss it.
+        preview.fire_action(&EventAction::present_overlay("Onboarding"));
+        assert_eq!(preview.overlay_depth(), 1);
+        preview.handle_escape();
+        assert_eq!(preview.overlay_depth(), 1);
+        preview.fire_action(&EventAction::dismiss_overlay());
+        assert_eq!(preview.overlay_depth(), 0);
+
+        // Launching Preview directly on an overlay screen opens underlying page + overlay.
+        preview.open_at(Some(2));
+        assert_eq!(preview.current_screen(), Some(0));
+        assert_eq!(preview.top_overlay_screen(), Some(2));
+        preview.fire_action(&EventAction::dismiss_overlay());
+        assert_eq!(preview.overlay_depth(), 0);
+        preview.restart();
+        assert_eq!(preview.top_overlay_screen(), Some(2));
     }
 }

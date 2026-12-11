@@ -312,6 +312,29 @@ fn build_dialog(
                 );
             }
 
+            let undismissable = project.overlay_screens_without_dismiss();
+            if !undismissable.is_empty() {
+                let warn_msg = format!(
+                    "Overlay screen{} with no dismiss path (backdrop dismiss off and no Dismiss Overlay event): {}.",
+                    if undismissable.len() == 1 { "" } else { "s" },
+                    undismissable.join(", "),
+                );
+                body_items.push(
+                    label(warn_msg)
+                        .typography(small)
+                        .color(tc.warning)
+                        .build()
+                        .with_style(|s| {
+                            s.width_percent(100.0)
+                                .padding_vh(Space::Px(6.0), Space::Px(10.0))
+                                .background(tc.warning.with_alpha(0.10))
+                                .border(1.0, tc.warning.with_alpha(0.4))
+                                .corner_radius(Radius::Px(6.0))
+                                .flex_shrink(0.0)
+                        }),
+                );
+            }
+
             // File plan pills + preflight re-export diff (desktop)
             #[cfg(not(target_arch = "wasm32"))]
             {

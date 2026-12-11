@@ -28,7 +28,7 @@ use crate::description::{
 use crate::materials::emit_material_expr;
 
 use super::ExportError;
-use super::codegen::{LoweredEvent, TransitionPlan, escape_str, lower_event};
+use super::codegen::{LoweredEvent, OverlayPlan, TransitionPlan, escape_str, lower_event};
 use super::expr::Expr;
 use super::idents::{Deduper, field_ident};
 
@@ -214,6 +214,7 @@ impl<'a> Lowerer<'a> {
         &mut self,
         screen_idx: usize,
         screen: &crate::description::Screen,
+        overlays: &OverlayPlan,
     ) -> Result<LoweredTree, ExportError> {
         let before = self.fields.len();
         let mut ctx = NodeContext {
@@ -222,7 +223,7 @@ impl<'a> Lowerer<'a> {
             needs_theme: false,
             uses_state: false,
         };
-        let view = self.node(&screen.root, &mut ctx)?;
+        let view = self.node(&screen.root, overlays, &mut ctx)?;
         Ok(LoweredTree {
             view,
             uses_state: ctx.uses_state || self.fields.len() > before,
@@ -232,29 +233,30 @@ impl<'a> Lowerer<'a> {
 
     /// Lowers one node and its children. Hidden nodes render nothing on the
     /// canvas and so export nothing.
-    fn node(&mut self, node: &WidgetNode, ctx: &mut NodeContext) -> Result<Expr, ExportError> {
+    fn node(
+        &mut self,
+        node: &WidgetNode,
+        overlays: &OverlayPlan,
+        ctx: &mut NodeContext,
+    ) -> Result<Expr, ExportError> {
         let children: Vec<Expr> = node
             .children
             .iter()
             .filter(|c| !c.hidden)
-            .map(|c| self.node(c, ctx))
+            .map(|c| self.node(c, overlays, ctx))
             .collect::<Result<_, _>>()?;
 
-        if node
-            .events
-            .values()
-            .any(|a| !matches!(a, crate::description::EventAction::ToggleColorScheme))
-        {
-            // Every handler or navigation event captures from `state`.
-            ctx.uses_state = true;
-        }
         let mut wired = WiredEvents::new(
             node,
             ctx.screen,
             self.idents,
             self.is_adaptive,
             self.transitions,
+            overlays,
         )?;
+        if wired.uses_state() {
+            ctx.uses_state = true;
+        }
         let expr = self.widget(node, children, &mut wired, ctx)?;
         wired.finish()?;
 
@@ -422,11 +424,11 @@ impl<'a> Lowerer<'a> {
                     let mut stmts = vec![format!("let sig = {field}.clone();")];
                     let body = match wired.take("on_change") {
                         Some(event) => {
-                            if let Some(binding) = event.binding {
-                                stmts.push(binding);
-                            }
+                            stmts.extend(event.bindings);
+                            let mut body_stmts = vec![flip];
+                            body_stmts.extend(event.pre_stmts);
                             Expr::Block {
-                                stmts: vec![flip],
+                                stmts: body_stmts,
                                 tail: Box::new(Expr::atom(event.call)),
                             }
                         }
@@ -1252,12 +1254,21 @@ impl WiredEvents {
         idents: &super::idents::IdentMap,
         is_adaptive: bool,
         transitions: &TransitionPlan,
+        overlays: &OverlayPlan,
     ) -> Result<Self, ExportError> {
         let mut remaining = std::collections::BTreeMap::new();
         for (name, action) in &node.events {
             remaining.insert(
                 name.clone(),
-                lower_event(action, screen, name, idents, is_adaptive, transitions)?,
+                lower_event(
+                    action,
+                    screen,
+                    name,
+                    idents,
+                    is_adaptive,
+                    transitions,
+                    overlays,
+                )?,
             );
         }
         Ok(Self {
@@ -1265,6 +1276,10 @@ impl WiredEvents {
             screen: screen.to_string(),
             widget: node.widget.type_name(),
         })
+    }
+
+    fn uses_state(&self) -> bool {
+        self.remaining.values().any(|ev| !ev.bindings.is_empty())
     }
 
     /// The lowered event bound to `name`, removed from the set still to place.
@@ -1323,16 +1338,25 @@ fn style_closure(stmts: &[String]) -> Option<Expr> {
 
 /// The capture block and closure an event lowers to.
 fn handler(event: &LoweredEvent, params: &str) -> Expr {
+    let body = if event.block_body || !event.pre_stmts.is_empty() {
+        Expr::Block {
+            stmts: event.pre_stmts.clone(),
+            tail: Box::new(Expr::atom(event.call.clone())),
+        }
+    } else {
+        Expr::atom(event.call.clone())
+    };
     let closure = Expr::Closure {
         params: params.to_string(),
-        body: Box::new(Expr::atom(event.call.clone())),
+        body: Box::new(body),
     };
-    match &event.binding {
-        Some(binding) => Expr::Block {
-            stmts: vec![binding.clone()],
+    if event.bindings.is_empty() {
+        closure
+    } else {
+        Expr::Block {
+            stmts: event.bindings.clone(),
             tail: Box::new(closure),
-        },
-        None => closure,
+        }
     }
 }
 
@@ -1598,7 +1622,7 @@ mod tests {
         let transitions = TransitionPlan::build(&project, &idents);
         let mut lowerer = Lowerer::new(&project, &idents, &transitions);
         let tree = lowerer
-            .screen(0, &project.screens[0])
+            .screen(0, &project.screens[0], &OverlayPlan::default())
             .expect("the fixture lowers");
         (tree.view.render(4), lowerer.fields().to_vec())
     }
@@ -1858,7 +1882,7 @@ mod tests {
         let idents = IdentMap::build(&project);
         let transitions = TransitionPlan::build(&project, &idents);
         let err = Lowerer::new(&project, &idents, &transitions)
-            .screen(0, &project.screens[0])
+            .screen(0, &project.screens[0], &OverlayPlan::default())
             .unwrap_err();
         assert!(
             matches!(&err, ExportError::UnsupportedEvent { source_screen, event_name, widget }

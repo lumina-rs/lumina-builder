@@ -1523,6 +1523,39 @@ impl Workspace {
         self.canvas.selection.update(|s| s.clear());
     }
 
+    /// Appends a new overlay screen (defaulting to Modal unless another
+    /// presentation is supplied), sized to match the active screen's artboard,
+    /// and switches the active index to it (§1.14).
+    pub fn add_overlay_screen(&self, presentation: crate::description::ScreenPresentation) {
+        let (next_idx, base_w, base_h) = {
+            let proj = self.project.get_untracked();
+            let active = self.active_screen.get_untracked();
+            let (w, h) = proj
+                .screens
+                .get(active)
+                .or_else(|| proj.start_screen())
+                .map(|s| (s.width, s.height))
+                .unwrap_or((480.0, 720.0));
+            (proj.screens.len(), w, h)
+        };
+        let prefix = match &presentation {
+            crate::description::ScreenPresentation::Modal { .. } => "Modal",
+            crate::description::ScreenPresentation::Sheet { .. } => "Sheet",
+            crate::description::ScreenPresentation::Drawer { .. } => "Drawer",
+            crate::description::ScreenPresentation::Fullscreen => "Overlay",
+            crate::description::ScreenPresentation::Replace => "Overlay",
+        };
+        self.do_action(move |proj| {
+            let name = unique_screen_name(proj, prefix);
+            let mut screen = Screen::new_overlay(&name, presentation);
+            screen.width = base_w;
+            screen.height = base_h;
+            proj.screens.push(screen);
+        });
+        self.active_screen.set_unchecked(next_idx);
+        self.canvas.selection.update(|s| s.clear());
+    }
+
     /// Renames the screen at `idx`. Trims surrounding whitespace and no-ops
     /// on empty or unchanged names. Updates all navigation references.
     pub fn rename_screen(&self, idx: usize, new_name: &str) {
@@ -3921,18 +3954,38 @@ impl Workspace {
             items.push(self.build_screen_row(i, screen, active_idx == i, rename_target == Some(i)));
         }
 
-        // Add screen button
+        // Add screen & overlay screen buttons
         items.push(
-            widgets::button("+ Screen")
-                .variant(widgets::ButtonVariant::Ghost)
-                .build()
-                .on_click_event({
-                    let ws = self.clone();
-                    move |_| {
-                        ws.add_screen();
-                        EventResult::Consume
-                    }
-                }),
+            lumina_ui::layout::hstack(vec![
+                widgets::button("+ Screen")
+                    .variant(widgets::ButtonVariant::Ghost)
+                    .size(widgets::ControlSize::Small)
+                    .build()
+                    .on_click_event({
+                        let ws = self.clone();
+                        move |_| {
+                            ws.add_screen();
+                            EventResult::Consume
+                        }
+                    })
+                    .with_style(|s| s.flex_grow(1.0)),
+                widgets::button("+ Overlay")
+                    .variant(widgets::ButtonVariant::Ghost)
+                    .size(widgets::ControlSize::Small)
+                    .build()
+                    .key("add-overlay-screen-btn")
+                    .on_click_event({
+                        let ws = self.clone();
+                        move |_| {
+                            ws.add_overlay_screen(crate::description::ScreenPresentation::modal());
+                            EventResult::Consume
+                        }
+                    })
+                    .with_style(|s| s.flex_grow(1.0)),
+            ])
+            .gap(Space::Xs)
+            .build()
+            .with_style(|s| s.width_percent(100.0)),
         );
 
         let content = vstack(items)
@@ -4071,6 +4124,43 @@ impl Workspace {
                         .width_percent(100.0),
                 )
                 .children(vec![dot, lbl, hint])
+        } else if let Some(overlay_icon) =
+            crate::icons::overlay_presentation_icon(&screen.presentation)
+        {
+            let icon_view = widgets::icon(overlay_icon)
+                .size(13.0)
+                .color(if is_active {
+                    tc.primary
+                } else {
+                    tc.text_secondary
+                })
+                .build()
+                .with_style(|s| s.flex_shrink(0.0));
+            let lbl = label(&screen.name)
+                .typography(body)
+                .color(text_color)
+                .truncate()
+                .build()
+                .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+            let mut row_children = vec![icon_view, lbl];
+            if let Some(badge) = screen.presentation.short_badge() {
+                row_children.push(
+                    label(badge)
+                        .typography(small)
+                        .color(tc.text_secondary)
+                        .build()
+                        .with_style(|s| s.flex_shrink(0.0)),
+                );
+            }
+            View::new()
+                .style(
+                    Style::new()
+                        .row()
+                        .gap(Space::Px(6.0))
+                        .align(lumina::AlignItems::Center)
+                        .width_percent(100.0),
+                )
+                .children(row_children)
         } else {
             label(&screen.name)
                 .typography(body)
@@ -4189,6 +4279,7 @@ impl Workspace {
             let proj = self.project.get_untracked();
             let screen_count = proj.screens.len();
             let is_start = proj.screens.get(idx).is_some_and(|s| s.is_start);
+            let is_overlay = proj.screens.get(idx).is_some_and(|s| s.is_overlay());
             let is_only = screen_count <= 1;
             let is_first = idx == 0;
             let is_last = idx + 1 >= screen_count;
@@ -4209,7 +4300,7 @@ impl Workspace {
                     .into(),
                 menu_separator(),
                 menu_item("Set as Start Screen")
-                    .disabled(is_start)
+                    .disabled(is_start || is_overlay)
                     .action(move || start_ws.set_start_screen(idx))
                     .into(),
                 menu_separator(),
@@ -4228,12 +4319,18 @@ impl Workspace {
                     .into(),
             ]
         } else {
-            // Nothing targeted — fall back to a single Add Screen item so
-            // the empty-space right-click still does something useful.
+            // Nothing targeted — fall back to Add Screen / Add Overlay Screen.
             let add_ws = self.clone();
+            let add_overlay_ws = self.clone();
             vec![
                 menu_item("Add Screen")
                     .action(move || add_ws.add_screen())
+                    .into(),
+                menu_item("Add Overlay Screen")
+                    .action(move || {
+                        add_overlay_ws
+                            .add_overlay_screen(crate::description::ScreenPresentation::modal())
+                    })
                     .into(),
             ]
         };
@@ -5334,5 +5431,25 @@ mod tests {
         assert!(!draft_path.exists());
 
         let _ = std::fs::remove_dir_all(ws.autosave.borrow().store().dir());
+    }
+
+    #[test]
+    fn add_overlay_screen_appends_activates_and_is_undoable() {
+        let ws = test_workspace();
+        let initial_len = ws.project.get_untracked().screens.len();
+        ws.add_overlay_screen(crate::description::ScreenPresentation::sheet());
+        let proj = ws.project.get_untracked();
+        assert_eq!(proj.screens.len(), initial_len + 1);
+        let added = proj.screens.last().unwrap();
+        assert!(added.is_overlay());
+        assert!(matches!(
+            added.presentation,
+            crate::description::ScreenPresentation::Sheet { .. }
+        ));
+        assert_eq!(ws.active_screen.get_untracked(), initial_len);
+        assert!(ws.undo.borrow().can_undo());
+
+        ws.undo();
+        assert_eq!(ws.project.get_untracked().screens.len(), initial_len);
     }
 }

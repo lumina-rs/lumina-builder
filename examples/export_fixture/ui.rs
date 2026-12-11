@@ -29,6 +29,9 @@ pub enum Screen {
 /// handlers as `state.ui.<field>`.
 #[derive(Clone)]
 pub struct UiState {
+    pub filter_sheet_visible: Signal<bool>,
+    pub quick_modal_visible: Signal<bool>,
+    pub nav_drawer_visible: Signal<bool>,
     pub settings_notifications: Signal<bool>,
     pub settings_checkbox: Signal<bool>,
     pub settings_dark_mode: Signal<bool>,
@@ -51,6 +54,9 @@ impl UiState {
     /// Creates the widget state, seeded from the design.
     pub fn new() -> Self {
         Self {
+            filter_sheet_visible: Signal::new(false),
+            quick_modal_visible: Signal::new(false),
+            nav_drawer_visible: Signal::new(false),
             settings_notifications: Signal::new(true),
             settings_checkbox: Signal::new(false),
             settings_dark_mode: Signal::new(false),
@@ -84,8 +90,32 @@ pub fn view(state: &AppState) -> View {
         })
         .screen_label(screen_label)
         .build()
-    // Overlay presentations (sheets, drawers, modals) attach here when you
-    // add them.
+        .present(
+            &state.ui.filter_sheet_visible,
+            Presentation::Sheet {
+                detents: vec![Detent::Fraction(0.6)],
+                initial: 0,
+                grabber: true,
+            },
+            {
+                let state = state.clone();
+                move || filter_sheet_view(&state)
+            },
+        )
+        .child(
+            Presented::new(&state.ui.quick_modal_visible)
+                .presentation(Presentation::modal())
+                .dismiss_on_backdrop(false)
+                .content({
+                    let state = state.clone();
+                    move || quick_modal_view(&state)
+                })
+                .build(),
+        )
+        .drawer(DrawerEdge::Leading, &state.ui.nav_drawer_visible, {
+            let state = state.clone();
+            move || nav_drawer_view(&state)
+        })
 }
 
 /// Maps each route to its display name for the screen-change
@@ -296,6 +326,36 @@ fn settings_view(state: &AppState) -> View {
                 let nav = state.nav.clone();
                 move || nav.set_root(Screen::Home)
             }),
+        button("x")
+            .variant(ButtonVariant::Primary)
+            .build()
+            .on_click({
+                let nav = state.nav.clone();
+                move || {
+                    nav.back();
+                }
+            }),
+        button("x")
+            .variant(ButtonVariant::Primary)
+            .build()
+            .on_click({
+                let vis = state.ui.filter_sheet_visible.clone();
+                move || vis.set(true)
+            }),
+        button("x")
+            .variant(ButtonVariant::Primary)
+            .build()
+            .on_click({
+                let vis = state.ui.quick_modal_visible.clone();
+                move || vis.set(true)
+            }),
+        button("x")
+            .variant(ButtonVariant::Primary)
+            .build()
+            .on_click({
+                let vis = state.ui.nav_drawer_visible.clone();
+                move || vis.set(true)
+            }),
     ])
     .gap(Space::Md)
     .build()
@@ -393,6 +453,111 @@ fn profile_view(state: &AppState) -> View {
     ])
     .gap(Space::Md)
     .build()
+}
+
+fn filter_sheet_view(state: &AppState) -> View {
+    vstack(vec![
+        hstack(vec![
+            label("FilterSheet")
+                .tier(TextTier::Subheading)
+                .weight(FontWeight::Bold)
+                .build(),
+            spacer().build(),
+            button("Close")
+                .variant(ButtonVariant::Ghost)
+                .build()
+                .on_click({
+                    let vis = state.ui.filter_sheet_visible.clone();
+                    move || vis.set(false)
+                }),
+        ])
+        .gap(Space::Md)
+        .build()
+        .with_style(|mut s| {
+            s.width = Dimension::Percent(100.0);
+            s
+        }),
+        label("Add overlay content here.")
+            .tier(TextTier::Body)
+            .build(),
+    ])
+    .gap(Space::Px(12.0))
+    .build()
+    .with_style(|mut s| {
+        s.width = Dimension::Percent(100.0);
+        s = s.padding(Space::Lg);
+        s
+    })
+}
+
+fn quick_modal_view(state: &AppState) -> View {
+    panel()
+        .build(vec![
+            hstack(vec![
+                label("QuickModal")
+                    .tier(TextTier::Subheading)
+                    .weight(FontWeight::Bold)
+                    .build(),
+                spacer().build(),
+                button("Close")
+                    .variant(ButtonVariant::Ghost)
+                    .build()
+                    .on_click({
+                        let vis = state.ui.quick_modal_visible.clone();
+                        move || vis.set(false)
+                    }),
+            ])
+            .gap(Space::Md)
+            .build()
+            .with_style(|mut s| {
+                s.width = Dimension::Percent(100.0);
+                s
+            }),
+            label("Add overlay content here.")
+                .tier(TextTier::Body)
+                .build(),
+        ])
+        .with_style(|mut s| {
+            s.width = Dimension::Percent(100.0);
+            s = s.padding(Space::Lg);
+            s = s.corner_radius(Radius::Xl);
+            s
+        })
+}
+
+fn nav_drawer_view(state: &AppState) -> View {
+    panel()
+        .build(vec![
+            hstack(vec![
+                label("NavDrawer")
+                    .tier(TextTier::Subheading)
+                    .weight(FontWeight::Bold)
+                    .build(),
+                spacer().build(),
+                button("Close")
+                    .variant(ButtonVariant::Ghost)
+                    .build()
+                    .on_click({
+                        let vis = state.ui.nav_drawer_visible.clone();
+                        move || vis.set(false)
+                    }),
+            ])
+            .gap(Space::Md)
+            .build()
+            .with_style(|mut s| {
+                s.width = Dimension::Percent(100.0);
+                s
+            }),
+            label("Add overlay content here.")
+                .tier(TextTier::Body)
+                .build(),
+        ])
+        .with_style(|mut s| {
+            s.width = Dimension::Percent(100.0);
+            s = s.padding(Space::Lg);
+            s = s.corner_radius(Radius::Xl);
+            s
+        })
 }
 
 /// Validates every input on the `Settings` screen and returns `true` when all pass.

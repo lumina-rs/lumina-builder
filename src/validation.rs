@@ -21,8 +21,9 @@ use lumina::{Color, Dimension, MaterialConfig};
 
 use crate::canvas::MAX_ZOOM;
 use crate::description::{
-    ColorValue, Edges, MaterialRef, NodeStyle, Project, RepeaterBinding, SCHEMA_VERSION, Screen,
-    ValidationRule, ValidationType, Widget, WidgetNode,
+    ColorValue, Edges, EventAction, MaterialRef, NodeStyle, Project, RepeaterBinding,
+    SCHEMA_VERSION, Screen, ScreenPresentation, SheetDetent, ValidationRule, ValidationType,
+    Widget, WidgetNode,
 };
 
 // =============================================================================
@@ -133,6 +134,9 @@ pub const UNIT: Bounds = Bounds::new(0.0, 1.0);
 /// is the smallest screen there is. The upper end keeps the artboard within
 /// [`MAX_MAGNITUDE`] at the canvas's highest zoom.
 pub const SCREEN_SIZE: Bounds = Bounds::new(1.0, MAX_MAGNITUDE / MAX_ZOOM);
+
+/// Sheet detent fraction bounds (must be positive and at most full height).
+pub const DETENT_FRACTION: Bounds = Bounds::new(0.01, 1.0);
 
 /// Flow-graph card coordinate bounds (x or y in Flow canvas space).
 const FLOW_COORD: Bounds = Bounds::new(-100_000.0, 100_000.0);
@@ -295,6 +299,7 @@ fn check_screen<'a>(screen: &'a Screen, ids: &mut HashSet<&'a str>, problems: &m
         on_screen.number("flow_position.x", fx, FLOW_COORD);
         on_screen.number("flow_position.y", fy, FLOW_COORD);
     }
+    on_screen.presentation("presentation", &screen.presentation);
 
     // The walk keeps its own stack: a tree being checked may be deeper than
     // the limit it is checked against.
@@ -319,6 +324,15 @@ fn check_screen<'a>(screen: &'a Screen, ids: &mut HashSet<&'a str>, problems: &m
             on_node.repeater(repeater);
         }
         on_node.validation_rules(&node.validation);
+        for (ev, action) in &node.events {
+            if let EventAction::PresentOverlay {
+                presentation: Some(pres),
+                ..
+            } = action
+            {
+                on_node.presentation(&format!("events.{ev}.presentation"), pres);
+            }
+        }
 
         let child_copies = copies.saturating_mul(preview_copies(node));
         for child in &node.children {
@@ -437,6 +451,31 @@ impl Checker<'_> {
         }
     }
 
+    fn presentation(&mut self, field: &str, pres: &ScreenPresentation) {
+        match pres {
+            ScreenPresentation::Replace | ScreenPresentation::Fullscreen => {}
+            ScreenPresentation::Modal {
+                max_width,
+                max_height,
+            } => {
+                self.optional(&format!("{field}.max_width"), *max_width, SCREEN_SIZE);
+                self.optional(&format!("{field}.max_height"), *max_height, SCREEN_SIZE);
+            }
+            ScreenPresentation::Sheet { detent, .. } => match detent {
+                Some(SheetDetent::Fraction(f)) => {
+                    self.number(&format!("{field}.detent"), *f, DETENT_FRACTION);
+                }
+                Some(SheetDetent::Height(h)) => {
+                    self.number(&format!("{field}.detent"), *h, SCREEN_SIZE);
+                }
+                None => {}
+            },
+            ScreenPresentation::Drawer { size, .. } => {
+                self.number(&format!("{field}.size"), *size, SCREEN_SIZE);
+            }
+        }
+    }
+
     fn depth(&mut self, node: &WidgetNode, depth: usize) {
         let mut levels_in_node = match &node.widget {
             Widget::Custom { properties, .. } => {
@@ -447,6 +486,17 @@ impl Checker<'_> {
         };
         if matches!(node.style.material, Some(MaterialRef::Inline(_))) {
             levels_in_node = levels_in_node.max(JSON_LEVELS_INLINE_MATERIAL);
+        }
+        if node.events.values().any(|a| {
+            matches!(
+                a,
+                EventAction::PresentOverlay {
+                    presentation: Some(_),
+                    ..
+                }
+            )
+        }) {
+            levels_in_node = levels_in_node.max(4);
         }
         // The root's object is one level below the screen's, and each level
         // of the tree adds a `children` array and an object.
@@ -1176,5 +1226,33 @@ mod tests {
 
         let err = validate(&project).expect_err("negative duration should fail");
         assert!(err.to_string().contains("duration_secs"), "got: {err}");
+    }
+
+    #[test]
+    fn invalid_screen_presentation_bounds_are_rejected() {
+        let mut project = Project::new("OverlayValidation");
+        let mut modal = Screen::new("BadModal");
+        modal.presentation = ScreenPresentation::Modal {
+            max_width: Some(0.0),
+            max_height: Some(-10.0),
+        };
+        let mut sheet = Screen::new("BadSheet");
+        sheet.presentation = ScreenPresentation::Sheet {
+            detent: Some(SheetDetent::Fraction(1.5)),
+            grabber: true,
+        };
+        let mut drawer = Screen::new("BadDrawer");
+        drawer.presentation = ScreenPresentation::Drawer {
+            edge: crate::description::DrawerEdgeKind::Leading,
+            size: -50.0,
+        };
+        project.screens.extend([modal, sheet, drawer]);
+
+        let err = validate(&project).expect_err("out-of-range presentation bounds must fail");
+        let msg = err.to_string();
+        assert!(msg.contains("presentation.max_width"), "got: {msg}");
+        assert!(msg.contains("presentation.max_height"), "got: {msg}");
+        assert!(msg.contains("presentation.detent"), "got: {msg}");
+        assert!(msg.contains("presentation.size"), "got: {msg}");
     }
 }

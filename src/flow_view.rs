@@ -359,6 +359,7 @@ impl FlowViewState {
             Some(FlowCtxTarget::Screen(idx)) => {
                 if let Some(screen) = proj.screens.get(idx) {
                     let is_start = screen.is_start;
+                    let is_overlay = screen.is_overlay();
                     let has_manual_pos = screen.flow_position.is_some();
                     let is_only = proj.screens.len() <= 1;
 
@@ -377,7 +378,7 @@ impl FlowViewState {
                             .into(),
                         menu_separator(),
                         menu_item("Set as Start Screen")
-                            .disabled(is_start)
+                            .disabled(is_start || is_overlay)
                             .action(move || set_start(idx))
                             .into(),
                         menu_item("Duplicate").action(move || dup(idx)).into(),
@@ -810,17 +811,89 @@ impl FlowViewState {
             world_children.extend(edge_views);
         }
 
+        // 1b. PresentOverlay edges (dashed accent connectors).
+        let overlay_refs = proj.overlay_refs();
+        for oref in &overlay_refs {
+            let Some(&src_pos) = positions.get(oref.source_screen_idx) else {
+                continue;
+            };
+            let target_pos = oref
+                .target_screen_idx
+                .and_then(|idx| positions.get(idx).copied());
+            let is_broken = target_pos.is_none();
+            let line_color = if is_broken {
+                tc.error
+            } else {
+                tc.secondary.with_alpha(0.75)
+            };
+            let to_screen = |wx: f32, wy: f32| (wx * zoom + pan.0, wy * zoom + pan.1);
+            let (p0, p1, mid) = if let Some(dst_pos) = target_pos {
+                let (sx, sy, ex, ey) = edge_anchors(src_pos, dst_pos, 18.0);
+                let s0 = to_screen(sx, sy);
+                let s1 = to_screen(ex, ey);
+                (s0, s1, ((s0.0 + s1.0) * 0.5, (s0.1 + s1.1) * 0.5))
+            } else {
+                let sx = src_pos[0] + CARD_W;
+                let sy = src_pos[1] + CARD_H * 0.5 + 18.0;
+                let s0 = to_screen(sx, sy);
+                let s1 = to_screen(sx + 96.0, sy);
+                (s0, s1, s1)
+            };
+            world_children.push(line_segment_view(p0, p1, 1.75, line_color, true));
+            world_children.push(arrowhead_view(p0, p1, line_color));
+            let pill_text = if is_broken {
+                format!("Missing: {}", oref.target_screen_name)
+            } else {
+                oref.effective_presentation
+                    .short_badge()
+                    .unwrap_or("Overlay")
+                    .to_string()
+            };
+            world_children.push(
+                View::new()
+                    .style(
+                        Style::new()
+                            .absolute()
+                            .left(mid.0 - 28.0)
+                            .top(mid.1 - 10.0)
+                            .padding_vh(Space::Px(2.0), Space::Px(6.0))
+                            .corner_radius(Radius::Px(8.0))
+                            .background(if is_broken {
+                                tc.error.with_alpha(0.18)
+                            } else {
+                                tc.secondary.with_alpha(0.14)
+                            })
+                            .border(1.0, line_color)
+                            .pointer_events_none(),
+                    )
+                    .child(
+                        label(pill_text)
+                            .font_size((theme.text_style(TextTier::Caption).size - 1.0).max(9.0))
+                            .color(if is_broken { tc.error } else { tc.secondary })
+                            .build(),
+                    ),
+            );
+        }
+
         // 2. Screen cards layer (on top of lines so connectors terminate cleanly at card edges).
         for (idx, screen) in proj.screens.iter().enumerate() {
             let Some(&pos) = positions.get(idx) else {
                 continue;
             };
             let is_selected = matches!(selection, FlowSelection::Screen(i) if *i == idx);
-            let outgoing = edges.iter().filter(|e| e.source_screen_idx == idx).count();
+            let outgoing = edges.iter().filter(|e| e.source_screen_idx == idx).count()
+                + overlay_refs
+                    .iter()
+                    .filter(|r| r.source_screen_idx == idx)
+                    .count();
             let incoming = edges
                 .iter()
                 .filter(|e| e.target_screen_idx == Some(idx))
-                .count();
+                .count()
+                + overlay_refs
+                    .iter()
+                    .filter(|r| r.target_screen_idx == Some(idx))
+                    .count();
             world_children.push(self.build_screen_card(
                 idx,
                 screen,
@@ -835,8 +908,8 @@ impl FlowViewState {
             ));
         }
 
-        // Empty-canvas hint if no navigation edges exist yet.
-        if edges.is_empty() {
+        // Empty-canvas hint if no navigation or overlay edges exist yet.
+        if edges.is_empty() && overlay_refs.is_empty() {
             world_children.push(
                 View::new()
                     .style(
@@ -1127,6 +1200,8 @@ impl FlowViewState {
             tc.primary
         } else if screen.is_start {
             tc.primary.with_alpha(0.55)
+        } else if screen.is_overlay() {
+            tc.secondary.with_alpha(0.55)
         } else {
             tc.border
         };
@@ -1155,6 +1230,25 @@ impl FlowViewState {
                         label("Start")
                             .font_size((small.size - 1.0).max(9.0))
                             .color(tc.primary)
+                            .weight(FontWeight::SemiBold)
+                            .build(),
+                    ),
+            );
+        }
+        if let Some(badge) = screen.presentation.short_badge() {
+            header_children.push(
+                View::new()
+                    .style(
+                        Style::new()
+                            .padding_vh(Space::Px(1.0), Space::Px(6.0))
+                            .corner_radius(Radius::Px(4.0))
+                            .background(tc.secondary.with_alpha(0.18))
+                            .flex_shrink(0.0),
+                    )
+                    .child(
+                        label(badge)
+                            .font_size((small.size - 1.0).max(9.0))
+                            .color(tc.secondary)
                             .weight(FontWeight::SemiBold)
                             .build(),
                     ),

@@ -26,8 +26,9 @@ use lumina_ui::widgets::{
 };
 
 use crate::description::{
-    AppTheme, BadgeVariant, ButtonVariant, FontWeight as DescFontWeight, MaterialDef, NodeStyle,
-    Project, RepeaterBinding, Widget, WidgetNode,
+    AppTheme, BadgeVariant, ButtonVariant, DrawerEdgeKind, FontWeight as DescFontWeight,
+    MaterialDef, NodeStyle, Project, RepeaterBinding, Screen, ScreenPresentation, SheetDetent,
+    Widget, WidgetNode,
 };
 use crate::edit;
 use crate::preferences::{CanvasBackground, LiveAppearance, parse_hex_color};
@@ -425,6 +426,26 @@ struct SelectionOverlaySnapshot {
     items: Vec<SelectionFrameItem>,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum OverlayResizeKind {
+    ModalWidth,
+    ModalHeight,
+    SheetHeight,
+    DrawerSize(DrawerEdgeKind),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct OverlayResizeDrag {
+    kind: OverlayResizeKind,
+    screen_idx: usize,
+    start_x: f32,
+    start_y: f32,
+    start_value: f32,
+    screen_w: f32,
+    screen_h: f32,
+    undo_pushed: bool,
+}
+
 /// State for the canvas workspace.
 #[derive(Clone)]
 pub struct CanvasState {
@@ -501,6 +522,9 @@ pub struct CanvasState {
 
     /// Last rendered selection overlay geometry for skipping redundant rebuilds.
     selection_overlay_cache: Rc<RefCell<Option<SelectionOverlaySnapshot>>>,
+
+    /// In-flight overlay bounds resize handle drag (§1.14).
+    overlay_resize: Rc<RefCell<Option<OverlayResizeDrag>>>,
 }
 
 impl CanvasState {
@@ -535,6 +559,7 @@ impl CanvasState {
             preview_pole: Signal::new(crate::theme_editor::ThemePole::Light),
             error_preview_nodes: Signal::new(HashSet::new()),
             selection_overlay_cache: Rc::new(RefCell::new(None)),
+            overlay_resize: Rc::new(RefCell::new(None)),
         }
     }
 
@@ -584,7 +609,488 @@ impl CanvasState {
         };
         let preview_dark = self.preview_pole.get() == crate::theme_editor::ThemePole::Dark;
         let app_theme = resolve_project_theme_for_pole(&proj, preview_dark);
+        let scheme = if proj.is_adaptive() {
+            if preview_dark {
+                ColorScheme::Dark
+            } else {
+                ColorScheme::Light
+            }
+        } else {
+            proj.active_color_scheme()
+        };
+
+        if screen.is_overlay() {
+            let artboard_bg = app_theme.colors().background;
+            let default_pasteboard = Color::srgb(
+                artboard_bg.r * 0.65,
+                artboard_bg.g * 0.65,
+                artboard_bg.b * 0.65,
+            );
+            let pasteboard = match self.canvas_background.get() {
+                CanvasBackground::ThemeDefault => default_pasteboard,
+                CanvasBackground::SystemWindow => ThemeContext::current_theme().colors().background,
+                CanvasBackground::Custom(hex) => {
+                    parse_hex_color(&hex).unwrap_or(default_pasteboard)
+                }
+            };
+            let overlay_content = self.render_root(&screen.root, &*app_theme);
+            let composited = self.compose_overlay_artboard_content(
+                &proj,
+                idx,
+                screen,
+                overlay_content,
+                &*app_theme,
+                scheme,
+            );
+            return self.compose_viewport(
+                composited,
+                screen.width,
+                screen.height,
+                artboard_bg,
+                pasteboard,
+            );
+        }
+
         self.build(&screen.root, screen.width, screen.height, &*app_theme)
+    }
+
+    /// Composites an overlay screen's editable content over a dimmed, read-only
+    /// rendering of the underlying screen plus presentation chrome and
+    /// draggable bounds resize handles (§1.14).
+    fn compose_overlay_artboard_content(
+        &self,
+        proj: &Project,
+        screen_idx: usize,
+        screen: &Screen,
+        overlay_content: View,
+        app_theme: &dyn Theme,
+        scheme: ColorScheme,
+    ) -> View {
+        let sw = screen.width;
+        let sh = screen.height;
+        let surface_bg = app_theme.colors().surface;
+        let border_col = app_theme.colors().border;
+
+        let mut layers: Vec<View> = Vec::with_capacity(4);
+
+        // 1. Dimmed, read-only underlying screen for visual context.
+        let underneath_view = if let Some(u_idx) = proj.resolve_preview_underneath(screen_idx) {
+            render_screen_with_theme(proj, u_idx, app_theme, scheme)
+        } else {
+            View::new().style(
+                Style::new()
+                    .width_percent(100.0)
+                    .height_percent(100.0)
+                    .background(app_theme.colors().background),
+            )
+        };
+        let mut underneath_style = Style::new()
+            .absolute()
+            .left(0.0)
+            .top(0.0)
+            .width(sw)
+            .height(sh)
+            .opacity(0.45)
+            .overflow(Overflow::Hidden);
+        underneath_style.inert = true;
+        layers.push(
+            View::new()
+                .key("overlay-underneath")
+                .style(underneath_style)
+                .child(underneath_view),
+        );
+
+        // 2. Backdrop scrim — clicking outside the overlay card clears widget
+        // selection so the Inspector shows the overlay Screen's Presentation settings.
+        let scrim_alpha = screen.presentation.backdrop_scrim_alpha();
+        let selection_for_scrim = self.selection.clone();
+        layers.push(
+            View::new()
+                .key("overlay-scrim")
+                .style(
+                    Style::new()
+                        .absolute()
+                        .left(0.0)
+                        .top(0.0)
+                        .width(sw)
+                        .height(sh)
+                        .background(Color::BLACK.with_alpha(scrim_alpha)),
+                )
+                .on_click_event(move |_| {
+                    selection_for_scrim.update(|s| s.clear());
+                    EventResult::Consume
+                }),
+        );
+
+        // 3. Editable overlay chrome positioned according to ScreenPresentation.
+        let chrome = match &screen.presentation {
+            ScreenPresentation::Modal {
+                max_width,
+                max_height,
+            } => {
+                let card_w = max_width
+                    .map(|w| w.clamp(120.0, sw))
+                    .unwrap_or_else(|| (sw - 48.0).clamp(160.0, 420.0).min(sw));
+                let card_h = max_height.map(|h| h.clamp(80.0, sh));
+                let start_h = card_h.unwrap_or_else(|| (sh * 0.55).clamp(120.0, sh));
+
+                let mut card_style = Style::new()
+                    .column()
+                    .width(card_w)
+                    .max_width(sw)
+                    .max_height(card_h.unwrap_or((sh - 48.0).max(80.0)))
+                    .background(surface_bg)
+                    .corner_radius(Radius::Px(12.0))
+                    .border(1.0, border_col)
+                    .overflow(Overflow::Hidden);
+                if let Some(h) = card_h {
+                    card_style = card_style.height(h);
+                }
+
+                let w_handle = self.build_overlay_resize_handle(
+                    "overlay-resize-modal-w",
+                    OverlayResizeKind::ModalWidth,
+                    screen_idx,
+                    card_w,
+                    sw,
+                    sh,
+                    true,
+                );
+                let h_handle = self.build_overlay_resize_handle(
+                    "overlay-resize-modal-h",
+                    OverlayResizeKind::ModalHeight,
+                    screen_idx,
+                    start_h,
+                    sw,
+                    sh,
+                    false,
+                );
+
+                let card = View::new()
+                    .key("overlay-chrome")
+                    .style(card_style)
+                    .children(vec![overlay_content, w_handle, h_handle]);
+
+                View::new()
+                    .key("overlay-modal-host")
+                    .style(
+                        Style::new()
+                            .absolute()
+                            .left(0.0)
+                            .top(0.0)
+                            .width(sw)
+                            .height(sh)
+                            .center()
+                            .pointer_events_none(),
+                    )
+                    .child(card.with_style(|s| s.pointer_events(true)))
+            }
+
+            ScreenPresentation::Sheet { detent, grabber } => {
+                let sheet_h = detent
+                    .map(|d| d.resolve(sh))
+                    .unwrap_or(0.5 * sh)
+                    .clamp(80.0, sh);
+                let top_handle = self.build_overlay_resize_handle(
+                    "overlay-resize-sheet-h",
+                    OverlayResizeKind::SheetHeight,
+                    screen_idx,
+                    sheet_h,
+                    sw,
+                    sh,
+                    false,
+                );
+
+                let mut sheet_children = Vec::with_capacity(3);
+                if *grabber {
+                    let pill = View::new().style(
+                        Style::new()
+                            .width(36.0)
+                            .height(4.0)
+                            .corner_radius(Radius::Px(2.0))
+                            .background(border_col),
+                    );
+                    let grabber_bar = View::new()
+                        .key("overlay-sheet-grabber")
+                        .style(
+                            Style::new()
+                                .width_percent(100.0)
+                                .height(20.0)
+                                .flex_shrink(0.0)
+                                .center()
+                                .pointer_events_none(),
+                        )
+                        .child(pill);
+                    sheet_children.push(grabber_bar);
+                }
+                sheet_children.push(
+                    View::new()
+                        .style(
+                            Style::new()
+                                .column()
+                                .width_percent(100.0)
+                                .flex_grow(1.0)
+                                .min_height(0.0),
+                        )
+                        .child(overlay_content),
+                );
+                sheet_children.push(top_handle);
+
+                let sheet_style = Style::new()
+                    .absolute()
+                    .left(0.0)
+                    .top((sh - sheet_h).max(0.0))
+                    .width(sw)
+                    .height(sheet_h)
+                    .column()
+                    .background(surface_bg)
+                    .corner_radii([
+                        Radius::Px(14.0),
+                        Radius::Px(14.0),
+                        Radius::None,
+                        Radius::None,
+                    ])
+                    .border(1.0, border_col)
+                    .overflow(Overflow::Hidden);
+
+                View::new()
+                    .key("overlay-chrome")
+                    .style(sheet_style)
+                    .children(sheet_children)
+            }
+
+            ScreenPresentation::Drawer { edge, size } => {
+                let axis_len = if edge.is_horizontal() { sw } else { sh };
+                let clamped = size.clamp(120.0, axis_len);
+                let (x, y, w, h) = match edge {
+                    DrawerEdgeKind::Leading => (0.0, 0.0, clamped, sh),
+                    DrawerEdgeKind::Trailing => ((sw - clamped).max(0.0), 0.0, clamped, sh),
+                    DrawerEdgeKind::Top => (0.0, 0.0, sw, clamped),
+                    DrawerEdgeKind::Bottom => (0.0, (sh - clamped).max(0.0), sw, clamped),
+                };
+                let handle = self.build_overlay_resize_handle(
+                    "overlay-resize-drawer-size",
+                    OverlayResizeKind::DrawerSize(*edge),
+                    screen_idx,
+                    clamped,
+                    sw,
+                    sh,
+                    edge.is_horizontal(),
+                );
+                View::new()
+                    .key("overlay-chrome")
+                    .style(
+                        Style::new()
+                            .absolute()
+                            .left(x)
+                            .top(y)
+                            .width(w)
+                            .height(h)
+                            .column()
+                            .background(surface_bg)
+                            .border(1.0, border_col)
+                            .overflow(Overflow::Hidden),
+                    )
+                    .children(vec![overlay_content, handle])
+            }
+
+            ScreenPresentation::Fullscreen | ScreenPresentation::Replace => View::new()
+                .key("overlay-chrome")
+                .style(
+                    Style::new()
+                        .absolute()
+                        .left(0.0)
+                        .top(0.0)
+                        .width(sw)
+                        .height(sh)
+                        .column()
+                        .overflow(Overflow::Hidden),
+                )
+                .child(overlay_content),
+        };
+        layers.push(chrome);
+
+        View::new()
+            .key("overlay-artboard-stage")
+            .style(Style::new().width(sw).height(sh).overflow(Overflow::Hidden))
+            .children(layers)
+    }
+
+    /// Builds a draggable edge resize handle for Modal, Sheet, or Drawer bounds (§1.14).
+    #[allow(clippy::too_many_arguments)]
+    fn build_overlay_resize_handle(
+        &self,
+        key: &'static str,
+        kind: OverlayResizeKind,
+        screen_idx: usize,
+        start_value: f32,
+        screen_w: f32,
+        screen_h: f32,
+        vertical_bar: bool,
+    ) -> View {
+        let cursor = if vertical_bar {
+            CursorStyle::EwResize
+        } else {
+            CursorStyle::NsResize
+        };
+        let handle_style = match kind {
+            OverlayResizeKind::ModalWidth
+            | OverlayResizeKind::DrawerSize(DrawerEdgeKind::Leading) => Style::new()
+                .absolute()
+                .right(0.0)
+                .top(0.0)
+                .width(8.0)
+                .height_percent(100.0)
+                .center()
+                .cursor(cursor),
+            OverlayResizeKind::DrawerSize(DrawerEdgeKind::Trailing) => Style::new()
+                .absolute()
+                .left(0.0)
+                .top(0.0)
+                .width(8.0)
+                .height_percent(100.0)
+                .center()
+                .cursor(cursor),
+            OverlayResizeKind::ModalHeight | OverlayResizeKind::DrawerSize(DrawerEdgeKind::Top) => {
+                Style::new()
+                    .absolute()
+                    .left(0.0)
+                    .bottom(0.0)
+                    .width_percent(100.0)
+                    .height(8.0)
+                    .center()
+                    .cursor(cursor)
+            }
+            OverlayResizeKind::SheetHeight
+            | OverlayResizeKind::DrawerSize(DrawerEdgeKind::Bottom) => Style::new()
+                .absolute()
+                .left(0.0)
+                .top(0.0)
+                .width_percent(100.0)
+                .height(8.0)
+                .center()
+                .cursor(cursor),
+        };
+
+        let indicator = View::new().style(if vertical_bar {
+            Style::new()
+                .width(3.0)
+                .height(28.0)
+                .corner_radius(Radius::Px(1.5))
+                .background(SELECTION_COLOR.with_alpha(0.55))
+                .pointer_events_none()
+        } else {
+            Style::new()
+                .width(28.0)
+                .height(3.0)
+                .corner_radius(Radius::Px(1.5))
+                .background(SELECTION_COLOR.with_alpha(0.55))
+                .pointer_events_none()
+        });
+
+        let drag_state = Rc::clone(&self.overlay_resize);
+        let drag_move = Rc::clone(&self.overlay_resize);
+        let drag_up = Rc::clone(&self.overlay_resize);
+        let project_move = self.project.clone();
+        let zoom_move = self.zoom.clone();
+        let undo_move = Rc::clone(&self.undo);
+
+        View::new()
+            .key(key)
+            .style(handle_style)
+            .hover_style(StyleOverride::new().background(SELECTION_COLOR.with_alpha(0.18)))
+            .child(indicator)
+            .on_pointer_down(move |e| {
+                *drag_state.borrow_mut() = Some(OverlayResizeDrag {
+                    kind,
+                    screen_idx,
+                    start_x: e.x,
+                    start_y: e.y,
+                    start_value,
+                    screen_w,
+                    screen_h,
+                    undo_pushed: false,
+                });
+                EventResult::ConsumeAndCapture
+            })
+            .on_pointer_move(move |e| {
+                let mut guard = drag_move.borrow_mut();
+                let Some(ref mut drag) = *guard else {
+                    return EventResult::Propagate;
+                };
+                let zoom = zoom_move.get_untracked().max(0.1);
+                let dx = (e.x - drag.start_x) / zoom;
+                let dy = (e.y - drag.start_y) / zoom;
+                if dx.abs() < 0.5 && dy.abs() < 0.5 {
+                    return EventResult::Consume;
+                }
+                if !drag.undo_pushed {
+                    let snapshot = project_move.get_untracked();
+                    undo_move.borrow_mut().push(snapshot);
+                    drag.undo_pushed = true;
+                }
+                let s_idx = drag.screen_idx;
+                let sw = drag.screen_w;
+                let sh = drag.screen_h;
+                let start_val = drag.start_value;
+                let drag_kind = drag.kind;
+                project_move.update(|proj| {
+                    let Some(s) = proj.screens.get_mut(s_idx) else {
+                        return;
+                    };
+                    match (&mut s.presentation, drag_kind) {
+                        (
+                            ScreenPresentation::Modal { max_width, .. },
+                            OverlayResizeKind::ModalWidth,
+                        ) => {
+                            let new_w = (start_val + dx * 2.0).round().clamp(120.0, sw);
+                            *max_width = Some(new_w);
+                        }
+                        (
+                            ScreenPresentation::Modal { max_height, .. },
+                            OverlayResizeKind::ModalHeight,
+                        ) => {
+                            let new_h = (start_val + dy * 2.0).round().clamp(80.0, sh);
+                            *max_height = Some(new_h);
+                        }
+                        (
+                            ScreenPresentation::Sheet { detent, .. },
+                            OverlayResizeKind::SheetHeight,
+                        ) => {
+                            let new_h = (start_val - dy).round().clamp(80.0, sh);
+                            *detent = match *detent {
+                                Some(SheetDetent::Height(_)) => Some(SheetDetent::Height(new_h)),
+                                _ => {
+                                    let frac = ((new_h / sh.max(1.0)) * 100.0).round() / 100.0;
+                                    Some(SheetDetent::Fraction(frac.clamp(0.1, 0.98)))
+                                }
+                            };
+                        }
+                        (
+                            ScreenPresentation::Drawer { size, .. },
+                            OverlayResizeKind::DrawerSize(edge),
+                        ) => {
+                            let delta = match edge {
+                                DrawerEdgeKind::Leading => dx,
+                                DrawerEdgeKind::Trailing => -dx,
+                                DrawerEdgeKind::Top => dy,
+                                DrawerEdgeKind::Bottom => -dy,
+                            };
+                            let max_axis = if edge.is_horizontal() { sw } else { sh };
+                            *size = (start_val + delta).round().clamp(120.0, max_axis);
+                        }
+                        _ => {}
+                    }
+                });
+                EventResult::Consume
+            })
+            .on_pointer_up(move |_| {
+                if drag_up.borrow_mut().take().is_some() {
+                    EventResult::Consume
+                } else {
+                    EventResult::Propagate
+                }
+            })
     }
 
     /// Builds the canvas view for the given design root inside a bounded artboard.
@@ -4930,6 +5436,106 @@ mod tests {
         assert!(
             saw_error_msg,
             "error-state preview toggle should show validation error text on canvas"
+        );
+    }
+
+    #[test]
+    fn overlay_screen_canvas_composites_underneath_scrim_and_chrome() {
+        let mut project = Project::new("OverlayCanvas");
+        project.screens[0].width = 400.0;
+        project.screens[0].height = 600.0;
+
+        // Modal overlay screen with explicit max_width
+        let mut modal = Screen::new_overlay(
+            "SettingsModal",
+            ScreenPresentation::Modal {
+                max_width: Some(300.0),
+                max_height: Some(240.0),
+            },
+        );
+        modal.width = 400.0;
+        modal.height = 600.0;
+
+        // Sheet overlay screen with fixed 260px height + grabber
+        let mut sheet = Screen::new_overlay(
+            "FilterSheet",
+            ScreenPresentation::Sheet {
+                detent: Some(SheetDetent::Height(260.0)),
+                grabber: true,
+            },
+        );
+        sheet.width = 400.0;
+        sheet.height = 600.0;
+
+        // Drawer overlay screen on trailing edge, 220px wide
+        let mut drawer = Screen::new_overlay(
+            "NavDrawer",
+            ScreenPresentation::Drawer {
+                edge: DrawerEdgeKind::Trailing,
+                size: 220.0,
+            },
+        );
+        drawer.width = 400.0;
+        drawer.height = 600.0;
+
+        project.screens.extend([modal, sheet, drawer]);
+        let proj_sig = Signal::new(project);
+        let active_screen = Signal::new(1);
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let canvas = CanvasState::new(proj_sig, active_screen.clone(), undo, ToastHost::new());
+
+        // 1. Modal composites dimmed underneath + scrim + centered 300x240 chrome + resize handles.
+        let mut tree = ViewTree::new(canvas.build_active()).expect("modal tree");
+        tree.compute_layout(800.0, 800.0).expect("modal layout");
+        assert!(tree.find_view_by_key("overlay-underneath").is_some());
+        assert!(tree.find_view_by_key("overlay-scrim").is_some());
+        assert!(tree.find_view_by_key("overlay-resize-modal-w").is_some());
+        assert!(tree.find_view_by_key("overlay-resize-modal-h").is_some());
+        let chrome_id = tree
+            .find_view_by_key("overlay-chrome")
+            .expect("modal chrome");
+        let cb = tree.get_bounds(chrome_id).expect("modal chrome bounds");
+        assert!((cb.width - 300.0).abs() < 1.0, "modal width={}", cb.width);
+        assert!(
+            (cb.height - 240.0).abs() < 1.0,
+            "modal height={}",
+            cb.height
+        );
+
+        // 2. Sheet anchors at bottom of 600px artboard with height 260px and grabber.
+        active_screen.set(2);
+        let mut tree = ViewTree::new(canvas.build_active()).expect("sheet tree");
+        tree.compute_layout(800.0, 800.0).expect("sheet layout");
+        assert!(tree.find_view_by_key("overlay-sheet-grabber").is_some());
+        assert!(tree.find_view_by_key("overlay-resize-sheet-h").is_some());
+        let chrome_id = tree
+            .find_view_by_key("overlay-chrome")
+            .expect("sheet chrome");
+        let sb = tree.get_bounds(chrome_id).expect("sheet bounds");
+        assert!((sb.width - 400.0).abs() < 1.0, "sheet width={}", sb.width);
+        assert!(
+            (sb.height - 260.0).abs() < 1.0,
+            "sheet height={}",
+            sb.height
+        );
+
+        // 3. Trailing drawer anchors at right edge with width 220px.
+        active_screen.set(3);
+        let mut tree = ViewTree::new(canvas.build_active()).expect("drawer tree");
+        tree.compute_layout(800.0, 800.0).expect("drawer layout");
+        assert!(
+            tree.find_view_by_key("overlay-resize-drawer-size")
+                .is_some()
+        );
+        let chrome_id = tree
+            .find_view_by_key("overlay-chrome")
+            .expect("drawer chrome");
+        let db = tree.get_bounds(chrome_id).expect("drawer bounds");
+        assert!((db.width - 220.0).abs() < 1.0, "drawer width={}", db.width);
+        assert!(
+            (db.height - 600.0).abs() < 1.0,
+            "drawer height={}",
+            db.height
         );
     }
 }

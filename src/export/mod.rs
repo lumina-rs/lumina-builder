@@ -589,11 +589,29 @@ mod tests {
     /// named events. The goldens this produces are compiled by the ordinary
     /// build, so the whole emitter is checked against the real lumina-ui.
     fn fixture_project() -> Project {
+        use crate::description::{DrawerEdgeKind, ScreenPresentation, SheetDetent};
+
         let mut project = Project::new("Demo App");
+        let filter_sheet = Screen::new_overlay(
+            "FilterSheet",
+            ScreenPresentation::Sheet {
+                detent: Some(SheetDetent::Fraction(0.6)),
+                grabber: true,
+            },
+        );
+        let mut quick_modal = Screen::new_overlay("QuickModal", ScreenPresentation::modal());
+        quick_modal.dismiss_on_backdrop = Some(false);
+        let nav_drawer = Screen::new_overlay(
+            "NavDrawer",
+            ScreenPresentation::drawer(DrawerEdgeKind::Leading, 280.0),
+        );
         project.screens = vec![
             screen_with("Home", true, home_children()),
             screen_with("Settings", false, settings_children()),
             screen_with("Profile", false, profile_children()),
+            filter_sheet,
+            quick_modal,
+            nav_drawer,
         ];
         project
     }
@@ -890,6 +908,10 @@ mod tests {
                 "on_click",
                 EventAction::navigate_to_with_mode("Home", NavMode::Reset),
             ),
+            button("on_click", EventAction::navigate_back()),
+            button("on_click", EventAction::present_overlay("FilterSheet")),
+            button("on_click", EventAction::present_overlay("QuickModal")),
+            button("on_click", EventAction::present_overlay("NavDrawer")),
         ]
     }
 
@@ -1043,7 +1065,14 @@ mod tests {
         let generated = generate(&fixture_project()).unwrap();
         assert_eq!(
             generated.manifest.screens,
-            vec!["Home", "Settings", "Profile"]
+            vec![
+                "Home",
+                "Settings",
+                "Profile",
+                "FilterSheet",
+                "QuickModal",
+                "NavDrawer"
+            ]
         );
         assert_eq!(generated.manifest.start_screen, Some("Home".to_string()));
         assert_eq!(
@@ -2182,5 +2211,174 @@ mod tests {
             .push(KeyboardShortcut::new("MysteryKey", vec![], "DoThing"));
         let err = generate(&project).expect_err("unknown shortcut key must fail export");
         assert!(matches!(err, ExportError::UnknownShortcutKey { .. }));
+    }
+
+    #[test]
+    fn overlay_screens_and_navigate_back_export_is_rustfmt_clean() {
+        use crate::description::{DrawerEdgeKind, ScreenPresentation, SheetDetent};
+
+        let mut project = Project::new("OverlayApp");
+
+        // Start screen with buttons triggering NavigateTo, PresentOverlay (sugar + override)
+        let mut home = Screen::start("Home");
+        home.root.children.extend([
+            button("on_click", EventAction::navigate_to("Detail")),
+            button("on_click", EventAction::present_overlay("QuickModal")),
+            button("on_click", EventAction::present_overlay("FilterSheet")),
+            button("on_click", EventAction::present_overlay("NavDrawer")),
+            button("on_click", EventAction::present_overlay("Onboarding")),
+            button("on_click", EventAction::present_overlay("CustomModal")),
+            button("on_click", EventAction::present_overlay("CustomSheet")),
+            button("on_click", EventAction::present_overlay("CustomDrawer")),
+            button("on_click", EventAction::present_overlay("StrictModal")),
+            button(
+                "on_click",
+                EventAction::present_overlay_as("FlexOverlay", Some(ScreenPresentation::sheet())),
+            ),
+        ]);
+
+        // Detail page with NavigateBack button
+        let mut detail = Screen::new("Detail");
+        detail
+            .root
+            .children
+            .push(button("on_click", EventAction::navigate_back()));
+
+        // 4 sugar overlays (default properties + default dismiss_on_backdrop)
+        let quick_modal = Screen::new_overlay("QuickModal", ScreenPresentation::modal());
+        let filter_sheet = Screen::new_overlay("FilterSheet", ScreenPresentation::sheet());
+        let nav_drawer = Screen::new_overlay(
+            "NavDrawer",
+            ScreenPresentation::drawer(DrawerEdgeKind::Leading, 280.0),
+        );
+        let onboarding = Screen::new_overlay("Onboarding", ScreenPresentation::Fullscreen);
+
+        // 3 non-default overlays → `.present(&state.ui.<vis>, Presentation::..., ...)`
+        let custom_modal = Screen::new_overlay(
+            "CustomModal",
+            ScreenPresentation::Modal {
+                max_width: Some(420.0),
+                max_height: Some(360.0),
+            },
+        );
+        let custom_sheet = Screen::new_overlay(
+            "CustomSheet",
+            ScreenPresentation::Sheet {
+                detent: Some(SheetDetent::Fraction(0.6)),
+                grabber: false,
+            },
+        );
+        let custom_drawer = Screen::new_overlay(
+            "CustomDrawer",
+            ScreenPresentation::drawer(DrawerEdgeKind::Trailing, 340.0),
+        );
+
+        // Explicit dismiss_on_backdrop override → `Presented::new(...).dismiss_on_backdrop(false)`
+        let mut strict_modal = Screen::new_overlay("StrictModal", ScreenPresentation::modal());
+        strict_modal.dismiss_on_backdrop = Some(false);
+
+        // Dynamic per-action presentation override → `Signal<Presentation>`
+        let flex_overlay = Screen::new_overlay("FlexOverlay", ScreenPresentation::modal());
+
+        project.screens = vec![
+            home,
+            detail,
+            quick_modal,
+            filter_sheet,
+            nav_drawer,
+            onboarding,
+            custom_modal,
+            custom_sheet,
+            custom_drawer,
+            strict_modal,
+            flex_overlay,
+        ];
+
+        let generated = generate(&project).expect("overlay project must export");
+
+        // NavigateBack lowers to guard-aware `nav.back();`
+        assert!(generated.ui_rs.contains("nav.back();"));
+
+        // UiState owns visibility signals and dynamic presentation signal
+        assert!(
+            generated
+                .ui_rs
+                .contains("pub quick_modal_visible: Signal<bool>,")
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("pub filter_sheet_visible: Signal<bool>,")
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("pub flex_overlay_presentation: Signal<Presentation>,")
+        );
+
+        // Sugar modifiers
+        assert!(
+            generated
+                .ui_rs
+                .contains(".modal(&state.ui.quick_modal_visible,")
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains(".sheet(&state.ui.filter_sheet_visible,")
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains(".drawer(DrawerEdge::Leading, &state.ui.nav_drawer_visible,")
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains(".fullscreen_cover(&state.ui.onboarding_visible,")
+        );
+
+        // General `.present` for non-default properties
+        assert!(generated.ui_rs.contains("Presentation::Modal {"));
+        assert!(generated.ui_rs.contains("Presentation::Sheet {"));
+        assert!(
+            generated
+                .ui_rs
+                .contains("Presentation::drawer(DrawerEdge::Trailing, 340.0)")
+        );
+
+        // Explicit dismiss_on_backdrop override uses `Presented::new`
+        assert!(
+            generated
+                .ui_rs
+                .contains("Presented::new(&state.ui.strict_modal_visible)")
+        );
+        assert!(generated.ui_rs.contains(".dismiss_on_backdrop(false)"));
+
+        // DismissOverlay inside overlay lowers to `vis.set(false)`
+        assert!(generated.ui_rs.contains("vis.set(true)"));
+        assert!(generated.ui_rs.contains("vis.set(false)"));
+
+        // Every generated file must be rustfmt-clean!
+        for (name, src) in [
+            ("ui.rs", &generated.ui_rs),
+            ("app.rs", &generated.app_rs),
+            ("main.rs", &generated.main_rs),
+        ] {
+            if let Some(formatted) = rustfmt(src) {
+                assert_eq!(src, &formatted, "overlay {name} must be rustfmt-clean");
+            }
+        }
+    }
+
+    #[test]
+    fn broken_present_overlay_ref_is_export_error() {
+        let mut project = Project::new("BrokenOv");
+        project.screens[0].root.children.push(button(
+            "on_click",
+            EventAction::present_overlay("NoSuchOverlay"),
+        ));
+        let err = generate(&project).expect_err("dangling PresentOverlay must fail export");
+        assert!(matches!(err, ExportError::BrokenNavRef { .. }));
     }
 }

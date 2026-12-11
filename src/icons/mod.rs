@@ -40,6 +40,10 @@ const HELP_SVG: &[u8] = include_bytes!("help.svg");
 const TOOLTIP_BADGE_SVG: &[u8] = include_bytes!("tooltip_badge.svg");
 const VALIDATION_BADGE_SVG: &[u8] = include_bytes!("validation_badge.svg");
 const SIDEBAR_RIGHT_SVG: &[u8] = include_bytes!("sidebar_right.svg");
+const OVERLAY_MODAL_SVG: &[u8] = include_bytes!("overlay_modal.svg");
+const OVERLAY_SHEET_SVG: &[u8] = include_bytes!("overlay_sheet.svg");
+const OVERLAY_DRAWER_SVG: &[u8] = include_bytes!("overlay_drawer.svg");
+const OVERLAY_FULLSCREEN_SVG: &[u8] = include_bytes!("overlay_fullscreen.svg");
 
 /// Speech-bubble badge icon shown on selected canvas widgets that have a tooltip (§1.20).
 pub const TOOLTIP_BADGE_ICON: IconSource = IconSource::Svg(TOOLTIP_BADGE_SVG);
@@ -49,6 +53,20 @@ pub const VALIDATION_BADGE_ICON: IconSource = IconSource::Svg(VALIDATION_BADGE_S
 
 /// Rectangle with right partition — toggles the right inspector panel.
 pub const SIDEBAR_RIGHT_ICON: IconSource = IconSource::Svg(SIDEBAR_RIGHT_SVG);
+
+/// Presentation style icon for overlay screens in the screen list and Flow view (§1.14).
+pub fn overlay_presentation_icon(
+    presentation: &crate::description::ScreenPresentation,
+) -> Option<IconSource> {
+    use crate::description::ScreenPresentation;
+    match presentation {
+        ScreenPresentation::Replace => None,
+        ScreenPresentation::Modal { .. } => Some(IconSource::Svg(OVERLAY_MODAL_SVG)),
+        ScreenPresentation::Sheet { .. } => Some(IconSource::Svg(OVERLAY_SHEET_SVG)),
+        ScreenPresentation::Drawer { .. } => Some(IconSource::Svg(OVERLAY_DRAWER_SVG)),
+        ScreenPresentation::Fullscreen => Some(IconSource::Svg(OVERLAY_FULLSCREEN_SVG)),
+    }
+}
 
 /// Widget-type icons for the tree panel.
 #[derive(Clone, Copy)]

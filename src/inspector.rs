@@ -25,13 +25,13 @@ use lumina_ui::{Radius, ScrollController, ScrollState, Tooltip};
 
 use crate::canvas::resolve_project_theme;
 use crate::description::{
-    AlignItems, BadgeVariant, ButtonVariant, ColorValue, ConfirmationGuard, Dimension, Edges,
-    EventAction, FontWeight as DescFontWeight, GuardVariant, ImageFit, JustifyContent,
-    KeyboardShortcut, MaterialDef, MaterialPreset, MaterialRef, NavMode, NavTransitionKind,
-    NodeStyle, Project, RepeaterBinding, Screen, TableColumnDef, TextTier as DescTextTier,
-    ToastActionConfig, ToastReaction, ToastVariant, TooltipConfig, TooltipPlacement,
-    ValidationRule, ValidationTrigger, ValidationType, Widget, WidgetNode, default_toast_duration,
-    is_destructive_event_name,
+    AlignItems, BadgeVariant, ButtonVariant, ColorValue, ConfirmationGuard, DEFAULT_DRAWER_SIZE,
+    Dimension, DrawerEdgeKind, Edges, EventAction, FontWeight as DescFontWeight, GuardVariant,
+    ImageFit, JustifyContent, KeyboardShortcut, MaterialDef, MaterialPreset, MaterialRef, NavMode,
+    NavTransitionKind, NodeStyle, Project, RepeaterBinding, Screen, ScreenPresentation,
+    SheetDetent, TableColumnDef, TextTier as DescTextTier, ToastActionConfig, ToastReaction,
+    ToastVariant, TooltipConfig, TooltipPlacement, ValidationRule, ValidationTrigger,
+    ValidationType, Widget, WidgetNode, default_toast_duration, is_destructive_event_name,
 };
 use crate::edit;
 use crate::materials::unique_material_name;
@@ -174,6 +174,7 @@ pub struct InspectorState {
     sec_validation: Signal<bool>,
     sec_events: Signal<bool>,
     sec_artboard: Signal<bool>,
+    sec_presentation: Signal<bool>,
     sec_navigation: Signal<bool>,
     sec_toast_reactions: Signal<bool>,
     sec_confirmation_guards: Signal<bool>,
@@ -213,6 +214,7 @@ impl InspectorState {
             sec_validation: Signal::new(false),
             sec_events: Signal::new(true),
             sec_artboard: Signal::new(true),
+            sec_presentation: Signal::new(true),
             sec_navigation: Signal::new(true),
             sec_toast_reactions: Signal::new(false),
             sec_confirmation_guards: Signal::new(false),
@@ -346,6 +348,7 @@ impl InspectorState {
                 screen,
                 &proj,
                 &self.sec_artboard,
+                &self.sec_presentation,
                 &self.sec_navigation,
                 &self.sec_toast_reactions,
                 &self.sec_confirmation_guards,
@@ -646,6 +649,7 @@ fn build_screen_inspector(
     screen: &Screen,
     proj: &Project,
     sec_artboard: &Signal<bool>,
+    sec_presentation: &Signal<bool>,
     sec_navigation: &Signal<bool>,
     sec_toast_reactions: &Signal<bool>,
     sec_confirmation_guards: &Signal<bool>,
@@ -680,6 +684,26 @@ fn build_screen_inspector(
                     label("Start")
                         .font_size((small.size - 1.0).max(9.0))
                         .color(tc.primary)
+                        .build(),
+                ),
+        );
+    }
+    if let Some(badge) = screen.presentation.short_badge() {
+        header_children.push(
+            View::new()
+                .style(
+                    Style::new()
+                        .padding_left(Space::Px(6.0))
+                        .padding_right(Space::Px(6.0))
+                        .padding_top(Space::Px(1.0))
+                        .padding_bottom(Space::Px(1.0))
+                        .corner_radius(Radius::Px(4.0))
+                        .background(tc.secondary.with_alpha(0.18)),
+                )
+                .child(
+                    label(badge)
+                        .font_size((small.size - 1.0).max(9.0))
+                        .color(tc.secondary)
                         .build(),
                 ),
         );
@@ -840,14 +864,16 @@ fn build_screen_inspector(
     .gap(Space::Xs)
     .build();
 
-    // Start screen toggle
+    // Start screen toggle (disabled for overlay screens)
     let is_start = screen.is_start;
+    let is_overlay = screen.is_overlay();
     let start_toggle = widgets::checkbox(is_start, "Start screen")
+        .disabled(is_overlay)
         .build()
         .on_click_event({
             let doc = doc.clone();
             move |_| {
-                if !is_start {
+                if !is_start && !is_overlay {
                     doc.update_project(move |proj| {
                         for (i, s) in proj.screens.iter_mut().enumerate() {
                             s.is_start = i == screen_idx;
@@ -857,6 +883,9 @@ fn build_screen_inspector(
                 EventResult::Consume
             }
         });
+
+    let presentation_items =
+        build_presentation_section(doc, cache, screen_idx, screen, proj, theme);
 
     let identity = vstack(vec![title_row, name_field])
         .gap(Space::Sm)
@@ -945,6 +974,7 @@ fn build_screen_inspector(
             vec![dims_row, presets_block, start_toggle],
             theme,
         ),
+        section_disclosure("Presentation", sec_presentation, presentation_items, theme),
         section_disclosure(
             "Navigation",
             sec_navigation,
@@ -962,6 +992,542 @@ fn build_screen_inspector(
         divider().build(),
         hint,
     ]
+}
+
+/// Builds the Presentation section controls for the Screen Inspector (§1.14).
+fn build_presentation_section(
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    screen_idx: usize,
+    screen: &Screen,
+    proj: &Project,
+    theme: &dyn lumina_ui::theme::Theme,
+) -> Vec<View> {
+    let tc = theme.colors();
+    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
+    let mut items: Vec<View> = Vec::new();
+
+    // Style selector: Page (Replace) / Modal / Sheet / Drawer / Fullscreen
+    let style_sig = cache.borrow_mut().enum_signal(
+        "__screen_presentation_style__",
+        screen.presentation.style_index(),
+    );
+    let style_open = cache
+        .borrow_mut()
+        .bool_signal("__screen_presentation_style_open__", false);
+
+    let make_style_opt = |opt_label: &str, next: ScreenPresentation| -> SelectOption {
+        let doc = doc.clone();
+        select_option(opt_label).on_select(move || {
+            let next = next.clone();
+            doc.update_project(move |p| {
+                if let Some(s) = p.screens.get_mut(screen_idx) {
+                    s.presentation = next;
+                    s.dismiss_on_backdrop = None;
+                }
+            });
+        })
+    };
+    let style_options = vec![
+        make_style_opt("Page (Replace)", ScreenPresentation::Replace),
+        make_style_opt("Modal", ScreenPresentation::modal()),
+        make_style_opt("Sheet", ScreenPresentation::sheet()),
+        make_style_opt(
+            "Drawer",
+            ScreenPresentation::drawer(DrawerEdgeKind::Leading, DEFAULT_DRAWER_SIZE),
+        ),
+        make_style_opt("Fullscreen", ScreenPresentation::Fullscreen),
+    ];
+
+    items.push(
+        vstack(vec![
+            label("Style")
+                .typography(body)
+                .color(tc.text_secondary)
+                .build(),
+            select_items(&style_options, &style_sig, &style_open)
+                .theme(theme)
+                .build()
+                .with_style(|s| s.width_percent(100.0)),
+        ])
+        .gap(Space::Xs)
+        .build(),
+    );
+
+    // Style-specific properties
+    match &screen.presentation {
+        ScreenPresentation::Replace => {
+            items.push(
+                label("Standard full-page route inside NavigationStack.")
+                    .typography(small)
+                    .color(tc.text_secondary)
+                    .build(),
+            );
+            return items;
+        }
+        ScreenPresentation::Modal {
+            max_width,
+            max_height,
+        } => {
+            let cur_mw = *max_width;
+            let cur_mh = *max_height;
+
+            let mw_toggle = widgets::checkbox(cur_mw.is_some(), "Max Width")
+                .build()
+                .on_click_event({
+                    let doc = doc.clone();
+                    let default_w = (screen.width - 48.0).clamp(160.0, 420.0);
+                    move |_| {
+                        doc.update_project(move |p| {
+                            if let Some(s) = p.screens.get_mut(screen_idx)
+                                && let ScreenPresentation::Modal { max_width, .. } =
+                                    &mut s.presentation
+                            {
+                                *max_width = if max_width.is_some() {
+                                    None
+                                } else {
+                                    Some(default_w)
+                                };
+                            }
+                        });
+                        EventResult::Consume
+                    }
+                });
+            items.push(mw_toggle);
+            if let Some(mw) = cur_mw {
+                let mw_state = cache
+                    .borrow_mut()
+                    .number_state("__screen_modal_max_w__", mw);
+                items.push(
+                    widgets::number_input(&mw_state)
+                        .range(120.0, SCREEN_SIZE.max)
+                        .step(10.0)
+                        .on_change({
+                            let doc = doc.clone();
+                            move |val: f32| {
+                                doc.update_project(move |p| {
+                                    if let Some(s) = p.screens.get_mut(screen_idx)
+                                        && let ScreenPresentation::Modal { max_width, .. } =
+                                            &mut s.presentation
+                                    {
+                                        *max_width = Some(val);
+                                    }
+                                });
+                            }
+                        })
+                        .build()
+                        .with_style(|s| s.width_percent(100.0)),
+                );
+            }
+
+            let mh_toggle = widgets::checkbox(cur_mh.is_some(), "Max Height")
+                .build()
+                .on_click_event({
+                    let doc = doc.clone();
+                    let default_h = (screen.height * 0.6).clamp(120.0, 520.0);
+                    move |_| {
+                        doc.update_project(move |p| {
+                            if let Some(s) = p.screens.get_mut(screen_idx)
+                                && let ScreenPresentation::Modal { max_height, .. } =
+                                    &mut s.presentation
+                            {
+                                *max_height = if max_height.is_some() {
+                                    None
+                                } else {
+                                    Some(default_h)
+                                };
+                            }
+                        });
+                        EventResult::Consume
+                    }
+                });
+            items.push(mh_toggle);
+            if let Some(mh) = cur_mh {
+                let mh_state = cache
+                    .borrow_mut()
+                    .number_state("__screen_modal_max_h__", mh);
+                items.push(
+                    widgets::number_input(&mh_state)
+                        .range(80.0, SCREEN_SIZE.max)
+                        .step(10.0)
+                        .on_change({
+                            let doc = doc.clone();
+                            move |val: f32| {
+                                doc.update_project(move |p| {
+                                    if let Some(s) = p.screens.get_mut(screen_idx)
+                                        && let ScreenPresentation::Modal { max_height, .. } =
+                                            &mut s.presentation
+                                    {
+                                        *max_height = Some(val);
+                                    }
+                                });
+                            }
+                        })
+                        .build()
+                        .with_style(|s| s.width_percent(100.0)),
+                );
+            }
+        }
+        ScreenPresentation::Sheet { detent, grabber } => {
+            let cur_detent = *detent;
+            let cur_grabber = *grabber;
+            let detent_mode = match cur_detent {
+                None => 0usize,
+                Some(SheetDetent::Fraction(_)) => 1,
+                Some(SheetDetent::Height(_)) => 2,
+            };
+            let mode_sig = cache
+                .borrow_mut()
+                .enum_signal("__screen_sheet_detent_mode__", detent_mode);
+            let mode_open = cache
+                .borrow_mut()
+                .bool_signal("__screen_sheet_detent_mode_open__", false);
+            let mode_opts = vec![
+                select_option("Default (50% / 92%)").on_select({
+                    let doc = doc.clone();
+                    move || {
+                        doc.update_project(move |p| {
+                            if let Some(s) = p.screens.get_mut(screen_idx)
+                                && let ScreenPresentation::Sheet { detent, .. } =
+                                    &mut s.presentation
+                            {
+                                *detent = None;
+                            }
+                        });
+                    }
+                }),
+                select_option("Fraction (0.1\u{2013}1.0)").on_select({
+                    let doc = doc.clone();
+                    move || {
+                        doc.update_project(move |p| {
+                            if let Some(s) = p.screens.get_mut(screen_idx)
+                                && let ScreenPresentation::Sheet { detent, .. } =
+                                    &mut s.presentation
+                                && !matches!(detent, Some(SheetDetent::Fraction(_)))
+                            {
+                                *detent = Some(SheetDetent::Fraction(0.5));
+                            }
+                        });
+                    }
+                }),
+                select_option("Fixed Height (px)").on_select({
+                    let doc = doc.clone();
+                    let default_px = (screen.height * 0.5).round().clamp(120.0, screen.height);
+                    move || {
+                        doc.update_project(move |p| {
+                            if let Some(s) = p.screens.get_mut(screen_idx)
+                                && let ScreenPresentation::Sheet { detent, .. } =
+                                    &mut s.presentation
+                                && !matches!(detent, Some(SheetDetent::Height(_)))
+                            {
+                                *detent = Some(SheetDetent::Height(default_px));
+                            }
+                        });
+                    }
+                }),
+            ];
+            items.push(
+                vstack(vec![
+                    label("Detent")
+                        .typography(body)
+                        .color(tc.text_secondary)
+                        .build(),
+                    select_items(&mode_opts, &mode_sig, &mode_open)
+                        .theme(theme)
+                        .build()
+                        .with_style(|s| s.width_percent(100.0)),
+                ])
+                .gap(Space::Xs)
+                .build(),
+            );
+
+            match cur_detent {
+                Some(SheetDetent::Fraction(f)) => {
+                    let frac_state = cache.borrow_mut().number_state("__screen_sheet_frac__", f);
+                    items.push(
+                        vstack(vec![
+                            label("Height Fraction")
+                                .typography(small)
+                                .color(tc.text_secondary)
+                                .build(),
+                            widgets::number_input(&frac_state)
+                                .range(0.1, 1.0)
+                                .step(0.05)
+                                .precision(2)
+                                .on_change({
+                                    let doc = doc.clone();
+                                    move |val: f32| {
+                                        doc.update_project(move |p| {
+                                            if let Some(s) = p.screens.get_mut(screen_idx)
+                                                && let ScreenPresentation::Sheet { detent, .. } =
+                                                    &mut s.presentation
+                                            {
+                                                *detent = Some(SheetDetent::Fraction(
+                                                    val.clamp(0.1, 1.0),
+                                                ));
+                                            }
+                                        });
+                                    }
+                                })
+                                .build()
+                                .with_style(|s| s.width_percent(100.0)),
+                        ])
+                        .gap(Space::Px(2.0))
+                        .build(),
+                    );
+                }
+                Some(SheetDetent::Height(h)) => {
+                    let h_state = cache
+                        .borrow_mut()
+                        .number_state("__screen_sheet_height__", h);
+                    items.push(
+                        vstack(vec![
+                            label("Height (px)")
+                                .typography(small)
+                                .color(tc.text_secondary)
+                                .build(),
+                            widgets::number_input(&h_state)
+                                .range(80.0, SCREEN_SIZE.max)
+                                .step(10.0)
+                                .on_change({
+                                    let doc = doc.clone();
+                                    move |val: f32| {
+                                        doc.update_project(move |p| {
+                                            if let Some(s) = p.screens.get_mut(screen_idx)
+                                                && let ScreenPresentation::Sheet { detent, .. } =
+                                                    &mut s.presentation
+                                            {
+                                                *detent = Some(SheetDetent::Height(val));
+                                            }
+                                        });
+                                    }
+                                })
+                                .build()
+                                .with_style(|s| s.width_percent(100.0)),
+                        ])
+                        .gap(Space::Px(2.0))
+                        .build(),
+                    );
+                }
+                None => {}
+            }
+
+            items.push(
+                widgets::checkbox(cur_grabber, "Show grab handle")
+                    .build()
+                    .on_click_event({
+                        let doc = doc.clone();
+                        move |_| {
+                            doc.update_project(move |p| {
+                                if let Some(s) = p.screens.get_mut(screen_idx)
+                                    && let ScreenPresentation::Sheet { grabber, .. } =
+                                        &mut s.presentation
+                                {
+                                    *grabber = !*grabber;
+                                }
+                            });
+                            EventResult::Consume
+                        }
+                    }),
+            );
+        }
+        ScreenPresentation::Drawer { edge, size } => {
+            let cur_edge = *edge;
+            let cur_size = *size;
+            let edge_sig = cache
+                .borrow_mut()
+                .enum_signal("__screen_drawer_edge__", cur_edge.index());
+            let edge_open = cache
+                .borrow_mut()
+                .bool_signal("__screen_drawer_edge_open__", false);
+            let edge_opts: Vec<SelectOption> = DrawerEdgeKind::ALL
+                .iter()
+                .copied()
+                .map(|e| {
+                    let doc = doc.clone();
+                    select_option(e.label()).on_select(move || {
+                        doc.update_project(move |p| {
+                            if let Some(s) = p.screens.get_mut(screen_idx)
+                                && let ScreenPresentation::Drawer { edge, .. } = &mut s.presentation
+                            {
+                                *edge = e;
+                            }
+                        });
+                    })
+                })
+                .collect();
+            items.push(
+                vstack(vec![
+                    label("Edge")
+                        .typography(body)
+                        .color(tc.text_secondary)
+                        .build(),
+                    select_items(&edge_opts, &edge_sig, &edge_open)
+                        .theme(theme)
+                        .build()
+                        .with_style(|s| s.width_percent(100.0)),
+                ])
+                .gap(Space::Xs)
+                .build(),
+            );
+
+            let size_label = if cur_edge.is_horizontal() {
+                "Width (px)"
+            } else {
+                "Height (px)"
+            };
+            let size_state = cache
+                .borrow_mut()
+                .number_state("__screen_drawer_size__", cur_size);
+            items.push(
+                vstack(vec![
+                    label(size_label)
+                        .typography(body)
+                        .color(tc.text_secondary)
+                        .build(),
+                    widgets::number_input(&size_state)
+                        .range(120.0, SCREEN_SIZE.max)
+                        .step(10.0)
+                        .on_change({
+                            let doc = doc.clone();
+                            move |val: f32| {
+                                doc.update_project(move |p| {
+                                    if let Some(s) = p.screens.get_mut(screen_idx)
+                                        && let ScreenPresentation::Drawer { size, .. } =
+                                            &mut s.presentation
+                                    {
+                                        *size = val;
+                                    }
+                                });
+                            }
+                        })
+                        .build()
+                        .with_style(|s| s.width_percent(100.0)),
+                ])
+                .gap(Space::Xs)
+                .build(),
+            );
+        }
+        ScreenPresentation::Fullscreen => {
+            items.push(
+                label(
+                    "Fills the viewport over a translucent backdrop. Explicit dismiss by default.",
+                )
+                .typography(small)
+                .color(tc.text_secondary)
+                .build(),
+            );
+        }
+    }
+
+    // Dismiss on backdrop toggle (shared by all overlay styles)
+    let effective_dismiss = screen.effective_dismiss_on_backdrop();
+    items.push(
+        widgets::checkbox(effective_dismiss, "Dismiss on backdrop tap")
+            .build()
+            .on_click_event({
+                let doc = doc.clone();
+                move |_| {
+                    doc.update_project(move |p| {
+                        if let Some(s) = p.screens.get_mut(screen_idx) {
+                            let next = !s.effective_dismiss_on_backdrop();
+                            if next == s.presentation.default_dismiss_on_backdrop() {
+                                s.dismiss_on_backdrop = None;
+                            } else {
+                                s.dismiss_on_backdrop = Some(next);
+                            }
+                        }
+                    });
+                    EventResult::Consume
+                }
+            }),
+    );
+
+    // Preview-underneath screen selector (design-time only)
+    let other_screens: Vec<String> = proj
+        .screens
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| i != screen_idx)
+        .map(|(_, s)| s.name.clone())
+        .collect();
+    if !other_screens.is_empty() {
+        let under_idx = match screen.preview_underneath.as_deref() {
+            None => 0usize,
+            Some(name) => other_screens
+                .iter()
+                .position(|s| s == name)
+                .map(|i| i + 1)
+                .unwrap_or(0),
+        };
+        let under_sig = cache
+            .borrow_mut()
+            .enum_signal("__screen_preview_underneath__", under_idx);
+        let under_open = cache
+            .borrow_mut()
+            .bool_signal("__screen_preview_underneath_open__", false);
+
+        let mut under_opts = vec![select_option("Auto (Start screen)").on_select({
+            let doc = doc.clone();
+            move || {
+                doc.update_project(move |p| {
+                    if let Some(s) = p.screens.get_mut(screen_idx) {
+                        s.preview_underneath = None;
+                    }
+                });
+            }
+        })];
+        for name in &other_screens {
+            let target = name.clone();
+            let doc = doc.clone();
+            under_opts.push(select_option(name).on_select(move || {
+                let target = target.clone();
+                doc.update_project(move |p| {
+                    if let Some(s) = p.screens.get_mut(screen_idx) {
+                        s.preview_underneath = Some(target);
+                    }
+                });
+            }));
+        }
+        items.push(
+            vstack(vec![
+                label("Preview Underneath")
+                    .typography(body)
+                    .color(tc.text_secondary)
+                    .build(),
+                select_items(&under_opts, &under_sig, &under_open)
+                    .theme(theme)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0)),
+            ])
+            .gap(Space::Xs)
+            .build(),
+        );
+    }
+
+    // §1.8 Design lint: warn if an overlay screen has no dismiss path
+    if proj
+        .overlay_screens_without_dismiss()
+        .iter()
+        .any(|n| n == &screen.name)
+    {
+        items.push(
+            label("No dismiss path: enable backdrop dismiss or wire a Dismiss Overlay event.")
+                .typography(small)
+                .color(tc.warning)
+                .build()
+                .with_style(|s| {
+                    s.width_percent(100.0)
+                        .padding_vh(Space::Px(6.0), Space::Px(8.0))
+                        .background(tc.warning.with_alpha(0.10))
+                        .border(1.0, tc.warning.with_alpha(0.4))
+                        .corner_radius(Radius::Px(6.0))
+                }),
+        );
+    }
+
+    items
 }
 
 // =============================================================================
@@ -5146,6 +5712,22 @@ fn build_event_editors(
         .map(|(_, s)| s.clone())
         .unwrap_or_else(|| "Main".to_string());
 
+    // Default overlay target when switching an event to PresentOverlay:
+    // prefer the first overlay screen other than the active one, else any other screen.
+    let default_overlay_screen = proj
+        .screens
+        .iter()
+        .enumerate()
+        .find(|&(i, s)| i != active_screen_idx && s.is_overlay())
+        .or_else(|| {
+            proj.screens
+                .iter()
+                .enumerate()
+                .find(|(_, s)| s.is_overlay())
+        })
+        .map(|(_, s)| s.name.clone())
+        .unwrap_or_else(|| default_target_screen.clone());
+
     // Show interactive editors for existing event bindings
     for (event_name, action) in events {
         let mut card_children: Vec<View> = Vec::new();
@@ -5176,11 +5758,14 @@ fn build_event_editors(
         .with_style(|s| s.width_percent(100.0).align(AlignItems::Center));
         card_children.push(header_row);
 
-        // Action kind selector: Handler vs Navigate vs Toggle Light / Dark
+        // Action kind selector: Handler / Navigate / Back / Present Overlay / Dismiss Overlay / Toggle Light / Dark
         let kind_idx = match action {
             EventAction::Handler { .. } => 0usize,
             EventAction::NavigateTo { .. } => 1,
-            EventAction::ToggleColorScheme => 2,
+            EventAction::NavigateBack => 2,
+            EventAction::PresentOverlay { .. } => 3,
+            EventAction::DismissOverlay => 4,
+            EventAction::ToggleColorScheme => 5,
         };
         let kind_sig = cache
             .borrow_mut()
@@ -5213,6 +5798,51 @@ fn build_event_editors(
                     doc.update_node(&id, move |node| {
                         if !matches!(node.events.get(&ev), Some(EventAction::NavigateTo { .. })) {
                             node.events.insert(ev, EventAction::navigate_to(&target));
+                        }
+                    });
+                }
+            }),
+            select_option("Navigate Back").on_select({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                let ev = event_name.clone();
+                move || {
+                    let ev = ev.clone();
+                    doc.update_node(&id, move |node| {
+                        if !matches!(node.events.get(&ev), Some(EventAction::NavigateBack)) {
+                            node.events.insert(ev, EventAction::navigate_back());
+                        }
+                    });
+                }
+            }),
+            select_option("Present Overlay").on_select({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                let ev = event_name.clone();
+                let target = default_overlay_screen.clone();
+                move || {
+                    let ev = ev.clone();
+                    let target = target.clone();
+                    doc.update_node(&id, move |node| {
+                        if !matches!(
+                            node.events.get(&ev),
+                            Some(EventAction::PresentOverlay { .. })
+                        ) {
+                            node.events
+                                .insert(ev, EventAction::present_overlay(&target));
+                        }
+                    });
+                }
+            }),
+            select_option("Dismiss Overlay").on_select({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                let ev = event_name.clone();
+                move || {
+                    let ev = ev.clone();
+                    doc.update_node(&id, move |node| {
+                        if !matches!(node.events.get(&ev), Some(EventAction::DismissOverlay)) {
+                            node.events.insert(ev, EventAction::dismiss_overlay());
                         }
                     });
                 }
@@ -5468,6 +6098,163 @@ fn build_event_editors(
                     ])
                     .gap(Space::Px(2.0))
                     .build(),
+                );
+            }
+            EventAction::NavigateBack => {
+                card_children.push(
+                    label("Pops the navigation stack (guard-aware via nav.back()).")
+                        .typography(small)
+                        .color(tc.text_secondary)
+                        .build(),
+                );
+            }
+            EventAction::PresentOverlay {
+                screen,
+                presentation,
+            } => {
+                let current_override = presentation.clone();
+                // List overlay screens first, then remaining screens so any screen can be presented.
+                let mut ordered_screens: Vec<&Screen> =
+                    proj.screens.iter().filter(|s| s.is_overlay()).collect();
+                ordered_screens.extend(proj.screens.iter().filter(|s| !s.is_overlay()));
+
+                let target_idx = ordered_screens.iter().position(|s| s.name == *screen);
+                let target_sig = {
+                    let mut c = cache.borrow_mut();
+                    let sig = c
+                        .enums
+                        .entry(format!("__ev_ov_screen_{event_name}__"))
+                        .or_insert_with(|| Signal::new(target_idx));
+                    if sig.get_untracked() != target_idx {
+                        sig.set(target_idx);
+                    }
+                    sig.clone()
+                };
+                let target_open = cache
+                    .borrow_mut()
+                    .bool_signal(&format!("__ev_ov_screen_open_{event_name}__"), false);
+                let target_options: Vec<SelectOption> = ordered_screens
+                    .iter()
+                    .map(|s| {
+                        let target_name = s.name.clone();
+                        let display = match s.presentation.short_badge() {
+                            Some(b) => format!("{} ({b})", s.name),
+                            None => s.name.clone(),
+                        };
+                        let doc = doc.clone();
+                        let id = node_id.to_string();
+                        let ev = event_name.clone();
+                        let ov_pres = current_override.clone();
+                        select_option(display).on_select(move || {
+                            let ev = ev.clone();
+                            let target = target_name.clone();
+                            let ov_pres = ov_pres.clone();
+                            doc.update_node(&id, move |node| {
+                                node.events
+                                    .insert(ev, EventAction::present_overlay_as(&target, ov_pres));
+                            });
+                        })
+                    })
+                    .collect();
+
+                let target_placeholder = if target_idx.is_none() {
+                    format!("Missing: {screen}")
+                } else {
+                    "Select overlay screen".to_string()
+                };
+                card_children.push(
+                    vstack(vec![
+                        label("Overlay Screen")
+                            .typography(small)
+                            .color(tc.text_secondary)
+                            .build(),
+                        select_items(&target_options, &target_sig, &target_open)
+                            .placeholder(target_placeholder)
+                            .theme(theme)
+                            .build()
+                            .with_style(|s| s.width_percent(100.0)),
+                    ])
+                    .gap(Space::Px(2.0))
+                    .build(),
+                );
+
+                // Optional per-action presentation override
+                let target_default_label = proj
+                    .screen(screen)
+                    .map(|s| {
+                        if s.is_overlay() {
+                            s.presentation.style_label()
+                        } else {
+                            "Modal"
+                        }
+                    })
+                    .unwrap_or("Modal");
+                let pres_idx = match current_override.as_ref() {
+                    None | Some(ScreenPresentation::Replace) => 0usize,
+                    Some(ScreenPresentation::Modal { .. }) => 1,
+                    Some(ScreenPresentation::Sheet { .. }) => 2,
+                    Some(ScreenPresentation::Drawer { .. }) => 3,
+                    Some(ScreenPresentation::Fullscreen) => 4,
+                };
+                let pres_sig = cache
+                    .borrow_mut()
+                    .enum_signal(&format!("__ev_ov_pres_{event_name}__"), pres_idx);
+                let pres_open = cache
+                    .borrow_mut()
+                    .bool_signal(&format!("__ev_ov_pres_open_{event_name}__"), false);
+                let make_pres_opt =
+                    |opt_label: String, pres: Option<ScreenPresentation>| -> SelectOption {
+                        let doc = doc.clone();
+                        let id = node_id.to_string();
+                        let ev = event_name.clone();
+                        let target = screen.clone();
+                        select_option(opt_label).on_select(move || {
+                            let ev = ev.clone();
+                            let target = target.clone();
+                            let pres = pres.clone();
+                            doc.update_node(&id, move |node| {
+                                node.events
+                                    .insert(ev, EventAction::present_overlay_as(&target, pres));
+                            });
+                        })
+                    };
+                let pres_options = vec![
+                    make_pres_opt(format!("Screen default ({target_default_label})"), None),
+                    make_pres_opt("Modal".to_string(), Some(ScreenPresentation::modal())),
+                    make_pres_opt("Sheet".to_string(), Some(ScreenPresentation::sheet())),
+                    make_pres_opt(
+                        "Drawer".to_string(),
+                        Some(ScreenPresentation::drawer(
+                            DrawerEdgeKind::Leading,
+                            DEFAULT_DRAWER_SIZE,
+                        )),
+                    ),
+                    make_pres_opt(
+                        "Fullscreen".to_string(),
+                        Some(ScreenPresentation::Fullscreen),
+                    ),
+                ];
+                card_children.push(
+                    vstack(vec![
+                        label("Presentation")
+                            .typography(small)
+                            .color(tc.text_secondary)
+                            .build(),
+                        select_items(&pres_options, &pres_sig, &pres_open)
+                            .theme(theme)
+                            .build()
+                            .with_style(|s| s.width_percent(100.0)),
+                    ])
+                    .gap(Space::Px(2.0))
+                    .build(),
+                );
+            }
+            EventAction::DismissOverlay => {
+                card_children.push(
+                    label("Dismisses the topmost presented overlay.")
+                        .typography(small)
+                        .color(tc.text_secondary)
+                        .build(),
                 );
             }
             EventAction::ToggleColorScheme => {

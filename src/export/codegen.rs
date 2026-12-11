@@ -26,8 +26,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::description::{
-    AppTheme, EventAction, GuardVariant, NavMode, NavTransitionKind, Project, ThemeFileFormat,
-    ToastVariant, WidgetNode,
+    AppTheme, EventAction, GuardVariant, NavMode, NavTransitionKind, Project, ScreenPresentation,
+    ThemeFileFormat, ToastVariant, WidgetNode,
 };
 
 use super::ExportError;
@@ -93,11 +93,85 @@ pub(super) fn render(project: &Project, idents: &IdentMap) -> Result<RenderedFil
 /// capture line and the call they wrap.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct LoweredEvent {
-    /// Optional closure capture line, e.g. `let nav = state.nav.clone();`.
-    /// `None` when the action needs no state capture (e.g. `ToggleColorScheme`).
-    pub(super) binding: Option<String>,
-    /// The call the closure makes, e.g. `nav.push(Screen::Settings)`.
+    /// Capture lines before the closure, e.g. `let nav = state.nav.clone();`.
+    /// Empty when the action needs no state capture (e.g. `ToggleColorScheme`).
+    pub(super) bindings: Vec<String>,
+    /// Statements inside the closure block before `call` (empty for single-expression closures).
+    pub(super) pre_stmts: Vec<String>,
+    /// The call the closure makes, e.g. `nav.push(Screen::Settings)` or `nav.back();`.
     pub(super) call: String,
+    /// When true, wrap the closure body in `{ ... }` even if `pre_stmts` is empty
+    /// (needed for `nav.back();` whose return type is `Option<Screen>`, not `()`).
+    pub(super) block_body: bool,
+}
+
+/// One overlay-presentable screen resolved to its `UiState` signal(s) and presentation (§1.14).
+#[derive(Debug, Clone)]
+pub(super) struct ResolvedOverlay {
+    pub(super) screen_name: String,
+    pub(super) view_fn: String,
+    pub(super) vis_field: String,
+    pub(super) pres_field: Option<String>,
+    pub(super) default_presentation: ScreenPresentation,
+    pub(super) dismiss_override: Option<bool>,
+}
+
+/// Overlay presentation plan for the whole project.
+///
+/// Maps overlay screen names to their `UiState` visibility (and optional
+/// dynamic presentation-override) signals so `lower_event` can lower
+/// `PresentOverlay` / `DismissOverlay` without mutating state.
+#[derive(Debug, Default)]
+pub(super) struct OverlayPlan {
+    pub(super) overlays: Vec<ResolvedOverlay>,
+    by_screen: BTreeMap<String, usize>,
+}
+
+impl OverlayPlan {
+    pub(super) fn get(&self, screen_name: &str) -> Option<&ResolvedOverlay> {
+        self.by_screen.get(screen_name).map(|&i| &self.overlays[i])
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.overlays.is_empty()
+    }
+}
+
+fn collect_visible_nav_targets(node: &WidgetNode, out: &mut HashSet<String>) {
+    if node.hidden {
+        return;
+    }
+    for action in node.events.values() {
+        if let EventAction::NavigateTo { screen, .. } = action {
+            out.insert(screen.clone());
+        }
+    }
+    for child in &node.children {
+        collect_visible_nav_targets(child, out);
+    }
+}
+
+fn collect_visible_overlay_targets(
+    node: &WidgetNode,
+    out: &mut BTreeMap<String, Vec<Option<ScreenPresentation>>>,
+) {
+    if node.hidden {
+        return;
+    }
+    for action in node.events.values() {
+        if let EventAction::PresentOverlay {
+            screen,
+            presentation,
+        } = action
+        {
+            out.entry(screen.clone())
+                .or_default()
+                .push(presentation.clone());
+        }
+    }
+    for child in &node.children {
+        collect_visible_overlay_targets(child, out);
+    }
 }
 
 /// A screen resolved to everything the emitters need: its identifiers and its
@@ -111,6 +185,11 @@ struct ResolvedScreen {
     variant: String,
     /// The `{snake}_view` function name.
     view_fn: String,
+    /// Whether this screen is a `NavigationStack` route (all `Replace` pages,
+    /// the start screen, and any screen explicitly targeted by `NavigateTo`).
+    /// Pure overlay screens omit a route variant so generated apps stay free
+    /// of dead-code warnings.
+    is_route: bool,
     /// The lowered widget tree and what its function must bind.
     body: LoweredTree,
 }
@@ -243,6 +322,7 @@ fn collect_visible_nav_transitions(
 /// reactions among them claimed, any named project materials, and app shortcuts.
 struct ResolvedProject {
     screens: Vec<ResolvedScreen>,
+    overlays: Vec<ResolvedOverlay>,
     ui_fields: Vec<UiField>,
     validated_fields: Vec<ValidatedField>,
     materials: Vec<ResolvedMaterial>,
@@ -259,14 +339,88 @@ struct ResolvedProject {
 /// event the widget has nowhere to attach.
 fn resolve_screens(project: &Project, idents: &IdentMap) -> Result<ResolvedProject, ExportError> {
     let transitions = TransitionPlan::build(project, idents);
+
+    // Pre-scan visible PresentOverlay actions so we know every overlay screen
+    // and whether any action overrides its presentation style.
+    let mut overlay_targets: BTreeMap<String, Vec<Option<ScreenPresentation>>> = BTreeMap::new();
+    for screen in &project.screens {
+        collect_visible_overlay_targets(&screen.root, &mut overlay_targets);
+    }
+
     let mut lowerer = Lowerer::new(project, idents, &transitions);
+    let mut overlay_plan = OverlayPlan::default();
+    for (screen, ident) in project.screens.iter().zip(idents.screens()) {
+        let targeted = overlay_targets.get(&screen.name);
+        if !screen.is_overlay() && targeted.is_none() {
+            continue;
+        }
+        let default_presentation = if screen.is_overlay() {
+            screen.presentation.clone()
+        } else {
+            ScreenPresentation::modal()
+        };
+        let has_override = targeted.is_some_and(|list| {
+            list.iter().any(|ov| {
+                ov.as_ref()
+                    .is_some_and(|p| p.is_overlay() && *p != default_presentation)
+            })
+        });
+        let base = ident
+            .view_fn
+            .strip_suffix("_view")
+            .unwrap_or(&ident.view_fn);
+        let vis_field = lowerer.claim_reaction_field(
+            &format!("{base}_visible"),
+            "Signal<bool>",
+            "Signal::new(false)",
+        );
+        let pres_field = has_override.then(|| {
+            let init = format!(
+                "Signal::new({})",
+                presentation_expr_indented(&default_presentation, 12)
+            );
+            lowerer.claim_reaction_field(
+                &format!("{base}_presentation"),
+                "Signal<Presentation>",
+                &init,
+            )
+        });
+        let dismiss_override = if screen.effective_dismiss_on_backdrop()
+            != default_presentation.default_dismiss_on_backdrop()
+        {
+            Some(screen.effective_dismiss_on_backdrop())
+        } else {
+            None
+        };
+        let idx = overlay_plan.overlays.len();
+        overlay_plan.by_screen.insert(screen.name.clone(), idx);
+        overlay_plan.overlays.push(ResolvedOverlay {
+            screen_name: screen.name.clone(),
+            view_fn: ident.view_fn.clone(),
+            vis_field,
+            pres_field,
+            default_presentation,
+            dismiss_override,
+        });
+    }
+
+    let mut nav_targets: HashSet<String> = HashSet::new();
+    for screen in &project.screens {
+        collect_visible_nav_targets(&screen.root, &mut nav_targets);
+    }
+    let start_name = project.start_screen().map(|s| s.name.as_str());
+
     let mut screens = Vec::with_capacity(project.screens.len());
     for (screen_idx, (screen, ident)) in project.screens.iter().zip(idents.screens()).enumerate() {
+        let is_route = !screen.is_overlay()
+            || start_name == Some(screen.name.as_str())
+            || nav_targets.contains(&screen.name);
         screens.push(ResolvedScreen {
             name: screen.name.clone(),
             variant: ident.variant.clone(),
             view_fn: ident.view_fn.clone(),
-            body: lowerer.screen(screen_idx, screen)?,
+            is_route,
+            body: lowerer.screen(screen_idx, screen, &overlay_plan)?,
         });
     }
     let materials = idents
@@ -387,6 +541,7 @@ fn resolve_screens(project: &Project, idents: &IdentMap) -> Result<ResolvedProje
 
     Ok(ResolvedProject {
         screens,
+        overlays: overlay_plan.overlays,
         ui_fields: lowerer.fields().to_vec(),
         validated_fields: lowerer.validated_fields().to_vec(),
         materials,
@@ -423,6 +578,7 @@ pub(super) fn lower_event(
     idents: &IdentMap,
     is_adaptive: bool,
     transitions: &TransitionPlan,
+    overlays: &OverlayPlan,
 ) -> Result<LoweredEvent, ExportError> {
     match action {
         EventAction::NavigateTo {
@@ -454,9 +610,92 @@ pub(super) fn lower_event(
                 format!("nav.{method}(Screen::{target})")
             };
             Ok(LoweredEvent {
-                binding: Some("let nav = state.nav.clone();".to_string()),
+                bindings: vec!["let nav = state.nav.clone();".to_string()],
+                pre_stmts: Vec::new(),
                 call,
+                block_body: false,
             })
+        }
+        EventAction::NavigateBack => Ok(LoweredEvent {
+            bindings: vec!["let nav = state.nav.clone();".to_string()],
+            pre_stmts: Vec::new(),
+            call: "nav.back();".to_string(),
+            block_body: true,
+        }),
+        EventAction::PresentOverlay {
+            screen,
+            presentation,
+        } => {
+            let ov = overlays
+                .get(screen)
+                .ok_or_else(|| ExportError::BrokenNavRef {
+                    source_screen: source_screen.to_string(),
+                    event_name: event_name.to_string(),
+                    target_screen: screen.clone(),
+                })?;
+            if let Some(ref pf) = ov.pres_field {
+                let effective = presentation
+                    .as_ref()
+                    .filter(|p| p.is_overlay())
+                    .unwrap_or(&ov.default_presentation);
+                Ok(LoweredEvent {
+                    bindings: vec![
+                        format!("let vis = state.ui.{}.clone();", ov.vis_field),
+                        format!("let pres = state.ui.{pf}.clone();"),
+                    ],
+                    pre_stmts: vec![format!("pres.set({});", effective.rust_expr())],
+                    call: "vis.set(true)".to_string(),
+                    block_body: true,
+                })
+            } else {
+                Ok(LoweredEvent {
+                    bindings: vec![format!("let vis = state.ui.{}.clone();", ov.vis_field)],
+                    pre_stmts: Vec::new(),
+                    call: "vis.set(true)".to_string(),
+                    block_body: false,
+                })
+            }
+        }
+        EventAction::DismissOverlay => {
+            if let Some(ov) = overlays.get(source_screen) {
+                Ok(LoweredEvent {
+                    bindings: vec![format!("let vis = state.ui.{}.clone();", ov.vis_field)],
+                    pre_stmts: Vec::new(),
+                    call: "vis.set(false)".to_string(),
+                    block_body: false,
+                })
+            } else if overlays.is_empty() {
+                Ok(LoweredEvent {
+                    bindings: Vec::new(),
+                    pre_stmts: Vec::new(),
+                    call: "()".to_string(),
+                    block_body: false,
+                })
+            } else if overlays.overlays.len() == 1 {
+                let ov = &overlays.overlays[0];
+                Ok(LoweredEvent {
+                    bindings: vec![format!("let vis = state.ui.{}.clone();", ov.vis_field)],
+                    pre_stmts: Vec::new(),
+                    call: "vis.set(false)".to_string(),
+                    block_body: false,
+                })
+            } else {
+                let mut pre_stmts: Vec<String> = overlays
+                    .overlays
+                    .iter()
+                    .take(overlays.overlays.len() - 1)
+                    .map(|ov| format!("state.ui.{}.set(false);", ov.vis_field))
+                    .collect();
+                let last = &overlays.overlays[overlays.overlays.len() - 1];
+                let call = format!("state.ui.{}.set(false)", last.vis_field);
+                let _ = &mut pre_stmts;
+                Ok(LoweredEvent {
+                    bindings: vec!["let state = state.clone();".to_string()],
+                    pre_stmts,
+                    call,
+                    block_body: true,
+                })
+            }
         }
         EventAction::Handler { name } => {
             let call = if let Some(wrapper) = idents.wrapper_fn(name) {
@@ -473,17 +712,21 @@ pub(super) fn lower_event(
                 format!("crate::app::{handler}(&state)")
             };
             Ok(LoweredEvent {
-                binding: Some("let state = state.clone();".to_string()),
+                bindings: vec!["let state = state.clone();".to_string()],
+                pre_stmts: Vec::new(),
                 call,
+                block_body: false,
             })
         }
         EventAction::ToggleColorScheme => Ok(LoweredEvent {
-            binding: None,
+            bindings: Vec::new(),
+            pre_stmts: Vec::new(),
             call: if is_adaptive {
                 "toggle_color_scheme()".to_string()
             } else {
                 "()".to_string()
             },
+            block_body: false,
         }),
     }
 }
@@ -606,13 +849,14 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
     out.push('\n');
 
     let screens = &resolved.screens;
+    let route_screens: Vec<&ResolvedScreen> = screens.iter().filter(|s| s.is_route).collect();
 
     // Screen enum.
     out.push_str("/// The app's screens - the route type driving `NavPath` and\n");
     out.push_str("/// `NavigationStack`. One unit variant per screen.\n");
     out.push_str("#[derive(Clone, PartialEq, Eq)]\n");
     out.push_str("pub enum Screen {\n");
-    for screen in screens {
+    for screen in &route_screens {
         let _ = writeln!(out, "    {},", screen.variant);
     }
     out.push_str("}\n\n");
@@ -626,7 +870,7 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
     out.push_str("        .destination({\n");
     out.push_str("            let state = state.clone();\n");
     out.push_str("            move |route, _scope| match route {\n");
-    for screen in screens {
+    for screen in &route_screens {
         let _ = writeln!(
             out,
             "                Screen::{} => {}(&state),",
@@ -659,8 +903,12 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
     }
     out.push_str("        .screen_label(screen_label)\n");
     out.push_str("        .build()\n");
+    let has_overlays = !resolved.overlays.is_empty();
     let has_guards = resolved.reactions.iter().any(|r| r.guard.is_some());
-    if has_guards || resolved.toast_host_field.is_some() {
+    if has_overlays || has_guards || resolved.toast_host_field.is_some() {
+        for ov in &resolved.overlays {
+            emit_overlay_presentation(&mut out, ov);
+        }
         for reaction in &resolved.reactions {
             if let Some(ref guard) = reaction.guard {
                 emit_guard_modal(
@@ -687,7 +935,7 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
     out.push_str("/// announcement read by assistive technology.\n");
     out.push_str("fn screen_label(route: &Screen) -> String {\n");
     out.push_str("    match route {\n");
-    for screen in screens {
+    for screen in &route_screens {
         let _ = writeln!(
             out,
             "        Screen::{} => \"{}\".to_string(),",
@@ -770,6 +1018,162 @@ fn reaction_wrapper_fns(resolved: &ResolvedProject) -> String {
         out.push_str("}\n");
     }
     out
+}
+
+/// Renders a [`ScreenPresentation`] as a `rustfmt`-clean `Presentation` expression
+/// at the given base indentation (`indent` spaces on continuation lines).
+fn presentation_expr_indented(pres: &ScreenPresentation, indent: usize) -> String {
+    let pad_outer = " ".repeat(indent);
+    let pad_inner = " ".repeat(indent + 4);
+    match pres {
+        ScreenPresentation::Replace
+        | ScreenPresentation::Modal {
+            max_width: None,
+            max_height: None,
+        } => "Presentation::modal()".to_string(),
+        ScreenPresentation::Modal {
+            max_width,
+            max_height,
+        } => {
+            let mw = match max_width {
+                Some(v) => format!("Some({v:?})"),
+                None => "None".to_string(),
+            };
+            let mh = match max_height {
+                Some(v) => format!("Some({v:?})"),
+                None => "None".to_string(),
+            };
+            format!(
+                "Presentation::Modal {{\n{pad_inner}max_width: {mw},\n{pad_inner}max_height: {mh},\n{pad_outer}}}"
+            )
+        }
+        ScreenPresentation::Sheet {
+            detent: None,
+            grabber: true,
+        } => "Presentation::sheet()".to_string(),
+        ScreenPresentation::Sheet { detent, grabber } => {
+            let detents = match detent {
+                None => "vec![Detent::MEDIUM, Detent::LARGE]".to_string(),
+                Some(d) => format!("vec![{}]", d.rust_expr()),
+            };
+            format!(
+                "Presentation::Sheet {{\n{pad_inner}detents: {detents},\n{pad_inner}initial: 0,\n{pad_inner}grabber: {grabber},\n{pad_outer}}}"
+            )
+        }
+        ScreenPresentation::Drawer { edge, size } => {
+            format!("Presentation::drawer({}, {size:?})", edge.rust_expr())
+        }
+        ScreenPresentation::Fullscreen => "Presentation::Fullscreen".to_string(),
+    }
+}
+
+/// Emits one overlay presentation attachment in `view()` (§1.14).
+///
+/// Uses the ergonomic sugar modifiers (`.modal`, `.sheet`, `.drawer`,
+/// `.fullscreen_cover`) when the screen uses style defaults and has no
+/// per-action override or backdrop-dismiss override. Falls back to `.present`
+/// for custom presentation properties or dynamic override signals, and to
+/// `.child(Presented::new(...).dismiss_on_backdrop(...).build())` when
+/// `dismiss_on_backdrop` diverges from the style default.
+fn emit_overlay_presentation(out: &mut String, ov: &ResolvedOverlay) {
+    let view_block = Expr::Block {
+        stmts: vec!["let state = state.clone();".to_string()],
+        tail: Box::new(Expr::Closure {
+            params: "move ||".to_string(),
+            body: Box::new(Expr::call(ov.view_fn.clone(), vec![Expr::atom("&state")])),
+        }),
+    };
+    let vis_ref = format!("&state.ui.{}", ov.vis_field);
+
+    // Explicit dismiss_on_backdrop override requires `Presented::new(...)`.
+    if let Some(dismiss_backdrop) = ov.dismiss_override {
+        let pres_expr = match ov.pres_field.as_ref() {
+            Some(pf) => format!("state.ui.{pf}.get()"),
+            None => presentation_expr_indented(&ov.default_presentation, 16),
+        };
+        let presented = Expr::call("Presented::new", vec![Expr::atom(&vis_ref)])
+            .method("presentation", vec![Expr::atom(pres_expr)])
+            .method(
+                "dismiss_on_backdrop",
+                vec![Expr::atom(dismiss_backdrop.to_string())],
+            )
+            .method("content", vec![view_block])
+            .method0("build");
+        let _ = writeln!(out, "        .child(");
+        let _ = writeln!(out, "            {},", presented.render(12));
+        out.push_str("        )\n");
+        return;
+    }
+
+    // Dynamic presentation override via `Signal<Presentation>`.
+    if let Some(ref pf) = ov.pres_field {
+        let pres_arg = format!("state.ui.{pf}.get()");
+        let args_opening = format!("{vis_ref}, {pres_arg}, {{");
+        let head = format!("        .present({vis_ref}, {pres_arg}, ");
+        if args_opening.len() <= 60 && head.len() < 100 {
+            let _ = writeln!(out, "{head}{})", view_block.render(8));
+        } else {
+            let _ = writeln!(out, "        .present(");
+            let _ = writeln!(out, "            {vis_ref},");
+            let _ = writeln!(out, "            {pres_arg},");
+            let _ = writeln!(out, "            {},", view_block.render(12));
+            out.push_str("        )\n");
+        }
+        return;
+    }
+
+    // Sugar modifiers when the screen uses lumina-ui's per-style defaults.
+    if ov.default_presentation.uses_sugar_defaults() {
+        let (method, args_opening, head) = match &ov.default_presentation {
+            ScreenPresentation::Modal { .. } | ScreenPresentation::Replace => (
+                "modal",
+                format!("{vis_ref}, {{"),
+                format!("        .modal({vis_ref}, "),
+            ),
+            ScreenPresentation::Sheet { .. } => (
+                "sheet",
+                format!("{vis_ref}, {{"),
+                format!("        .sheet({vis_ref}, "),
+            ),
+            ScreenPresentation::Drawer { edge, .. } => (
+                "drawer",
+                format!("{}, {vis_ref}, {{", edge.rust_expr()),
+                format!("        .drawer({}, {vis_ref}, ", edge.rust_expr()),
+            ),
+            ScreenPresentation::Fullscreen => (
+                "fullscreen_cover",
+                format!("{vis_ref}, {{"),
+                format!("        .fullscreen_cover({vis_ref}, "),
+            ),
+        };
+        if args_opening.len() <= 60 && head.len() < 100 {
+            let _ = writeln!(out, "{head}{})", view_block.render(8));
+        } else {
+            let _ = writeln!(out, "        .{method}(");
+            if let ScreenPresentation::Drawer { edge, .. } = &ov.default_presentation {
+                let _ = writeln!(out, "            {},", edge.rust_expr());
+            }
+            let _ = writeln!(out, "            {vis_ref},");
+            let _ = writeln!(out, "            {},", view_block.render(12));
+            out.push_str("        )\n");
+        }
+        return;
+    }
+
+    // Custom presentation properties → `.present(&state.ui.<vis>, Presentation::..., { ... })`.
+    let pres_inline = presentation_expr_indented(&ov.default_presentation, 8);
+    let args_opening = format!("{vis_ref}, {pres_inline}, {{");
+    let head = format!("        .present({vis_ref}, {pres_inline}, ");
+    if !pres_inline.contains('\n') && args_opening.len() <= 60 && head.len() < 100 {
+        let _ = writeln!(out, "{head}{})", view_block.render(8));
+    } else {
+        let pres_multiline = presentation_expr_indented(&ov.default_presentation, 12);
+        let _ = writeln!(out, "        .present(");
+        let _ = writeln!(out, "            {vis_ref},");
+        let _ = writeln!(out, "            {pres_multiline},");
+        let _ = writeln!(out, "            {},", view_block.render(12));
+        out.push_str("        )\n");
+    }
 }
 
 /// Emits one `.modal(&state.ui.<field>, { ... })` attachment in `view()`.
@@ -1092,13 +1496,20 @@ fn validation_fns(resolved: &ResolvedProject) -> String {
             );
             let _ = writeln!(out, "    {};", call.render(4));
             if let Some(ref ev) = f.on_change_event {
-                if let Some(ref binding) = ev.binding
-                    && binding.starts_with("let nav =")
-                {
-                    let _ = writeln!(out, "    {binding}");
+                for binding in &ev.bindings {
+                    if binding != "let state = state.clone();" {
+                        let _ = writeln!(out, "    {binding}");
+                    }
+                }
+                for stmt in &ev.pre_stmts {
+                    let _ = writeln!(out, "    {stmt}");
                 }
                 let ev_call = ev.call.replace("(&state)", "(state)");
-                let _ = writeln!(out, "    {ev_call};");
+                if ev_call.ends_with(';') {
+                    let _ = writeln!(out, "    {ev_call}");
+                } else {
+                    let _ = writeln!(out, "    {ev_call};");
+                }
             }
             out.push_str("}\n");
         }
@@ -1684,6 +2095,7 @@ mod tests {
         project.screens = vec![Screen::new("Home"), Screen::new("Next")];
         let idents = IdentMap::build(&project);
         let transitions = TransitionPlan::build(&project, &idents);
+        let overlays = OverlayPlan::default();
 
         let push = lower_event(
             &EventAction::navigate_to("Next"),
@@ -1692,13 +2104,11 @@ mod tests {
             &idents,
             true,
             &transitions,
+            &overlays,
         )
         .unwrap();
         assert_eq!(push.call, "nav.push(Screen::Next)");
-        assert_eq!(
-            push.binding.as_deref(),
-            Some("let nav = state.nav.clone();")
-        );
+        assert_eq!(push.bindings, vec!["let nav = state.nav.clone();"]);
 
         let replace = lower_event(
             &EventAction::navigate_to_with_mode("Next", NavMode::Replace),
@@ -1707,6 +2117,7 @@ mod tests {
             &idents,
             true,
             &transitions,
+            &overlays,
         )
         .unwrap();
         assert_eq!(replace.call, "nav.replace_top(Screen::Next)");
@@ -1718,6 +2129,7 @@ mod tests {
             &idents,
             true,
             &transitions,
+            &overlays,
         )
         .unwrap();
         assert_eq!(reset.call, "nav.set_root(Screen::Next)");
@@ -1733,6 +2145,7 @@ mod tests {
         project.screens = vec![home];
         let idents = IdentMap::build(&project);
         let transitions = TransitionPlan::build(&project, &idents);
+        let overlays = OverlayPlan::default();
 
         let handled = lower_event(
             &EventAction::handler("Saved"),
@@ -1741,12 +2154,10 @@ mod tests {
             &idents,
             true,
             &transitions,
+            &overlays,
         )
         .unwrap();
-        assert_eq!(
-            handled.binding.as_deref(),
-            Some("let state = state.clone();")
-        );
+        assert_eq!(handled.bindings, vec!["let state = state.clone();"]);
         assert_eq!(handled.call, "crate::app::saved(&state)");
     }
 
@@ -1755,6 +2166,7 @@ mod tests {
         let project = Project::new("T");
         let idents = IdentMap::build(&project);
         let transitions = TransitionPlan::build(&project, &idents);
+        let overlays = OverlayPlan::default();
         let adaptive = lower_event(
             &EventAction::toggle_color_scheme(),
             "Main",
@@ -1762,9 +2174,10 @@ mod tests {
             &idents,
             true,
             &transitions,
+            &overlays,
         )
         .unwrap();
-        assert_eq!(adaptive.binding, None);
+        assert!(adaptive.bindings.is_empty());
         assert_eq!(adaptive.call, "toggle_color_scheme()");
 
         let single = lower_event(
@@ -1774,9 +2187,10 @@ mod tests {
             &idents,
             false,
             &transitions,
+            &overlays,
         )
         .unwrap();
-        assert_eq!(single.binding, None);
+        assert!(single.bindings.is_empty());
         assert_eq!(single.call, "()");
     }
 
@@ -1786,6 +2200,7 @@ mod tests {
         project.screens = vec![Screen::new("Home")];
         let idents = IdentMap::build(&project);
         let transitions = TransitionPlan::build(&project, &idents);
+        let overlays = OverlayPlan::default();
         let err = lower_event(
             &EventAction::navigate_to("Ghost"),
             "Home",
@@ -1793,6 +2208,7 @@ mod tests {
             &idents,
             true,
             &transitions,
+            &overlays,
         )
         .unwrap_err();
         assert!(
@@ -1810,6 +2226,7 @@ mod tests {
         project.screens = vec![Screen::new("Home")];
         let idents = IdentMap::build(&project);
         let transitions = TransitionPlan::build(&project, &idents);
+        let overlays = OverlayPlan::default();
         let err = lower_event(
             &EventAction::handler("Saved"),
             "Home",
@@ -1817,6 +2234,7 @@ mod tests {
             &idents,
             true,
             &transitions,
+            &overlays,
         )
         .unwrap_err();
         assert!(matches!(err, ExportError::UnresolvedHandler { .. }));

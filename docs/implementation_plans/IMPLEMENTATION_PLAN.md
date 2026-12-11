@@ -110,7 +110,7 @@ A project contains one or more **screens** — each screen is a named `WidgetNod
 - [x] `EventAction` enum: `Handler { name }` | `NavigateTo { screen }` — replaces plain string event values
 - [x] `NavMode` enum on `NavigateTo`, named by effect on the back history: `Push` (default — adds to history, gains a Back path) | `Replace` (swaps the current page, history depth unchanged) | `Reset` (clears history so this becomes the only screen — tab/section switches). Field added as `NavigateTo { screen, mode: NavMode, transition: Option<NavTransitionKind> }` with `#[serde(default, skip_serializing_if = ...)]` so existing v2 projects deserialize cleanly and re-serialize byte-stable. Maps onto `lumina-ui`'s `NavPath` operations (`push` / `replace_top` / `set_root`, and `*_with_transition` when same-pair bindings disagree). Inspector `select` controls for Target Screen, Mode, and Transition are live in `inspector.rs` and `flow_view.rs`.
 - [x] `NavTransitionKind` (`SlidePush` | `Fade` | `None`) on `Project::default_transition` and per-binding `NavigateTo::transition`, lowering cleanly to `.transition(...)`, `.transition_for(...)`, or `*_with_transition` in `export/codegen.rs`, plus `Screen::flow_position` and the visual `WorkspaceMode::Flow` graph (`src/flow_view.rs`).
-- [ ] `EventAction::NavigateBack` — pops the navigation stack (lowers to `state.nav.back()`, guard-aware, not raw `pop()`). Lets a widget event wire a Back action, not just app-drawn chrome. One variant + an inspector entry; lands with the event-wiring inspector work. (Decided in `docs/completed/export-navigation-codegen.md`.)
+- [x] `EventAction::NavigateBack` — pops the navigation stack (lowers to `state.nav.back()`, guard-aware, not raw `pop()`). Lets a widget event wire a Back action, not just app-drawn chrome. One variant + an inspector entry; lands with the event-wiring inspector work. (Decided in `docs/completed/export-navigation-codegen.md`.)
 - [x] `Project::rename_screen()` updates all `NavigateTo` references across the project
 - [x] `Project::broken_nav_refs()` detects references to non-existent screens
 - [x] `Project::start_screen()` / `start_screen_mut()` with fallback to first screen
@@ -120,11 +120,11 @@ A project contains one or more **screens** — each screen is a named `WidgetNod
 
 Screens can be **presented as overlays** — layered on top of the current screen rather than replacing it. This covers modals with custom content, bottom sheets, drawers, and full-screen overlays with translucent backdrops. See §1.14 for the full design.
 
-- [ ] `ScreenPresentation` enum on `Screen`: `Replace` (default — full page navigation), `Modal` (centered overlay with backdrop), `Sheet` (bottom sheet sliding up), `Drawer { edge: DrawerEdge }` (side panel sliding in — `DrawerEdge` is lumina-ui's *logical* `Leading`/`Trailing`/`Top`/`Bottom`, resolved LTR to a physical `Edge`, not a physical `Edge` directly), `Fullscreen` (full-screen overlay with translucent backdrop)
-- [ ] `EventAction::PresentOverlay { screen, presentation }` — presents the target screen as an overlay. If the screen has a `ScreenPresentation` set, that's used as default; the action can override it.
-- [ ] `EventAction::DismissOverlay` — dismisses the topmost overlay, returning to the underlying screen
-- [ ] `Screen::dismiss_on_backdrop: bool` (default true for Modal/Sheet) — whether tapping the backdrop auto-dismisses
-- [ ] `Project::overlay_refs()` — finds all `PresentOverlay` references across the project, analogous to `broken_nav_refs()` for navigation
+- [x] `ScreenPresentation` enum on `Screen`: `Replace` (default — full page navigation), `Modal` (centered overlay with backdrop), `Sheet` (bottom sheet sliding up), `Drawer { edge: DrawerEdgeKind, size }` (side panel sliding in — `DrawerEdgeKind` maps 1:1 to lumina-ui's *logical* `DrawerEdge` `Leading`/`Trailing`/`Top`/`Bottom`, resolved LTR to a physical `Edge`, not a physical `Edge` directly), `Fullscreen` (full-screen overlay with translucent backdrop)
+- [x] `EventAction::PresentOverlay { screen, presentation }` — presents the target screen as an overlay. If the screen has a `ScreenPresentation` set, that's used as default; the action can override it.
+- [x] `EventAction::DismissOverlay` — dismisses the topmost overlay, returning to the underlying screen
+- [x] `Screen::dismiss_on_backdrop: Option<bool>` (defaults per style: true for Modal/Sheet/Drawer, false for Fullscreen) — whether tapping the backdrop auto-dismisses
+- [x] `Project::overlay_refs()` — finds all `PresentOverlay` references across the project, analogous to `broken_nav_refs()` for navigation
 
 ### 1.2 Canvas
 
@@ -675,42 +675,42 @@ Each overlay screen has a `ScreenPresentation` that controls how it appears and 
 
 #### Canvas
 
-- [ ] **Overlay editing context**: when the active screen has a non-`Replace` presentation, the canvas composites it over the screen that would be underneath. The underlying screen renders read-only and dimmed (e.g., 40% opacity with a dark scrim), providing visual context. The overlay screen renders at full fidelity and is the editable target.
-- [ ] **Underlying screen selection**: the inspector or a canvas dropdown lets the user choose which screen appears underneath for context — defaults to the start screen. Stored as `Screen::preview_underneath: Option<String>` (not exported, design-time only).
-- [ ] **Presentation chrome**: the canvas renders the presentation style's visual affordances — backdrop dim for Modal, bottom-anchored card with drag handle for Sheet, edge-anchored panel for Drawer. These are non-editable chrome that show the user what the overlay will look like at runtime.
-- [ ] **Resize handles for overlay bounds**: Modal and Sheet overlays have draggable edges to set max width/height or detent height. Values write to the screen's presentation properties in the description format.
+- [x] **Overlay editing context**: when the active screen has a non-`Replace` presentation, the canvas composites it over the screen that would be underneath. The underlying screen renders read-only and dimmed (e.g., 40% opacity with a dark scrim), providing visual context. The overlay screen renders at full fidelity and is the editable target.
+- [x] **Underlying screen selection**: the inspector lets the user choose which screen appears underneath for context — defaults to the start screen. Stored as `Screen::preview_underneath: Option<String>` (not exported, design-time only).
+- [x] **Presentation chrome**: the canvas renders the presentation style's visual affordances — backdrop dim for Modal, bottom-anchored card with drag handle for Sheet, edge-anchored panel for Drawer. These are non-editable chrome that show the user what the overlay will look like at runtime.
+- [x] **Resize handles for overlay bounds**: Modal, Sheet, and Drawer overlays have draggable edges to set max width/height, detent height, or drawer size. Values write to the screen's presentation properties in the description format.
 
 #### Inspector
 
-- [ ] **Screen presentation editor**: when a screen is selected in the screen list (not a widget), the inspector shows a `select` for `ScreenPresentation` (Replace/Modal/Sheet/Drawer/Fullscreen). Changing it updates the canvas compositing immediately.
-- [ ] **Presentation-specific properties**: Modal shows max width/height inputs. Sheet shows detent height (fraction or px). Drawer shows edge selector and width. All presentations show `dismiss_on_backdrop` toggle.
-- [ ] **Preview-underneath picker**: `select` listing all other screens — which screen renders dimmed behind this overlay on the canvas.
+- [x] **Screen presentation editor**: when a screen is selected in the screen list (not a widget), the inspector shows a `select` for `ScreenPresentation` (Replace/Modal/Sheet/Drawer/Fullscreen). Changing it updates the canvas compositing immediately.
+- [x] **Presentation-specific properties**: Modal shows max width/height inputs. Sheet shows detent height (fraction or px) and grab-handle toggle. Drawer shows edge selector and size. All presentations show `dismiss_on_backdrop` toggle.
+- [x] **Preview-underneath picker**: `select` listing all other screens — which screen renders dimmed behind this overlay on the canvas.
 
 #### Screen List
 
-- [ ] **Overlay indicator**: screens with non-Replace presentation show a distinct icon in the screen list (e.g., a layered-rectangles icon for Modal, an upward-arrow for Sheet) so the user can distinguish pages from overlays at a glance.
-- [ ] **"Add Overlay Screen" action**: the add-screen button offers both "New Screen" (Replace) and "New Overlay Screen" (defaults to Modal). Sets `ScreenPresentation` and provides a sensible default root — e.g., a Panel with title label and close button for Modal, a VStack with drag handle for Sheet.
+- [x] **Overlay indicator**: screens with non-Replace presentation show a distinct icon in the screen list (layered-rectangles icon for Modal, bottom-sheet icon for Sheet, edge-panel icon for Drawer, corners icon for Fullscreen) so the user can distinguish pages from overlays at a glance.
+- [x] **"Add Overlay Screen" action**: the screen list offers both `+ Screen` (Replace) and `+ Overlay` (defaults to Modal, plus context-menu "Add Overlay Screen"). Sets `ScreenPresentation` and provides a sensible default root with title label and Close button wired to `DismissOverlay`.
 
 #### Event Wiring
 
-- [ ] **PresentOverlay action**: in the event wiring inspector, when an event is bound, the user can choose `PresentOverlay` as the action type (alongside `Handler` and `NavigateTo`). Shows a `select` listing all overlay-presentable screens. The presentation style comes from the target screen's `ScreenPresentation` but can be overridden per-action.
-- [ ] **DismissOverlay action**: a separate action type that pops the topmost overlay. Typically wired to a close button or cancel action inside the overlay screen.
-- [ ] **Dismiss-on-backdrop**: overlay screens with `dismiss_on_backdrop: true` auto-dismiss when the backdrop is tapped — no explicit event wiring needed.
+- [x] **PresentOverlay action**: in the event wiring inspector, when an event is bound, the user can choose `Present Overlay` as the action type (alongside `Handler`, `Navigate to Screen`, `Navigate Back`, and `Dismiss Overlay`). Shows a `select` listing overlay screens first (and all project screens). The presentation style comes from the target screen's `ScreenPresentation` and can be overridden per-action.
+- [x] **DismissOverlay action**: a separate action type that pops the topmost overlay. Typically wired to a close button or cancel action inside the overlay screen.
+- [x] **Dismiss-on-backdrop**: overlay screens with `dismiss_on_backdrop: true` auto-dismiss when the backdrop is tapped — no explicit event wiring needed.
 
 #### Live Preview (§1.11 integration)
 
-- [ ] **Overlay stack**: preview mode maintains an overlay stack. `PresentOverlay` pushes; `DismissOverlay` and backdrop tap pop. Multiple overlays can stack (e.g., a confirmation dialog over a settings sheet).
-- [ ] **Presentation animations**: overlays animate in/out — fade + scale for Modal, slide-up for Sheet, slide-from-edge for Drawer. Uses lumina's spring-based transition system.
-- [ ] **Backdrop interaction**: tapping the dimmed backdrop dismisses the overlay (if `dismiss_on_backdrop` is true). Sheet supports swipe-down-to-dismiss gesture.
+- [x] **Overlay stack**: preview mode maintains an overlay stack. `PresentOverlay` pushes; `DismissOverlay` and backdrop tap pop. Multiple overlays can stack (e.g., a confirmation modal over a settings sheet).
+- [x] **Presentation animations**: overlays animate in/out — fade + scale for Modal, slide-up for Sheet, slide-from-edge for Drawer, fade for Fullscreen. Uses lumina's spring-based `ChildAnimation` + `ViewTransition` system.
+- [x] **Backdrop interaction**: tapping the dimmed backdrop dismisses the overlay (if `dismiss_on_backdrop` is true). Sheet and Drawer support swipe-to-dismiss gestures.
 
 #### Export (§1.5 integration)
 
 Overlays compile down to lumina-ui's presentation primitives (`../lumina-ui/docs/completed/NAVIGATION_PLAN.md`) — the builder's `ScreenPresentation` maps 1:1 onto lumina-ui's `Presentation`. None of the backdrop, transition, stacking, or dismiss-gesture logic is generated; the builder only emits the modifier calls and the visibility state they bind to.
 
-- [ ] **Overlay state in AppState**: each overlay-presentable screen gets a `Signal<bool>` visibility cell in `AppState` (e.g. `settings_sheet_visible: Signal<bool>`). Stacking multiple overlays is handled by the presentation layer's overlay z-ordering, not a generated `Vec<Screen>`.
-- [ ] **Overlay rendering**: exported `view()` chains one presentation modifier onto the `NavigationStack` content per overlay screen, bound to that screen's visibility signal and content `{name}_view`. The sugar modifiers — `.modal(&vis, ..)` / `.sheet(&vis, ..)` / `.fullscreen_cover(&vis, ..)` / `.drawer(edge, &vis, ..)` — take **no** `Presentation` argument; they use lumina-ui's per-style defaults (and `.drawer`'s logical `DrawerEdge` comes *before* the signal). When the screen's `ScreenPresentation` carries non-default properties (modal max width/height, sheet detents, drawer size), codegen instead emits the general form `.present(&vis, Presentation::… { … }, || {name}_view(state))`, which is the only entry point that accepts a configured `Presentation`.
-- [ ] **PresentOverlay / DismissOverlay wiring**: lower to direct `state.<s>_visible.set(true)` / `.set(false)` calls in the triggering widget's event closure (not `update()` arms — the same direct-not-message treatment as navigation, §1.5). Backdrop-tap and swipe dismiss are handled inside the primitive; codegen wires its `on_dismiss` back to the same signal so all dismiss paths converge.
-- [ ] **Presentation-specific export**: `ScreenPresentation` maps directly to lumina-ui `Presentation` — Modal→`Presentation::Modal { max_width, max_height }`, Sheet→`Presentation::Sheet { detents, initial, grabber }`, `Drawer { edge }`→`Presentation::Drawer { edge: DrawerEdge, size }`, Fullscreen→`Presentation::Fullscreen`. Presentation properties (detents, max size, edge, width) carry straight through as field values.
+- [x] **Overlay state in `UiState`**: each overlay-presentable screen gets a `Signal<bool>` visibility cell in `UiState` (e.g. `state.ui.settings_sheet_visible: Signal<bool>`), and an optional `Signal<Presentation>` when a `PresentOverlay` action overrides its presentation style. Stacking multiple overlays is handled by the presentation layer's overlay z-ordering, not a generated `Vec<Screen>`.
+- [x] **Overlay rendering**: exported `view()` chains one presentation modifier onto the `NavigationStack` content per overlay screen, bound to that screen's visibility signal and content `{name}_view`. Sugar modifiers (`.modal`, `.sheet`, `.fullscreen_cover`, `.drawer`) emit when style defaults match; custom presentation properties emit `.present(&state.ui.<vis>, Presentation::…, || {name}_view(&state))`; non-default `dismiss_on_backdrop` emits `.child(Presented::new(…).dismiss_on_backdrop(…).build())`. Pure overlay screens are omitted from `enum Screen` so exported crates stay free of dead-code warnings.
+- [x] **PresentOverlay / DismissOverlay wiring**: lower to direct `vis.set(true)` / `vis.set(false)` calls in the triggering widget's event closure (plus `pres.set(…)` when overriding presentation). Backdrop-tap, Escape, and swipe dismiss are handled natively by `lumina-ui`'s presentation layer.
+- [x] **Presentation-specific export**: `ScreenPresentation` maps directly to lumina-ui `Presentation` — Modal→`Presentation::Modal { max_width, max_height }`, Sheet→`Presentation::Sheet { detents, initial, grabber }`, `Drawer { edge, size }`→`Presentation::drawer(DrawerEdge::…, size)`, Fullscreen→`Presentation::Fullscreen`.
 
 #### Interactions with Other Sections
 

@@ -851,11 +851,321 @@ impl NavTransitionKind {
     }
 }
 
+/// The logical edge a [`ScreenPresentation::Drawer`] slides in from.
+///
+/// Maps 1:1 to `lumina_ui::DrawerEdge`. `Leading` / `Trailing` resolve to
+/// left / right in LTR layouts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DrawerEdgeKind {
+    #[default]
+    Leading,
+    Trailing,
+    Top,
+    Bottom,
+}
+
+impl DrawerEdgeKind {
+    pub const ALL: [Self; 4] = [Self::Leading, Self::Trailing, Self::Top, Self::Bottom];
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Leading => 0,
+            Self::Trailing => 1,
+            Self::Top => 2,
+            Self::Bottom => 3,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Leading => "Leading (Left)",
+            Self::Trailing => "Trailing (Right)",
+            Self::Top => "Top",
+            Self::Bottom => "Bottom",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Leading => "Leading",
+            Self::Trailing => "Trailing",
+            Self::Top => "Top",
+            Self::Bottom => "Bottom",
+        }
+    }
+
+    pub fn is_horizontal(self) -> bool {
+        matches!(self, Self::Leading | Self::Trailing)
+    }
+
+    pub fn to_ui(self) -> lumina_ui::DrawerEdge {
+        match self {
+            Self::Leading => lumina_ui::DrawerEdge::Leading,
+            Self::Trailing => lumina_ui::DrawerEdge::Trailing,
+            Self::Top => lumina_ui::DrawerEdge::Top,
+            Self::Bottom => lumina_ui::DrawerEdge::Bottom,
+        }
+    }
+
+    pub fn rust_expr(self) -> &'static str {
+        match self {
+            Self::Leading => "DrawerEdge::Leading",
+            Self::Trailing => "DrawerEdge::Trailing",
+            Self::Top => "DrawerEdge::Top",
+            Self::Bottom => "DrawerEdge::Bottom",
+        }
+    }
+}
+
+/// Rest height for a [`ScreenPresentation::Sheet`], measured from the bottom.
+///
+/// Maps 1:1 to `lumina_ui::Detent`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum SheetDetent {
+    /// Fraction of the viewport height in `(0.0, 1.0]`.
+    Fraction(f32),
+    /// Fixed height in logical pixels.
+    Height(f32),
+}
+
+impl SheetDetent {
+    pub fn resolve(self, viewport_height: f32) -> f32 {
+        match self {
+            Self::Fraction(f) => f.clamp(0.0, 1.0) * viewport_height,
+            Self::Height(h) => h.min(viewport_height).max(0.0),
+        }
+    }
+
+    pub fn to_ui(self) -> lumina_ui::Detent {
+        match self {
+            Self::Fraction(f) => lumina_ui::Detent::Fraction(f),
+            Self::Height(h) => lumina_ui::Detent::Height(h),
+        }
+    }
+
+    pub fn rust_expr(self) -> String {
+        match self {
+            Self::Fraction(f) => format!("Detent::Fraction({f:?})"),
+            Self::Height(h) => format!("Detent::Height({h:?})"),
+        }
+    }
+}
+
+/// Default drawer thickness in logical pixels (matches `lumina-ui`).
+pub const DEFAULT_DRAWER_SIZE: f32 = 280.0;
+
+fn default_drawer_size() -> f32 {
+    DEFAULT_DRAWER_SIZE
+}
+
+/// How a screen is presented at runtime — full-page navigation (`Replace`) or
+/// an overlay layered over the active screen (§1.14).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(tag = "style", rename_all = "snake_case")]
+pub enum ScreenPresentation {
+    /// Full-page navigation (default).
+    #[default]
+    Replace,
+    /// Centered overlay card with a dimmed backdrop.
+    Modal {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_width: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_height: Option<f32>,
+    },
+    /// Bottom sheet sliding up from the bottom edge.
+    Sheet {
+        /// Optional custom detent height; `None` uses lumina-ui's default
+        /// two-detent sheet (Medium 50% / Large 92%).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detent: Option<SheetDetent>,
+        /// Whether to draw the top grab handle (default `true`).
+        #[serde(default = "default_true", skip_serializing_if = "is_true")]
+        grabber: bool,
+    },
+    /// Side panel sliding in from a logical screen edge.
+    Drawer {
+        #[serde(default)]
+        edge: DrawerEdgeKind,
+        /// Drawer thickness in logical pixels (width for Leading/Trailing,
+        /// height for Top/Bottom).
+        #[serde(default = "default_drawer_size")]
+        size: f32,
+    },
+    /// Full-viewport overlay with a translucent backdrop (explicit dismiss by default).
+    Fullscreen,
+}
+
+impl ScreenPresentation {
+    pub fn modal() -> Self {
+        Self::Modal {
+            max_width: None,
+            max_height: None,
+        }
+    }
+
+    pub fn sheet() -> Self {
+        Self::Sheet {
+            detent: None,
+            grabber: true,
+        }
+    }
+
+    pub fn drawer(edge: DrawerEdgeKind, size: f32) -> Self {
+        Self::Drawer { edge, size }
+    }
+
+    pub fn is_replace(&self) -> bool {
+        matches!(self, Self::Replace)
+    }
+
+    pub fn is_overlay(&self) -> bool {
+        !self.is_replace()
+    }
+
+    pub fn style_index(&self) -> usize {
+        match self {
+            Self::Replace => 0,
+            Self::Modal { .. } => 1,
+            Self::Sheet { .. } => 2,
+            Self::Drawer { .. } => 3,
+            Self::Fullscreen => 4,
+        }
+    }
+
+    pub fn style_label(&self) -> &'static str {
+        match self {
+            Self::Replace => "Page (Replace)",
+            Self::Modal { .. } => "Modal",
+            Self::Sheet { .. } => "Sheet",
+            Self::Drawer { .. } => "Drawer",
+            Self::Fullscreen => "Fullscreen",
+        }
+    }
+
+    pub fn short_badge(&self) -> Option<&'static str> {
+        match self {
+            Self::Replace => None,
+            Self::Modal { .. } => Some("Modal"),
+            Self::Sheet { .. } => Some("Sheet"),
+            Self::Drawer { .. } => Some("Drawer"),
+            Self::Fullscreen => Some("Full"),
+        }
+    }
+
+    /// Style-default backdrop dismiss behavior (matches `lumina_ui::Presentation`).
+    pub fn default_dismiss_on_backdrop(&self) -> bool {
+        !matches!(self, Self::Replace | Self::Fullscreen)
+    }
+
+    /// Scrim opacity matching `lumina_ui::Presentation::default_backdrop`.
+    pub fn backdrop_scrim_alpha(&self) -> f32 {
+        match self {
+            Self::Replace => 0.0,
+            Self::Modal { .. } => 0.5,
+            Self::Sheet { .. } | Self::Drawer { .. } => 0.4,
+            Self::Fullscreen => 0.2,
+        }
+    }
+
+    /// Whether this overlay presentation uses lumina-ui's exact sugar-modifier
+    /// defaults (`.modal`, `.sheet`, `.drawer`, `.fullscreen_cover`).
+    pub fn uses_sugar_defaults(&self) -> bool {
+        match self {
+            Self::Replace => false,
+            Self::Modal {
+                max_width,
+                max_height,
+            } => max_width.is_none() && max_height.is_none(),
+            Self::Sheet { detent, grabber } => detent.is_none() && *grabber,
+            Self::Drawer { size, .. } => (*size - DEFAULT_DRAWER_SIZE).abs() < 0.01,
+            Self::Fullscreen => true,
+        }
+    }
+
+    /// Converts an overlay presentation to `lumina_ui::Presentation`.
+    /// `Replace` falls back to `Presentation::modal()`.
+    pub fn to_ui(&self) -> lumina_ui::Presentation {
+        match self {
+            Self::Replace => lumina_ui::Presentation::modal(),
+            Self::Modal {
+                max_width,
+                max_height,
+            } => lumina_ui::Presentation::Modal {
+                max_width: *max_width,
+                max_height: *max_height,
+            },
+            Self::Sheet { detent, grabber } => match detent {
+                None if *grabber => lumina_ui::Presentation::sheet(),
+                None => lumina_ui::Presentation::Sheet {
+                    detents: vec![lumina_ui::Detent::MEDIUM, lumina_ui::Detent::LARGE],
+                    initial: 0,
+                    grabber: false,
+                },
+                Some(d) => lumina_ui::Presentation::Sheet {
+                    detents: vec![d.to_ui()],
+                    initial: 0,
+                    grabber: *grabber,
+                },
+            },
+            Self::Drawer { edge, size } => lumina_ui::Presentation::Drawer {
+                edge: edge.to_ui(),
+                size: *size,
+            },
+            Self::Fullscreen => lumina_ui::Presentation::Fullscreen,
+        }
+    }
+
+    /// Rust source expression constructing the equivalent `lumina_ui::Presentation`.
+    pub fn rust_expr(&self) -> String {
+        match self {
+            Self::Replace
+            | Self::Modal {
+                max_width: None,
+                max_height: None,
+            } => "Presentation::modal()".to_string(),
+            Self::Modal {
+                max_width,
+                max_height,
+            } => {
+                let mw = match max_width {
+                    Some(v) => format!("Some({v:?})"),
+                    None => "None".to_string(),
+                };
+                let mh = match max_height {
+                    Some(v) => format!("Some({v:?})"),
+                    None => "None".to_string(),
+                };
+                format!("Presentation::Modal {{ max_width: {mw}, max_height: {mh} }}")
+            }
+            Self::Sheet {
+                detent: None,
+                grabber: true,
+            } => "Presentation::sheet()".to_string(),
+            Self::Sheet { detent, grabber } => {
+                let detents = match detent {
+                    None => "vec![Detent::MEDIUM, Detent::LARGE]".to_string(),
+                    Some(d) => format!("vec![{}]", d.rust_expr()),
+                };
+                format!(
+                    "Presentation::Sheet {{ detents: {detents}, initial: 0, grabber: {grabber} }}"
+                )
+            }
+            Self::Drawer { edge, size } => {
+                format!("Presentation::drawer({}, {size:?})", edge.rust_expr())
+            }
+            Self::Fullscreen => "Presentation::Fullscreen".to_string(),
+        }
+    }
+}
+
 /// What happens when a widget event fires.
 ///
-/// Each widget can bind events (e.g., `on_click`) to either a **named handler**
-/// (a function the user fills in, in the exported `app.rs`) or a **navigation**
-/// (switches to another screen).
+/// Each widget can bind events (e.g., `on_click`) to a **named handler**,
+/// a **screen navigation** (`NavigateTo` / `NavigateBack`), an **overlay
+/// presentation** (`PresentOverlay` / `DismissOverlay`), or a theme toggle.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EventAction {
@@ -877,6 +1187,24 @@ pub enum EventAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transition: Option<NavTransitionKind>,
     },
+
+    /// Pops the navigation stack (guard-aware `state.nav.back()`).
+    NavigateBack,
+
+    /// Presents a target screen as an overlay (§1.14).
+    ///
+    /// When `presentation` is `None`, uses the target screen's configured
+    /// [`ScreenPresentation`] (falling back to `Modal` if the target is
+    /// `Replace`). When `Some`, overrides the presentation style for this
+    /// trigger.
+    PresentOverlay {
+        screen: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        presentation: Option<ScreenPresentation>,
+    },
+
+    /// Dismisses the active/topmost overlay screen (§1.14).
+    DismissOverlay,
 
     /// Toggles the exported app between its Light and Dark themes via
     /// `lumina_ui::toggle_color_scheme()`. Only active when the project's
@@ -926,6 +1254,34 @@ impl EventAction {
         }
     }
 
+    /// Convenience constructor for a guard-aware navigation back action.
+    pub fn navigate_back() -> Self {
+        Self::NavigateBack
+    }
+
+    /// Convenience constructor for presenting a screen as an overlay using its
+    /// configured [`ScreenPresentation`].
+    pub fn present_overlay(screen: &str) -> Self {
+        Self::PresentOverlay {
+            screen: screen.to_string(),
+            presentation: None,
+        }
+    }
+
+    /// Convenience constructor for presenting a screen as an overlay with an
+    /// explicit presentation style override.
+    pub fn present_overlay_as(screen: &str, presentation: Option<ScreenPresentation>) -> Self {
+        Self::PresentOverlay {
+            screen: screen.to_string(),
+            presentation,
+        }
+    }
+
+    /// Convenience constructor for dismissing the topmost overlay.
+    pub fn dismiss_overlay() -> Self {
+        Self::DismissOverlay
+    }
+
     /// Convenience constructor for a Light/Dark scheme toggle action.
     pub fn toggle_color_scheme() -> Self {
         Self::ToggleColorScheme
@@ -960,6 +1316,18 @@ impl std::fmt::Display for EventAction {
                     write!(f, "\u{2192} {screen} ({})", qualifiers.join(", "))
                 }
             }
+            EventAction::NavigateBack => write!(f, "\u{2190} Back"),
+            EventAction::PresentOverlay {
+                screen,
+                presentation,
+            } => match presentation
+                .as_ref()
+                .and_then(ScreenPresentation::short_badge)
+            {
+                Some(badge) => write!(f, "\u{229E} {screen} ({badge})"),
+                None => write!(f, "\u{229E} {screen}"),
+            },
+            EventAction::DismissOverlay => write!(f, "\u{2715} Dismiss Overlay"),
             EventAction::ToggleColorScheme => write!(f, "Toggle Light / Dark"),
         }
     }
@@ -2338,6 +2706,21 @@ pub struct Screen {
     /// `None` uses the deterministic BFS auto-layout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow_position: Option<[f32; 2]>,
+
+    /// Presentation style for this screen (`Replace` = full page, others = overlay §1.14).
+    #[serde(default, skip_serializing_if = "ScreenPresentation::is_replace")]
+    pub presentation: ScreenPresentation,
+
+    /// Whether tapping the dimmed backdrop dismisses this overlay screen.
+    /// `None` uses the presentation style's default (`true` for Modal/Sheet/Drawer,
+    /// `false` for Fullscreen).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dismiss_on_backdrop: Option<bool>,
+
+    /// Design-time only: which screen renders dimmed underneath this overlay on
+    /// the canvas. `None` defaults to the project's start screen. Not exported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_underneath: Option<String>,
 }
 
 fn default_screen_width() -> f32 {
@@ -2358,6 +2741,9 @@ impl Screen {
             width: default_screen_width(),
             height: default_screen_height(),
             flow_position: None,
+            presentation: ScreenPresentation::Replace,
+            dismiss_on_backdrop: None,
+            preview_underneath: None,
         }
     }
 
@@ -2367,6 +2753,90 @@ impl Screen {
             is_start: true,
             ..Self::new(name)
         }
+    }
+
+    /// Creates a new overlay screen with the given [`ScreenPresentation`] and a
+    /// sensible starter widget tree (header with title + Dismiss button + body).
+    pub fn new_overlay(name: &str, presentation: ScreenPresentation) -> Self {
+        let mut close_btn = WidgetNode::new(Widget::Button {
+            text: "Close".to_string(),
+            variant: ButtonVariant::Ghost,
+        })
+        .with_name("Close Button");
+        close_btn
+            .events
+            .insert("on_click".to_string(), EventAction::dismiss_overlay());
+
+        let header = WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+            .with_name("Overlay Header")
+            .with_style(NodeStyle {
+                width: Some(Dimension::Percent(100.0)),
+                ..Default::default()
+            })
+            .with_children(vec![
+                WidgetNode::new(Widget::Label {
+                    text: name.to_string(),
+                })
+                .with_name("Title")
+                .with_style(NodeStyle {
+                    font_weight: Some(FontWeight::Bold),
+                    text_tier: Some(TextTier::Subheading),
+                    ..Default::default()
+                }),
+                WidgetNode::new(Widget::Spacer { min_size: None }),
+                close_btn,
+            ]);
+
+        let body = WidgetNode::new(Widget::Label {
+            text: "Add overlay content here.".to_string(),
+        })
+        .with_name("Description")
+        .with_style(NodeStyle {
+            text_tier: Some(TextTier::Body),
+            ..Default::default()
+        });
+
+        let root = match &presentation {
+            ScreenPresentation::Sheet { .. } => WidgetNode::new(Widget::VStack { gap: Some(12.0) })
+                .with_style(NodeStyle {
+                    width: Some(Dimension::Percent(100.0)),
+                    padding: Some(Edges::Uniform(16.0)),
+                    ..Default::default()
+                })
+                .with_children(vec![header, body]),
+            _ => WidgetNode::new(Widget::Panel { glass: None })
+                .with_style(NodeStyle {
+                    width: Some(Dimension::Percent(100.0)),
+                    padding: Some(Edges::Uniform(16.0)),
+                    corner_radius: Some(12.0),
+                    ..Default::default()
+                })
+                .with_children(vec![header, body]),
+        };
+
+        Self {
+            name: name.to_string(),
+            root,
+            is_start: false,
+            width: default_screen_width(),
+            height: default_screen_height(),
+            flow_position: None,
+            presentation,
+            dismiss_on_backdrop: None,
+            preview_underneath: None,
+        }
+    }
+
+    /// Whether this screen is presented as an overlay (non-`Replace`).
+    pub fn is_overlay(&self) -> bool {
+        self.presentation.is_overlay()
+    }
+
+    /// Effective backdrop-tap dismiss policy: explicit override if set,
+    /// otherwise the presentation style's default.
+    pub fn effective_dismiss_on_backdrop(&self) -> bool {
+        self.dismiss_on_backdrop
+            .unwrap_or_else(|| self.presentation.default_dismiss_on_backdrop())
     }
 }
 
@@ -3000,7 +3470,8 @@ impl Project {
         self.screens.iter().find(|s| s.name == name)
     }
 
-    /// Renames a screen and updates all `NavigateTo` references across the project.
+    /// Renames a screen and updates all `NavigateTo`, `PresentOverlay`, and
+    /// `preview_underneath` references across the project.
     /// Returns `false` if the old name wasn't found.
     pub fn rename_screen(&mut self, old_name: &str, new_name: &str) -> bool {
         let found = self.screens.iter_mut().any(|s| {
@@ -3014,14 +3485,17 @@ impl Project {
         if !found {
             return false;
         }
-        // Update all NavigateTo references
+        // Update all NavigateTo / PresentOverlay / preview_underneath references
         for screen in &mut self.screens {
+            if screen.preview_underneath.as_deref() == Some(old_name) {
+                screen.preview_underneath = Some(new_name.to_string());
+            }
             update_nav_refs(&mut screen.root, old_name, new_name);
         }
         true
     }
 
-    /// Returns all navigation references that point to non-existent screens.
+    /// Returns all navigation references (`NavigateTo`) that point to non-existent screens.
     pub fn broken_nav_refs(&self) -> Vec<BrokenNavRef> {
         let screen_names: HashSet<&str> = self.screens.iter().map(|s| s.name.as_str()).collect();
         let mut broken = Vec::new();
@@ -3029,6 +3503,88 @@ impl Project {
             collect_broken_refs(&screen.name, &screen.root, &screen_names, &mut broken);
         }
         broken
+    }
+
+    /// Returns all `EventAction::PresentOverlay` references across the project
+    /// in deterministic tree order, analogous to [`nav_edges`](Self::nav_edges)
+    /// and [`broken_nav_refs`](Self::broken_nav_refs).
+    pub fn overlay_refs(&self) -> Vec<OverlayRef> {
+        let mut refs = Vec::new();
+        for (screen_idx, screen) in self.screens.iter().enumerate() {
+            collect_overlay_refs(
+                screen_idx,
+                &screen.name,
+                &screen.root,
+                &self.screens,
+                &mut refs,
+            );
+        }
+        refs
+    }
+
+    /// Returns all `PresentOverlay` references that target a non-existent screen.
+    pub fn broken_overlay_refs(&self) -> Vec<BrokenNavRef> {
+        self.overlay_refs()
+            .into_iter()
+            .filter(|r| r.target_screen_idx.is_none())
+            .map(|r| BrokenNavRef {
+                source_screen: r.source_screen_name,
+                node_id: r.source_node_id,
+                event_name: r.event_name,
+                target_screen: r.target_screen_name,
+            })
+            .collect()
+    }
+
+    /// Design lint (§1.8 / §1.14): returns names of overlay screens that have
+    /// no dismiss path (`effective_dismiss_on_backdrop() == false` and no
+    /// visible `EventAction::DismissOverlay` wired inside them).
+    pub fn overlay_screens_without_dismiss(&self) -> Vec<String> {
+        self.screens
+            .iter()
+            .filter(|s| {
+                s.is_overlay()
+                    && !s.effective_dismiss_on_backdrop()
+                    && !subtree_has_visible_dismiss(&s.root)
+            })
+            .map(|s| s.name.clone())
+            .collect()
+    }
+
+    /// Resolves which screen index should render dimmed underneath the overlay
+    /// screen at `screen_idx` on the canvas (or as the base page when launching
+    /// Live Preview directly on an overlay screen).
+    ///
+    /// Order: explicit `preview_underneath` (if present and != `screen_idx`) →
+    /// project's start screen (if != `screen_idx`) → first non-overlay screen
+    /// != `screen_idx` → first other screen != `screen_idx`.
+    pub fn resolve_preview_underneath(&self, screen_idx: usize) -> Option<usize> {
+        let screen = self.screens.get(screen_idx)?;
+        if let Some(ref name) = screen.preview_underneath
+            && let Some(idx) = self.screens.iter().position(|s| s.name == *name)
+            && idx != screen_idx
+        {
+            return Some(idx);
+        }
+        if let Some(start_idx) = self.screens.iter().position(|s| s.is_start)
+            && start_idx != screen_idx
+        {
+            return Some(start_idx);
+        }
+        if let Some(page_idx) = self
+            .screens
+            .iter()
+            .enumerate()
+            .find(|&(i, s)| i != screen_idx && !s.is_overlay())
+            .map(|(i, _)| i)
+        {
+            return Some(page_idx);
+        }
+        self.screens
+            .iter()
+            .enumerate()
+            .find(|&(i, _)| i != screen_idx)
+            .map(|(i, _)| i)
     }
 
     /// Returns `(screen_name, node_name, event_name)` for any widget carrying
@@ -3446,13 +4002,94 @@ pub struct BrokenNavRef {
     pub target_screen: String,
 }
 
-/// Recursively updates `NavigateTo` references in a widget tree.
+/// One `EventAction::PresentOverlay` binding projected as a directed reference.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OverlayRef {
+    pub source_screen_idx: usize,
+    pub source_screen_name: String,
+    pub source_node_id: String,
+    pub source_widget_label: String,
+    pub event_name: String,
+    pub target_screen_name: String,
+    pub target_screen_idx: Option<usize>,
+    pub presentation_override: Option<ScreenPresentation>,
+    pub effective_presentation: ScreenPresentation,
+}
+
+fn collect_overlay_refs(
+    source_screen_idx: usize,
+    source_screen_name: &str,
+    node: &WidgetNode,
+    screens: &[Screen],
+    out: &mut Vec<OverlayRef>,
+) {
+    for (event_name, action) in &node.events {
+        if let EventAction::PresentOverlay {
+            screen,
+            presentation,
+        } = action
+        {
+            let target_screen_idx = screens.iter().position(|s| s.name == *screen);
+            let target_pres = target_screen_idx
+                .and_then(|i| screens.get(i))
+                .map(|s| s.presentation.clone())
+                .filter(ScreenPresentation::is_overlay)
+                .unwrap_or_else(ScreenPresentation::modal);
+            let effective_presentation = presentation
+                .clone()
+                .filter(ScreenPresentation::is_overlay)
+                .unwrap_or(target_pres);
+            let searchable = node.widget.searchable_text();
+            let widget_label = node
+                .name
+                .clone()
+                .or_else(|| {
+                    let t = searchable.trim();
+                    (!t.is_empty()).then(|| t.to_string())
+                })
+                .unwrap_or_else(|| node.widget.type_name().to_string());
+            out.push(OverlayRef {
+                source_screen_idx,
+                source_screen_name: source_screen_name.to_string(),
+                source_node_id: node.id.0.clone(),
+                source_widget_label: widget_label,
+                event_name: event_name.clone(),
+                target_screen_name: screen.clone(),
+                target_screen_idx,
+                presentation_override: presentation.clone(),
+                effective_presentation,
+            });
+        }
+    }
+    for child in &node.children {
+        collect_overlay_refs(source_screen_idx, source_screen_name, child, screens, out);
+    }
+}
+
+fn subtree_has_visible_dismiss(node: &WidgetNode) -> bool {
+    if node.hidden {
+        return false;
+    }
+    if node
+        .events
+        .values()
+        .any(|a| matches!(a, EventAction::DismissOverlay))
+    {
+        return true;
+    }
+    node.children.iter().any(subtree_has_visible_dismiss)
+}
+
+/// Recursively updates `NavigateTo` and `PresentOverlay` references in a widget tree.
 fn update_nav_refs(node: &mut WidgetNode, old_name: &str, new_name: &str) {
     for action in node.events.values_mut() {
-        if let EventAction::NavigateTo { screen, .. } = action
-            && screen == old_name
-        {
-            *screen = new_name.to_string();
+        match action {
+            EventAction::NavigateTo { screen, .. } | EventAction::PresentOverlay { screen, .. }
+                if screen == old_name =>
+            {
+                *screen = new_name.to_string();
+            }
+            _ => {}
         }
     }
     for child in &mut node.children {
@@ -4791,5 +5428,125 @@ mod tests {
                 .any(|l| l.event == "DeleteItem" && l.message.contains("no confirmation guard")),
             "expected unguarded destructive event info: {lints:?}"
         );
+    }
+
+    #[test]
+    fn screen_presentation_and_overlay_actions_serde_roundtrip() {
+        // Default Replace screen omits overlay fields from JSON (v2 byte stability).
+        let page = Screen::start("Home");
+        let page_json = serde_json::to_string(&page).unwrap();
+        assert!(!page_json.contains("presentation"));
+        assert!(!page_json.contains("dismiss_on_backdrop"));
+        assert!(!page_json.contains("preview_underneath"));
+
+        // Every presentation variant round-trips cleanly.
+        let variants = [
+            ScreenPresentation::Replace,
+            ScreenPresentation::modal(),
+            ScreenPresentation::Modal {
+                max_width: Some(420.0),
+                max_height: Some(360.0),
+            },
+            ScreenPresentation::sheet(),
+            ScreenPresentation::Sheet {
+                detent: Some(SheetDetent::Fraction(0.65)),
+                grabber: false,
+            },
+            ScreenPresentation::Sheet {
+                detent: Some(SheetDetent::Height(320.0)),
+                grabber: true,
+            },
+            ScreenPresentation::drawer(DrawerEdgeKind::Trailing, 300.0),
+            ScreenPresentation::Fullscreen,
+        ];
+        for pres in variants {
+            let json = serde_json::to_string(&pres).unwrap();
+            let back: ScreenPresentation = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, pres);
+        }
+
+        // New EventAction variants round-trip and format cleanly.
+        let actions = [
+            EventAction::navigate_back(),
+            EventAction::present_overlay("SettingsSheet"),
+            EventAction::present_overlay_as(
+                "Details",
+                Some(ScreenPresentation::drawer(DrawerEdgeKind::Leading, 280.0)),
+            ),
+            EventAction::dismiss_overlay(),
+        ];
+        for act in actions {
+            let json = serde_json::to_string(&act).unwrap();
+            let back: EventAction = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, act);
+        }
+        assert_eq!(EventAction::navigate_back().to_string(), "\u{2190} Back");
+        assert_eq!(
+            EventAction::present_overlay("Filters").to_string(),
+            "\u{229E} Filters"
+        );
+        assert_eq!(
+            EventAction::dismiss_overlay().to_string(),
+            "\u{2715} Dismiss Overlay"
+        );
+    }
+
+    #[test]
+    fn overlay_refs_rename_underneath_and_dismiss_lint() {
+        let mut proj = Project::new("Overlays");
+        let mut home = Screen::start("Home");
+        let mut open_btn = WidgetNode::new(Widget::Button {
+            text: "Open Sheet".to_string(),
+            variant: ButtonVariant::Primary,
+        });
+        open_btn
+            .events
+            .insert("on_click".into(), EventAction::present_overlay("Filters"));
+        let mut broken_btn = WidgetNode::new(Widget::Button {
+            text: "Ghost".to_string(),
+            variant: ButtonVariant::Ghost,
+        });
+        broken_btn
+            .events
+            .insert("on_click".into(), EventAction::present_overlay("Missing"));
+        home.root.children.push(open_btn);
+        home.root.children.push(broken_btn);
+
+        let mut sheet = Screen::new_overlay("Filters", ScreenPresentation::sheet());
+        sheet.preview_underneath = Some("Home".to_string());
+
+        // Fullscreen overlay without backdrop dismiss and without DismissOverlay button → flagged.
+        let mut locked = Screen::new("Onboarding");
+        locked.presentation = ScreenPresentation::Fullscreen;
+
+        proj.screens = vec![home, sheet, locked];
+
+        // Overlay refs + broken refs
+        let refs = proj.overlay_refs();
+        assert_eq!(refs.len(), 2);
+        assert_eq!(refs[0].target_screen_idx, Some(1));
+        assert_eq!(refs[1].target_screen_idx, None);
+        let broken = proj.broken_overlay_refs();
+        assert_eq!(broken.len(), 1);
+        assert_eq!(broken[0].target_screen, "Missing");
+
+        // Design lint catches Onboarding (no dismiss path) but not Filters (has Close button + backdrop).
+        assert_eq!(
+            proj.overlay_screens_without_dismiss(),
+            vec!["Onboarding".to_string()]
+        );
+
+        // Renaming Filters updates PresentOverlay; renaming Home updates preview_underneath.
+        assert!(proj.rename_screen("Filters", "FilterSheet"));
+        assert!(proj.rename_screen("Home", "Dashboard"));
+        assert_eq!(
+            proj.screens[0].root.children[0].events.get("on_click"),
+            Some(&EventAction::present_overlay("FilterSheet"))
+        );
+        assert_eq!(
+            proj.screens[1].preview_underneath.as_deref(),
+            Some("Dashboard")
+        );
+        assert_eq!(proj.resolve_preview_underneath(1), Some(0));
     }
 }
