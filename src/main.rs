@@ -9,6 +9,7 @@ mod asset_sidebar;
 mod assets;
 mod autosave;
 mod canvas;
+mod custom_widgets;
 mod description;
 mod edit;
 mod export;
@@ -649,6 +650,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 last_app = None;
             }
+
+            ws.sync_custom_widgets();
         }
     });
 

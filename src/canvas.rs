@@ -543,6 +543,12 @@ pub struct CanvasState {
 
     /// Active OS file drop hover indicator (filename being dragged over window).
     pub file_drop_hover: Signal<Option<String>>,
+
+    /// Shared custom widget manifest registry (§1.12).
+    pub custom_widgets: Rc<RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
+
+    /// Revision signal bumped when custom widget manifests reload.
+    pub custom_widgets_revision: Signal<u64>,
 }
 
 impl CanvasState {
@@ -583,7 +589,22 @@ impl CanvasState {
             assets_revision: Signal::new(0),
             project_file: None,
             file_drop_hover: Signal::new(None),
+            custom_widgets: Rc::new(RefCell::new(
+                crate::custom_widgets::CustomWidgetRegistry::new(),
+            )),
+            custom_widgets_revision: Signal::new(0),
         }
+    }
+
+    /// Connects the canvas to the workspace's shared custom widget registry (§1.12).
+    pub fn with_custom_widgets(
+        mut self,
+        custom_widgets: Rc<RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
+        custom_widgets_revision: Signal<u64>,
+    ) -> Self {
+        self.custom_widgets = custom_widgets;
+        self.custom_widgets_revision = custom_widgets_revision;
+        self
     }
 
     /// Connects the canvas to the workspace's shared asset store and project file
@@ -2628,6 +2649,7 @@ impl CanvasState {
     fn render_subtree(&self, root: &WidgetNode, app_theme: &dyn Theme, root_is_root: bool) -> View {
         let project_snapshot = self.project.get_untracked();
         let _ = self.assets_revision.get();
+        let _ = self.custom_widgets_revision.get();
         let preview_dark =
             self.preview_pole.get_untracked() == crate::theme_editor::ThemePole::Dark;
         let error_preview_nodes = self.error_preview_nodes.get();
@@ -2644,6 +2666,7 @@ impl CanvasState {
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
             error_preview: Some(&error_preview_nodes),
             assets: &self.assets,
+            custom_widgets: Some(&self.custom_widgets),
             #[cfg(not(target_arch = "wasm32"))]
             project_dir: proj_dir.as_deref(),
         };
@@ -2752,6 +2775,7 @@ impl CanvasState {
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
             error_preview: None,
             assets: &self.assets,
+            custom_widgets: Some(&self.custom_widgets),
             #[cfg(not(target_arch = "wasm32"))]
             project_dir: proj_dir.as_deref(),
         };
@@ -3338,6 +3362,7 @@ struct RenderContext<'a> {
     scheme: ColorScheme,
     error_preview: Option<&'a HashSet<String>>,
     assets: &'a RefCell<crate::assets::AssetStore>,
+    custom_widgets: Option<&'a RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
     #[cfg(not(target_arch = "wasm32"))]
     project_dir: Option<&'a std::path::Path>,
 }
@@ -3371,6 +3396,7 @@ pub(crate) fn render_screen_with_theme(
         scheme,
         error_preview: None,
         assets: &assets,
+        custom_widgets: None,
         #[cfg(not(target_arch = "wasm32"))]
         project_dir: None,
     };
@@ -4241,21 +4267,66 @@ fn render_display_and_chrome_widget(
             menu(entries).theme(theme).build()
         }
         Widget::Custom { type_name, .. } => {
-            // Placeholder for custom widgets
+            let manifest_info = ctx.custom_widgets.and_then(|reg| {
+                let reg = reg.borrow();
+                reg.get(type_name).map(|m| (true, m.preview.clone()))
+            });
+            let (is_manifested, preview_path) = match manifest_info {
+                Some((m, p)) => (m, p),
+                None => (false, None),
+            };
+            if let Some(rel_path) = preview_path.as_deref().filter(|s| !s.trim().is_empty()) {
+                #[cfg(not(target_arch = "wasm32"))]
+                let status = ctx
+                    .assets
+                    .borrow_mut()
+                    .load_image(rel_path, ctx.project_dir);
+                #[cfg(target_arch = "wasm32")]
+                let status = ctx.assets.borrow_mut().load_image(rel_path);
+                if matches!(status, crate::assets::ImageAssetStatus::Loaded(_)) {
+                    let sizing = crate::assets::ImageBoxSizing::for_canvas_node(style, &status);
+                    return crate::assets::render_image_view(
+                        &status,
+                        rel_path,
+                        type_name,
+                        Some(crate::description::ImageFit::Contain),
+                        None,
+                        None,
+                        sizing,
+                        theme,
+                    );
+                }
+            }
+            let subtitle = if is_manifested {
+                "Custom Widget"
+            } else {
+                "Slot"
+            };
             View::new()
                 .style(
                     Style::new()
-                        .min_width(60.0)
-                        .min_height(32.0)
+                        .min_width(120.0)
+                        .min_height(48.0)
+                        .padding_vh(Space::Px(8.0), Space::Px(12.0))
                         .background(theme.colors().surface)
-                        .corner_radius(Radius::Px(4.0)),
+                        .border(1.0, theme.colors().border)
+                        .corner_radius(Radius::Px(6.0))
+                        .column()
+                        .align(AlignItems::Center)
+                        .justify(JustifyContent::Center)
+                        .gap(Space::Px(2.0)),
                 )
-                .child(
+                .children(vec![
                     label(type_name)
-                        .font_size(11.0)
-                        .color(theme.colors().text_secondary)
+                        .font_size(12.0)
+                        .weight(FontWeight::SemiBold)
+                        .color(theme.colors().text)
                         .build(),
-                )
+                    label(subtitle)
+                        .font_size(10.0)
+                        .color(theme.colors().text_tertiary)
+                        .build(),
+                ])
         }
         _ => unreachable!("dispatched by category"),
     }
@@ -5051,6 +5122,7 @@ mod tests {
             scheme: ColorScheme::Light,
             error_preview: None,
             assets: &assets,
+            custom_widgets: None,
             #[cfg(not(target_arch = "wasm32"))]
             project_dir: None,
         };
@@ -5078,6 +5150,7 @@ mod tests {
             scheme: ColorScheme::Light,
             error_preview: None,
             assets: &assets,
+            custom_widgets: None,
             #[cfg(not(target_arch = "wasm32"))]
             project_dir: None,
         };

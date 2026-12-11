@@ -2929,11 +2929,18 @@ impl WidgetNode {
         }
     }
 
-    /// Returns the display name: user-assigned name if set, otherwise the widget type name.
+    /// Returns the display name: user-assigned name if set, otherwise the widget type name
+    /// (or custom `type_name` for unnamed `Widget::Custom` nodes).
     pub fn display_name(&self) -> &str {
-        self.name
-            .as_deref()
-            .unwrap_or_else(|| self.widget.type_name())
+        if let Some(name) = self.name.as_deref() {
+            return name;
+        }
+        if let Widget::Custom { type_name, .. } = &self.widget
+            && !type_name.trim().is_empty()
+        {
+            return type_name.as_str();
+        }
+        self.widget.type_name()
     }
 
     /// Finds a node by ID in the tree (immutable), searching children and state subtrees.

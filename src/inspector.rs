@@ -247,6 +247,10 @@ pub struct InspectorState {
     on_open_icon_browser: Option<Rc<dyn Fn()>>,
     /// Optional callback that fits and centers the canvas viewport on the active screen.
     on_fit_canvas: Option<Rc<dyn Fn()>>,
+    /// Shared custom widget manifest registry (§1.12).
+    custom_widgets: Rc<RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
+    /// Revision signal bumped when custom widget manifests reload.
+    custom_widgets_revision: Signal<u64>,
 }
 
 impl InspectorState {
@@ -297,7 +301,22 @@ impl InspectorState {
             project_file: None,
             on_open_icon_browser: None,
             on_fit_canvas: None,
+            custom_widgets: Rc::new(RefCell::new(
+                crate::custom_widgets::CustomWidgetRegistry::new(),
+            )),
+            custom_widgets_revision: Signal::new(0),
         }
+    }
+
+    /// Connects the inspector to the shared custom widget registry (§1.12).
+    pub fn with_custom_widgets(
+        mut self,
+        custom_widgets: Rc<RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
+        custom_widgets_revision: Signal<u64>,
+    ) -> Self {
+        self.custom_widgets = custom_widgets;
+        self.custom_widgets_revision = custom_widgets_revision;
+        self
     }
 
     /// Connects the inspector to the shared asset store and project file.
@@ -609,6 +628,7 @@ impl InspectorState {
         };
         let doc = &screen.root;
         let _ = self.assets_revision.get();
+        let _ = self.custom_widgets_revision.get();
         let edits = DocRef {
             project: self.project.clone(),
             active_screen: self.active_screen.clone(),
@@ -618,6 +638,7 @@ impl InspectorState {
             assets_revision: self.assets_revision.clone(),
             project_file: self.project_file.clone(),
             on_open_icon_browser: self.on_open_icon_browser.clone(),
+            custom_widgets: self.custom_widgets.clone(),
         };
 
         // No widget selected — inspect the active Screen (name, dimensions, presets, start flag).
@@ -3430,29 +3451,227 @@ fn build_property_editors(
             ]
         }
 
-        // ── Custom ───────────────────────────────────────────────────────
+        // ── Custom (§1.12) ───────────────────────────────────────────────
         Widget::Custom {
             type_name,
             properties,
         } => {
             let tc = theme.colors();
+            let body = theme.text_style(TextTier::Body);
             let small = theme.text_style(TextTier::Caption);
-            let mut v = vec![
-                label(format!("Type: {type_name}"))
-                    .typography(small)
-                    .color(tc.text)
-                    .build(),
-            ];
-            // Show custom properties read-only
-            for (key, val) in properties {
-                v.push(
-                    label(format!("{key}: {val}"))
+            let manifest = doc.custom_widgets.borrow().get(type_name).cloned();
+
+            if let Some(manifest) = manifest {
+                let mut v = vec![
+                    label(format!("{} ({})", manifest.name, manifest.constructor))
                         .typography(small)
                         .color(tc.text_secondary)
                         .build(),
-                );
+                ];
+                for (prop_key, prop_def) in &manifest.properties {
+                    let stored = properties.get(prop_key);
+                    let key_owned = prop_key.clone();
+                    let editor =
+                        bindable_prop(doc, cache, node_id, prop_key, prop_key, bctx, theme, || {
+                            match prop_def {
+                                crate::custom_widgets::CustomPropDef::F32 {
+                                    min,
+                                    max,
+                                    step,
+                                    ..
+                                } => {
+                                    let cur = prop_def.f32_value(stored);
+                                    let num_state = cache
+                                        .borrow_mut()
+                                        .number_state(&format!("__custom_{prop_key}__"), cur);
+                                    let lo = min.unwrap_or(NUMBER.min);
+                                    let hi = max.unwrap_or(NUMBER.max);
+                                    let st = step.unwrap_or(1.0);
+                                    let doc = doc.clone();
+                                    let id = node_id.to_string();
+                                    let k = key_owned.clone();
+                                    vstack(vec![
+                                        label(prop_key)
+                                            .typography(body)
+                                            .color(tc.text_secondary)
+                                            .build(),
+                                        widgets::number_input(&num_state)
+                                            .range(lo, hi)
+                                            .step(st)
+                                            .on_change(move |val: f32| {
+                                                let k = k.clone();
+                                                doc.update_node(&id, move |node| {
+                                                    if let Widget::Custom { properties, .. } =
+                                                        &mut node.widget
+                                                    {
+                                                        properties
+                                                            .insert(k, serde_json::json!(val));
+                                                    }
+                                                });
+                                            })
+                                            .build(),
+                                    ])
+                                    .gap(Space::Xs)
+                                    .build()
+                                }
+                                crate::custom_widgets::CustomPropDef::Bool { .. } => {
+                                    let cur = prop_def.bool_value(stored);
+                                    let doc = doc.clone();
+                                    let id = node_id.to_string();
+                                    let k = key_owned.clone();
+                                    let next_val = !cur;
+                                    widgets::checkbox(cur, prop_key).build().on_click_event(
+                                        move |_| {
+                                            let k = k.clone();
+                                            doc.update_node(&id, move |node| {
+                                                if let Widget::Custom { properties, .. } =
+                                                    &mut node.widget
+                                                {
+                                                    properties.insert(
+                                                        k,
+                                                        serde_json::Value::Bool(next_val),
+                                                    );
+                                                }
+                                            });
+                                            EventResult::Consume
+                                        },
+                                    )
+                                }
+                                crate::custom_widgets::CustomPropDef::Enum { options, .. } => {
+                                    let cur_str = prop_def.string_value(stored);
+                                    let cur_idx =
+                                        options.iter().position(|o| o == &cur_str).unwrap_or(0);
+                                    let sig = cache
+                                        .borrow_mut()
+                                        .enum_signal(&format!("__custom_{prop_key}__"), cur_idx);
+                                    let open = cache
+                                        .borrow_mut()
+                                        .bool_signal(&format!("__custom_{prop_key}_open__"), false);
+                                    let opt_refs: Vec<&str> =
+                                        options.iter().map(String::as_str).collect();
+                                    let opts_cloned = options.clone();
+                                    let doc = doc.clone();
+                                    let id = node_id.to_string();
+                                    let k = key_owned.clone();
+                                    vstack(vec![
+                                        label(prop_key)
+                                            .typography(body)
+                                            .color(tc.text_secondary)
+                                            .build(),
+                                        widgets::select(&opt_refs, &sig, &open)
+                                            .on_change(move |idx: usize, _lbl: &str| {
+                                                if let Some(opt) = opts_cloned.get(idx).cloned() {
+                                                    let k = k.clone();
+                                                    doc.update_node(&id, move |node| {
+                                                        if let Widget::Custom {
+                                                            properties, ..
+                                                        } = &mut node.widget
+                                                        {
+                                                            properties.insert(
+                                                                k,
+                                                                serde_json::Value::String(opt),
+                                                            );
+                                                        }
+                                                    });
+                                                }
+                                            })
+                                            .build(),
+                                    ])
+                                    .gap(Space::Xs)
+                                    .build()
+                                }
+                                crate::custom_widgets::CustomPropDef::String { .. } => {
+                                    let cur = prop_def.string_value(stored);
+                                    let ts = cache
+                                        .borrow_mut()
+                                        .text_state(&format!("__custom_{prop_key}__"), &cur);
+                                    let doc = doc.clone();
+                                    let id = node_id.to_string();
+                                    let k = key_owned.clone();
+                                    vstack(vec![
+                                        label(prop_key)
+                                            .typography(body)
+                                            .color(tc.text_secondary)
+                                            .build(),
+                                        text_input(&ts)
+                                            .on_change(move |new_text: &str| {
+                                                let k = k.clone();
+                                                let text = new_text.to_string();
+                                                doc.update_node(&id, move |node| {
+                                                    if let Widget::Custom { properties, .. } =
+                                                        &mut node.widget
+                                                    {
+                                                        properties.insert(
+                                                            k,
+                                                            serde_json::Value::String(text),
+                                                        );
+                                                    }
+                                                });
+                                            })
+                                            .build(),
+                                    ])
+                                    .gap(Space::Xs)
+                                    .build()
+                                }
+                            }
+                        });
+                    v.push(editor);
+                }
+                v
+            } else {
+                // Slot (no matching manifest) — editable slot name + slots.rs preview.
+                let slot_state = cache
+                    .borrow_mut()
+                    .text_state("__custom_slot_name__", type_name);
+                let preview_fn = type_name
+                    .chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() {
+                            c.to_ascii_lowercase()
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect::<String>();
+                let mut v = vec![
+                    vstack(vec![
+                        label("Slot Name")
+                            .typography(body)
+                            .color(tc.text_secondary)
+                            .build(),
+                        text_input(&slot_state)
+                            .placeholder("MySlot")
+                            .on_change({
+                                let doc = doc.clone();
+                                let id = node_id.to_string();
+                                move |new_text: &str| {
+                                    let text = new_text.to_string();
+                                    doc.update_node(&id, move |node| {
+                                        if let Widget::Custom { type_name, .. } = &mut node.widget {
+                                            *type_name = text.clone();
+                                        }
+                                    });
+                                }
+                            })
+                            .build(),
+                    ])
+                    .gap(Space::Xs)
+                    .build(),
+                    label(format!("Exports as slots::{preview_fn}(state)"))
+                        .typography(small)
+                        .color(tc.text_tertiary)
+                        .build(),
+                ];
+                for (key, val) in properties {
+                    v.push(
+                        label(format!("{key}: {val}"))
+                            .typography(small)
+                            .color(tc.text_secondary)
+                            .build(),
+                    );
+                }
+                v
             }
-            v
         }
 
         // ── Data ────────────────────────────────────────────────────────
@@ -3752,6 +3971,7 @@ struct DocRef {
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     project_file: Option<Rc<RefCell<crate::project_file::ProjectFile>>>,
     on_open_icon_browser: Option<Rc<dyn Fn()>>,
+    custom_widgets: Rc<RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
 }
 
 impl DocRef {
@@ -9605,6 +9825,9 @@ mod tests {
                 assets_revision: Signal::new(0),
                 project_file: None,
                 on_open_icon_browser: None,
+                custom_widgets: Rc::new(RefCell::new(
+                    crate::custom_widgets::CustomWidgetRegistry::new(),
+                )),
             }
         }
 

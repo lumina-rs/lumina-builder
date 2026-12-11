@@ -163,6 +163,10 @@ pub struct PreviewState {
     assets_revision: Signal<u64>,
     /// Project file handle for resolving project-relative image paths.
     project_file: Option<Rc<RefCell<crate::project_file::ProjectFile>>>,
+    /// Shared custom widget manifest registry (§1.12).
+    custom_widgets: Rc<RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
+    /// Revision signal bumped when custom widget manifests reload.
+    custom_widgets_revision: Signal<u64>,
 }
 
 /// Active repeater item context while rendering an interactive preview subtree (§1.13).
@@ -197,7 +201,22 @@ impl PreviewState {
             assets: Rc::new(RefCell::new(crate::assets::AssetStore::new())),
             assets_revision: Signal::new(0),
             project_file: None,
+            custom_widgets: Rc::new(RefCell::new(
+                crate::custom_widgets::CustomWidgetRegistry::new(),
+            )),
+            custom_widgets_revision: Signal::new(0),
         }
+    }
+
+    /// Connects Live Preview to the workspace's shared custom widget registry (§1.12).
+    pub fn with_custom_widgets(
+        mut self,
+        custom_widgets: Rc<RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
+        custom_widgets_revision: Signal<u64>,
+    ) -> Self {
+        self.custom_widgets = custom_widgets;
+        self.custom_widgets_revision = custom_widgets_revision;
+        self
     }
 
     /// Connects Live Preview to the workspace's shared asset store and project file.
@@ -2305,7 +2324,38 @@ impl PreviewState {
             )
             .gap(Space::Md)
             .build(),
-            Widget::Custom { type_name, .. } => placeholder_box(type_name, theme),
+            Widget::Custom { type_name, .. } => {
+                let _ = self.custom_widgets_revision.get();
+                let preview_path = self
+                    .custom_widgets
+                    .borrow()
+                    .get(type_name)
+                    .and_then(|m| m.preview.clone());
+                if let Some(rel_path) = preview_path.as_deref().filter(|s| !s.trim().is_empty()) {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let status = {
+                        let dir = self.project_dir();
+                        self.assets
+                            .borrow_mut()
+                            .load_image(rel_path, dir.as_deref())
+                    };
+                    #[cfg(target_arch = "wasm32")]
+                    let status = self.assets.borrow_mut().load_image(rel_path);
+                    if matches!(status, crate::assets::ImageAssetStatus::Loaded(_)) {
+                        return crate::assets::render_image_view(
+                            &status,
+                            rel_path,
+                            type_name,
+                            Some(crate::description::ImageFit::Contain),
+                            None,
+                            None,
+                            crate::assets::ImageBoxSizing::for_preview_node(style, &status),
+                            theme,
+                        );
+                    }
+                }
+                placeholder_box(type_name, theme)
+            }
             Widget::ListView { items } => {
                 let cb = self.make_event_callback(node, "on_select", item_ctx);
                 let rows: Vec<View> = items

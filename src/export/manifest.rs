@@ -39,6 +39,15 @@ pub struct ExportNodeState {
     pub variants: Vec<String>,
 }
 
+/// One custom widget slot recorded in the manifest (`src/slots.rs`, §1.12).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportSlot {
+    /// The slot's display/type name (`Widget::Custom::type_name`).
+    pub name: String,
+    /// The snake_case function name in `slots.rs`.
+    pub slot_fn: String,
+}
+
 /// A snapshot of the user-facing surface of one export: the screens, which one
 /// is the start screen, and the named events. Stored alongside the exported
 /// project and compared on re-export.
@@ -71,6 +80,9 @@ pub struct ExportManifest {
     /// Stateful widget nodes with generated state enums and `UiState` signals (§1.16).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub node_states: Vec<ExportNodeState>,
+    /// Unmanifested custom widget slots backed by `src/slots.rs` (§1.12).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slots: Vec<ExportSlot>,
 }
 
 fn is_false(v: &bool) -> bool {
@@ -123,6 +135,15 @@ impl ExportManifest {
             })
             .collect();
 
+        let slots = idents
+            .slots()
+            .iter()
+            .map(|s| ExportSlot {
+                name: s.type_name.clone(),
+                slot_fn: s.fn_name.clone(),
+            })
+            .collect();
+
         Self {
             screens: idents.screens().iter().map(|s| s.name.clone()).collect(),
             start_screen: idents.start().map(|s| s.name.clone()),
@@ -140,6 +161,7 @@ impl ExportManifest {
             shortcuts,
             orphaned_reactions,
             node_states,
+            slots,
         }
     }
 }
@@ -213,6 +235,10 @@ pub enum ExportChange {
         enum_name: String,
         variants: Vec<String>,
     },
+    /// A custom widget slot was added — its function must be added to `slots.rs` (§1.12).
+    SlotAdded { name: String, slot_fn: String },
+    /// A custom widget slot was removed — its function in `slots.rs` is now unused (§1.12).
+    SlotRemoved { name: String, slot_fn: String },
 }
 
 impl ExportChange {
@@ -284,11 +310,17 @@ impl ExportChange {
                 "Node state `{enum_name}` variants updated (Default, {}) in ui.rs.",
                 variants.join(", ")
             ),
+            ExportChange::SlotAdded { name, slot_fn } => format!(
+                "New custom slot `{name}` - add `pub fn {slot_fn}(state: &AppState) -> View` to slots.rs."
+            ),
+            ExportChange::SlotRemoved { name, slot_fn } => format!(
+                "Custom slot `{name}` removed - `fn {slot_fn}` in slots.rs is now unused."
+            ),
         }
     }
 
-    /// Whether this change calls for the user to edit `app.rs` (vs. purely
-    /// informational), so the UI can rank or filter what it shows.
+    /// Whether this change calls for the user to edit `app.rs` or `slots.rs`
+    /// (vs. purely informational), so the UI can rank or filter what it shows.
     pub fn needs_action(&self) -> bool {
         matches!(
             self,
@@ -297,6 +329,8 @@ impl ExportChange {
                 | ExportChange::EventRemoved { .. }
                 | ExportChange::ReactionStateIntroduced
                 | ExportChange::NodeStateRemoved { .. }
+                | ExportChange::SlotAdded { .. }
+                | ExportChange::SlotRemoved { .. }
         )
     }
 }
@@ -418,6 +452,23 @@ pub fn diff(previous: &ExportManifest, current: &ExportManifest) -> Vec<ExportCh
         }
     }
 
+    for slot in &current.slots {
+        if !previous.slots.iter().any(|p| p.name == slot.name) {
+            changes.push(ExportChange::SlotAdded {
+                name: slot.name.clone(),
+                slot_fn: slot.slot_fn.clone(),
+            });
+        }
+    }
+    for prev in &previous.slots {
+        if !current.slots.iter().any(|s| s.name == prev.name) {
+            changes.push(ExportChange::SlotRemoved {
+                name: prev.name.clone(),
+                slot_fn: prev.slot_fn.clone(),
+            });
+        }
+    }
+
     changes
 }
 
@@ -444,6 +495,7 @@ mod tests {
             shortcuts: Vec::new(),
             orphaned_reactions: Vec::new(),
             node_states: Vec::new(),
+            slots: Vec::new(),
         }
     }
 

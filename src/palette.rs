@@ -282,6 +282,47 @@ fn build_palette_node(entry_name: &str) -> Option<WidgetNode> {
 // Palette State
 // =============================================================================
 
+/// Builds a fresh `WidgetNode` for a custom widget manifest (or an opaque Slot
+/// when `manifest` is `None`).
+fn build_custom_palette_node(
+    manifest: Option<&crate::custom_widgets::CustomWidgetManifest>,
+) -> WidgetNode {
+    match manifest {
+        Some(m) => WidgetNode::new(Widget::Custom {
+            type_name: m.name.clone(),
+            properties: m.default_properties(),
+        }),
+        None => WidgetNode::new(Widget::Custom {
+            type_name: "MySlot".to_string(),
+            properties: std::collections::BTreeMap::new(),
+        }),
+    }
+}
+
+/// Builds the drag payload for a custom widget manifest (or opaque Slot).
+fn custom_drag_payload(
+    manifest: Option<&crate::custom_widgets::CustomWidgetManifest>,
+) -> PaletteDragPayload {
+    match manifest {
+        Some(m) => PaletteDragPayload {
+            widget: Widget::Custom {
+                type_name: m.name.clone(),
+                properties: m.default_properties(),
+            },
+            name: None,
+            repeater: None,
+        },
+        None => PaletteDragPayload {
+            widget: Widget::Custom {
+                type_name: "MySlot".to_string(),
+                properties: std::collections::BTreeMap::new(),
+            },
+            name: None,
+            repeater: None,
+        },
+    }
+}
+
 /// Palette state — owns the search filter and references to document/selection.
 #[derive(Clone)]
 pub struct PaletteState {
@@ -295,6 +336,8 @@ pub struct PaletteState {
     expanded: Signal<HashSet<&'static str>>,
     /// Scroll state for the palette content.
     pub scroll: ScrollController,
+    custom_widgets: Rc<RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
+    custom_widgets_revision: Signal<u64>,
 }
 
 impl PaletteState {
@@ -305,7 +348,8 @@ impl PaletteState {
         undo: Rc<RefCell<UndoStack>>,
         toasts: ToastHost,
     ) -> Self {
-        let all_expanded: HashSet<&'static str> = CATEGORIES.iter().map(|c| c.name).collect();
+        let mut all_expanded: HashSet<&'static str> = CATEGORIES.iter().map(|c| c.name).collect();
+        all_expanded.insert("Custom");
         Self {
             project,
             active_screen,
@@ -315,7 +359,22 @@ impl PaletteState {
             search: TextFieldState::new(""),
             expanded: Signal::new(all_expanded),
             scroll: ScrollController::new(0.0, 0.0).key_prefix("palette"),
+            custom_widgets: Rc::new(RefCell::new(
+                crate::custom_widgets::CustomWidgetRegistry::new(),
+            )),
+            custom_widgets_revision: Signal::new(0),
         }
+    }
+
+    /// Connects the palette to the workspace's shared custom widget registry (§1.12).
+    pub fn with_custom_widgets(
+        mut self,
+        custom_widgets: Rc<RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
+        custom_widgets_revision: Signal<u64>,
+    ) -> Self {
+        self.custom_widgets = custom_widgets;
+        self.custom_widgets_revision = custom_widgets_revision;
+        self
     }
 
     /// Builds the palette panel view.
@@ -375,6 +434,7 @@ impl PaletteState {
         let filter = search_text.trim().to_lowercase();
         let is_searching = !filter.is_empty();
         let expanded = self.expanded.get();
+        let _ = self.custom_widgets_revision.get();
 
         let mut items: Vec<View> = Vec::new();
 
@@ -423,6 +483,74 @@ impl PaletteState {
                 .theme(&*theme)
                 .build(),
             );
+        }
+
+        // Custom category (§1.12): always offers "Slot" plus any manifested widgets
+        // loaded from `<project_dir>/widgets/*.json`.
+        {
+            let mut custom_rows: Vec<(
+                String,
+                String,
+                Option<crate::custom_widgets::CustomWidgetManifest>,
+            )> = Vec::new();
+            let slot_desc = "Opaque custom widget slot (exports to slots.rs)".to_string();
+            if filter.is_empty()
+                || "slot".contains(&filter)
+                || "custom".contains(&filter)
+                || slot_desc.to_lowercase().contains(&filter)
+            {
+                custom_rows.push(("Slot".to_string(), slot_desc, None));
+            }
+            for manifest in self.custom_widgets.borrow().iter() {
+                let desc = format!("Custom widget ({})", manifest.constructor);
+                if filter.is_empty()
+                    || manifest.name.to_lowercase().contains(&filter)
+                    || manifest.constructor.to_lowercase().contains(&filter)
+                    || "custom".contains(&filter)
+                {
+                    custom_rows.push((manifest.name.clone(), desc, Some(manifest.clone())));
+                }
+            }
+            if !custom_rows.is_empty() {
+                let cat_name: &'static str = "Custom";
+                let is_expanded = is_searching || expanded.contains(cat_name);
+                let body_view = if is_expanded {
+                    let rows: Vec<View> = custom_rows
+                        .into_iter()
+                        .map(|(label_text, desc, manifest)| {
+                            self.build_custom_widget_item(
+                                &label_text,
+                                &desc,
+                                manifest.as_ref(),
+                                body,
+                                tc.text,
+                            )
+                        })
+                        .collect();
+                    Some(vstack(rows).gap(Space::Xs).build())
+                } else {
+                    None
+                };
+                let expanded_sig = self.expanded.clone();
+                items.push(
+                    disclosure_group_controlled(
+                        cat_name,
+                        is_expanded,
+                        move || {
+                            expanded_sig.update(|set| {
+                                if set.contains(cat_name) {
+                                    set.remove(cat_name);
+                                } else {
+                                    set.insert(cat_name);
+                                }
+                            });
+                        },
+                        move || body_view.unwrap_or_default(),
+                    )
+                    .theme(&*theme)
+                    .build(),
+                );
+            }
         }
 
         if items.is_empty() && is_searching {
@@ -504,6 +632,100 @@ impl PaletteState {
         // Draggable wraps the row
         let drag_data = DragData::new(palette_drag_payload(widget_name));
         draggable(item_row, drag_data).build()
+    }
+
+    /// Builds a draggable/clickable row for a custom widget manifest or opaque Slot (§1.12).
+    fn build_custom_widget_item(
+        &self,
+        display_name: &str,
+        description: &str,
+        manifest: Option<&crate::custom_widgets::CustomWidgetManifest>,
+        style: TextMetrics,
+        text_color: lumina::Color,
+    ) -> View {
+        let project = self.project.clone();
+        let active_screen = self.active_screen.clone();
+        let sel = self.selection.clone();
+        let undo = self.undo.clone();
+        let toasts = self.toasts.clone();
+        let manifest_cloned = manifest.cloned();
+
+        let text_label = label(display_name)
+            .typography(style)
+            .color(text_color)
+            .build();
+        let with_tooltip = Tooltip::new(description)
+            .trigger(text_label)
+            .delay_group("palette")
+            .build();
+
+        let item_row = View::new()
+            .style(
+                Style::new()
+                    .row()
+                    .padding_left(Space::Px(20.0))
+                    .padding_top(Space::Px(2.0))
+                    .padding_bottom(Space::Px(2.0))
+                    .width_fill()
+                    .cursor(CursorStyle::Pointer),
+            )
+            .child(with_tooltip)
+            .role(Role::ListItem)
+            .label(display_name)
+            .on_click(move || {
+                let node = build_custom_palette_node(manifest_cloned.as_ref());
+                insert_palette_node(&project, &active_screen, &sel, &undo, &toasts, node);
+            });
+
+        let drag_data = DragData::new(custom_drag_payload(manifest));
+        draggable(item_row, drag_data).build()
+    }
+}
+
+/// Inserts an already-constructed `WidgetNode` into the active screen using
+/// the same container-targeting rules as built-in palette items.
+fn insert_palette_node(
+    project: &Signal<Project>,
+    active_screen: &Signal<usize>,
+    sel: &Signal<HashSet<String>>,
+    undo: &Rc<RefCell<UndoStack>>,
+    toasts: &ToastHost,
+    node: WidgetNode,
+) {
+    let sel_ids = sel.get_untracked();
+    let idx = active_screen.get_untracked();
+    let new_id = node.id.0.clone();
+
+    let ok = edit::commit(project, undo, toasts, |proj| {
+        let Some(screen) = proj.screens.get_mut(idx) else {
+            return;
+        };
+        let root = &mut screen.root;
+        if sel_ids.len() == 1 {
+            if let Some(id) = sel_ids.iter().next() {
+                if let Some(parent) = root.find_node_mut(id)
+                    && parent.widget.is_container()
+                {
+                    parent.children.push(node.clone());
+                    return;
+                }
+                if let Some((owner, state_name)) = root.find_state_owner(id) {
+                    let owner_id = owner.id.0.clone();
+                    let state_name = state_name.to_string();
+                    if let Some(owner_mut) = root.find_node_mut(&owner_id)
+                        && let Some(variant) = owner_mut.states.get_mut(&state_name)
+                        && variant.widget.is_container()
+                    {
+                        variant.children.push(node.clone());
+                        return;
+                    }
+                }
+            }
+        }
+        root.children.push(node.clone());
+    });
+    if ok {
+        sel.set(HashSet::from([new_id]));
     }
 }
 

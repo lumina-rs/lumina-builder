@@ -1344,6 +1344,12 @@ pub struct Workspace {
 
     /// Bumped whenever images are imported/re-linked or icon folders change.
     pub assets_revision: Signal<u64>,
+
+    /// Shared custom widget manifest registry loaded from `<project_dir>/widgets/*.json` (§1.12).
+    pub custom_widgets: Rc<RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
+
+    /// Bumped whenever custom widget manifests are added, edited, or removed.
+    pub custom_widgets_revision: Signal<u64>,
 }
 
 impl Workspace {
@@ -1398,6 +1404,10 @@ impl Workspace {
         let toasts = ToastHost::new();
         let assets = Rc::new(RefCell::new(crate::assets::AssetStore::new()));
         let assets_revision = Signal::new(0u64);
+        let custom_widgets = Rc::new(RefCell::new(
+            crate::custom_widgets::CustomWidgetRegistry::new(),
+        ));
+        let custom_widgets_revision = Signal::new(0u64);
         let canvas = CanvasState::new(
             project.clone(),
             active_screen.clone(),
@@ -1405,21 +1415,21 @@ impl Workspace {
             toasts.clone(),
         )
         .with_live_appearance(prefs.live())
-        .with_assets(assets.clone(), assets_revision.clone(), file.clone());
+        .with_assets(assets.clone(), assets_revision.clone(), file.clone())
+        .with_custom_widgets(custom_widgets.clone(), custom_widgets_revision.clone());
         let palette = PaletteState::new(
             project.clone(),
             active_screen.clone(),
             canvas.selection.clone(),
             undo.clone(),
             toasts.clone(),
-        );
+        )
+        .with_custom_widgets(custom_widgets.clone(), custom_widgets_revision.clone());
         let mode = Signal::new(WorkspaceMode::Screens);
         let flow_view = FlowViewState::new(project.clone(), active_screen.clone(), undo.clone());
-        let preview = PreviewState::new(project.clone()).with_assets(
-            assets.clone(),
-            assets_revision.clone(),
-            file.clone(),
-        );
+        let preview = PreviewState::new(project.clone())
+            .with_assets(assets.clone(), assets_revision.clone(), file.clone())
+            .with_custom_widgets(custom_widgets.clone(), custom_widgets_revision.clone());
         let materials_view = MaterialsViewState::new(
             project.clone(),
             active_screen.clone(),
@@ -1506,6 +1516,7 @@ impl Workspace {
         .with_error_preview(canvas.error_preview_nodes.clone())
         .with_active_states(canvas.active_states.clone())
         .with_assets(assets.clone(), assets_revision.clone(), file.clone())
+        .with_custom_widgets(custom_widgets.clone(), custom_widgets_revision.clone())
         .with_open_icon_browser({
             let left_bottom_tab = left_bottom_tab.clone();
             let mode = mode.clone();
@@ -1602,6 +1613,32 @@ impl Workspace {
             search_results_scroll: ScrollController::new(0.0, 0.0).key_prefix("search-results"),
             assets,
             assets_revision,
+            custom_widgets,
+            custom_widgets_revision,
+        }
+    }
+
+    /// Rescans `<project_dir>/widgets/*.json` for custom widget manifests (§1.12),
+    /// bumping `custom_widgets_revision` when anything changes on disk.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn sync_custom_widgets(&self) {
+        let proj_dir = self
+            .file
+            .borrow()
+            .path
+            .as_deref()
+            .and_then(std::path::Path::parent)
+            .map(std::path::Path::to_path_buf);
+        let changed = self
+            .custom_widgets
+            .borrow_mut()
+            .sync_project_dir(proj_dir.as_deref());
+        if changed {
+            self.custom_widgets_revision
+                .update(|r| *r = r.wrapping_add(1));
+            for (file, err) in self.custom_widgets.borrow().load_errors() {
+                self.show_error_toast(&format!("Custom widget manifest `{file}`: {err}"));
+            }
         }
     }
 

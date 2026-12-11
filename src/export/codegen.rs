@@ -45,6 +45,7 @@ pub(super) struct RenderedFiles {
     pub(super) gitignore: String,
     pub(super) ui_rs: String,
     pub(super) app_rs: String,
+    pub(super) slots_rs: Option<String>,
     pub(super) main_rs: String,
     pub(super) theme_file: Option<(String, String)>,
     pub(super) dark_theme_file: Option<(String, String)>,
@@ -59,11 +60,13 @@ pub(super) struct RenderedFiles {
 pub(super) fn render(
     project: &Project,
     idents: &IdentMap,
+    custom_widgets: &crate::custom_widgets::CustomWidgetRegistry,
     #[cfg(not(target_arch = "wasm32"))] project_dir: Option<&std::path::Path>,
 ) -> Result<RenderedFiles, ExportError> {
     let resolved = resolve_screens(
         project,
         idents,
+        custom_widgets,
         #[cfg(not(target_arch = "wasm32"))]
         project_dir,
     )?;
@@ -93,6 +96,8 @@ pub(super) fn render(
         .map(|a| (a.rel_path.clone(), a.bytes.clone()))
         .collect();
     let node_state_fields = resolved.node_state_fields;
+    let has_slots = !idents.slots().is_empty();
+    let slots_rs_src = has_slots.then(|| slots_rs(idents));
     Ok(RenderedFiles {
         cargo_toml: cargo_toml(project, &crate_name),
         index_html: index_html(project, &crate_name),
@@ -100,7 +105,8 @@ pub(super) fn render(
         crate_name,
         ui_rs: ui_rs_src,
         app_rs: app_rs(idents, has_ui_state),
-        main_rs: main_rs(project, &resolved.shortcuts),
+        slots_rs: slots_rs_src,
+        main_rs: main_rs(project, &resolved.shortcuts, has_slots),
         theme_file,
         dark_theme_file,
         assets,
@@ -378,6 +384,7 @@ struct ResolvedProject {
 fn resolve_screens(
     project: &Project,
     idents: &IdentMap,
+    custom_widgets: &crate::custom_widgets::CustomWidgetRegistry,
     #[cfg(not(target_arch = "wasm32"))] project_dir: Option<&std::path::Path>,
 ) -> Result<ResolvedProject, ExportError> {
     let transitions = TransitionPlan::build(project, idents);
@@ -393,6 +400,7 @@ fn resolve_screens(
         project,
         idents,
         &transitions,
+        custom_widgets,
         #[cfg(not(target_arch = "wasm32"))]
         project_dir,
     );
@@ -1925,12 +1933,55 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
 }
 
 // =============================================================================
+// slots.rs
+// =============================================================================
+
+/// Emits `slots.rs` — the user-owned file implementing unmanifested custom
+/// widget slots (§1.12). Scaffolded once and never overwritten on re-export.
+fn slots_rs(idents: &IdentMap) -> String {
+    let mut out = String::new();
+    out.push_str("//! Custom widget slots - scaffolded once, yours to edit.\n");
+    out.push_str("//!\n");
+    out.push_str("//! Lumina Builder generates this file on the first export containing custom\n");
+    out.push_str(
+        "//! widget slots and never overwrites it. Implement each slot function below to\n",
+    );
+    out.push_str("//! return your custom `View`.\n\n");
+    out.push_str("use lumina_ui::prelude::*;\n\n");
+    out.push_str("use crate::app::AppState;\n");
+
+    for slot in idents.slots() {
+        out.push('\n');
+        let _ = writeln!(
+            out,
+            "/// Renders the `{}` slot.",
+            escape_str(&slot.type_name)
+        );
+        let _ = writeln!(out, "pub fn {}(_state: &AppState) -> View {{", slot.fn_name);
+        let body = Expr::call0("panel").method(
+            "build",
+            vec![Expr::Vector(vec![
+                Expr::call(
+                    "label",
+                    vec![Expr::atom(format!("\"{}\"", escape_str(&slot.type_name)))],
+                )
+                .method0("build"),
+            ])],
+        );
+        let _ = writeln!(out, "    {}", body.render(4));
+        out.push_str("}\n");
+    }
+
+    out
+}
+
+// =============================================================================
 // main.rs
 // =============================================================================
 
 /// Emits `main.rs`: the module declarations and the `app(..).build(..).run()`
 /// glue, with Escape wired explicitly to navigation back (design §6).
-fn main_rs(project: &Project, shortcuts: &[ResolvedShortcut]) -> String {
+fn main_rs(project: &Project, shortcuts: &[ResolvedShortcut], has_slots: bool) -> String {
     let title = escape_str(&project.metadata.name);
     let (width, height) = window_size(project);
     let theme_ctor = theme_constructor(&project.app_theme);
@@ -1951,6 +2002,9 @@ fn main_rs(project: &Project, shortcuts: &[ResolvedShortcut]) -> String {
     out.push_str("//! from the project; Escape is wired to navigation back.\n\n");
     out.push_str("#![cfg_attr(not(debug_assertions), windows_subsystem = \"windows\")]\n\n");
     out.push_str("mod app;\n");
+    if has_slots {
+        out.push_str("mod slots;\n");
+    }
     out.push_str("mod ui;\n\n");
     if is_locked_single {
         out.push_str("use lumina::{ColorScheme, PreferenceOverrides};\n");
@@ -2519,7 +2573,13 @@ mod tests {
         let mut proj = Project::new("App");
         proj.default_transition = NavTransitionKind::Fade;
         proj.screens = vec![Screen::start("Home"), Screen::new("Next")];
-        let files = render(&proj, &IdentMap::build(&proj), None).unwrap();
+        let files = render(
+            &proj,
+            &IdentMap::build(&proj),
+            &crate::custom_widgets::CustomWidgetRegistry::new(),
+            None,
+        )
+        .unwrap();
         assert!(files.ui_rs.contains(".transition(NavTransition::Fade)"));
         assert!(!files.ui_rs.contains(".transition_for("));
 
@@ -2536,7 +2596,13 @@ mod tests {
             ),
         ));
         proj.screens = vec![home, Screen::new("Settings")];
-        let files = render(&proj, &IdentMap::build(&proj), None).unwrap();
+        let files = render(
+            &proj,
+            &IdentMap::build(&proj),
+            &crate::custom_widgets::CustomWidgetRegistry::new(),
+            None,
+        )
+        .unwrap();
         assert!(
             files
                 .ui_rs
@@ -2571,7 +2637,13 @@ mod tests {
             ),
         ));
         proj.screens = vec![home, Screen::new("Detail")];
-        let files = render(&proj, &IdentMap::build(&proj), None).unwrap();
+        let files = render(
+            &proj,
+            &IdentMap::build(&proj),
+            &crate::custom_widgets::CustomWidgetRegistry::new(),
+            None,
+        )
+        .unwrap();
         assert!(!files.ui_rs.contains(".transition_for("));
         assert!(
             files
@@ -2642,7 +2714,7 @@ mod tests {
             let mut project = Project::new("ThemeTest");
             project.appearance_mode = crate::description::AppearanceMode::Single;
             project.app_theme = theme.clone();
-            let main = main_rs(&project, &[]);
+            let main = main_rs(&project, &[], false);
             assert!(
                 main.contains(
                     "#![cfg_attr(not(debug_assertions), windows_subsystem = \"windows\")]"

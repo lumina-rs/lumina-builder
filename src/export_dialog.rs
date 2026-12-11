@@ -415,7 +415,7 @@ fn build_dialog(
                     .build()
                     .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
 
-                let owned_row = hstack(vec![
+                let mut owned_pills = vec![
                     label("User-owned")
                         .typography(small)
                         .color(tc.text_tertiary)
@@ -432,6 +432,21 @@ fn build_dialog(
                         tc,
                         small,
                     ),
+                ];
+                if generated.slots_rs.is_some() {
+                    owned_pills.push(file_status_pill(
+                        "src/slots.rs",
+                        if exists("src/slots.rs") {
+                            "Preserve"
+                        } else {
+                            "Create"
+                        },
+                        exists("src/slots.rs"),
+                        tc,
+                        small,
+                    ));
+                }
+                owned_pills.extend([
                     file_status_pill(
                         "Cargo.toml",
                         if exists("Cargo.toml") {
@@ -465,11 +480,12 @@ fn build_dialog(
                         tc,
                         small,
                     ),
-                ])
-                .gap(Space::Sm)
-                .align(AlignItems::Center)
-                .build()
-                .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
+                ]);
+                let owned_row = hstack(owned_pills)
+                    .gap(Space::Sm)
+                    .align(AlignItems::Center)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
 
                 body_items.push(
                     vstack(vec![gen_row, owned_row])
@@ -762,8 +778,11 @@ fn build_code_preview(
     let mut files: Vec<(&str, &str)> = vec![
         ("src/ui.rs", generated.ui_rs.as_str()),
         ("src/app.rs", generated.app_rs.as_str()),
-        ("src/main.rs", generated.main_rs.as_str()),
     ];
+    if let Some(ref slots_src) = generated.slots_rs {
+        files.push(("src/slots.rs", slots_src.as_str()));
+    }
+    files.push(("src/main.rs", generated.main_rs.as_str()));
     if let Some((rel, content)) = &generated.theme_file {
         files.push((rel.as_str(), content.as_str()));
     }

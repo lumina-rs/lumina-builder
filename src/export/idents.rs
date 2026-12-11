@@ -24,6 +24,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::custom_widgets::CustomWidgetRegistry;
 use crate::description::{EventAction, Project, RepeaterBinding, Widget, WidgetNode};
 
 /// Rust keywords (2024 edition): strict, reserved, and the reserved-for-future
@@ -122,9 +123,18 @@ pub struct NodeStateIdent {
     pub variants: Vec<(String, String)>,
 }
 
+/// One unmanifested custom widget slot resolved to its `slots.rs` function (§1.12).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotIdent {
+    /// The slot's display/type name (`Widget::Custom::type_name`).
+    pub type_name: String,
+    /// The snake_case function name in `src/slots.rs` (`crate::slots::{fn_name}`).
+    pub fn_name: String,
+}
+
 /// The resolved identifier maps for a whole project: screens (route + view fn),
-/// event handlers, named materials, and node state enums, plus name → ident
-/// lookups used during lowering.
+/// event handlers, named materials, node state enums, and custom widget slots,
+/// plus name → ident lookups used during lowering.
 #[derive(Debug, Clone)]
 pub struct IdentMap {
     screens: Vec<ScreenIdent>,
@@ -136,6 +146,8 @@ pub struct IdentMap {
     node_states: Vec<NodeStateIdent>,
     node_state_by_id: HashMap<String, usize>,
     repeater_scaffolds: Vec<RepeaterCollectionScaffold>,
+    slots: Vec<SlotIdent>,
+    slot_by_name: HashMap<String, usize>,
 }
 
 impl IdentMap {
@@ -148,6 +160,15 @@ impl IdentMap {
     /// [`generate`](crate::export::generate)); on a duplicate the later screen's
     /// name silently shadows the earlier in the lookup map.
     pub fn build(project: &Project) -> Self {
+        Self::build_with_custom_widgets(project, &CustomWidgetRegistry::new())
+    }
+
+    /// Builds the identifier maps from a project using `custom_widgets` to
+    /// distinguish manifested custom widgets from opaque slots (§1.12).
+    pub fn build_with_custom_widgets(
+        project: &Project,
+        custom_widgets: &CustomWidgetRegistry,
+    ) -> Self {
         let mut variant_dedup = Deduper::new();
         let mut view_fn_dedup = Deduper::new();
         let mut screens = Vec::with_capacity(project.screens.len());
@@ -267,6 +288,25 @@ impl IdentMap {
 
         let repeater_scaffolds = collect_repeater_scaffolds(project);
 
+        let mut slot_names: Vec<String> = Vec::new();
+        let mut seen_slots: HashSet<String> = HashSet::new();
+        for screen in &project.screens {
+            collect_slot_names(
+                &screen.root,
+                custom_widgets,
+                &mut slot_names,
+                &mut seen_slots,
+            );
+        }
+        let mut slot_dedup = Deduper::new();
+        let mut slots = Vec::with_capacity(slot_names.len());
+        let mut slot_by_name = HashMap::new();
+        for type_name in slot_names {
+            let fn_name = slot_dedup.unique(&sanitize_handler(&type_name));
+            slot_by_name.insert(type_name.clone(), slots.len());
+            slots.push(SlotIdent { type_name, fn_name });
+        }
+
         Self {
             screens,
             route_by_name,
@@ -277,7 +317,21 @@ impl IdentMap {
             node_states,
             node_state_by_id,
             repeater_scaffolds,
+            slots,
+            slot_by_name,
         }
+    }
+
+    /// The resolved unmanifested custom widget slots (`src/slots.rs`, §1.12).
+    pub fn slots(&self) -> &[SlotIdent] {
+        &self.slots
+    }
+
+    /// The `crate::slots::<fn_name>` identifier for an unmanifested custom slot.
+    pub fn slot_fn(&self, type_name: &str) -> Option<&str> {
+        self.slot_by_name
+            .get(type_name)
+            .map(|&i| self.slots[i].fn_name.as_str())
     }
 
     /// Repeater collection structs and fields to scaffold in `app.rs` (§1.13).
@@ -621,6 +675,31 @@ pub(super) fn is_simple_rust_ident(s: &str) -> bool {
     (first.is_ascii_alphabetic() || first == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
         && !KEYWORDS.contains(&s)
+}
+
+/// Walks a visible widget subtree pre-order, collecting distinct `type_name`s
+/// for `Widget::Custom` nodes that have no manifest in `custom_widgets` (§1.12).
+fn collect_slot_names(
+    node: &WidgetNode,
+    custom_widgets: &CustomWidgetRegistry,
+    ordered: &mut Vec<String>,
+    seen: &mut HashSet<String>,
+) {
+    if node.hidden {
+        return;
+    }
+    if let Widget::Custom { type_name, .. } = &node.widget
+        && custom_widgets.get(type_name).is_none()
+        && seen.insert(type_name.clone())
+    {
+        ordered.push(type_name.clone());
+    }
+    for child in &node.children {
+        collect_slot_names(child, custom_widgets, ordered, seen);
+    }
+    for variant in node.states.values() {
+        collect_slot_names(variant, custom_widgets, ordered, seen);
+    }
 }
 
 /// Walks a visible widget subtree pre-order, allocating a unique PascalCase

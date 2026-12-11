@@ -140,6 +140,7 @@ pub(super) struct Lowerer<'a> {
     is_adaptive: bool,
     transitions: &'a TransitionPlan,
     materials: &'a std::collections::BTreeMap<String, MaterialDef>,
+    custom_widgets: &'a crate::custom_widgets::CustomWidgetRegistry,
     fields: Vec<UiField>,
     field_names: Deduper,
     validation_field: Option<String>,
@@ -171,6 +172,7 @@ impl<'a> Lowerer<'a> {
         project: &'a crate::description::Project,
         idents: &'a super::idents::IdentMap,
         transitions: &'a TransitionPlan,
+        custom_widgets: &'a crate::custom_widgets::CustomWidgetRegistry,
         #[cfg(not(target_arch = "wasm32"))] project_dir: Option<&'a Path>,
     ) -> Self {
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
@@ -184,6 +186,7 @@ impl<'a> Lowerer<'a> {
             is_adaptive: project.is_adaptive(),
             transitions,
             materials: &project.materials,
+            custom_widgets,
             fields: Vec::new(),
             field_names: Deduper::new(),
             validation_field: None,
@@ -1378,10 +1381,76 @@ impl<'a> Lowerer<'a> {
                 .method("left", vec![children.into_vec_expr()])
                 .method0("build"),
 
-            // ── Custom ──────────────────────────────────────────────────
-            Widget::Custom { type_name, .. } => {
-                self.placeholders = true;
-                not_yet_exportable("Custom widget", type_name)
+            // ── Custom (§1.12) ──────────────────────────────────────────
+            Widget::Custom {
+                type_name,
+                properties,
+            } => {
+                if let Some(manifest) = self.custom_widgets.get(type_name) {
+                    let args: Vec<Expr> = manifest
+                        .constructor_args
+                        .iter()
+                        .map(|arg| {
+                            let trimmed = arg.trim();
+                            if trimmed.contains("state.")
+                                || trimmed == "state"
+                                || trimmed == "&state"
+                            {
+                                ctx.uses_state = true;
+                            }
+                            Expr::atom(trimmed)
+                        })
+                        .collect();
+                    let mut e = Expr::call(&manifest.constructor, args);
+                    for (prop_key, prop_def) in &manifest.properties {
+                        let val_expr = if let Some(expr) = bound_expr(node, prop_key) {
+                            match prop_def {
+                                crate::custom_widgets::CustomPropDef::String { .. } => {
+                                    Expr::atom(format!("&{expr}"))
+                                }
+                                _ => Expr::atom(expr),
+                            }
+                        } else {
+                            let stored = properties.get(prop_key);
+                            match prop_def {
+                                crate::custom_widgets::CustomPropDef::F32 { .. } => {
+                                    num(prop_def.f32_value(stored))
+                                }
+                                crate::custom_widgets::CustomPropDef::Bool { .. } => {
+                                    Expr::atom(prop_def.bool_value(stored).to_string())
+                                }
+                                crate::custom_widgets::CustomPropDef::String { .. } => {
+                                    string(&prop_def.string_value(stored))
+                                }
+                                crate::custom_widgets::CustomPropDef::Enum {
+                                    rust_type, ..
+                                } => {
+                                    let val = prop_def.string_value(stored);
+                                    if let Some(ty) = rust_type
+                                        .as_deref()
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                    {
+                                        let variant =
+                                            crate::custom_widgets::enum_variant_ident(&val);
+                                        Expr::atom(format!("{ty}::{variant}"))
+                                    } else {
+                                        string(&val)
+                                    }
+                                }
+                            }
+                        };
+                        e = e.method(prop_key, vec![val_expr]);
+                    }
+                    e.method0("build")
+                } else {
+                    let fn_name = self.idents.slot_fn(type_name).unwrap_or("custom_slot");
+                    ctx.uses_state = true;
+                    Expr::call(
+                        format!("crate::slots::{fn_name}"),
+                        vec![Expr::atom("state")],
+                    )
+                }
             }
         };
         Ok(expr)
@@ -2205,10 +2274,12 @@ mod tests {
         project.screens = vec![screen];
         let idents = IdentMap::build(&project);
         let transitions = TransitionPlan::build(&project, &idents);
+        let empty_custom = crate::custom_widgets::CustomWidgetRegistry::new();
         let mut lowerer = Lowerer::new(
             &project,
             &idents,
             &transitions,
+            &empty_custom,
             #[cfg(not(target_arch = "wasm32"))]
             None,
         );
@@ -2474,10 +2545,12 @@ mod tests {
         project.screens = vec![screen];
         let idents = IdentMap::build(&project);
         let transitions = TransitionPlan::build(&project, &idents);
+        let empty_custom = crate::custom_widgets::CustomWidgetRegistry::new();
         let err = Lowerer::new(
             &project,
             &idents,
             &transitions,
+            &empty_custom,
             #[cfg(not(target_arch = "wasm32"))]
             None,
         )
