@@ -33,7 +33,9 @@ use crate::description::{
 use super::ExportError;
 use super::expr::Expr;
 use super::idents::{IdentMap, NodeStateIdent, crate_slug};
-use super::tree::{LoweredTree, Lowerer, UiField, ValidatedField, ValidatedInputKind};
+use super::tree::{
+    ExportAssetEntry, LoweredTree, Lowerer, UiField, ValidatedField, ValidatedInputKind,
+};
 
 /// The generated files that make up a standalone Cargo crate.
 pub(super) struct RenderedFiles {
@@ -46,14 +48,25 @@ pub(super) struct RenderedFiles {
     pub(super) main_rs: String,
     pub(super) theme_file: Option<(String, String)>,
     pub(super) dark_theme_file: Option<(String, String)>,
+    /// Deduplicated embedded asset files (`("assets/...", bytes)`).
+    pub(super) assets: Vec<(String, Vec<u8>)>,
     pub(super) has_ui_state: bool,
     pub(super) node_state_fields: std::collections::HashMap<String, String>,
 }
 
 /// Resolves every screen's events, then emits every file of the exported crate.
 /// The single entry point [`super::generate`] calls.
-pub(super) fn render(project: &Project, idents: &IdentMap) -> Result<RenderedFiles, ExportError> {
-    let resolved = resolve_screens(project, idents)?;
+pub(super) fn render(
+    project: &Project,
+    idents: &IdentMap,
+    #[cfg(not(target_arch = "wasm32"))] project_dir: Option<&std::path::Path>,
+) -> Result<RenderedFiles, ExportError> {
+    let resolved = resolve_screens(
+        project,
+        idents,
+        #[cfg(not(target_arch = "wasm32"))]
+        project_dir,
+    )?;
     let crate_name = crate_slug(&project.metadata.name);
     let (theme_file, dark_theme_file) = if project.app_theme == AppTheme::Custom {
         match project.custom_theme.as_ref() {
@@ -74,6 +87,11 @@ pub(super) fn render(project: &Project, idents: &IdentMap) -> Result<RenderedFil
     };
     let has_ui_state = !resolved.ui_fields.is_empty();
     let ui_rs_src = ui_rs(&resolved);
+    let assets: Vec<(String, Vec<u8>)> = resolved
+        .assets
+        .iter()
+        .map(|a| (a.rel_path.clone(), a.bytes.clone()))
+        .collect();
     let node_state_fields = resolved.node_state_fields;
     Ok(RenderedFiles {
         cargo_toml: cargo_toml(project, &crate_name),
@@ -85,6 +103,7 @@ pub(super) fn render(project: &Project, idents: &IdentMap) -> Result<RenderedFil
         main_rs: main_rs(project, &resolved.shortcuts),
         theme_file,
         dark_theme_file,
+        assets,
         has_ui_state,
         node_state_fields,
     })
@@ -347,12 +366,18 @@ struct ResolvedProject {
     /// Whether any widget lowered to a stand-in (design §8).
     placeholders: bool,
     transitions: TransitionPlan,
+    assets: Vec<ExportAssetEntry>,
+    needs_tint_helper: bool,
 }
 
 /// Lowers every screen's widget tree, in project order. Fails on the first
 /// broken navigation reference, unregistered handler, unknown shortcut key, or
 /// event the widget has nowhere to attach.
-fn resolve_screens(project: &Project, idents: &IdentMap) -> Result<ResolvedProject, ExportError> {
+fn resolve_screens(
+    project: &Project,
+    idents: &IdentMap,
+    #[cfg(not(target_arch = "wasm32"))] project_dir: Option<&std::path::Path>,
+) -> Result<ResolvedProject, ExportError> {
     let transitions = TransitionPlan::build(project, idents);
 
     // Pre-scan visible PresentOverlay actions so we know every overlay screen
@@ -362,7 +387,13 @@ fn resolve_screens(project: &Project, idents: &IdentMap) -> Result<ResolvedProje
         collect_visible_overlay_targets(&screen.root, &mut overlay_targets);
     }
 
-    let mut lowerer = Lowerer::new(project, idents, &transitions);
+    let mut lowerer = Lowerer::new(
+        project,
+        idents,
+        &transitions,
+        #[cfg(not(target_arch = "wasm32"))]
+        project_dir,
+    );
     let mut overlay_plan = OverlayPlan::default();
     for (screen, ident) in project.screens.iter().zip(idents.screens()) {
         let targeted = overlay_targets.get(&screen.name);
@@ -554,19 +585,28 @@ fn resolve_screens(project: &Project, idents: &IdentMap) -> Result<ResolvedProje
         });
     }
 
+    let node_state_fields = lowerer.node_state_fields().clone();
+    let ui_fields = lowerer.fields().to_vec();
+    let validated_fields = lowerer.validated_fields().to_vec();
+    let placeholders = lowerer.has_placeholders();
+    let assets = lowerer.assets().to_vec();
+    let needs_tint_helper = lowerer.needs_tint_helper();
+
     Ok(ResolvedProject {
         screens,
         overlays: overlay_plan.overlays,
         node_states: idents.node_states().to_vec(),
-        node_state_fields: lowerer.node_state_fields().clone(),
-        ui_fields: lowerer.fields().to_vec(),
-        validated_fields: lowerer.validated_fields().to_vec(),
+        node_state_fields,
+        ui_fields,
+        validated_fields,
         materials,
         reactions,
         toast_host_field,
         shortcuts,
-        placeholders: lowerer.has_placeholders(),
+        placeholders,
         transitions,
+        assets,
+        needs_tint_helper,
     })
 }
 
@@ -793,22 +833,25 @@ const UI_HEADER_PLACEHOLDERS: &str = "\
 /// re-export, paired with the module they come from. The import list is built
 /// by looking for them in the emitted source, so it can never name something
 /// the bodies stopped using.
-const EXTRA_IMPORTS: [(&str, &str); 20] = [
+const EXTRA_IMPORTS: [(&str, &str); 23] = [
     ("lumina", "AdaptiveVibrancyConfig"),
     ("lumina", "AlignItems"),
     ("lumina", "BackdropConfig"),
     ("lumina", "BlendSpace"),
     ("lumina", "BlurAlgorithm"),
     ("lumina", "BlurRamp"),
+    ("lumina", "ColorMatrix"),
     ("lumina", "ColorScheme"),
     ("lumina", "Dimension"),
     ("lumina", "DisplacementShape"),
     ("lumina", "FontWeight"),
     ("lumina", "GlassVariant"),
+    ("lumina", "ImageFit"),
     ("lumina", "JustifyContent"),
     ("lumina", "LightingMode"),
     ("lumina", "Material"),
     ("lumina", "RichText"),
+    ("lumina", "Role"),
     ("lumina", "Shadow"),
     ("lumina", "ShadowMode"),
     ("lumina", "SurfaceEffect"),
@@ -839,11 +882,36 @@ fn extra_imports(body: &str) -> (String, String) {
     (line("lumina"), line("lumina_ui::theme"))
 }
 
+const TINT_MATRIX_FN: &str = "\n/// Multiplicative tint colour filter blended by the tint alpha.\nfn tint_filter(color: Color) -> Filter {\n    let a = color.a.clamp(0.0, 1.0);\n    let r = 1.0 - a + color.r * a;\n    let g = 1.0 - a + color.g * a;\n    let b = 1.0 - a + color.b * a;\n    Filter::ColorMatrix(ColorMatrix {\n        matrix: [\n            [r, 0.0, 0.0, 0.0],\n            [0.0, g, 0.0, 0.0],\n            [0.0, 0.0, b, 0.0],\n            [0.0, 0.0, 0.0, 1.0],\n        ],\n        offset: [0.0; 4],\n    })\n}\n";
+
+fn emit_asset_consts(out: &mut String, assets: &[ExportAssetEntry]) {
+    if assets.is_empty() {
+        return;
+    }
+    for asset in assets {
+        let include_path = format!("../{}", escape_str(&asset.rel_path));
+        let single_line = format!(
+            "const {}: &[u8] = include_bytes!(\"{include_path}\");",
+            asset.const_name
+        );
+        if single_line.len() <= 100 {
+            let _ = writeln!(out, "{single_line}");
+        } else {
+            let _ = writeln!(out, "const {}: &[u8] =", asset.const_name);
+            let _ = writeln!(out, "    include_bytes!(\"{include_path}\");");
+        }
+    }
+    out.push('\n');
+}
+
 /// Emits `ui.rs`: the `Screen` enum, `UiState`, the `view` stack,
 /// `screen_label`, named material constructors, and one `{name}_view` per screen.
 fn ui_rs(resolved: &ResolvedProject) -> String {
     let mut bodies = reaction_wrapper_fns(resolved);
     bodies.push_str(&material_fns(resolved));
+    if resolved.needs_tint_helper {
+        bodies.push_str(TINT_MATRIX_FN);
+    }
     bodies.push_str(&screen_views(resolved));
     bodies.push_str(&validation_fns(resolved));
 
@@ -857,13 +925,18 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
         out.push_str("use std::time::Duration;\n\n");
     }
     // Sorted the way `rustfmt` sorts a contiguous run of imports: `lumina`
-    // before `lumina_ui`, and `prelude` before `theme` within it.
+    // before `lumina_ui`, and `prelude` before `theme` before `widgets` within it.
     let (lumina, lumina_ui_theme) = extra_imports(&bodies);
     out.push_str(&lumina);
     out.push_str("use lumina_ui::prelude::*;\n");
     out.push_str(&lumina_ui_theme);
+    if bodies.contains("image_bytes(") {
+        out.push_str("use lumina_ui::widgets::image_bytes;\n");
+    }
     out.push_str("\nuse crate::app::AppState;\n");
     out.push('\n');
+
+    emit_asset_consts(&mut out, &resolved.assets);
 
     let screens = &resolved.screens;
     let route_screens: Vec<&ResolvedScreen> = screens.iter().filter(|s| s.is_route).collect();
@@ -2118,6 +2191,7 @@ mod tests {
         let mut node = WidgetNode::new(Widget::Button {
             text: text.to_string(),
             variant: Default::default(),
+            icon: None,
         });
         node.events.insert(event.to_string(), action);
         node
@@ -2289,7 +2363,7 @@ mod tests {
         let mut proj = Project::new("App");
         proj.default_transition = NavTransitionKind::Fade;
         proj.screens = vec![Screen::start("Home"), Screen::new("Next")];
-        let files = render(&proj, &IdentMap::build(&proj)).unwrap();
+        let files = render(&proj, &IdentMap::build(&proj), None).unwrap();
         assert!(files.ui_rs.contains(".transition(NavTransition::Fade)"));
         assert!(!files.ui_rs.contains(".transition_for("));
 
@@ -2306,7 +2380,7 @@ mod tests {
             ),
         ));
         proj.screens = vec![home, Screen::new("Settings")];
-        let files = render(&proj, &IdentMap::build(&proj)).unwrap();
+        let files = render(&proj, &IdentMap::build(&proj), None).unwrap();
         assert!(
             files
                 .ui_rs
@@ -2341,7 +2415,7 @@ mod tests {
             ),
         ));
         proj.screens = vec![home, Screen::new("Detail")];
-        let files = render(&proj, &IdentMap::build(&proj)).unwrap();
+        let files = render(&proj, &IdentMap::build(&proj), None).unwrap();
         assert!(!files.ui_rs.contains(".transition_for("));
         assert!(
             files

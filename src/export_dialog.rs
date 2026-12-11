@@ -32,7 +32,7 @@ use crate::export::{
     ExportChange, ExportWriteReport, diff, needs_overwrite_confirmation, read_manifest,
     write_to_dir,
 };
-use crate::export::{GeneratedProject, generate};
+use crate::export::{GeneratedProject, generate_with_assets};
 
 // =============================================================================
 // State
@@ -119,6 +119,7 @@ impl Default for ExportDialogState {
 pub fn build_export_dialog(
     state: &ExportDialogState,
     get_project: Rc<dyn Fn() -> Project>,
+    #[cfg(not(target_arch = "wasm32"))] get_project_dir: Rc<dyn Fn() -> Option<std::path::PathBuf>>,
     on_exported: Rc<dyn Fn(&str)>,
 ) -> View {
     let state = state.clone();
@@ -126,7 +127,15 @@ pub fn build_export_dialog(
         .key("export-modal")
         .content(move || {
             let project = get_project();
-            build_dialog(&state, &project, Rc::clone(&on_exported))
+            #[cfg(not(target_arch = "wasm32"))]
+            let project_dir = get_project_dir();
+            build_dialog(
+                &state,
+                &project,
+                #[cfg(not(target_arch = "wasm32"))]
+                project_dir.as_deref(),
+                Rc::clone(&on_exported),
+            )
         })
         .backdrop(ModalBackdrop::Blur {
             radius: 4.0,
@@ -140,6 +149,7 @@ pub fn build_export_dialog(
 fn build_dialog(
     state: &ExportDialogState,
     project: &Project,
+    #[cfg(not(target_arch = "wasm32"))] project_dir: Option<&std::path::Path>,
     #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] on_exported: Rc<dyn Fn(&str)>,
 ) -> View {
     let theme = ThemeContext::current_theme();
@@ -148,20 +158,31 @@ fn build_dialog(
     let body = theme.text_style(TextTier::Body);
     let small = theme.text_style(TextTier::Caption);
 
-    let generation = generate(project);
+    let generation = generate_with_assets(
+        project,
+        #[cfg(not(target_arch = "wasm32"))]
+        project_dir,
+    );
 
     let summary_text = match &generation {
         Ok(gen_proj) => {
             let s = gen_proj.manifest.screens.len();
             let e = gen_proj.manifest.events.len();
+            let a = gen_proj.assets.len();
+            let asset_part = if a > 0 {
+                format!("  \u{00B7}  {a} asset{}", if a == 1 { "" } else { "s" })
+            } else {
+                String::new()
+            };
             format!(
-                "{}  \u{00B7}  crate {}  \u{00B7}  {} screen{}  \u{00B7}  {} event handler{}",
+                "{}  \u{00B7}  crate {}  \u{00B7}  {} screen{}  \u{00B7}  {} event handler{}{}",
                 project.metadata.name,
                 gen_proj.crate_name,
                 s,
                 if s == 1 { "" } else { "s" },
                 e,
                 if e == 1 { "" } else { "s" },
+                asset_part,
             )
         }
         Err(_) => format!(
@@ -913,7 +934,7 @@ mod tests {
         let project = Project::new("Demo App");
 
         let mut tree =
-            ViewTree::new(build_dialog(&state, &project, Rc::new(|_| {}))).expect("dialog");
+            ViewTree::new(build_dialog(&state, &project, None, Rc::new(|_| {}))).expect("dialog");
         tree.compute_layout(1400.0, 900.0).expect("layout");
 
         let (_, top_sep) = tree.view_by_key("dialog-shell-top-sep").expect("top sep");
@@ -965,6 +986,7 @@ mod tests {
         let mut btn = WidgetNode::new(Widget::Button {
             text: "Go".to_string(),
             variant: Default::default(),
+            icon: None,
         });
         btn.events.insert(
             "on_click".to_string(),
@@ -972,7 +994,8 @@ mod tests {
         );
         project.screens[0].root.children.push(btn);
 
-        let tree = ViewTree::new(build_dialog(&state, &project, Rc::new(|_| {}))).expect("dialog");
+        let tree =
+            ViewTree::new(build_dialog(&state, &project, None, Rc::new(|_| {}))).expect("dialog");
         assert!(
             tree.find_view_by_key("export-error-banner").is_some(),
             "expected broken navigation error banner"

@@ -13,6 +13,10 @@ rust-version = "1.94"
 name = "lumina-builder"
 path = "src/main.rs"
 
+[[example]]
+name = "export_fixture"
+path = "examples/export_fixture/src/main.rs"
+
 [features]
 devtools = ["lumina-ui/devtools"]
 profiler = ["lumina/profiler", "lumina-ui/profiler"]

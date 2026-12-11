@@ -208,6 +208,14 @@ pub struct InspectorState {
     /// Optional callback invoked by the Material picker's "Edit in Materials"
     /// action: `(material_ref, screen_idx, node_id)`.
     on_edit_material: Option<EditMaterialCallback>,
+    /// Shared asset store (image byte cache + Lucide/Material/user icon sets).
+    assets: Rc<RefCell<crate::assets::AssetStore>>,
+    /// Revision signal bumped when assets change.
+    assets_revision: Signal<u64>,
+    /// Shared project file handle for project-relative image browsing/thumbnails.
+    project_file: Option<Rc<RefCell<crate::project_file::ProjectFile>>>,
+    /// Optional callback that switches the left sidebar to the Icon Browser tab.
+    on_open_icon_browser: Option<Rc<dyn Fn()>>,
 }
 
 impl InspectorState {
@@ -253,7 +261,30 @@ impl InspectorState {
             delete_state_modal_visible: Signal::new(false),
             scroll: ScrollController::new(0.0, 0.0).key_prefix("inspector"),
             on_edit_material: None,
+            assets: Rc::new(RefCell::new(crate::assets::AssetStore::new())),
+            assets_revision: Signal::new(0),
+            project_file: None,
+            on_open_icon_browser: None,
         }
+    }
+
+    /// Connects the inspector to the shared asset store and project file.
+    pub fn with_assets(
+        mut self,
+        assets: Rc<RefCell<crate::assets::AssetStore>>,
+        assets_revision: Signal<u64>,
+        project_file: Rc<RefCell<crate::project_file::ProjectFile>>,
+    ) -> Self {
+        self.assets = assets;
+        self.assets_revision = assets_revision;
+        self.project_file = Some(project_file);
+        self
+    }
+
+    /// Connects the Inspector's "Browse Icons" actions to open the Icon Browser tab.
+    pub fn with_open_icon_browser(mut self, f: impl Fn() + 'static) -> Self {
+        self.on_open_icon_browser = Some(Rc::new(f));
+        self
     }
 
     /// Cancels an active shortcut recording session.
@@ -539,11 +570,16 @@ impl InspectorState {
             return build_panel(header, Vec::new(), &self.scroll);
         };
         let doc = &screen.root;
+        let _ = self.assets_revision.get();
         let edits = DocRef {
             project: self.project.clone(),
             active_screen: self.active_screen.clone(),
             undo: self.undo.clone(),
             toasts: self.toasts.clone(),
+            assets: self.assets.clone(),
+            assets_revision: self.assets_revision.clone(),
+            project_file: self.project_file.clone(),
+            on_open_icon_browser: self.on_open_icon_browser.clone(),
         };
 
         // No widget selected — inspect the active Screen (name, dimensions, presets, start flag).
@@ -2269,14 +2305,19 @@ fn build_property_editors(
         }
 
         // ── Input ───────────────────────────────────────────────────────
-        Widget::Button { text, variant } => {
+        Widget::Button {
+            text,
+            variant,
+            icon: icon_name,
+        } => {
             let vi = match variant {
                 ButtonVariant::Primary => 0usize,
                 ButtonVariant::Secondary => 1,
                 ButtonVariant::Ghost => 2,
                 ButtonVariant::Danger => 3,
             };
-            vec![
+            let current_icon = icon_name.as_deref().unwrap_or("");
+            let mut editors = vec![
                 text_editor(doc, cache, node_id, "Text", text, theme, |w, val| {
                     if let Widget::Button { text, .. } = w {
                         *text = val;
@@ -2301,7 +2342,27 @@ fn build_property_editors(
                         }
                     },
                 ),
-            ]
+                text_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Icon",
+                    current_icon,
+                    theme,
+                    |w, val| {
+                        if let Widget::Button { icon, .. } = w {
+                            let trimmed = val.trim().to_string();
+                            *icon = if trimmed.is_empty() {
+                                None
+                            } else {
+                                Some(trimmed)
+                            };
+                        }
+                    },
+                ),
+            ];
+            editors.push(icon_preview_row(doc, current_icon, theme));
+            editors
         }
         Widget::Checkbox {
             label: lbl,
@@ -2662,7 +2723,13 @@ fn build_property_editors(
                 },
             )]
         }
-        Widget::Image { source, alt, fit } => {
+        Widget::Image {
+            source,
+            alt,
+            fit,
+            tint,
+            corner_radius,
+        } => {
             let fit_idx = match fit {
                 None => 0usize,
                 Some(ImageFit::Contain) => 1,
@@ -2670,7 +2737,117 @@ fn build_property_editors(
                 Some(ImageFit::Fill) => 3,
                 Some(ImageFit::ScaleDown) => 4,
             };
+            #[cfg(not(target_arch = "wasm32"))]
+            let status = {
+                let dir = doc.project_dir();
+                doc.assets.borrow_mut().load_image(source, dir.as_deref())
+            };
+            #[cfg(target_arch = "wasm32")]
+            let status = doc.assets.borrow_mut().load_image(source);
+
+            let thumbnail = crate::assets::render_image_thumbnail(
+                &status,
+                source,
+                *fit,
+                tint.as_ref(),
+                *corner_radius,
+                (180.0, 96.0),
+                theme,
+            );
+
+            let mut action_btns: Vec<View> = Vec::new();
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let browse_label =
+                    if matches!(status, crate::assets::ImageAssetStatus::Missing { .. }) {
+                        "Re-link\u{2026}"
+                    } else {
+                        "Browse\u{2026}"
+                    };
+                let doc_browse = doc.clone();
+                let nid = node_id.to_string();
+                let alt_is_default = alt.is_empty() || alt == "Image";
+                action_btns.push(
+                    button(browse_label)
+                        .variant(UiButtonVariant::Secondary)
+                        .size(ControlSize::Small)
+                        .theme(theme)
+                        .build()
+                        .on_click(move || {
+                            let dir = doc_browse.project_dir();
+                            let mut cfg = lumina::FileDialogConfig::new()
+                                .title("Select Image")
+                                .filter(lumina::FileFilter::IMAGE);
+                            if let Some(ref d) = dir {
+                                cfg = cfg.directory(d.clone());
+                            }
+                            if let Some(picked) = lumina::FileDialog::open_file(cfg) {
+                                match crate::assets::import_image_into_project(
+                                    &picked,
+                                    dir.as_deref(),
+                                ) {
+                                    Ok(rel) => {
+                                        let stem = picked
+                                            .file_stem()
+                                            .and_then(|s| s.to_str())
+                                            .unwrap_or("Image")
+                                            .to_string();
+                                        doc_browse.update_node(&nid, move |n| {
+                                            if let Widget::Image { source, alt, .. } = &mut n.widget
+                                            {
+                                                *source = rel;
+                                                if alt_is_default {
+                                                    *alt = stem;
+                                                }
+                                            }
+                                        });
+                                        doc_browse
+                                            .assets_revision
+                                            .update(|r| *r = r.wrapping_add(1));
+                                    }
+                                    Err(err) => {
+                                        doc_browse.toasts.show(
+                                            lumina_ui::widgets::toast(err)
+                                                .variant(lumina_ui::widgets::ToastVariant::Error),
+                                            std::time::Duration::from_secs(4),
+                                        );
+                                    }
+                                }
+                            }
+                        }),
+                );
+            }
+            if !source.is_empty() {
+                let doc_clear = doc.clone();
+                let nid = node_id.to_string();
+                action_btns.push(
+                    button("Clear")
+                        .variant(UiButtonVariant::Ghost)
+                        .size(ControlSize::Small)
+                        .theme(theme)
+                        .build()
+                        .on_click(move || {
+                            doc_clear.update_node(&nid, |n| {
+                                if let Widget::Image { source, .. } = &mut n.widget {
+                                    source.clear();
+                                }
+                            });
+                        }),
+                );
+            }
+            let preview_block = vstack(vec![
+                thumbnail,
+                hstack(action_btns)
+                    .gap(Space::Xs)
+                    .align(LuminaAlignItems::Center)
+                    .build(),
+            ])
+            .gap(Space::Xs)
+            .build()
+            .with_style(|s| s.width_percent(100.0));
+
             vec![
+                preview_block,
                 text_editor(doc, cache, node_id, "Source", source, theme, |w, val| {
                     if let Widget::Image { source, .. } = w {
                         *source = val;
@@ -2701,10 +2878,42 @@ fn build_property_editors(
                         }
                     },
                 ),
+                widget_color_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Tint",
+                    tint,
+                    Color::WHITE,
+                    theme,
+                    |w, val| {
+                        if let Widget::Image { tint, .. } = w {
+                            *tint = val;
+                        }
+                    },
+                ),
+                optional_number_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Corner Radius",
+                    *corner_radius,
+                    8.0,
+                    NON_NEGATIVE,
+                    0,
+                    1.0,
+                    theme,
+                    |w, val| {
+                        if let Widget::Image { corner_radius, .. } = w {
+                            *corner_radius = val;
+                        }
+                    },
+                ),
             ]
         }
         Widget::Icon { name, size, color } => {
             vec![
+                icon_preview_row(doc, name, theme),
                 text_editor(doc, cache, node_id, "Name", name, theme, |w, val| {
                     if let Widget::Icon { name, .. } = w {
                         *name = val;
@@ -2716,7 +2925,7 @@ fn build_property_editors(
                     node_id,
                     "Size",
                     *size,
-                    16.0,
+                    24.0,
                     FONT_SIZE,
                     0,
                     1.0,
@@ -2909,23 +3118,41 @@ fn build_property_editors(
                 table_columns_editor(doc, cache, node_id, columns, theme),
             ]
         }
-        Widget::TreeView { items } => {
-            vec![string_list_editor(
-                doc,
-                cache,
-                node_id,
-                "Items",
-                "tree_item",
-                items,
-                0,
-                "Item",
-                theme,
-                |w, list| {
-                    if let Widget::TreeView { items } = w {
-                        *items = list;
-                    }
-                },
-            )]
+        Widget::TreeView { items, item_icons } => {
+            vec![
+                string_list_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Items",
+                    "tree_item",
+                    items,
+                    0,
+                    "Item",
+                    theme,
+                    |w, list| {
+                        if let Widget::TreeView { items, item_icons } = w {
+                            item_icons.truncate(list.len());
+                            *items = list;
+                        }
+                    },
+                ),
+                item_icons_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Item Icons",
+                    "tree_icon",
+                    items,
+                    item_icons,
+                    theme,
+                    |w, idx, val| {
+                        if let Widget::TreeView { items, item_icons } = w {
+                            set_indexed_icon(item_icons, items.len(), idx, val);
+                        }
+                    },
+                ),
+            ]
         }
         Widget::ListView { items } => {
             vec![string_list_editor(
@@ -3061,6 +3288,7 @@ fn build_property_editors(
             size,
         } => {
             vec![
+                icon_preview_row(doc, icon_name, theme),
                 text_editor(doc, cache, node_id, "Icon", icon_name, theme, |w, val| {
                     if let Widget::IconButton { icon, .. } = w {
                         *icon = val;
@@ -3077,7 +3305,7 @@ fn build_property_editors(
                     node_id,
                     "Size",
                     *size,
-                    16.0,
+                    20.0,
                     FONT_SIZE,
                     0,
                     1.0,
@@ -3090,23 +3318,41 @@ fn build_property_editors(
                 ),
             ]
         }
-        Widget::Menu { items } => {
-            vec![string_list_editor(
-                doc,
-                cache,
-                node_id,
-                "Items",
-                "menu_item",
-                items,
-                1,
-                "Item",
-                theme,
-                |w, list| {
-                    if let Widget::Menu { items } = w {
-                        *items = list;
-                    }
-                },
-            )]
+        Widget::Menu { items, item_icons } => {
+            vec![
+                string_list_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Items",
+                    "menu_item",
+                    items,
+                    1,
+                    "Item",
+                    theme,
+                    |w, list| {
+                        if let Widget::Menu { items, item_icons } = w {
+                            item_icons.truncate(list.len());
+                            *items = list;
+                        }
+                    },
+                ),
+                item_icons_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Item Icons",
+                    "menu_icon",
+                    items,
+                    item_icons,
+                    theme,
+                    |w, idx, val| {
+                        if let Widget::Menu { items, item_icons } = w {
+                            set_indexed_icon(item_icons, items.len(), idx, val);
+                        }
+                    },
+                ),
+            ]
         }
 
         // ── No editable properties ──────────────────────────────────────
@@ -3130,9 +3376,25 @@ struct DocRef {
     active_screen: Signal<usize>,
     undo: Rc<RefCell<UndoStack>>,
     toasts: ToastHost,
+    assets: Rc<RefCell<crate::assets::AssetStore>>,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    assets_revision: Signal<u64>,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    project_file: Option<Rc<RefCell<crate::project_file::ProjectFile>>>,
+    on_open_icon_browser: Option<Rc<dyn Fn()>>,
 }
 
 impl DocRef {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn project_dir(&self) -> Option<std::path::PathBuf> {
+        self.project_file.as_ref().and_then(|f| {
+            f.borrow()
+                .path
+                .as_deref()
+                .and_then(|p| p.parent())
+                .map(|p| p.to_path_buf())
+        })
+    }
     /// Edits the widget `id` as one undoable step. An edit that would leave
     /// the project invalid is not made, and the user is told why.
     fn update_node(&self, id: &str, f: impl FnOnce(&mut WidgetNode) + 'static) {
@@ -3171,6 +3433,206 @@ fn close_icon_btn(label: impl Into<String>, theme: &dyn lumina_ui::theme::Theme)
         .color(theme.colors().text_secondary)
         .theme(theme)
         .build()
+}
+
+/// Live preview row for an icon reference + quick button to open the Icon Browser.
+fn icon_preview_row(doc: &DocRef, icon_name: &str, theme: &dyn lumina_ui::theme::Theme) -> View {
+    let tc = theme.colors();
+    let trimmed = icon_name.trim();
+    let resolved_label = if trimmed.is_empty() {
+        "No icon".to_string()
+    } else {
+        match doc.assets.borrow().icons.resolve(trimmed) {
+            Some(res) => format!("{} \u{00b7} {}", res.set_label(), trimmed),
+            None => format!("Glyph fallback: {trimmed}"),
+        }
+    };
+
+    let mut row_children: Vec<View> = Vec::new();
+    let badge_preview = if trimmed.is_empty() {
+        View::new().style(
+            Style::new()
+                .size(24.0, 24.0)
+                .background(tc.surface)
+                .border(1.0, tc.border)
+                .corner_radius(Radius::Sm)
+                .flex_shrink(0.0),
+        )
+    } else {
+        let store = doc.assets.borrow();
+        View::new()
+            .style(
+                Style::new()
+                    .size(24.0, 24.0)
+                    .background(tc.surface)
+                    .border(1.0, tc.border)
+                    .corner_radius(Radius::Sm)
+                    .justify(lumina::JustifyContent::Center)
+                    .align(LuminaAlignItems::Center)
+                    .flex_shrink(0.0),
+            )
+            .child(crate::assets::render_icon_by_name(
+                &store.icons,
+                trimmed,
+                16.0,
+                tc.text,
+            ))
+    };
+    row_children.push(badge_preview);
+    row_children.push(
+        label(&resolved_label)
+            .typography(theme.text_style(TextTier::Caption))
+            .color(tc.text_secondary)
+            .truncate()
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+    );
+    if let Some(ref open_cb) = doc.on_open_icon_browser {
+        let cb = open_cb.clone();
+        row_children.push(
+            button("Icons")
+                .variant(UiButtonVariant::Secondary)
+                .size(ControlSize::Small)
+                .theme(theme)
+                .build()
+                .on_click(move || cb()),
+        );
+    }
+
+    hstack(row_children)
+        .gap(Space::Xs)
+        .align(LuminaAlignItems::Center)
+        .build()
+        .with_style(|s| s.width_percent(100.0))
+}
+
+/// Updates an indexed per-item icon slot, pruning trailing `None`s so JSON stays clean.
+fn set_indexed_icon(
+    item_icons: &mut Vec<Option<String>>,
+    item_count: usize,
+    idx: usize,
+    val: String,
+) {
+    if idx >= item_count {
+        return;
+    }
+    if item_icons.len() < item_count {
+        item_icons.resize(item_count, None);
+    }
+    let trimmed = val.trim().to_string();
+    item_icons[idx] = if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    };
+    while item_icons.last().is_some_and(Option::is_none) {
+        item_icons.pop();
+    }
+}
+
+/// Compact per-item icon editor for `Menu` and `TreeView` items (§2.2).
+#[allow(clippy::too_many_arguments)]
+fn item_icons_editor(
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    node_id: &str,
+    title: &str,
+    key_prefix: &str,
+    items: &[String],
+    item_icons: &[Option<String>],
+    theme: &dyn lumina_ui::theme::Theme,
+    setter: impl Fn(&mut Widget, usize, String) + Clone + 'static,
+) -> View {
+    let tc = theme.colors();
+    let caption = theme.text_style(TextTier::Caption);
+    let mut rows: Vec<View> = Vec::with_capacity(items.len() + 1);
+
+    let mut header_children = vec![
+        label(title)
+            .typography(caption)
+            .color(tc.text_secondary)
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+    ];
+    if let Some(ref open_cb) = doc.on_open_icon_browser {
+        let cb = open_cb.clone();
+        header_children.push(
+            button("Browse")
+                .variant(UiButtonVariant::Ghost)
+                .size(ControlSize::Small)
+                .theme(theme)
+                .build()
+                .on_click(move || cb()),
+        );
+    }
+    rows.push(
+        hstack(header_children)
+            .gap(Space::Xs)
+            .align(LuminaAlignItems::Center)
+            .build()
+            .with_style(|s| s.width_percent(100.0)),
+    );
+
+    for (idx, item_label) in items.iter().enumerate() {
+        let current = item_icons.get(idx).and_then(|o| o.as_deref()).unwrap_or("");
+        let field_key = format!("{key_prefix}_{idx}");
+        let state = cache.borrow_mut().text_state(&field_key, current);
+        let preview = if current.trim().is_empty() {
+            View::new().style(
+                Style::new()
+                    .size(18.0, 18.0)
+                    .background(tc.surface)
+                    .border(1.0, tc.border)
+                    .corner_radius(Radius::Sm)
+                    .flex_shrink(0.0),
+            )
+        } else {
+            let store = doc.assets.borrow();
+            View::new()
+                .style(
+                    Style::new()
+                        .size(18.0, 18.0)
+                        .background(tc.surface)
+                        .border(1.0, tc.border)
+                        .corner_radius(Radius::Sm)
+                        .justify(lumina::JustifyContent::Center)
+                        .align(LuminaAlignItems::Center)
+                        .flex_shrink(0.0),
+                )
+                .child(crate::assets::render_icon_by_name(
+                    &store.icons,
+                    current,
+                    12.0,
+                    tc.text,
+                ))
+        };
+        let doc_change = doc.clone();
+        let nid = node_id.to_string();
+        let setter_clone = setter.clone();
+        let input = text_input(&state)
+            .placeholder(format!("Icon for {item_label}"))
+            .theme(theme)
+            .on_change(move |val| {
+                let s = setter_clone.clone();
+                let owned = val.to_string();
+                doc_change.update_node(&nid, move |n| s(&mut n.widget, idx, owned));
+            })
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+
+        rows.push(
+            hstack(vec![preview, input])
+                .gap(Space::Xs)
+                .align(LuminaAlignItems::Center)
+                .build()
+                .with_style(|s| s.width_percent(100.0)),
+        );
+    }
+
+    vstack(rows)
+        .gap(Space::Xs)
+        .build()
+        .with_style(|s| s.width_percent(100.0))
 }
 
 // =============================================================================
@@ -8476,6 +8938,10 @@ mod tests {
                 active_screen: Signal::new(0),
                 undo: self.undo.clone(),
                 toasts: self.toasts.clone(),
+                assets: Rc::new(RefCell::new(crate::assets::AssetStore::new())),
+                assets_revision: Signal::new(0),
+                project_file: None,
+                on_open_icon_browser: None,
             }
         }
 
@@ -8689,6 +9155,7 @@ mod tests {
         let btn = WidgetNode::new(Widget::Button {
             text: "Go".into(),
             variant: ButtonVariant::Primary,
+            icon: None,
         })
         .with_event("on_click", "old_action");
 
@@ -8717,10 +9184,10 @@ mod tests {
             }
         });
         fields.sort_by(|a, b| a.y.total_cmp(&b.y));
-        assert_eq!(fields.len(), 3, "expected Name, Text, Handler fields");
+        assert_eq!(fields.len(), 4, "expected Name, Text, Icon, Handler fields");
 
-        // Focus Handler field (index 2) and replace "old_action" -> "save_item"
-        let field = fields[2];
+        // Focus Handler field (index 3) and replace "old_action" -> "save_item"
+        let field = fields[3];
         let mut ctx = InteractionContext::new();
         let press = PointerEvent::new(field.x + field.width / 2.0, field.y + field.height / 2.0);
         tree.handle_pointer_event(&mut ctx, press, PointerEventKind::Down);
@@ -9067,6 +9534,7 @@ mod tests {
         let inspecting = Inspecting::new(Widget::Button {
             text: "Go".into(),
             variant: ButtonVariant::Primary,
+            icon: None,
         });
         let root = View::new()
             .style(Style::new().width(320.0).height(2000.0))
@@ -9219,6 +9687,7 @@ mod tests {
         let inspecting = Inspecting::new(Widget::Button {
             text: "Delete".into(),
             variant: ButtonVariant::Danger,
+            icon: None,
         });
         let node_id = inspecting.id.clone();
         inspecting.project.update(|proj| {
@@ -9351,6 +9820,7 @@ mod tests {
         let inspecting = Inspecting::new(Widget::Button {
             text: "Action".into(),
             variant: ButtonVariant::Primary,
+            icon: None,
         });
         let node_id = inspecting.id.clone();
         inspecting.project.update(|proj| {

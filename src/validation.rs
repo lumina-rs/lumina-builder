@@ -804,6 +804,14 @@ impl Checker<'_> {
                     self.count("precision", *precision, PRECISION);
                 }
             }
+            Widget::Image {
+                tint,
+                corner_radius,
+                ..
+            } => {
+                self.color("tint", tint.as_ref());
+                self.optional("corner_radius", *corner_radius, NON_NEGATIVE);
+            }
             Widget::Icon { size, color, .. } => {
                 self.optional("size", *size, NUMBER);
                 self.color("color", color.as_ref());
@@ -828,7 +836,6 @@ impl Checker<'_> {
             | Widget::ColorPicker
             | Widget::Select { .. }
             | Widget::Label { .. }
-            | Widget::Image { .. }
             | Widget::Tabs { .. }
             | Widget::Badge { .. }
             | Widget::Chip { .. }

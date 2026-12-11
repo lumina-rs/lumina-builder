@@ -1585,6 +1585,9 @@ pub enum Widget {
         text: String,
         #[serde(default)]
         variant: ButtonVariant,
+        /// Optional leading icon name from a registered icon set.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<String>,
     },
     /// Checkbox with label.
     Checkbox {
@@ -1666,6 +1669,12 @@ pub enum Widget {
         fit: Option<ImageFit>,
         #[serde(default)]
         alt: String,
+        /// Optional tint color applied to the image.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tint: Option<ColorValue>,
+        /// Optional corner radius (px) for rounded image display.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        corner_radius: Option<f32>,
     },
     /// Icon from an icon set.
     Icon {
@@ -1716,6 +1725,9 @@ pub enum Widget {
     TreeView {
         /// Placeholder item labels for canvas preview.
         items: Vec<String>,
+        /// Optional per-item icon names parallel to `items`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        item_icons: Vec<Option<String>>,
     },
     /// Scrollable list with selection.
     ListView {
@@ -1764,6 +1776,9 @@ pub enum Widget {
     Menu {
         /// Menu item labels.
         items: Vec<String>,
+        /// Optional per-item icon names parallel to `items`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        item_icons: Vec<Option<String>>,
     },
 
     // ── Chrome (2) ──────────────────────────────────────────────────────
@@ -1866,6 +1881,7 @@ impl Widget {
             "Button" => Widget::Button {
                 text: "Button".to_string(),
                 variant: ButtonVariant::Primary,
+                icon: None,
             },
             "Checkbox" => Widget::Checkbox {
                 label: "Checkbox".to_string(),
@@ -1914,9 +1930,11 @@ impl Widget {
                 source: String::new(),
                 fit: None,
                 alt: "Image".to_string(),
+                tint: None,
+                corner_radius: None,
             },
             "Icon" => Widget::Icon {
-                name: "icon".to_string(),
+                name: "star".to_string(),
                 size: None,
                 color: None,
             },
@@ -1945,6 +1963,7 @@ impl Widget {
             },
             "TreeView" => Widget::TreeView {
                 items: vec!["Root".into(), "  Child 1".into(), "  Child 2".into()],
+                item_icons: Vec::new(),
             },
             "ListView" => Widget::ListView {
                 items: vec!["Item 1".into(), "Item 2".into(), "Item 3".into()],
@@ -1970,6 +1989,7 @@ impl Widget {
             },
             "Menu" => Widget::Menu {
                 items: vec!["Action 1".into(), "Action 2".into()],
+                item_icons: Vec::new(),
             },
             "Toolbar" => Widget::Toolbar,
             "StatusBar" => Widget::StatusBar,
@@ -2078,7 +2098,7 @@ impl Widget {
             }
             Widget::Badge { text, .. } => parts.push(text),
             Widget::Chip { text, .. } => parts.push(text),
-            Widget::TreeView { items } | Widget::ListView { items } => {
+            Widget::TreeView { items, .. } | Widget::ListView { items } => {
                 for i in items {
                     parts.push(i);
                 }
@@ -2103,7 +2123,7 @@ impl Widget {
                 parts.push(icon);
                 parts.push(label);
             }
-            Widget::Menu { items } => {
+            Widget::Menu { items, .. } => {
                 for i in items {
                     parts.push(i);
                 }
@@ -3013,6 +3033,7 @@ impl Screen {
         let mut close_btn = WidgetNode::new(Widget::Button {
             text: "Close".to_string(),
             variant: ButtonVariant::Ghost,
+            icon: None,
         })
         .with_name("Close Button");
         close_btn
@@ -3426,6 +3447,11 @@ pub struct Project {
     /// Project-level keyboard shortcuts firing named events (§1.19).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keyboard_shortcuts: Vec<KeyboardShortcut>,
+
+    /// User-provided SVG icon directories (Phase 2.2), stored relative to the
+    /// project directory when under it or absolute otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub icon_dirs: Vec<String>,
 }
 
 /// Persisted Build & Distribute configuration stored on a `.lumina` project file.
@@ -3595,6 +3621,7 @@ impl Project {
             toast_reactions: BTreeMap::new(),
             confirmation_guards: BTreeMap::new(),
             keyboard_shortcuts: Vec::new(),
+            icon_dirs: Vec::new(),
         }
     }
 
@@ -4560,12 +4587,19 @@ mod tests {
         let w = Widget::Button {
             text: "Save".to_string(),
             variant: ButtonVariant::Primary,
+            icon: None,
         };
         let json = serde_json::to_string(&w).unwrap();
         let restored: Widget = serde_json::from_str(&json).unwrap();
-        if let Widget::Button { text, variant } = restored {
+        if let Widget::Button {
+            text,
+            variant,
+            icon,
+        } = restored
+        {
             assert_eq!(text, "Save");
             assert_eq!(variant, ButtonVariant::Primary);
+            assert_eq!(icon, None);
         } else {
             panic!("Expected Button");
         }
@@ -4697,6 +4731,7 @@ mod tests {
             Widget::Button {
                 text: String::new(),
                 variant: ButtonVariant::Primary,
+                icon: None,
             },
             Widget::Checkbox {
                 label: String::new(),
@@ -4745,6 +4780,8 @@ mod tests {
                 source: String::new(),
                 fit: None,
                 alt: String::new(),
+                tint: None,
+                corner_radius: None,
             },
             Widget::Icon {
                 name: String::new(),
@@ -4784,6 +4821,7 @@ mod tests {
         let node = WidgetNode::new(Widget::Button {
             text: "Click me".to_string(),
             variant: ButtonVariant::Danger,
+            icon: None,
         })
         .with_event("on_click", "ButtonClicked")
         .with_navigation("on_submit", "Dashboard");
@@ -4841,10 +4879,12 @@ mod tests {
                     .with_child(WidgetNode::new(Widget::Button {
                         text: "OK".to_string(),
                         variant: ButtonVariant::Primary,
+                        icon: None,
                     }))
                     .with_child(WidgetNode::new(Widget::Button {
                         text: "Cancel".to_string(),
                         variant: ButtonVariant::Ghost,
+                        icon: None,
                     })),
             );
 
@@ -4953,6 +4993,7 @@ mod tests {
             toast_reactions: BTreeMap::new(),
             confirmation_guards: BTreeMap::new(),
             keyboard_shortcuts: Vec::new(),
+            icon_dirs: Vec::new(),
         };
         // "Only" has is_start=false, but it's the first screen
         assert_eq!(project.start_screen().unwrap().name, "Only");
@@ -4967,6 +5008,7 @@ mod tests {
             WidgetNode::new(Widget::Button {
                 text: "Go".to_string(),
                 variant: ButtonVariant::Primary,
+                icon: None,
             })
             .with_navigation("on_click", "OldName"),
         );
@@ -4995,6 +5037,7 @@ mod tests {
             WidgetNode::new(Widget::Button {
                 text: "Go".to_string(),
                 variant: ButtonVariant::Primary,
+                icon: None,
             })
             .with_navigation("on_click", "Deleted"),
         );
@@ -5013,6 +5056,7 @@ mod tests {
             WidgetNode::new(Widget::Button {
                 text: "Go".to_string(),
                 variant: ButtonVariant::Primary,
+                icon: None,
             })
             .with_navigation("on_click", "Settings"),
         );
@@ -5025,6 +5069,7 @@ mod tests {
         let w = Widget::Button {
             text: "Save Changes".into(),
             variant: ButtonVariant::Primary,
+            icon: None,
         };
         assert_eq!(w.searchable_text(), "Save Changes");
     }
@@ -5075,6 +5120,7 @@ mod tests {
             WidgetNode::new(Widget::Button {
                 text: "Click".into(),
                 variant: ButtonVariant::Primary,
+                icon: None,
             }),
         );
         let hits = project.search("button");
@@ -5089,6 +5135,7 @@ mod tests {
             WidgetNode::new(Widget::Button {
                 text: "Save Changes".into(),
                 variant: ButtonVariant::Primary,
+                icon: None,
             }),
         );
         let hits = project.search("save");
@@ -5212,6 +5259,7 @@ mod tests {
         let inner = WidgetNode::new(Widget::Button {
             text: "OK".to_string(),
             variant: ButtonVariant::Primary,
+            icon: None,
         });
         let inner_id = inner.id.0.clone();
         let tree = WidgetNode::new(Widget::VStack { gap: None }).with_child(inner);
@@ -5257,7 +5305,8 @@ mod tests {
         assert!(
             !Widget::Button {
                 text: String::new(),
-                variant: ButtonVariant::Primary
+                variant: ButtonVariant::Primary,
+                icon: None,
             }
             .is_container()
         );
@@ -5400,6 +5449,7 @@ mod tests {
         let node = WidgetNode::new(Widget::Button {
             text: "OK".to_string(),
             variant: ButtonVariant::Primary,
+            icon: None,
         });
         assert_eq!(node.display_name(), "Button");
     }
@@ -5674,6 +5724,7 @@ mod tests {
         let mut del_btn = WidgetNode::new(Widget::Button {
             text: "Delete".into(),
             variant: ButtonVariant::Danger,
+            icon: None,
         });
         del_btn
             .events
@@ -5793,6 +5844,7 @@ mod tests {
         let mut open_btn = WidgetNode::new(Widget::Button {
             text: "Open Sheet".to_string(),
             variant: ButtonVariant::Primary,
+            icon: None,
         });
         open_btn
             .events
@@ -5800,6 +5852,7 @@ mod tests {
         let mut broken_btn = WidgetNode::new(Widget::Button {
             text: "Ghost".to_string(),
             variant: ButtonVariant::Ghost,
+            icon: None,
         });
         broken_btn
             .events
@@ -5889,6 +5942,7 @@ mod tests {
         let retry_btn = WidgetNode::new(Widget::Button {
             text: "Retry".into(),
             variant: ButtonVariant::Primary,
+            icon: None,
         })
         .with_event("on_click", "RetryTasks")
         .with_navigation("on_submit", "Details");

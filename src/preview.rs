@@ -157,6 +157,12 @@ pub struct PreviewState {
     /// Session viewport size `(width, height)`, captured when Preview opens so
     /// navigating between screens never resizes the simulated device frame.
     viewport_size: Signal<(f32, f32)>,
+    /// Shared asset store (images + Lucide/Material/user icons).
+    assets: Rc<RefCell<crate::assets::AssetStore>>,
+    /// Revision signal bumped when assets change.
+    assets_revision: Signal<u64>,
+    /// Project file handle for resolving project-relative image paths.
+    project_file: Option<Rc<RefCell<crate::project_file::ProjectFile>>>,
 }
 
 impl PreviewState {
@@ -180,7 +186,34 @@ impl PreviewState {
             shortcut_overlay_visible: Signal::new(false),
             node_states: Signal::new(BTreeMap::new()),
             viewport_size: Signal::new((480.0, 720.0)),
+            assets: Rc::new(RefCell::new(crate::assets::AssetStore::new())),
+            assets_revision: Signal::new(0),
+            project_file: None,
         }
+    }
+
+    /// Connects Live Preview to the workspace's shared asset store and project file.
+    pub fn with_assets(
+        mut self,
+        assets: Rc<RefCell<crate::assets::AssetStore>>,
+        assets_revision: Signal<u64>,
+        project_file: Rc<RefCell<crate::project_file::ProjectFile>>,
+    ) -> Self {
+        self.assets = assets;
+        self.assets_revision = assets_revision;
+        self.project_file = Some(project_file);
+        self
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn project_dir(&self) -> Option<std::path::PathBuf> {
+        self.project_file.as_ref().and_then(|f| {
+            f.borrow()
+                .path
+                .as_deref()
+                .and_then(|p| p.parent())
+                .map(|p| p.to_path_buf())
+        })
     }
 
     fn reset_overlays(&self) {
@@ -1587,14 +1620,33 @@ impl PreviewState {
             Widget::StatusBar => hstack(children).gap(Space::Md).build(),
 
             // ── Interactive Input & Action Controls ─────────────────────
-            Widget::Button { text, variant } => {
+            Widget::Button {
+                text,
+                variant,
+                icon: icon_name,
+            } => {
                 let ui_variant = match variant {
                     ButtonVariant::Primary => UiButtonVariant::Primary,
                     ButtonVariant::Secondary => UiButtonVariant::Secondary,
                     ButtonVariant::Ghost => UiButtonVariant::Ghost,
                     ButtonVariant::Danger => UiButtonVariant::Danger,
                 };
+                let resolved_icon = icon_name
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .and_then(|name| self.assets.borrow().icons.resolve(name));
                 let mut b = widgets::button(text).variant(ui_variant).theme(theme);
+                if let Some(ref res) = resolved_icon
+                    && let Some(src) = res.as_icon_source()
+                {
+                    b = b.icon(src);
+                } else if let Some(name) = icon_name.as_deref().filter(|s| !s.trim().is_empty())
+                    && resolved_icon.is_none()
+                {
+                    b = b.icon(widgets::IconSource::glyph(
+                        name.chars().next().unwrap_or('\u{2022}'),
+                    ));
+                }
                 if let Some(ts) = resolved_text(style, theme) {
                     b = b.font_size(ts.size).font_weight(ts.weight);
                 } else if let Some(size) = style.font_size {
@@ -1642,13 +1694,37 @@ impl PreviewState {
                 label: lbl,
                 size,
             } => {
-                let source =
-                    widgets::IconSource::glyph(icon_name.chars().next().unwrap_or('\u{2022}'));
-                let mut ib = widgets::icon_button(source, lbl).theme(theme);
-                if let Some(sz) = size {
-                    ib = ib.size(*sz);
-                }
-                let v = ib.build();
+                let sz = size.unwrap_or(20.0);
+                let resolved = self.assets.borrow().icons.resolve(icon_name);
+                let source = resolved
+                    .as_ref()
+                    .and_then(|r| r.as_icon_source())
+                    .unwrap_or_else(|| {
+                        widgets::IconSource::glyph(icon_name.chars().next().unwrap_or('\u{2022}'))
+                    });
+                let v = if let Some(ref res) = resolved
+                    && res.as_icon_source().is_none()
+                {
+                    let pad = (sz * 0.25).max(4.0);
+                    let total = sz + pad * 2.0;
+                    View::new()
+                        .role(lumina::Role::Button)
+                        .label(lbl)
+                        .style(
+                            Style::new()
+                                .size(total, total)
+                                .corner_radius(Radius::Px(total * 0.25))
+                                .justify(JustifyContent::Center)
+                                .align(AlignItems::Center)
+                                .cursor(CursorStyle::Pointer),
+                        )
+                        .child(crate::assets::render_resolved_icon(res, sz, tc.text))
+                } else {
+                    widgets::icon_button(source, lbl)
+                        .size(sz)
+                        .theme(theme)
+                        .build()
+                };
                 if matches!(style.disabled, Some(true)) {
                     v
                 } else if let Some(cb) = self.make_event_callback(node, "on_click") {
@@ -2023,19 +2099,68 @@ impl PreviewState {
                 let rt = lumina::RichText::new().text(text);
                 widgets::rich_label(rt).theme(theme).build()
             }
-            Widget::Image { source, alt, .. } => placeholder_box(
-                if !alt.is_empty() {
-                    alt
-                } else if !source.is_empty() {
-                    source
-                } else {
-                    "Image"
-                },
-                theme,
-            ),
-            Widget::Icon { name, .. } => placeholder_box(name, theme),
+            Widget::Image {
+                source,
+                fit,
+                alt,
+                tint,
+                corner_radius,
+            } => {
+                let _ = self.assets_revision.get();
+                #[cfg(not(target_arch = "wasm32"))]
+                let status = {
+                    let dir = self.project_dir();
+                    self.assets.borrow_mut().load_image(source, dir.as_deref())
+                };
+                #[cfg(target_arch = "wasm32")]
+                let status = self.assets.borrow_mut().load_image(source);
+                crate::assets::render_image_view(
+                    &status,
+                    source,
+                    alt,
+                    *fit,
+                    tint.as_ref(),
+                    *corner_radius,
+                    (160.0, 110.0),
+                    theme,
+                )
+            }
+            Widget::Icon { name, size, color } => {
+                let _ = self.assets_revision.get();
+                let sz = size.unwrap_or(24.0);
+                let tint = color.as_ref().and_then(|c| c.to_color()).unwrap_or(tc.text);
+                let store = self.assets.borrow();
+                crate::assets::render_icon_by_name(&store.icons, name, sz, tint)
+            }
             Widget::ColorPicker => placeholder_box("Color Picker", theme),
-            Widget::Menu { items } => placeholder_box(&format!("Menu ({})", items.len()), theme),
+            Widget::Menu { items, item_icons } => {
+                let cb = self.make_event_callback(node, "on_select");
+                let store = self.assets.borrow();
+                let entries: Vec<widgets::MenuEntry> = items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| {
+                        let mut entry = widgets::menu_item(item);
+                        if let Some(icon_name) = item_icons
+                            .get(i)
+                            .and_then(|o| o.as_deref())
+                            .filter(|s| !s.trim().is_empty())
+                            && let Some(src) = store
+                                .icons
+                                .resolve(icon_name)
+                                .and_then(|r| r.as_icon_source())
+                        {
+                            entry = entry.icon(src);
+                        }
+                        if let Some(ref f) = cb {
+                            let f = f.clone();
+                            entry = entry.action(move || f());
+                        }
+                        entry.into()
+                    })
+                    .collect();
+                widgets::menu(entries).theme(theme).build()
+            }
             Widget::MenuBar { labels } => hstack(
                 labels
                     .iter()
@@ -2080,12 +2205,38 @@ impl PreviewState {
                     .collect();
                 vstack(rows).gap(Space::Xs).build()
             }
-            Widget::TreeView { items } => {
+            Widget::TreeView { items, item_icons } => {
                 let cb = self.make_event_callback(node, "on_select");
+                let store = self.assets.borrow();
                 let rows: Vec<View> = items
                     .iter()
-                    .map(|item| {
+                    .enumerate()
+                    .map(|(i, item)| {
                         let cb = cb.clone();
+                        let lbl = label(item)
+                            .typography(theme.text_style(TextTier::Body))
+                            .color(tc.text)
+                            .build();
+                        let row_content = if let Some(icon_name) = item_icons
+                            .get(i)
+                            .and_then(|o| o.as_deref())
+                            .filter(|s| !s.trim().is_empty())
+                        {
+                            hstack(vec![
+                                crate::assets::render_icon_by_name(
+                                    &store.icons,
+                                    icon_name,
+                                    14.0,
+                                    tc.text_secondary,
+                                ),
+                                lbl,
+                            ])
+                            .gap(Space::Xs)
+                            .align(AlignItems::Center)
+                            .build()
+                        } else {
+                            lbl
+                        };
                         View::new()
                             .style(
                                 Style::new()
@@ -2098,12 +2249,7 @@ impl PreviewState {
                                 }
                                 EventResult::Consume
                             })
-                            .child(
-                                label(item)
-                                    .typography(theme.text_style(TextTier::Body))
-                                    .color(tc.text)
-                                    .build(),
-                            )
+                            .child(row_content)
                     })
                     .collect();
                 vstack(rows).gap(Space::Px(2.0)).build()
@@ -2881,6 +3027,7 @@ mod tests {
                 WidgetNode::new(Widget::Button {
                     text: "Retry".into(),
                     variant: ButtonVariant::Primary,
+                    icon: None,
                 })
                 .with_event("on_click", "RetryFeed"),
             );

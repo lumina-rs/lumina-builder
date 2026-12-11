@@ -13,9 +13,9 @@ use std::rc::Rc;
 use web_time::Instant;
 
 use lumina::{
-    Color, ColorScheme, CursorStyle, Dimension, DragData, EventResult, FontWeight, GesturePhase,
-    Overflow, OverlayFocus, OverlayLayer, Rect, Signal, StrokePattern, Style, StyleOverride,
-    Transition, View, ViewTransition, ViewTree,
+    AlignItems, Color, ColorScheme, CursorStyle, Dimension, DragData, EventResult, FontWeight,
+    GesturePhase, JustifyContent, Overflow, OverlayFocus, OverlayLayer, Rect, Signal,
+    StrokePattern, Style, StyleOverride, Transition, View, ViewTransition, ViewTree,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
@@ -530,6 +530,18 @@ pub struct CanvasState {
 
     /// In-flight overlay bounds resize handle drag (§1.14).
     overlay_resize: Rc<RefCell<Option<OverlayResizeDrag>>>,
+
+    /// Shared asset store (image byte cache + Lucide/Material/user icon sets).
+    pub assets: Rc<RefCell<crate::assets::AssetStore>>,
+
+    /// Bumped when assets or user icon dirs change so canvas re-renders.
+    pub assets_revision: Signal<u64>,
+
+    /// Shared project file handle for resolving project-relative image paths.
+    project_file: Option<Rc<RefCell<crate::project_file::ProjectFile>>>,
+
+    /// Active OS file drop hover indicator (filename being dragged over window).
+    pub file_drop_hover: Signal<Option<String>>,
 }
 
 impl CanvasState {
@@ -566,7 +578,36 @@ impl CanvasState {
             active_states: Signal::new(BTreeMap::new()),
             selection_overlay_cache: Rc::new(RefCell::new(None)),
             overlay_resize: Rc::new(RefCell::new(None)),
+            assets: Rc::new(RefCell::new(crate::assets::AssetStore::new())),
+            assets_revision: Signal::new(0),
+            project_file: None,
+            file_drop_hover: Signal::new(None),
         }
+    }
+
+    /// Connects the canvas to the workspace's shared asset store and project file
+    /// so images, custom icon directories, and file-drop overlays stay live.
+    pub fn with_assets(
+        mut self,
+        assets: Rc<RefCell<crate::assets::AssetStore>>,
+        assets_revision: Signal<u64>,
+        project_file: Rc<RefCell<crate::project_file::ProjectFile>>,
+    ) -> Self {
+        self.assets = assets;
+        self.assets_revision = assets_revision;
+        self.project_file = Some(project_file);
+        self
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn project_dir(&self) -> Option<std::path::PathBuf> {
+        self.project_file.as_ref().and_then(|f| {
+            f.borrow()
+                .path
+                .as_deref()
+                .and_then(|p| p.parent())
+                .map(|p| p.to_path_buf())
+        })
     }
 
     /// Shares the Light/Dark preview pole signal with the Theme workspace.
@@ -1408,6 +1449,9 @@ impl CanvasState {
         if let Some(switcher) = self.build_state_switcher_bar() {
             vp_children.push(switcher);
         }
+        if let Some(drop_overlay) = self.build_file_drop_overlay() {
+            vp_children.push(drop_overlay);
+        }
 
         let composed = View::new()
             .key("canvas-viewport")
@@ -1427,6 +1471,57 @@ impl CanvasState {
         lumina_ui::record_build_phase("canvas:compose", compose_start.elapsed());
 
         composed
+    }
+
+    /// Floating translucent banner shown over the canvas while the user drags
+    /// an image file from the OS file manager onto the window (§2.1).
+    #[inline(never)]
+    fn build_file_drop_overlay(&self) -> Option<View> {
+        let filename = self.file_drop_hover.get()?;
+        let theme = ThemeContext::current_theme();
+        let tc = theme.colors();
+        let pill = View::new()
+            .style(
+                Style::new()
+                    .background(tc.surface_elevated)
+                    .border(2.0, tc.primary)
+                    .corner_radius(Radius::Lg)
+                    .padding_vh(Space::Px(14.0), Space::Px(22.0))
+                    .row()
+                    .align(AlignItems::Center)
+                    .gap(Space::Sm)
+                    .pointer_events(false),
+            )
+            .children(vec![
+                widgets::icon(widgets::IconSource::Svg(lumina_ui::icons::UPLOAD_SVG))
+                    .size(20.0)
+                    .color(tc.primary)
+                    .build(),
+                label(format!("Drop image to add to canvas: {filename}"))
+                    .typography(theme.text_style(TextTier::Subheading))
+                    .color(tc.text)
+                    .build(),
+            ]);
+
+        Some(
+            View::new()
+                .key("canvas-file-drop-overlay")
+                .style(
+                    Style::new()
+                        .absolute()
+                        .left(0.0)
+                        .top(0.0)
+                        .width_percent(100.0)
+                        .height_percent(100.0)
+                        .background(tc.primary.with_alpha(0.08))
+                        .border(2.0, tc.primary.with_alpha(0.75))
+                        .justify(JustifyContent::Center)
+                        .align(AlignItems::Center)
+                        .z_index(120.0)
+                        .pointer_events(false),
+                )
+                .child(pill),
+        )
     }
 
     /// Floating segmented state switcher pill anchored at top-center of the
@@ -2525,15 +2620,25 @@ impl CanvasState {
     /// Iterative post-order render of `root` and its descendants.
     fn render_subtree(&self, root: &WidgetNode, app_theme: &dyn Theme, root_is_root: bool) -> View {
         let project_snapshot = self.project.get_untracked();
+        let _ = self.assets_revision.get();
         let preview_dark =
             self.preview_pole.get_untracked() == crate::theme_editor::ThemePole::Dark;
         let error_preview_nodes = self.error_preview_nodes.get();
         let active_states = self.active_states.get();
+        #[cfg(not(target_arch = "wasm32"))]
+        let proj_dir = self.project_dir();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.assets
+            .borrow_mut()
+            .sync_project(&project_snapshot, proj_dir.as_deref());
         let ctx = RenderContext {
             theme: app_theme,
             materials: &project_snapshot.materials,
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
             error_preview: Some(&error_preview_nodes),
+            assets: &self.assets,
+            #[cfg(not(target_arch = "wasm32"))]
+            project_dir: proj_dir.as_deref(),
         };
 
         struct Frame<'a> {
@@ -2609,11 +2714,16 @@ impl CanvasState {
         let project_snapshot = self.project.get_untracked();
         let preview_dark =
             self.preview_pole.get_untracked() == crate::theme_editor::ThemePole::Dark;
+        #[cfg(not(target_arch = "wasm32"))]
+        let proj_dir = self.project_dir();
         let ctx = RenderContext {
             theme: app_theme,
             materials: &project_snapshot.materials,
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
             error_preview: None,
+            assets: &self.assets,
+            #[cfg(not(target_arch = "wasm32"))]
+            project_dir: proj_dir.as_deref(),
         };
         let mut views: Vec<View> = node
             .children
@@ -2788,6 +2898,10 @@ impl CanvasState {
 
         if is_container {
             wrapper = self.attach_drop_zone(wrapper, id.clone());
+        } else if crate::assets::widget_accepts_icon_slot(&node.widget) {
+            wrapper = self.attach_icon_slot_drop_zone(wrapper, id.clone());
+        } else if matches!(node.widget, Widget::Image { .. }) {
+            wrapper = self.attach_image_drop_zone(wrapper, id.clone());
         }
 
         // Make non-locked nodes draggable for reorder/reparent.
@@ -2814,6 +2928,8 @@ impl CanvasState {
             .accepts_fn(|data| {
                 data.get::<CanvasDragPayload>().is_some()
                     || data.get::<PaletteDragPayload>().is_some()
+                    || data.get::<crate::assets::IconDragPayload>().is_some()
+                    || data.get::<crate::assets::ImageDragPayload>().is_some()
             })
             .on_drop({
                 let project = self.project.clone();
@@ -2885,6 +3001,154 @@ impl CanvasState {
                             {
                                 target.children.push(new_node);
                             }
+                        });
+                    } else if let Some(payload) = data.get::<crate::assets::IconDragPayload>() {
+                        let new_node = WidgetNode::new(Widget::Icon {
+                            name: payload.icon_name.clone(),
+                            size: Some(24.0),
+                            color: None,
+                        });
+                        let new_id = new_node.id.0.clone();
+                        let idx = active_screen.get_untracked();
+                        let target_id = container_id.clone();
+                        if edit::commit(&project, &undo, &toasts, move |proj| {
+                            if let Some(screen) = proj.screens.get_mut(idx)
+                                && let Some(target) = screen.root.find_node_mut(&target_id)
+                            {
+                                target.children.push(new_node);
+                            }
+                        }) {
+                            selection.update(|s| {
+                                s.clear();
+                                s.insert(new_id);
+                            });
+                        }
+                    } else if let Some(payload) = data.get::<crate::assets::ImageDragPayload>() {
+                        let alt = payload
+                            .source
+                            .rsplit(['/', '\\'])
+                            .next()
+                            .unwrap_or("Image")
+                            .split('.')
+                            .next()
+                            .unwrap_or("Image")
+                            .to_string();
+                        let new_node = WidgetNode::new(Widget::Image {
+                            source: payload.source.clone(),
+                            fit: Some(crate::description::ImageFit::Contain),
+                            alt,
+                            tint: None,
+                            corner_radius: None,
+                        })
+                        .with_style(NodeStyle {
+                            width: Some(crate::description::Dimension::Px(200.0)),
+                            height: Some(crate::description::Dimension::Px(150.0)),
+                            ..Default::default()
+                        });
+                        let new_id = new_node.id.0.clone();
+                        let idx = active_screen.get_untracked();
+                        let target_id = container_id.clone();
+                        if edit::commit(&project, &undo, &toasts, move |proj| {
+                            if let Some(screen) = proj.screens.get_mut(idx)
+                                && let Some(target) = screen.root.find_node_mut(&target_id)
+                            {
+                                target.children.push(new_node);
+                            }
+                        }) {
+                            selection.update(|s| {
+                                s.clear();
+                                s.insert(new_id);
+                            });
+                        }
+                    }
+                    EventResult::Consume
+                }
+            })
+            .highlight_style(drop_highlight)
+            .build()
+    }
+
+    #[inline(never)]
+    fn attach_icon_slot_drop_zone(&self, wrapper: View, id: String) -> View {
+        let drop_highlight = StyleOverride::new()
+            .border(2.0, SELECTION_COLOR.with_alpha(0.75))
+            .background(SELECTION_COLOR.with_alpha(0.12));
+
+        drop_zone(wrapper)
+            .accepts_fn(|data| data.get::<crate::assets::IconDragPayload>().is_some())
+            .on_drop({
+                let project = self.project.clone();
+                let active_screen = self.active_screen.clone();
+                let selection = self.selection.clone();
+                let undo = self.undo.clone();
+                let toasts = self.toasts.clone();
+                let target_id = id;
+                move |data, _x, _y| {
+                    let Some(payload) = data.get::<crate::assets::IconDragPayload>() else {
+                        return EventResult::Propagate;
+                    };
+                    let icon_name = payload.icon_name.clone();
+                    let idx = active_screen.get_untracked();
+                    let tid = target_id.clone();
+                    let assigned = edit::commit(&project, &undo, &toasts, move |proj| {
+                        if let Some(screen) = proj.screens.get_mut(idx)
+                            && let Some(node) = screen.root.find_node_mut(&tid)
+                        {
+                            crate::assets::assign_icon_to_widget(&mut node.widget, &icon_name);
+                        }
+                    });
+                    if assigned {
+                        selection.update(|s| {
+                            s.clear();
+                            s.insert(target_id.clone());
+                        });
+                        toasts.show(
+                            widgets::toast(format!("Assigned icon \"{}\"", payload.icon_name))
+                                .variant(widgets::ToastVariant::Success),
+                            std::time::Duration::from_secs(2),
+                        );
+                    }
+                    EventResult::Consume
+                }
+            })
+            .highlight_style(drop_highlight)
+            .build()
+    }
+
+    #[inline(never)]
+    fn attach_image_drop_zone(&self, wrapper: View, id: String) -> View {
+        let drop_highlight = StyleOverride::new()
+            .border(2.0, SELECTION_COLOR.with_alpha(0.75))
+            .background(SELECTION_COLOR.with_alpha(0.12));
+
+        drop_zone(wrapper)
+            .accepts_fn(|data| data.get::<crate::assets::ImageDragPayload>().is_some())
+            .on_drop({
+                let project = self.project.clone();
+                let active_screen = self.active_screen.clone();
+                let selection = self.selection.clone();
+                let undo = self.undo.clone();
+                let toasts = self.toasts.clone();
+                let target_id = id;
+                move |data, _x, _y| {
+                    let Some(payload) = data.get::<crate::assets::ImageDragPayload>() else {
+                        return EventResult::Propagate;
+                    };
+                    let new_source = payload.source.clone();
+                    let idx = active_screen.get_untracked();
+                    let tid = target_id.clone();
+                    let updated = edit::commit(&project, &undo, &toasts, move |proj| {
+                        if let Some(screen) = proj.screens.get_mut(idx)
+                            && let Some(node) = screen.root.find_node_mut(&tid)
+                            && let Widget::Image { source, .. } = &mut node.widget
+                        {
+                            *source = new_source;
+                        }
+                    });
+                    if updated {
+                        selection.update(|s| {
+                            s.clear();
+                            s.insert(target_id.clone());
                         });
                     }
                     EventResult::Consume
@@ -2973,6 +3237,9 @@ struct RenderContext<'a> {
     materials: &'a BTreeMap<String, MaterialDef>,
     scheme: ColorScheme,
     error_preview: Option<&'a HashSet<String>>,
+    assets: &'a RefCell<crate::assets::AssetStore>,
+    #[cfg(not(target_arch = "wasm32"))]
+    project_dir: Option<&'a std::path::Path>,
 }
 
 /// Renders the active screen of `project` as a non-interactive preview surface
@@ -2997,11 +3264,15 @@ pub(crate) fn render_screen_with_theme(
     scheme: ColorScheme,
 ) -> View {
     let bg = theme.colors().background;
+    let assets = RefCell::new(crate::assets::AssetStore::new());
     let ctx = RenderContext {
         theme,
         materials: &project.materials,
         scheme,
         error_preview: None,
+        assets: &assets,
+        #[cfg(not(target_arch = "wasm32"))]
+        project_dir: None,
     };
     let screen = project
         .screens
@@ -3316,7 +3587,7 @@ fn render_widget_with_validation(
         | Widget::TextArea { .. }
         | Widget::NumberInput { .. }
         | Widget::ColorPicker
-        | Widget::Select { .. } => render_input_widget(widget, style, theme, validation),
+        | Widget::Select { .. } => render_input_widget(widget, style, ctx, validation),
 
         Widget::Label { .. }
         | Widget::Image { .. }
@@ -3331,10 +3602,12 @@ fn render_widget_with_validation(
         | Widget::Menu { .. }
         | Widget::Breadcrumb { .. }
         | Widget::MenuBar { .. }
-        | Widget::Custom { .. } => render_display_and_chrome_widget(widget, style, theme),
+        | Widget::Custom { .. } => render_display_and_chrome_widget(widget, style, ctx),
 
         Widget::Table { columns, row_count } => render_table_widget(columns, *row_count, theme),
-        Widget::TreeView { items } => render_tree_view_widget(items, theme),
+        Widget::TreeView {
+            items, item_icons, ..
+        } => render_tree_view_widget(items, item_icons, ctx),
         Widget::ListView { items } => render_list_view_widget(items, theme),
     };
 
@@ -3442,18 +3715,38 @@ fn render_layout_widget(
 fn render_input_widget(
     widget: &Widget,
     style: &NodeStyle,
-    theme: &dyn Theme,
+    ctx: &RenderContext<'_>,
     validation: Option<lumina_ui::ValidationResult>,
 ) -> View {
+    let theme = ctx.theme;
     match widget {
-        Widget::Button { text, variant } => {
+        Widget::Button {
+            text,
+            variant,
+            icon: icon_name,
+        } => {
             let ui_variant = match variant {
                 ButtonVariant::Primary => UiButtonVariant::Primary,
                 ButtonVariant::Secondary => UiButtonVariant::Secondary,
                 ButtonVariant::Ghost => UiButtonVariant::Ghost,
                 ButtonVariant::Danger => UiButtonVariant::Danger,
             };
+            let resolved_icon = icon_name
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .and_then(|name| ctx.assets.borrow().icons.resolve(name));
             let mut b = widgets::button(text).variant(ui_variant).theme(theme);
+            if let Some(ref res) = resolved_icon
+                && let Some(src) = res.as_icon_source()
+            {
+                b = b.icon(src);
+            } else if let Some(name) = icon_name.as_deref().filter(|s| !s.trim().is_empty())
+                && resolved_icon.is_none()
+            {
+                b = b.icon(widgets::IconSource::glyph(
+                    name.chars().next().unwrap_or('\u{2022}'),
+                ));
+            }
             if let Some(ts) = resolved_text(style, theme) {
                 b = b.font_size(ts.size).font_weight(ts.weight);
             } else if let Some(size) = style.font_size {
@@ -3461,6 +3754,36 @@ fn render_input_widget(
             }
             if let Some(DescFontWeight::Bold) = style.font_weight {
                 b = b.font_weight(FontWeight::Bold);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(ref res) = resolved_icon
+                && res.as_icon_source().is_none()
+            {
+                let tc = theme.colors();
+                let (bg, fg, border_col) = match variant {
+                    ButtonVariant::Primary => (tc.primary, Color::WHITE, tc.primary),
+                    ButtonVariant::Danger => (tc.error, Color::WHITE, tc.error),
+                    ButtonVariant::Secondary => (tc.surface_elevated, tc.text, tc.border),
+                    ButtonVariant::Ghost => (Color::TRANSPARENT, tc.text, Color::TRANSPARENT),
+                };
+                let fsize = style
+                    .font_size
+                    .or_else(|| resolved_text(style, theme).map(|t| t.size))
+                    .unwrap_or(13.0);
+                return View::new()
+                    .style(
+                        Style::new()
+                            .row()
+                            .align(AlignItems::Center)
+                            .justify(JustifyContent::Center)
+                            .padding_vh(Space::Px(6.0), Space::Px(12.0))
+                            .background(bg)
+                            .border(1.0, border_col)
+                            .corner_radius(Radius::Md),
+                    )
+                    .child(crate::assets::render_button_with_dynamic_icon(
+                        text, res, fg, fsize,
+                    ));
             }
             b.build()
         }
@@ -3567,7 +3890,12 @@ fn render_input_widget(
 }
 
 #[inline(never)]
-fn render_display_and_chrome_widget(widget: &Widget, style: &NodeStyle, theme: &dyn Theme) -> View {
+fn render_display_and_chrome_widget(
+    widget: &Widget,
+    style: &NodeStyle,
+    ctx: &RenderContext<'_>,
+) -> View {
+    let theme = ctx.theme;
     match widget {
         Widget::Label { text } => {
             let mut l = label(text);
@@ -3588,49 +3916,35 @@ fn render_display_and_chrome_widget(widget: &Widget, style: &NodeStyle, theme: &
             l.build()
         }
         Widget::Image {
-            source: _,
-            fit: _,
+            source,
+            fit,
             alt,
+            tint,
+            corner_radius,
         } => {
-            // Placeholder: gray box with alt text
-            let alt_text = if alt.is_empty() {
-                "Image"
-            } else {
-                alt.as_str()
-            };
-            View::new()
-                .style(
-                    Style::new()
-                        .size(120.0, 80.0)
-                        .background(theme.colors().surface)
-                        .corner_radius(Radius::Px(4.0)),
-                )
-                .child(
-                    label(alt_text)
-                        .font_size(11.0)
-                        .color(theme.colors().text_secondary)
-                        .build(),
-                )
+            #[cfg(not(target_arch = "wasm32"))]
+            let status = ctx.assets.borrow_mut().load_image(source, ctx.project_dir);
+            #[cfg(target_arch = "wasm32")]
+            let status = ctx.assets.borrow_mut().load_image(source);
+            crate::assets::render_image_view(
+                &status,
+                source,
+                alt,
+                *fit,
+                tint.as_ref(),
+                *corner_radius,
+                (160.0, 110.0),
+                theme,
+            )
         }
-        Widget::Icon {
-            name,
-            size,
-            color: _,
-        } => {
-            let sz = size.unwrap_or(16.0);
-            View::new()
-                .style(
-                    Style::new()
-                        .size(sz, sz)
-                        .background(theme.colors().surface_elevated)
-                        .corner_radius(Radius::Px(2.0)),
-                )
-                .child(
-                    label(name)
-                        .font_size(9.0)
-                        .color(theme.colors().text)
-                        .build(),
-                )
+        Widget::Icon { name, size, color } => {
+            let sz = size.unwrap_or(24.0);
+            let tint = color
+                .as_ref()
+                .and_then(|c| c.to_color())
+                .unwrap_or(theme.colors().text);
+            let store = ctx.assets.borrow();
+            crate::assets::render_icon_by_name(&store.icons, name, sz, tint)
         }
         Widget::Tabs { labels, active } => {
             let sig = Signal::new(*active);
@@ -3704,15 +4018,58 @@ fn render_display_and_chrome_widget(widget: &Widget, style: &NodeStyle, theme: &
             label: lbl,
             size,
         } => {
-            let source = widgets::IconSource::glyph(icon_name.chars().next().unwrap_or('\u{2022}'));
-            let mut ib = widgets::icon_button(source, lbl).theme(theme);
-            if let Some(sz) = size {
-                ib = ib.size(*sz);
+            let sz = size.unwrap_or(20.0);
+            let resolved = ctx.assets.borrow().icons.resolve(icon_name);
+            if let Some(ref res) = resolved {
+                if let Some(src) = res.as_icon_source() {
+                    widgets::icon_button(src, lbl).size(sz).theme(theme).build()
+                } else {
+                    let pad = (sz * 0.25).max(4.0);
+                    let total = sz + pad * 2.0;
+                    View::new()
+                        .style(
+                            Style::new()
+                                .size(total, total)
+                                .corner_radius(Radius::Px(total * 0.25))
+                                .justify(JustifyContent::Center)
+                                .align(AlignItems::Center),
+                        )
+                        .child(crate::assets::render_resolved_icon(
+                            res,
+                            sz,
+                            theme.colors().text,
+                        ))
+                }
+            } else {
+                let source =
+                    widgets::IconSource::glyph(icon_name.chars().next().unwrap_or('\u{2022}'));
+                widgets::icon_button(source, lbl)
+                    .size(sz)
+                    .theme(theme)
+                    .build()
             }
-            ib.build()
         }
-        Widget::Menu { items } => {
-            let entries: Vec<MenuEntry> = items.iter().map(|item| menu_item(item).into()).collect();
+        Widget::Menu { items, item_icons } => {
+            let store = ctx.assets.borrow();
+            let entries: Vec<MenuEntry> = items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| {
+                    let mut entry = menu_item(item);
+                    if let Some(icon_name) = item_icons
+                        .get(i)
+                        .and_then(|o| o.as_deref())
+                        .filter(|s| !s.trim().is_empty())
+                        && let Some(src) = store
+                            .icons
+                            .resolve(icon_name)
+                            .and_then(|r| r.as_icon_source())
+                    {
+                        entry = entry.icon(src);
+                    }
+                    entry.into()
+                })
+                .collect();
             menu(entries).theme(theme).build()
         }
         Widget::Custom { type_name, .. } => {
@@ -3759,20 +4116,44 @@ fn render_table_widget(
 }
 
 #[inline(never)]
-fn render_tree_view_widget(items: &[String], theme: &dyn Theme) -> View {
-    let nodes: Vec<widgets::TreeNode<String>> = items
+fn render_tree_view_widget(
+    items: &[String],
+    item_icons: &[Option<String>],
+    ctx: &RenderContext<'_>,
+) -> View {
+    let theme = ctx.theme;
+    let store = ctx.assets.borrow();
+    let nodes: Vec<widgets::TreeNode<(String, Option<crate::assets::ResolvedIcon>)>> = items
         .iter()
         .enumerate()
-        .map(|(i, item)| widgets::TreeNode::leaf(i as u64, item.clone()))
+        .map(|(i, item)| {
+            let icon = item_icons
+                .get(i)
+                .and_then(|o| o.as_deref())
+                .filter(|s| !s.trim().is_empty())
+                .and_then(|name| store.icons.resolve(name));
+            widgets::TreeNode::leaf(i as u64, (item.clone(), icon))
+        })
         .collect();
     let tc = theme.colors();
     let body = theme.text_style(TextTier::Body);
     widgets::tree_view(&nodes, move |data, _depth, _selected| {
-        label(data.as_str())
+        let lbl = label(data.0.as_str())
             .typography(body)
             .color(tc.text)
             .truncate()
+            .build();
+        if let Some(ref resolved) = data.1 {
+            hstack(vec![
+                crate::assets::render_resolved_icon(resolved, 14.0, tc.text_secondary),
+                lbl,
+            ])
+            .gap(Space::Xs)
+            .align(AlignItems::Center)
             .build()
+        } else {
+            lbl
+        }
     })
     .theme(theme)
     .build()
@@ -4389,11 +4770,15 @@ mod tests {
     fn render_widget_label() {
         let theme = test_theme();
         let mats = BTreeMap::new();
+        let assets = RefCell::new(crate::assets::AssetStore::new());
         let ctx = RenderContext {
             theme: &theme,
             materials: &mats,
             scheme: ColorScheme::Light,
             error_preview: None,
+            assets: &assets,
+            #[cfg(not(target_arch = "wasm32"))]
+            project_dir: None,
         };
         let style = NodeStyle::default();
         let view = render_widget(
@@ -4412,11 +4797,15 @@ mod tests {
     fn render_widget_vstack_with_children() {
         let theme = test_theme();
         let mats = BTreeMap::new();
+        let assets = RefCell::new(crate::assets::AssetStore::new());
         let ctx = RenderContext {
             theme: &theme,
             materials: &mats,
             scheme: ColorScheme::Light,
             error_preview: None,
+            assets: &assets,
+            #[cfg(not(target_arch = "wasm32"))]
+            project_dir: None,
         };
         let style = NodeStyle::default();
         let child1 = render_widget(
@@ -4622,6 +5011,7 @@ mod tests {
         let node = WidgetNode::new(Widget::Button {
             text: "Click".to_string(),
             variant: ButtonVariant::Primary,
+            icon: None,
         });
         let view = canvas.render_node(&node, &theme);
         let _ = view;
@@ -4638,6 +5028,7 @@ mod tests {
             .with_child(WidgetNode::new(Widget::Button {
                 text: "OK".to_string(),
                 variant: ButtonVariant::Primary,
+                icon: None,
             }));
         let view = canvas.render_node(&tree, &theme);
         let _ = view;
@@ -4665,6 +5056,7 @@ mod tests {
             widget: Widget::Button {
                 text: "OK".to_string(),
                 variant: ButtonVariant::Primary,
+                icon: None,
             },
             name: None,
             repeater: None,
@@ -5329,6 +5721,7 @@ mod tests {
                     .with_child(WidgetNode::new(Widget::Button {
                         text: "Right".into(),
                         variant: ButtonVariant::Primary,
+                        icon: None,
                     })),
             )
             .with_child(
@@ -5764,6 +6157,7 @@ mod tests {
             WidgetNode::new(Widget::Button {
                 text: "Save".into(),
                 variant: ButtonVariant::Primary,
+                icon: None,
             }),
             WidgetNode::new(Widget::Chip {
                 text: "Design".into(),

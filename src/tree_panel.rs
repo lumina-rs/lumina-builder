@@ -914,6 +914,7 @@ mod tests {
             .with_child(WidgetNode::new(Widget::Button {
                 text: "Click".into(),
                 variant: crate::description::ButtonVariant::Primary,
+                icon: None,
             }));
 
         let mut id_map = HashMap::new();

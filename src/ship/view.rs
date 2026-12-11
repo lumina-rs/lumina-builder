@@ -50,7 +50,8 @@ use cargo_ship::pipeline::{PreflightReport, ShipPipeline, preflight_all};
 use crate::edit;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::export::{
-    crate_slug, generate, needs_overwrite_confirmation, repair_broken_sibling_paths, write_to_dir,
+    crate_slug, generate_with_assets, needs_overwrite_confirmation, repair_broken_sibling_paths,
+    write_to_dir,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ship::config::{
@@ -73,6 +74,9 @@ pub struct DistributeActions {
     /// Resolve the default export directory for the current project.
     #[cfg(not(target_arch = "wasm32"))]
     pub resolve_export_dir: Rc<dyn Fn() -> Option<String>>,
+    /// Resolve the active `.lumina` project's parent directory for asset bundling.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub project_dir: Rc<dyn Fn() -> Option<PathBuf>>,
     /// Open the Export Crate modal (used on `wasm32` as the code-preview path).
     #[cfg(target_arch = "wasm32")]
     pub open_export: Rc<dyn Fn()>,
@@ -1687,7 +1691,8 @@ impl DistributeViewState {
         let dir = expand_tilde_path(&raw_dir);
 
         // 2. Generate crate sources and validate the design before touching disk.
-        let generated = match generate(&project) {
+        let proj_dir = (actions.project_dir)();
+        let generated = match generate_with_assets(&project, proj_dir.as_deref()) {
             Ok(g) => g,
             Err(err) => {
                 self.toasts.show(
@@ -1859,6 +1864,7 @@ mod tests {
         let actions = DistributeActions {
             remember_export_dir: Rc::new(|_| {}),
             resolve_export_dir: Rc::new(|| None),
+            project_dir: Rc::new(|| None),
         };
 
         let root = View::new()

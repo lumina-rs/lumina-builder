@@ -20,8 +20,15 @@
 //! Type-ramp tiers are emitted by name, never as the size they resolve to, so
 //! that a re-themed app keeps the designer's intent (design §5).
 
+use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
+
+use crate::assets::IconRegistry;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::assets::{is_svg_bytes, is_svg_source};
 use crate::description::{
-    BadgeVariant, ButtonVariant, ColorValue, Dimension, Edges, FontWeight, MaterialDef,
+    BadgeVariant, ButtonVariant, ColorValue, Dimension, Edges, FontWeight, ImageFit, MaterialDef,
     MaterialRef, NodeStyle, TableColumnDef, TextTier, TooltipPlacement, ValidationRule,
     ValidationTrigger, ValidationType, Widget, WidgetNode,
 };
@@ -109,6 +116,19 @@ const RADIUS_STEPS: [(lumina_ui::Radius, &str); 6] = [
 /// a border width but no color.
 const DEFAULT_BORDER_COLOR: &str = "Color::hex(0x888888)";
 
+/// One deduplicated asset (image or SVG icon) embedded into `ui.rs` via
+/// `include_bytes!("../<rel_path>")` and copied into the exported crate's
+/// `assets/` directory (§2.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ExportAssetEntry {
+    /// Rust constant identifier in `ui.rs` (e.g. `ASSET_IMG_HERO`, `ASSET_ICON_SAVE`).
+    pub(super) const_name: String,
+    /// Relative path from the exported crate root (e.g. `"assets/hero.png"`).
+    pub(super) rel_path: String,
+    /// Raw file contents written to `<export_dir>/<rel_path>`.
+    pub(super) bytes: Vec<u8>,
+}
+
 /// Lowers widget trees for one project, accumulating the `UiState` fields the
 /// stateful widgets claim along the way.
 pub(super) struct Lowerer<'a> {
@@ -127,6 +147,23 @@ pub(super) struct Lowerer<'a> {
     /// Resolved `UiState` field name for each stateful node (`node_id -> field_name`) (§1.16).
     node_state_fields: std::collections::HashMap<String, String>,
     placeholders: bool,
+    /// Optional project directory for reading project-relative image files & user icon folders.
+    #[cfg(not(target_arch = "wasm32"))]
+    project_dir: Option<&'a Path>,
+    /// Bundled + user icon sets for resolving icon names during export.
+    icon_registry: IconRegistry,
+    /// Deduplicated embedded assets in deterministic encounter order.
+    assets: Vec<ExportAssetEntry>,
+    /// `source_path -> (const_name, is_svg)` for image deduplication.
+    image_consts: BTreeMap<String, (String, bool)>,
+    /// `canonical_icon_id -> const_name` for icon deduplication.
+    icon_consts: BTreeMap<String, String>,
+    /// Deduper for `ASSET_*` constant names.
+    asset_const_names: Deduper,
+    /// Deduper for destination relative paths under `assets/`.
+    asset_rel_paths: Deduper,
+    /// True if any lowered image uses a tint color (emits `fn tint_matrix`).
+    needs_tint_helper: bool,
 }
 
 impl<'a> Lowerer<'a> {
@@ -134,7 +171,12 @@ impl<'a> Lowerer<'a> {
         project: &'a crate::description::Project,
         idents: &'a super::idents::IdentMap,
         transitions: &'a TransitionPlan,
+        #[cfg(not(target_arch = "wasm32"))] project_dir: Option<&'a Path>,
     ) -> Self {
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut icon_registry = IconRegistry::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        icon_registry.sync_user_dirs(&project.icon_dirs, project_dir);
         Self {
             idents,
             theme: crate::canvas::resolve_project_theme(project),
@@ -148,6 +190,102 @@ impl<'a> Lowerer<'a> {
             validated_fields: Vec::new(),
             node_state_fields: std::collections::HashMap::new(),
             placeholders: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            project_dir,
+            icon_registry,
+            assets: Vec::new(),
+            image_consts: BTreeMap::new(),
+            icon_consts: BTreeMap::new(),
+            asset_const_names: Deduper::new(),
+            asset_rel_paths: Deduper::new(),
+            needs_tint_helper: false,
+        }
+    }
+
+    /// Deduplicated image & icon assets collected across lowered screens.
+    pub(super) fn assets(&self) -> &[ExportAssetEntry] {
+        &self.assets
+    }
+
+    /// Whether any lowered image used a tint color requiring `fn tint_matrix`.
+    pub(super) fn needs_tint_helper(&self) -> bool {
+        self.needs_tint_helper
+    }
+
+    /// Claims (or reuses) an embedded icon asset constant for `icon_name`,
+    /// returning an `IconSource::Svg(ASSET_ICON_...)` expression if resolved
+    /// in any registered icon set, or `IconSource::glyph(...)` otherwise.
+    fn lower_icon_source(&mut self, icon_name: &str) -> Expr {
+        let Some(resolved) = self.icon_registry.resolve(icon_name) else {
+            return Expr::call("IconSource::glyph", vec![Expr::atom(glyph(icon_name))]);
+        };
+        let key = resolved.canonical_id();
+        let const_name = if let Some(existing) = self.icon_consts.get(&key) {
+            existing.clone()
+        } else {
+            let base = format!("ASSET_ICON_{}", sanitize_const_stem(&key));
+            let name = self.asset_const_names.unique(&base);
+            let rel_path = format!("assets/icons/{key}.svg");
+            self.assets.push(ExportAssetEntry {
+                const_name: name.clone(),
+                rel_path,
+                bytes: resolved.svg_bytes().to_vec(),
+            });
+            self.icon_consts.insert(key, name.clone());
+            name
+        };
+        Expr::call("IconSource::Svg", vec![Expr::atom(const_name)])
+    }
+
+    /// Claims (or reuses) an embedded image asset constant for `source`,
+    /// returning `Some((const_name, is_svg))` when the image bytes can be read
+    /// from disk relative to `project_dir`.
+    fn claim_image_asset(&mut self, source: &str) -> Option<(String, bool)> {
+        let trimmed = source.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Some(existing) = self.image_consts.get(trimmed) {
+            return Some(existing.clone());
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = trimmed;
+            None
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let resolved = crate::assets::resolve_asset_path(trimmed, self.project_dir)?;
+            let bytes = std::fs::read(&resolved).ok()?;
+
+            let is_svg = is_svg_source(trimmed) || is_svg_bytes(&bytes);
+            let file_name = trimmed
+                .rsplit(['/', '\\'])
+                .next()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("image");
+            let stem = file_name
+                .rsplit_once('.')
+                .map(|(s, _)| s)
+                .unwrap_or(file_name);
+            let ext = file_name.rsplit_once('.').map(|(_, e)| e);
+
+            let base_const = format!("ASSET_IMG_{}", sanitize_const_stem(stem));
+            let const_name = self.asset_const_names.unique(&base_const);
+
+            let clean_rel = normalized_asset_rel_path(trimmed, file_name);
+            let unique_rel = claim_unique_asset_path(&mut self.asset_rel_paths, &clean_rel, ext);
+
+            self.assets.push(ExportAssetEntry {
+                const_name: const_name.clone(),
+                rel_path: unique_rel,
+                bytes,
+            });
+            self.image_consts
+                .insert(trimmed.to_string(), (const_name.clone(), is_svg));
+            Some((const_name, is_svg))
         }
     }
 
@@ -423,9 +561,17 @@ impl<'a> Lowerer<'a> {
             }
 
             // ── Input ───────────────────────────────────────────────────
-            Widget::Button { text, variant } => {
+            Widget::Button {
+                text,
+                variant,
+                icon: icon_name,
+            } => {
                 let mut e = Expr::call("button", vec![string(text)])
                     .method("variant", vec![Expr::atom(button_variant(*variant))]);
+                if let Some(name) = icon_name.as_deref().filter(|s| !s.trim().is_empty()) {
+                    let src = self.lower_icon_source(name);
+                    e = e.method("icon", vec![src]);
+                }
                 e = control_typography(e, style);
                 if disabled {
                     e = e.method("disabled", vec![Expr::atom("true")]);
@@ -773,14 +919,88 @@ impl<'a> Lowerer<'a> {
                 }
                 e.method0("build")
             }
-            Widget::Image { source, alt, .. } => {
-                self.placeholders = true;
-                let detail = if alt.is_empty() { source } else { alt };
-                not_yet_exportable("Image", detail)
+            Widget::Image {
+                source,
+                fit,
+                alt,
+                tint,
+                corner_radius,
+            } => {
+                if let Some((const_name, is_svg)) = self.claim_image_asset(source) {
+                    let tint_expr = hex_color(tint.as_ref());
+                    if tint_expr.is_some() {
+                        self.needs_tint_helper = true;
+                    }
+                    if is_svg {
+                        let mut e = Expr::call0("View::new")
+                            .method(
+                                "svg_image",
+                                vec![Expr::atom(const_name), Expr::atom("false")],
+                            )
+                            .method("image_fit", vec![Expr::atom(image_fit_expr(*fit))])
+                            .method("role", vec![Expr::atom("Role::Image")]);
+                        if !alt.is_empty() {
+                            e = e.method("label", vec![string(alt)]);
+                        }
+                        if corner_radius.is_some() || tint_expr.is_some() {
+                            let mut s = Expr::atom("s");
+                            if let Some(r) = corner_radius {
+                                s = s.method("corner_radius", vec![Expr::atom(self.radius(*r))]);
+                            }
+                            if let Some(t) = tint_expr {
+                                s = s.method("filter", vec![Expr::call("tint_filter", vec![t])]);
+                            }
+                            e = e.method(
+                                "with_style",
+                                vec![Expr::Closure {
+                                    params: "|s|".to_string(),
+                                    body: Box::new(s),
+                                }],
+                            );
+                        }
+                        e
+                    } else {
+                        let mut e = Expr::call("image_bytes", vec![Expr::atom(const_name)]);
+                        if let Some(f) = fit {
+                            e = e.method("fit", vec![Expr::atom(image_fit_expr(Some(*f)))]);
+                        }
+                        if !alt.is_empty() {
+                            e = e.method("alt", vec![string(alt)]);
+                        }
+                        if let Some(r) = corner_radius {
+                            e = e.method("corner_radius", vec![Expr::atom(self.radius(*r))]);
+                        }
+                        e = e.method0("build");
+                        if let Some(t) = tint_expr {
+                            e = e.method(
+                                "with_style",
+                                vec![Expr::Closure {
+                                    params: "|s|".to_string(),
+                                    body: Box::new(Expr::atom("s").method(
+                                        "filter",
+                                        vec![Expr::call("tint_filter", vec![t])],
+                                    )),
+                                }],
+                            );
+                        }
+                        e
+                    }
+                } else {
+                    self.placeholders = true;
+                    let detail = if alt.is_empty() { source } else { alt };
+                    not_yet_exportable("Image", detail)
+                }
             }
-            Widget::Icon { name, .. } => {
-                self.placeholders = true;
-                not_yet_exportable("Icon", name)
+            Widget::Icon { name, size, color } => {
+                let src = self.lower_icon_source(name);
+                let mut e = Expr::call("icon", vec![src]);
+                if let Some(sz) = size {
+                    e = e.method("size", vec![num(*sz)]);
+                }
+                if let Some(c) = hex_color(color.as_ref()) {
+                    e = e.method("color", vec![c]);
+                }
+                e.method0("build")
             }
             Widget::Tabs { labels, active } => {
                 let field = self.claim(
@@ -844,31 +1064,73 @@ impl<'a> Lowerer<'a> {
                 }
                 e.method0("build")
             }
-            Widget::TreeView { items } => {
-                let mut e = Expr::call(
-                    "tree_view",
-                    vec![
-                        Expr::Slice(
-                            items
-                                .iter()
-                                .enumerate()
-                                .map(|(i, item)| {
-                                    Expr::call(
-                                        "TreeNode::leaf",
-                                        vec![Expr::atom(i.to_string()), owned_string(item)],
-                                    )
-                                })
-                                .collect(),
-                        ),
-                        Expr::Closure {
-                            params: "|data, _depth, _selected|".to_string(),
-                            body: Box::new(
-                                Expr::call("label", vec![Expr::atom("data.as_str()")])
-                                    .method0("build"),
+            Widget::TreeView { items, item_icons } => {
+                let has_icons = item_icons
+                    .iter()
+                    .any(|o| o.as_deref().is_some_and(|s| !s.trim().is_empty()));
+                let mut e = if has_icons {
+                    let nodes: Vec<Expr> = items
+                        .iter()
+                        .enumerate()
+                        .map(|(i, item)| {
+                            let icon_expr = match item_icons
+                                .get(i)
+                                .and_then(|o| o.as_deref())
+                                .filter(|s| !s.trim().is_empty())
+                            {
+                                Some(name) => {
+                                    let src = self.lower_icon_source(name);
+                                    Expr::call("Some", vec![src])
+                                }
+                                None => Expr::atom("None"),
+                            };
+                            Expr::call(
+                                "TreeNode::leaf",
+                                vec![
+                                    Expr::atom(i.to_string()),
+                                    Expr::call("", vec![owned_string(item), icon_expr]),
+                                ],
+                            )
+                        })
+                        .collect();
+                    Expr::call(
+                        "tree_view",
+                        vec![
+                            Expr::Slice(nodes),
+                            Expr::Closure {
+                                params: "|data, _depth, _selected|".to_string(),
+                                body: Box::new(Expr::atom(
+                                    "if let Some(src) = data.1 { hstack([icon(src).size(14.0).build(), label(data.0.as_str()).build()]).gap(Space::Xs).build() } else { label(data.0.as_str()).build() }",
+                                )),
+                            },
+                        ],
+                    )
+                } else {
+                    Expr::call(
+                        "tree_view",
+                        vec![
+                            Expr::Slice(
+                                items
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, item)| {
+                                        Expr::call(
+                                            "TreeNode::leaf",
+                                            vec![Expr::atom(i.to_string()), owned_string(item)],
+                                        )
+                                    })
+                                    .collect(),
                             ),
-                        },
-                    ],
-                );
+                            Expr::Closure {
+                                params: "|data, _depth, _selected|".to_string(),
+                                body: Box::new(
+                                    Expr::call("label", vec![Expr::atom("data.as_str()")])
+                                        .method0("build"),
+                                ),
+                            },
+                        ],
+                    )
+                };
                 if let Some(event) = wired.take("on_select") {
                     e = e.method("on_select", vec![handler(&event, "move |_|")]);
                 }
@@ -953,13 +1215,8 @@ impl<'a> Lowerer<'a> {
             )
             .method0("build"),
             Widget::IconButton { icon, label, size } => {
-                let mut e = Expr::call(
-                    "icon_button",
-                    vec![
-                        Expr::call("IconSource::glyph", vec![Expr::atom(glyph(icon))]),
-                        string(label),
-                    ],
-                );
+                let src = self.lower_icon_source(icon);
+                let mut e = Expr::call("icon_button", vec![src, string(label)]);
                 if let Some(s) = size {
                     e = e.method("size", vec![num(*s)]);
                 }
@@ -969,26 +1226,30 @@ impl<'a> Lowerer<'a> {
                     None => e,
                 }
             }
-            Widget::Menu { items } => {
+            Widget::Menu { items, item_icons } => {
                 let select = wired.take("on_select");
-                Expr::call(
-                    "menu",
-                    vec![Expr::Vector(
-                        items
-                            .iter()
-                            .map(|item| {
-                                let entry = Expr::call("menu_item", vec![string(item)]);
-                                match &select {
-                                    Some(event) => entry
-                                        .method("action", vec![handler(event, "move ||")])
-                                        .method0("into"),
-                                    None => entry.method0("into"),
-                                }
-                            })
-                            .collect(),
-                    )],
-                )
-                .method0("build")
+                let entries: Vec<Expr> = items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| {
+                        let mut entry = Expr::call("menu_item", vec![string(item)]);
+                        if let Some(icon_name) = item_icons
+                            .get(i)
+                            .and_then(|o| o.as_deref())
+                            .filter(|s| !s.trim().is_empty())
+                        {
+                            let src = self.lower_icon_source(icon_name);
+                            entry = entry.method("icon", vec![src]);
+                        }
+                        match &select {
+                            Some(event) => entry
+                                .method("action", vec![handler(event, "move ||")])
+                                .method0("into"),
+                            None => entry.method0("into"),
+                        }
+                    })
+                    .collect();
+                Expr::call("menu", vec![Expr::Vector(entries)]).method0("build")
             }
 
             // ── Chrome ──────────────────────────────────────────────────
@@ -1582,7 +1843,76 @@ fn string(text: &str) -> Expr {
     Expr::atom(format!("\"{}\"", escape_str(text)))
 }
 
-/// The glyph an icon name stands in for until icon assets land (design §8).
+/// Maps builder [`ImageFit`] to its `lumina::ImageFit` expression.
+fn image_fit_expr(fit: Option<ImageFit>) -> &'static str {
+    match fit {
+        None | Some(ImageFit::Cover) => "ImageFit::Cover",
+        Some(ImageFit::Contain) => "ImageFit::Contain",
+        Some(ImageFit::Fill) => "ImageFit::Fill",
+        Some(ImageFit::ScaleDown) => "ImageFit::ScaleDown",
+    }
+}
+
+/// Turns an arbitrary asset stem into an uppercase ASCII identifier fragment.
+fn sanitize_const_stem(raw: &str) -> String {
+    let mut out = String::new();
+    let mut last_us = false;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_uppercase());
+            last_us = false;
+        } else if !last_us && !out.is_empty() {
+            out.push('_');
+            last_us = true;
+        }
+    }
+    while out.ends_with('_') {
+        out.pop();
+    }
+    if out.is_empty() {
+        "ITEM".to_string()
+    } else {
+        out
+    }
+}
+
+/// Normalizes a stored image source path into a safe relative path under `assets/`.
+fn normalized_asset_rel_path(source: &str, file_name: &str) -> String {
+    let forward = source.replace('\\', "/");
+    let stripped = forward.strip_prefix("./").unwrap_or(&forward);
+    if let Some(sub) = stripped.strip_prefix("assets/")
+        && !sub.is_empty()
+        && !sub.contains("..")
+        && !sub.starts_with('/')
+    {
+        return format!("assets/{sub}");
+    }
+    format!("assets/{file_name}")
+}
+
+/// Guarantees unique relative paths under `assets/` when two distinct source
+/// files share a basename (e.g. `assets/banner.png` and `assets/banner_2.png`).
+fn claim_unique_asset_path(deduper: &mut Deduper, rel_path: &str, ext: Option<&str>) -> String {
+    let claimed = deduper.unique(rel_path);
+    if claimed == rel_path {
+        return claimed;
+    }
+    if let Some(ext) = ext
+        && let Some(stem) = rel_path.strip_suffix(&format!(".{ext}"))
+    {
+        let mut n = 2u32;
+        loop {
+            let candidate = format!("{stem}_{n}.{ext}");
+            if deduper.unique(&candidate) == candidate {
+                return candidate;
+            }
+            n += 1;
+        }
+    }
+    claimed
+}
+
+/// The glyph an icon name stands in for when not in any registered icon set.
 fn glyph(name: &str) -> String {
     let ch = name.chars().next().unwrap_or('\u{2022}');
     // `escape_default` covers the quote and backslash and writes anything
@@ -1671,7 +2001,13 @@ mod tests {
         project.screens = vec![screen];
         let idents = IdentMap::build(&project);
         let transitions = TransitionPlan::build(&project, &idents);
-        let mut lowerer = Lowerer::new(&project, &idents, &transitions);
+        let mut lowerer = Lowerer::new(
+            &project,
+            &idents,
+            &transitions,
+            #[cfg(not(target_arch = "wasm32"))]
+            None,
+        );
         let tree = lowerer
             .screen(0, &project.screens[0], &OverlayPlan::default())
             .expect("the fixture lowers");
@@ -1705,6 +2041,7 @@ mod tests {
         let mut node = WidgetNode::new(Widget::Button {
             text: "Save".to_string(),
             variant: ButtonVariant::Primary,
+            icon: None,
         });
         node.style.text_tier = Some(TextTier::Control);
         let (body, _) = lower(vec![node]);
@@ -1867,6 +2204,7 @@ mod tests {
         let mut control = WidgetNode::new(Widget::Button {
             text: "Go".to_string(),
             variant: ButtonVariant::Primary,
+            icon: None,
         });
         control.style.disabled = Some(true);
         let mut container = WidgetNode::new(Widget::ZStack);
@@ -1932,9 +2270,15 @@ mod tests {
         project.screens = vec![screen];
         let idents = IdentMap::build(&project);
         let transitions = TransitionPlan::build(&project, &idents);
-        let err = Lowerer::new(&project, &idents, &transitions)
-            .screen(0, &project.screens[0], &OverlayPlan::default())
-            .unwrap_err();
+        let err = Lowerer::new(
+            &project,
+            &idents,
+            &transitions,
+            #[cfg(not(target_arch = "wasm32"))]
+            None,
+        )
+        .screen(0, &project.screens[0], &OverlayPlan::default())
+        .unwrap_err();
         assert!(
             matches!(&err, ExportError::UnsupportedEvent { source_screen, event_name, widget }
                 if source_screen == "Home" && event_name == "on_submit" && widget == "TextArea"),

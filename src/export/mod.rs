@@ -68,8 +68,8 @@ pub enum FileWriteAction {
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportFileOutcome {
-    /// Path relative to the crate root (e.g. `"Cargo.toml"`, `"src/ui.rs"`).
-    pub path: &'static str,
+    /// Path relative to the crate root (e.g. `"Cargo.toml"`, `"src/ui.rs"`, `"assets/hero.png"`).
+    pub path: String,
     /// Whether the file was created, overwritten, or preserved.
     pub action: FileWriteAction,
 }
@@ -99,20 +99,20 @@ impl ExportWriteReport {
     }
 
     /// Relative paths of files that were created or overwritten.
-    pub fn written_paths(&self) -> Vec<&'static str> {
+    pub fn written_paths(&self) -> Vec<&str> {
         self.files
             .iter()
             .filter(|f| f.action != FileWriteAction::Preserved)
-            .map(|f| f.path)
+            .map(|f| f.path.as_str())
             .collect()
     }
 
     /// Relative paths of user-owned files that already existed and were kept.
-    pub fn preserved_paths(&self) -> Vec<&'static str> {
+    pub fn preserved_paths(&self) -> Vec<&str> {
         self.files
             .iter()
             .filter(|f| f.action == FileWriteAction::Preserved)
-            .map(|f| f.path)
+            .map(|f| f.path.as_str())
             .collect()
     }
 }
@@ -313,14 +313,32 @@ pub fn write_to_dir(
         .any(|(rel, _)| dir.join(rel).exists());
     let is_reexport = prev_manifest.is_some() || any_existed;
 
-    let mut files = Vec::with_capacity(generated_files.len() + user_owned_files.len());
+    let mut files =
+        Vec::with_capacity(generated_files.len() + user_owned_files.len() + generated.assets.len());
 
     for (rel, content) in generated_files {
         let path = dir.join(rel);
         let existed = path.exists();
         std::fs::write(&path, content)?;
         files.push(ExportFileOutcome {
-            path: rel,
+            path: rel.to_string(),
+            action: if existed {
+                FileWriteAction::Overwritten
+            } else {
+                FileWriteAction::Created
+            },
+        });
+    }
+
+    for (rel, bytes) in &generated.assets {
+        let path = dir.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let existed = path.exists();
+        std::fs::write(&path, bytes)?;
+        files.push(ExportFileOutcome {
+            path: rel.clone(),
             action: if existed {
                 FileWriteAction::Overwritten
             } else {
@@ -337,7 +355,10 @@ pub fn write_to_dir(
             std::fs::write(&path, content)?;
             FileWriteAction::Created
         };
-        files.push(ExportFileOutcome { path: rel, action });
+        files.push(ExportFileOutcome {
+            path: rel.to_string(),
+            action,
+        });
     }
 
     let manifest_json =
@@ -382,6 +403,9 @@ pub struct GeneratedProject {
     /// Optional paired dark companion theme file (`("src/theme_dark.toml", ...)`
     /// or `("src/theme_dark.json", ...)`), overwritten on every export when present.
     pub dark_theme_file: Option<(String, String)>,
+    /// Deduplicated embedded asset files (`("assets/...", bytes)`), written to
+    /// `<export_dir>/assets/` alongside the generated crate (§2.3).
+    pub assets: Vec<(String, Vec<u8>)>,
     /// The manifest snapshot for this export.
     pub manifest: ExportManifest,
 }
@@ -493,6 +517,20 @@ impl std::error::Error for ExportError {}
 /// the returned [`GeneratedProject::manifest`] against the stored one and report
 /// changes instead (see [`diff`]).
 pub fn generate(project: &Project) -> Result<GeneratedProject, ExportError> {
+    generate_with_assets(
+        project,
+        #[cfg(not(target_arch = "wasm32"))]
+        None,
+    )
+}
+
+/// Generates a standalone Cargo crate, resolving project-relative image files
+/// and custom SVG icon folders against `project_dir` and bundling all
+/// deduplicated assets under `assets/` (§2.3).
+pub fn generate_with_assets(
+    project: &Project,
+    #[cfg(not(target_arch = "wasm32"))] project_dir: Option<&Path>,
+) -> Result<GeneratedProject, ExportError> {
     if project.screens.is_empty() {
         return Err(ExportError::NoScreens);
     }
@@ -505,7 +543,12 @@ pub fn generate(project: &Project) -> Result<GeneratedProject, ExportError> {
     }
 
     let idents = IdentMap::build(project);
-    let files = codegen::render(project, &idents)?;
+    let files = codegen::render(
+        project,
+        &idents,
+        #[cfg(not(target_arch = "wasm32"))]
+        project_dir,
+    )?;
     let manifest = ExportManifest::from_project(
         project,
         &idents,
@@ -523,6 +566,7 @@ pub fn generate(project: &Project) -> Result<GeneratedProject, ExportError> {
         main_rs: files.main_rs,
         theme_file: files.theme_file,
         dark_theme_file: files.dark_theme_file,
+        assets: files.assets,
         manifest,
     })
 }
@@ -544,6 +588,7 @@ mod tests {
         let mut node = WidgetNode::new(Widget::Button {
             text: "x".to_string(),
             variant: Default::default(),
+            icon: None,
         });
         node.events.insert(event.to_string(), action);
         node
@@ -927,6 +972,7 @@ mod tests {
             node(Widget::Button {
                 text: "Sign out".to_string(),
                 variant: ButtonVariant::Danger,
+                icon: None,
             }),
             TextTier::Control,
         );
@@ -960,6 +1006,7 @@ mod tests {
                         node(Widget::Button {
                             text: "Retry".to_string(),
                             variant: ButtonVariant::Secondary,
+                            icon: None,
                         }),
                         "on_click",
                         EventAction::handler("RetryLoad"),
@@ -991,6 +1038,7 @@ mod tests {
             wired(
                 node(Widget::Menu {
                     items: vec!["Rename".to_string(), "Delete".to_string()],
+                    item_icons: Vec::new(),
                 }),
                 "on_select",
                 EventAction::handler("LoggedOut"),
@@ -1008,6 +1056,7 @@ mod tests {
             ),
             node(Widget::TreeView {
                 items: vec!["Documents".to_string(), "Pictures".to_string()],
+                item_icons: Vec::new(),
             }),
             named(
                 "Recent",
@@ -1039,6 +1088,8 @@ mod tests {
                 source: "assets/avatar.png".to_string(),
                 fit: None,
                 alt: "Profile photo".to_string(),
+                tint: None,
+                corner_radius: None,
             }),
             node(Widget::Custom {
                 type_name: "SparkLine".to_string(),
@@ -1167,12 +1218,31 @@ mod tests {
         );
     }
 
+    fn check_golden_bytes(name: &str, actual: &[u8]) {
+        let path = golden_path(name);
+        if std::env::var("BLESS").is_ok() {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, actual).unwrap();
+            return;
+        }
+        let expected = std::fs::read(&path)
+            .unwrap_or_else(|e| panic!("missing golden asset {name}: {e}; run tests with BLESS=1"));
+        assert_eq!(
+            actual,
+            expected.as_slice(),
+            "golden asset mismatch for {name}; re-run with BLESS=1 to update"
+        );
+    }
+
     #[test]
     fn golden_fixture() {
         let generated = generate(&fixture_project()).unwrap();
-        check_golden("export_fixture/ui.rs", &generated.ui_rs);
-        check_golden("export_fixture/app.rs", &generated.app_rs);
-        check_golden("export_fixture/main.rs", &generated.main_rs);
+        check_golden("export_fixture/src/ui.rs", &generated.ui_rs);
+        check_golden("export_fixture/src/app.rs", &generated.app_rs);
+        check_golden("export_fixture/src/main.rs", &generated.main_rs);
+        for (rel, bytes) in &generated.assets {
+            check_golden_bytes(&format!("export_fixture/{rel}"), bytes);
+        }
         // Non-Rust goldens carry a `.golden` suffix so Cargo does not treat
         // `examples/export_fixture/` as a nested package and skip compiling
         // the example target during `cargo check --all-targets`.
@@ -1885,6 +1955,7 @@ mod tests {
         let mut btn = WidgetNode::new(Widget::Button {
             text: "Theme".to_string(),
             variant: Default::default(),
+            icon: None,
         });
         btn.events
             .insert("on_click".to_string(), EventAction::toggle_color_scheme());
@@ -2033,6 +2104,7 @@ mod tests {
             let mut n = node(Widget::Button {
                 text: text.into(),
                 variant,
+                icon: None,
             });
             n.events
                 .insert("on_click".into(), EventAction::handler(event));
@@ -2462,6 +2534,7 @@ mod tests {
                         node(Widget::Button {
                             text: "Retry".to_string(),
                             variant: ButtonVariant::Primary,
+                            icon: None,
                         }),
                         "on_click",
                         EventAction::handler("RetryLoadTasks"),
@@ -2550,5 +2623,144 @@ mod tests {
                 assert_eq!(src, &formatted, "node-states {name} must be rustfmt-clean");
             }
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn assets_export_deduplicates_images_and_icons_and_writes_assets_dir() {
+        let proj_dir = std::env::temp_dir().join(format!(
+            "lumina-builder-export-assets-src-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let export_dir = std::env::temp_dir().join(format!(
+            "lumina-builder-export-assets-out-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(proj_dir.join("assets")).unwrap();
+        // Minimal 1x1 PNG bytes.
+        let png_bytes: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        std::fs::write(proj_dir.join("assets/hero.png"), png_bytes).unwrap();
+        std::fs::write(
+            proj_dir.join("assets/logo.svg"),
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><rect width=\"16\" height=\"16\" fill=\"#fff\"/></svg>",
+        )
+        .unwrap();
+
+        let mut project = Project::new("Asset Showcase");
+        project.screens[0].root.children.extend([
+            // Two images sharing the exact same source -> one include_bytes!
+            node(Widget::Image {
+                source: "assets/hero.png".into(),
+                fit: Some(crate::description::ImageFit::Contain),
+                alt: "Hero 1".into(),
+                tint: Some(ColorValue::hex("#3B82F6")),
+                corner_radius: Some(8.0),
+            }),
+            node(Widget::Image {
+                source: "assets/hero.png".into(),
+                fit: Some(crate::description::ImageFit::Cover),
+                alt: "Hero 2".into(),
+                tint: None,
+                corner_radius: None,
+            }),
+            // SVG image
+            node(Widget::Image {
+                source: "assets/logo.svg".into(),
+                fit: Some(crate::description::ImageFit::Contain),
+                alt: "Logo".into(),
+                tint: None,
+                corner_radius: Some(4.0),
+            }),
+            // Multiple widgets sharing the same bundled icon -> one include_bytes!
+            node(Widget::Icon {
+                name: "lucide:save".into(),
+                size: Some(20.0),
+                color: Some(ColorValue::hex("#2563EB")),
+            }),
+            node(Widget::Button {
+                text: "Save".into(),
+                variant: ButtonVariant::Primary,
+                icon: Some("save".into()),
+            }),
+            node(Widget::IconButton {
+                icon: "material:home".into(),
+                label: "Home".into(),
+                size: Some(18.0),
+            }),
+            node(Widget::Menu {
+                items: vec!["Copy".into(), "Paste".into()],
+                item_icons: vec![Some("lucide:copy".into()), None],
+            }),
+        ]);
+
+        let generated = generate_with_assets(&project, Some(&proj_dir)).unwrap();
+        // Expect 2 images (hero.png, logo.svg) + 3 icons (lucide_save, material_home, lucide_copy) = 5 deduplicated assets.
+        assert_eq!(
+            generated.assets.len(),
+            5,
+            "assets: {:?}",
+            generated.assets.iter().map(|(p, _)| p).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            generated
+                .ui_rs
+                .matches("include_bytes!(\"../assets/hero.png\")")
+                .count(),
+            1,
+            "duplicate image references must share one include_bytes!"
+        );
+        assert_eq!(
+            generated
+                .ui_rs
+                .matches("include_bytes!(\"../assets/icons/lucide_save.svg\")")
+                .count(),
+            1,
+            "duplicate icon references must share one include_bytes!"
+        );
+        assert!(generated.ui_rs.contains("image_bytes(ASSET_IMG_HERO)"));
+        assert!(generated.ui_rs.contains("fn tint_filter("));
+        assert!(generated.ui_rs.contains("svg_image(ASSET_IMG_LOGO, false)"));
+        assert!(
+            generated
+                .ui_rs
+                .contains("IconSource::Svg(ASSET_ICON_LUCIDE_SAVE)")
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("IconSource::Svg(ASSET_ICON_MATERIAL_HOME)")
+        );
+
+        // Verify rustfmt-cleanliness.
+        for (name, src) in [
+            ("ui.rs", &generated.ui_rs),
+            ("app.rs", &generated.app_rs),
+            ("main.rs", &generated.main_rs),
+        ] {
+            if let Some(formatted) = rustfmt(src) {
+                assert_eq!(src, &formatted, "asset export {name} must be rustfmt-clean");
+            }
+        }
+
+        // Verify write_to_dir writes all files into `<export_dir>/assets/`.
+        let report = write_to_dir(&export_dir, &generated).unwrap();
+        assert!(export_dir.join("assets/hero.png").is_file());
+        assert!(export_dir.join("assets/logo.svg").is_file());
+        assert!(export_dir.join("assets/icons/lucide_save.svg").is_file());
+        assert!(export_dir.join("assets/icons/material_home.svg").is_file());
+        assert!(export_dir.join("assets/icons/lucide_copy.svg").is_file());
+        assert_eq!(
+            report.action_for("assets/hero.png"),
+            Some(FileWriteAction::Created)
+        );
+
+        let _ = std::fs::remove_dir_all(&proj_dir);
+        let _ = std::fs::remove_dir_all(&export_dir);
     }
 }

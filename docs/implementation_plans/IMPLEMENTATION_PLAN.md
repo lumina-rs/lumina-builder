@@ -1280,24 +1280,24 @@ First-class support for images and icons in designs.
 
 ### 2.1 Image Support
 
-- Drag images from the system file browser onto the canvas (PNG, JPEG, SVG) — uses lumina's OS file drop (`FileDropHandler`)
-- Image properties in inspector: `select` for fit mode (contain, cover, fill, scale-down), `color_picker` for tint, `number_input` for corner radius, `text_input` for alt text
-- Images stored as project-relative paths in the description format
-- Thumbnail preview in inspector and on canvas via lumina-ui's `image()` widget
+- [x] Drag images from the system file browser onto the canvas (PNG, JPEG, SVG, WebP, GIF, BMP, TIFF, ICO) — uses lumina's OS file drop (`FileDropHandler` + `App::on_file_drop`) with a live canvas drop-target overlay
+- [x] Image properties in inspector: `select` for fit mode (contain, cover, fill, scale-down), `color_picker` for tint (`ColorMatrix`), `number_input` for corner radius, `text_input` for alt text, plus Browse/Re-link file picker
+- [x] Images stored as project-relative paths in the description format (external dropped/browsed files copy into `<project_dir>/assets/` with byte-identical deduplication)
+- [x] Thumbnail preview in inspector and live rendering on canvas & Live Preview via `lumina-ui`'s `image_bytes()` and `View::svg_image()`
 
 ### 2.2 Icon Browsing
 
-- Icon picker panel: `text_input` search + `list_view` browse from registered `IconSet`s (lumina-ui's `EmbeddedIconSet` trait)
-- `draggable` icons — drag onto canvas or assign to widget icon slots (buttons, menu items, tree nodes)
-- Icon properties in inspector: `number_input` for size, `color_picker` for tint
-- Support for bundled sets (Material Icons, Lucide) and user-provided SVG directories
+- [x] Icon picker panel (`Icons` tab in left sidebar): set selector + `text_input` search + `list_view` browse from registered `IconSet`s (`lumina-ui`'s `EmbeddedIconSet`)
+- [x] `draggable` icons — drag onto canvas containers to insert `Widget::Icon`, or drop onto / click while selecting `Button`, `IconButton`, `Icon`, `Menu`, or `TreeView` to assign icon slots
+- [x] Icon properties in inspector: live preview, `"Icons"` quick jump, `number_input` for size, `color_picker` for tint, plus per-item icon slots on `Menu` and `TreeView`
+- [x] Bundled **Lucide** (71 stroke icons) and **Material** (40 filled icons) sets plus user-provided SVG directories (`Project::icon_dirs`) with folder picker and hot-reload
 
 ### 2.3 Project Asset Sidebar
 
-- `tree_view` listing all images and icons used in the current project
-- Broken reference detection with `dialog` re-link prompt
-- Asset deduplication: same file referenced from multiple widgets shares one `include_bytes!` in export
-- Export produces an `assets/` directory alongside generated code
+- [x] `tree_view` (`Assets` tab in left sidebar) listing all images and icons used in the current project with usage counts, click-to-reveal widget navigation, and draggable image entries
+- [x] Broken reference detection (warning count on tab + sidebar banner + broken canvas/inspector placeholders) with a `dialog_shell` Re-link modal updating all usages in one undoable edit
+- [x] Asset deduplication: same image or icon referenced from multiple widgets shares one `const ASSET_*: &[u8] = include_bytes!("../assets/...");` in exported `src/ui.rs`
+- [x] Export produces an `assets/` directory alongside generated code (`src/ui.rs`, `src/app.rs`, `src/main.rs`) and wires project-relative resolution from both Export to Rust and Build & Distribute
 
 ---
 

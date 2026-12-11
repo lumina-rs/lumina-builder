@@ -185,6 +185,7 @@ fn dashboard_screen() -> WidgetNode {
                     WidgetNode::new(Widget::Button {
                         text: "Settings".into(),
                         variant: ButtonVariant::Secondary,
+                        icon: None,
                     })
                     .with_navigation("on_click", "Settings"),
                 ),
@@ -356,6 +357,7 @@ fn dashboard_screen() -> WidgetNode {
                             WidgetNode::new(Widget::Button {
                                 text: "View All".into(),
                                 variant: ButtonVariant::Ghost,
+                                icon: None,
                             })
                             .with_navigation("on_click", "Tasks"),
                         ),
@@ -500,6 +502,7 @@ fn dashboard_screen() -> WidgetNode {
                     WidgetNode::new(Widget::Button {
                         text: "+ New Task".into(),
                         variant: ButtonVariant::Primary,
+                        icon: None,
                     })
                     .with_event("on_click", "create_task"),
                 )
@@ -539,6 +542,7 @@ fn tasks_screen() -> WidgetNode {
                     WidgetNode::new(Widget::Button {
                         text: "← Dashboard".into(),
                         variant: ButtonVariant::Ghost,
+                        icon: None,
                     }),
                     "on_click",
                     "Dashboard",
@@ -558,6 +562,7 @@ fn tasks_screen() -> WidgetNode {
                     WidgetNode::new(Widget::Button {
                         text: "+ New Task".into(),
                         variant: ButtonVariant::Primary,
+                        icon: None,
                     })
                     .with_event("on_click", "create_task"),
                 ),
@@ -709,6 +714,7 @@ fn tasks_screen() -> WidgetNode {
                     WidgetNode::new(Widget::Button {
                         text: "Settings".into(),
                         variant: ButtonVariant::Secondary,
+                        icon: None,
                     })
                     .with_navigation("on_click", "Settings"),
                 ),
@@ -737,6 +743,7 @@ fn settings_screen() -> WidgetNode {
                     WidgetNode::new(Widget::Button {
                         text: "← Dashboard".into(),
                         variant: ButtonVariant::Ghost,
+                        icon: None,
                     }),
                     "on_click",
                     "Dashboard",
@@ -1055,6 +1062,7 @@ fn settings_screen() -> WidgetNode {
                     WidgetNode::new(Widget::Button {
                         text: "Reset Defaults".into(),
                         variant: ButtonVariant::Ghost,
+                        icon: None,
                     })
                     .with_event("on_click", "reset_preferences"),
                 )
@@ -1063,6 +1071,7 @@ fn settings_screen() -> WidgetNode {
                     WidgetNode::new(Widget::Button {
                         text: "Cancel".into(),
                         variant: ButtonVariant::Secondary,
+                        icon: None,
                     }),
                     "on_click",
                     "Dashboard",
@@ -1072,6 +1081,7 @@ fn settings_screen() -> WidgetNode {
                     WidgetNode::new(Widget::Button {
                         text: "Save Changes".into(),
                         variant: ButtonVariant::Primary,
+                        icon: None,
                     })
                     .with_event("on_click", "save_settings"),
                 ),
@@ -1109,6 +1119,14 @@ fn sanitize_filename(name: &str) -> String {
 // Workspace
 // =============================================================================
 
+/// Active tab in the lower half of the left sidebar (below Screens & Layers).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftBottomTab {
+    Widgets,
+    Icons,
+    Assets,
+}
+
 /// Workspace state — owns the canvas, palette, inspector, and project.
 #[derive(Clone)]
 pub struct Workspace {
@@ -1123,6 +1141,15 @@ pub struct Workspace {
 
     /// Palette sidebar state.
     pub palette: PaletteState,
+
+    /// Searchable Icon Browser panel state (§2.2).
+    pub icon_browser: crate::icon_browser::IconBrowserState,
+
+    /// Project Asset Sidebar & Re-link modal state (§2.3).
+    pub asset_sidebar: crate::asset_sidebar::AssetSidebarState,
+
+    /// Active tab in the left sidebar's bottom pane (`Widgets` | `Icons` | `Assets`).
+    pub left_bottom_tab: Signal<LeftBottomTab>,
 
     /// Inspector sidebar state.
     pub inspector: InspectorState,
@@ -1260,6 +1287,12 @@ pub struct Workspace {
     search_selected_idx: Signal<usize>,
     /// Scroll state for the search results list.
     search_results_scroll: ScrollController,
+
+    /// Shared asset cache and icon registry (Lucide, Material, user SVG folders).
+    pub assets: Rc<RefCell<crate::assets::AssetStore>>,
+
+    /// Bumped whenever images are imported/re-linked or icon folders change.
+    pub assets_revision: Signal<u64>,
 }
 
 impl Workspace {
@@ -1312,13 +1345,16 @@ impl Workspace {
         let active_screen = Signal::new(0);
         let undo = Rc::new(RefCell::new(UndoStack::new()));
         let toasts = ToastHost::new();
+        let assets = Rc::new(RefCell::new(crate::assets::AssetStore::new()));
+        let assets_revision = Signal::new(0u64);
         let canvas = CanvasState::new(
             project.clone(),
             active_screen.clone(),
             undo.clone(),
             toasts.clone(),
         )
-        .with_live_appearance(prefs.live());
+        .with_live_appearance(prefs.live())
+        .with_assets(assets.clone(), assets_revision.clone(), file.clone());
         let palette = PaletteState::new(
             project.clone(),
             active_screen.clone(),
@@ -1328,7 +1364,11 @@ impl Workspace {
         );
         let mode = Signal::new(WorkspaceMode::Screens);
         let flow_view = FlowViewState::new(project.clone(), active_screen.clone(), undo.clone());
-        let preview = PreviewState::new(project.clone());
+        let preview = PreviewState::new(project.clone()).with_assets(
+            assets.clone(),
+            assets_revision.clone(),
+            file.clone(),
+        );
         let materials_view = MaterialsViewState::new(
             project.clone(),
             active_screen.clone(),
@@ -1349,6 +1389,62 @@ impl Workspace {
         #[cfg(target_arch = "wasm32")]
         let distribute_view =
             crate::ship::DistributeViewState::new(project.clone(), undo.clone(), toasts.clone());
+        let left_bottom_tab = Signal::new(LeftBottomTab::Widgets);
+        let icon_browser = crate::icon_browser::IconBrowserState::new(
+            project.clone(),
+            active_screen.clone(),
+            canvas.selection.clone(),
+            undo.clone(),
+            toasts.clone(),
+            assets.clone(),
+            assets_revision.clone(),
+            file.clone(),
+        );
+        let asset_sidebar = crate::asset_sidebar::AssetSidebarState::new(
+            project.clone(),
+            undo.clone(),
+            toasts.clone(),
+            assets.clone(),
+            assets_revision.clone(),
+            file.clone(),
+        )
+        .with_reveal_node({
+            let active_screen = active_screen.clone();
+            let selection = canvas.selection.clone();
+            let mode = mode.clone();
+            move |screen_idx, node_id| {
+                active_screen.set(screen_idx);
+                selection.update(|s| {
+                    s.clear();
+                    s.insert(node_id);
+                });
+                if mode.get_untracked() != WorkspaceMode::Screens {
+                    mode.set(WorkspaceMode::Screens);
+                }
+            }
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        let asset_sidebar = asset_sidebar.with_import_images({
+            let project = project.clone();
+            let active_screen = active_screen.clone();
+            let selection = canvas.selection.clone();
+            let undo = undo.clone();
+            let toasts = toasts.clone();
+            let file = file.clone();
+            let assets_revision = assets_revision.clone();
+            move |paths| {
+                import_images_into_screen(
+                    &project,
+                    &active_screen,
+                    &selection,
+                    &undo,
+                    &toasts,
+                    &file,
+                    &assets_revision,
+                    paths,
+                );
+            }
+        });
         let inspector = InspectorState::new(
             project.clone(),
             active_screen.clone(),
@@ -1358,6 +1454,17 @@ impl Workspace {
         )
         .with_error_preview(canvas.error_preview_nodes.clone())
         .with_active_states(canvas.active_states.clone())
+        .with_assets(assets.clone(), assets_revision.clone(), file.clone())
+        .with_open_icon_browser({
+            let left_bottom_tab = left_bottom_tab.clone();
+            let mode = mode.clone();
+            move || {
+                if mode.get_untracked() != WorkspaceMode::Screens {
+                    mode.set(WorkspaceMode::Screens);
+                }
+                left_bottom_tab.set(LeftBottomTab::Icons);
+            }
+        })
         .with_edit_material({
             let mv = materials_view.clone();
             move |mat_ref, screen_idx, node_id| {
@@ -1392,6 +1499,9 @@ impl Workspace {
             active_screen,
             canvas,
             palette,
+            icon_browser,
+            asset_sidebar,
+            left_bottom_tab,
             inspector,
             tree_panel,
             mode,
@@ -1435,7 +1545,41 @@ impl Workspace {
             search_query: TextFieldState::new(""),
             search_selected_idx: Signal::new(0),
             search_results_scroll: ScrollController::new(0.0, 0.0).key_prefix("search-results"),
+            assets,
+            assets_revision,
         }
+    }
+
+    /// Bumps the shared asset revision signal so canvas, preview, inspector,
+    /// and asset sidebars re-evaluate cached images and icon folders.
+    pub fn bump_assets(&self) {
+        self.assets_revision.update(|r| *r = r.wrapping_add(1));
+    }
+
+    /// Handles OS image files dropped onto the builder window (§2.1).
+    ///
+    /// Imports each file into the project (copying external files into
+    /// `<project_dir>/assets/` when saved so paths remain project-relative)
+    /// and inserts `Widget::Image` nodes into the active screen's selected
+    /// container (or root) as a single undoable edit.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn handle_dropped_images(&self, paths: Vec<std::path::PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        if self.mode.get_untracked() != WorkspaceMode::Screens {
+            self.switch_mode(WorkspaceMode::Screens);
+        }
+        import_images_into_screen(
+            &self.project,
+            &self.active_screen,
+            &self.canvas.selection,
+            &self.undo,
+            &self.toasts,
+            &self.file,
+            &self.assets_revision,
+            paths,
+        );
     }
 
     /// Snapshots the current project and applies a mutation (undoable).
@@ -1452,6 +1596,7 @@ impl Workspace {
         // picks up the dirty indicator without a full parent rebuild.
         if was_clean {
             self.file_revision.update(|r| *r += 1);
+            self.bump_assets();
         }
     }
 
@@ -1471,6 +1616,7 @@ impl Workspace {
             // re-dirtied after a save): bump file_revision for the title bar.
             if was_dirty != now_dirty {
                 self.file_revision.update(|r| *r += 1);
+                self.bump_assets();
             }
         }
     }
@@ -1488,6 +1634,7 @@ impl Workspace {
             self.validate_selection();
             if was_dirty != now_dirty {
                 self.file_revision.update(|r| *r += 1);
+                self.bump_assets();
             }
         }
     }
@@ -2151,6 +2298,7 @@ impl Workspace {
                 self.autosave.borrow_mut().clear_current_draft();
                 self.autosave_saved_at.set(None);
                 self.file_revision.update(|r| *r += 1);
+                self.bump_assets();
                 self.touch_recent(path);
 
                 // Snapshot the just-saved state into version history.
@@ -2699,16 +2847,27 @@ impl Workspace {
                 p.export.directory = Some(stored);
             });
             self.file_revision.update(|r| *r += 1);
+            self.bump_assets();
         }
     }
 
     /// Builds the Export Crate modal overlay.
     fn build_export_modal(&self) -> View {
         let proj = self.project.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        let file = self.file.clone();
         let ws = self.clone();
         crate::export_dialog::build_export_dialog(
             &self.export_dialog,
             Rc::new(move || proj.get_untracked()),
+            #[cfg(not(target_arch = "wasm32"))]
+            Rc::new(move || {
+                file.borrow()
+                    .path
+                    .as_deref()
+                    .and_then(|p| p.parent())
+                    .map(|p| p.to_path_buf())
+            }),
             Rc::new(move |dir| {
                 #[cfg(not(target_arch = "wasm32"))]
                 ws.remember_export_directory(dir);
@@ -3153,6 +3312,17 @@ impl Workspace {
                         let ws = self.clone();
                         Rc::new(move || ws.resolve_export_directory_string())
                     },
+                    #[cfg(not(target_arch = "wasm32"))]
+                    project_dir: {
+                        let file = self.file.clone();
+                        Rc::new(move || {
+                            file.borrow()
+                                .path
+                                .as_deref()
+                                .and_then(|p| p.parent())
+                                .map(|p| p.to_path_buf())
+                        })
+                    },
                     #[cfg(target_arch = "wasm32")]
                     open_export: {
                         let ws = self.clone();
@@ -3207,6 +3377,12 @@ impl Workspace {
         // Export to Rust modal
         children.push(self.build_export_modal());
 
+        // Broken asset re-link modal (§2.3)
+        children.push(component("relink_asset_modal", {
+            let sidebar = self.asset_sidebar.clone();
+            move || sidebar.build_relink_modal()
+        }));
+
         // Root container fills the entire window
         View::new()
             .style(
@@ -3239,8 +3415,8 @@ impl Workspace {
             move || tree_panel.build()
         }));
         sidebar_children.push(component("palette", {
-            let palette = self.palette.clone();
-            move || palette.build()
+            let ws = self.clone();
+            move || ws.build_left_bottom_panel()
         }));
         vstack(sidebar_children)
             .gap(Space::Px(0.0))
@@ -3249,6 +3425,118 @@ impl Workspace {
                 s.width = lumina::Dimension::Percent(100.0);
                 s.height = lumina::Dimension::Percent(100.0);
                 s
+            })
+    }
+
+    #[inline(never)]
+    fn build_left_bottom_panel(&self) -> View {
+        let theme = ThemeContext::current_theme();
+        let tc = theme.colors();
+        let caption = theme.text_style(TextTier::Caption);
+        let active_tab = self.left_bottom_tab.get();
+
+        // Track project + asset revision so the broken-asset count indicator stays live.
+        let proj = self.project.get();
+        let _ = self.assets_revision.get();
+        let broken_count = {
+            #[cfg(not(target_arch = "wasm32"))]
+            let dir = self
+                .file
+                .borrow()
+                .path
+                .as_deref()
+                .and_then(|p| p.parent())
+                .map(|p| p.to_path_buf());
+            let mut store = self.assets.borrow_mut();
+            #[cfg(not(target_arch = "wasm32"))]
+            let report = crate::assets::scan_project_assets(&proj, &mut store, dir.as_deref());
+            #[cfg(target_arch = "wasm32")]
+            let report = crate::assets::scan_project_assets(&proj, &mut store);
+            report.broken_image_count()
+        };
+
+        let make_tab = |tab: LeftBottomTab, text: String, warn: bool| -> View {
+            let is_active = active_tab == tab;
+            let sig = self.left_bottom_tab.clone();
+            let text_col = if is_active {
+                tc.text
+            } else if warn {
+                tc.error
+            } else {
+                tc.text_secondary
+            };
+            let bg = if is_active {
+                tc.primary.with_alpha(0.14)
+            } else {
+                lumina::Color::TRANSPARENT
+            };
+            let key = match tab {
+                LeftBottomTab::Widgets => "left-bottom-tab-widgets",
+                LeftBottomTab::Icons => "left-bottom-tab-icons",
+                LeftBottomTab::Assets => "left-bottom-tab-assets",
+            };
+            View::new()
+                .key(key)
+                .role(Role::Tab)
+                .label(&text)
+                .style(
+                    Style::new()
+                        .flex_grow(1.0)
+                        .min_width(0.0)
+                        .padding_vh(Space::Px(5.0), Space::Px(4.0))
+                        .background(bg)
+                        .corner_radius(Radius::Sm)
+                        .justify(lumina::JustifyContent::Center)
+                        .align(AlignItems::Center)
+                        .cursor(CursorStyle::Pointer),
+                )
+                .hover_style(StyleOverride::new().background(tc.hover_overlay))
+                .child(
+                    label(&text)
+                        .typography(caption)
+                        .color(text_col)
+                        .truncate()
+                        .build()
+                        .with_style(|s| s.pointer_events(false)),
+                )
+                .on_click(move || sig.set(tab))
+        };
+
+        let assets_label = if broken_count > 0 {
+            format!("Assets ({broken_count}!)")
+        } else {
+            "Assets".to_string()
+        };
+
+        let tab_bar = lumina_ui::layout::hstack(vec![
+            make_tab(LeftBottomTab::Widgets, "Widgets".to_string(), false),
+            make_tab(LeftBottomTab::Icons, "Icons".to_string(), false),
+            make_tab(LeftBottomTab::Assets, assets_label, broken_count > 0),
+        ])
+        .gap(Space::Px(2.0))
+        .align(AlignItems::Center)
+        .build()
+        .with_style(|s| {
+            s.width_percent(100.0)
+                .flex_shrink(0.0)
+                .padding_vh(Space::Px(4.0), Space::Px(6.0))
+                .background(tc.surface)
+        });
+
+        let body = match active_tab {
+            LeftBottomTab::Widgets => self.palette.build(),
+            LeftBottomTab::Icons => self.icon_browser.build(),
+            LeftBottomTab::Assets => self.asset_sidebar.build(),
+        };
+
+        vstack(vec![divider().build(), tab_bar, divider().build(), body])
+            .gap(Space::Px(0.0))
+            .build()
+            .with_style(|s| {
+                s.width_percent(100.0)
+                    .flex_grow(1.0)
+                    .min_height(0.0)
+                    .overflow(lumina::Overflow::Hidden)
             })
     }
 
@@ -4577,6 +4865,124 @@ impl Workspace {
     }
 }
 
+/// Imports one or more image files into the project (copying external files
+/// into `<project_dir>/assets/` when saved) and inserts `Widget::Image` nodes
+/// into the active screen's selected container (or root) as one undoable edit.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+fn import_images_into_screen(
+    project: &Signal<Project>,
+    active_screen: &Signal<usize>,
+    selection: &Signal<std::collections::HashSet<String>>,
+    undo: &Rc<RefCell<UndoStack>>,
+    toasts: &ToastHost,
+    file: &Rc<RefCell<ProjectFile>>,
+    assets_revision: &Signal<u64>,
+    paths: Vec<std::path::PathBuf>,
+) {
+    if paths.is_empty() {
+        return;
+    }
+    let project_dir = file
+        .borrow()
+        .path
+        .as_deref()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_path_buf());
+
+    let mut imported: Vec<(String, String)> = Vec::new();
+    for path in paths {
+        if !crate::assets::is_supported_image_path(&path) {
+            continue;
+        }
+        match crate::assets::import_image_into_project(&path, project_dir.as_deref()) {
+            Ok(rel_source) => {
+                let alt = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Image")
+                    .to_string();
+                imported.push((rel_source, alt));
+            }
+            Err(err) => {
+                toasts.show(
+                    lumina_ui::widgets::toast(err).variant(lumina_ui::widgets::ToastVariant::Error),
+                    std::time::Duration::from_secs(4),
+                );
+            }
+        }
+    }
+    if imported.is_empty() {
+        return;
+    }
+
+    let screen_idx = active_screen.get_untracked();
+    let selected_id = selection.get_untracked().iter().next().cloned();
+    let mut new_ids: Vec<String> = Vec::with_capacity(imported.len());
+    let nodes: Vec<WidgetNode> = imported
+        .iter()
+        .map(|(source, alt)| {
+            let node = WidgetNode::new(Widget::Image {
+                source: source.clone(),
+                fit: Some(crate::description::ImageFit::Contain),
+                alt: alt.clone(),
+                tint: None,
+                corner_radius: None,
+            })
+            .with_style(crate::description::NodeStyle {
+                width: Some(crate::description::Dimension::Px(200.0)),
+                height: Some(crate::description::Dimension::Px(150.0)),
+                ..Default::default()
+            });
+            new_ids.push(node.id.0.clone());
+            node
+        })
+        .collect();
+
+    let count = nodes.len();
+    if edit::commit(project, undo, toasts, move |proj| {
+        let Some(screen) = proj.screens.get_mut(screen_idx) else {
+            return;
+        };
+        let target_id = selected_id.as_deref().and_then(|sel| {
+            if screen
+                .root
+                .find_node(sel)
+                .is_some_and(|n| n.widget.is_container())
+            {
+                Some(sel.to_string())
+            } else {
+                screen.root.find_parent_of(sel).map(|p| p.0.id.0.clone())
+            }
+        });
+        if let Some(target) = target_id
+            .as_deref()
+            .and_then(|tid| screen.root.find_node_mut(tid))
+        {
+            target.children.extend(nodes);
+        } else {
+            screen.root.children.extend(nodes);
+        }
+    }) {
+        selection.update(|sel| {
+            sel.clear();
+            for id in new_ids {
+                sel.insert(id);
+            }
+        });
+        assets_revision.update(|r| *r = r.wrapping_add(1));
+        let msg = if count == 1 {
+            format!("Added image \"{}\"", imported[0].0)
+        } else {
+            format!("Added {count} images")
+        };
+        toasts.show(
+            lumina_ui::widgets::toast(msg).variant(lumina_ui::widgets::ToastVariant::Success),
+            std::time::Duration::from_secs(3),
+        );
+    }
+}
+
 /// Drag payload for reordering screens in the screen list. Carries the
 /// source index so the drop handler can compute the new ordering.
 #[derive(Clone, Debug)]
@@ -5018,6 +5424,7 @@ mod tests {
         let save_node = WidgetNode::new(Widget::Button {
             text: "Save".into(),
             variant: crate::description::ButtonVariant::Primary,
+            icon: None,
         });
         let save_id = save_node.id.0.clone();
         ws.project.update(|p| {

@@ -2299,6 +2299,7 @@ mod tests {
             WidgetNode::new(Widget::Button {
                 text: "Go".into(),
                 variant: crate::description::ButtonVariant::Primary,
+                icon: None,
             })
             .with_navigation("on_click", "List"),
         );
@@ -2307,6 +2308,7 @@ mod tests {
             WidgetNode::new(Widget::Button {
                 text: "Open".into(),
                 variant: crate::description::ButtonVariant::Primary,
+                icon: None,
             })
             .with_navigation("on_click", "Detail"),
         );

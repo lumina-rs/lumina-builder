@@ -637,6 +637,7 @@ mod tests {
         let mut child = WidgetNode::new(Widget::Button {
             text: "x".to_string(),
             variant: Default::default(),
+            icon: None,
         });
         child.events.insert(event.to_string(), action);
         root.children.push(child);
@@ -698,6 +699,7 @@ mod tests {
                 let mut child = WidgetNode::new(Widget::Button {
                     text: i.to_string(),
                     variant: Default::default(),
+                    icon: None,
                 });
                 child
                     .events

@@ -14,6 +14,8 @@ use lumina_ui::theme::TextTier;
 
 use crate::app::AppState;
 
+const ASSET_ICON_LUCIDE_SAVE: &[u8] = include_bytes!("../assets/icons/lucide_save.svg");
+
 /// The app's screens - the route type driving `NavPath` and
 /// `NavigationStack`. One unit variant per screen.
 #[derive(Clone, PartialEq, Eq)]
@@ -187,7 +189,10 @@ fn home_view(state: &AppState) -> View {
                 s
             }),
         hstack(vec![
-            panel().build(vec![label("Icon: save").build()]),
+            icon(IconSource::Svg(ASSET_ICON_LUCIDE_SAVE))
+                .size(18.0)
+                .color(Color::hex(0x3B82F6))
+                .build(),
             rich_label(RichText::new().text("Formatted text")).build(),
             spacer().min(24.0).build(),
             Divider::vertical().thickness(2.0).build(),

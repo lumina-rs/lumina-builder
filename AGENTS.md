@@ -83,6 +83,9 @@ The builder is a **consumer** of `lumina-ui`, not part of it. General-purpose wi
 | `canvas` | Pannable/zoomable workspace, selection chrome, drag/drop, and layout preview |
 | `inspector` | Typed property, event, style-override, and collection editors |
 | `palette` | Searchable widget catalog sidebar with drag-to-canvas |
+| `assets` | Shared image byte cache, bundled Lucide/Material `EmbeddedIconSet`s, user SVG directories, and project asset scanner |
+| `icon_browser` | Searchable Icon Browser panel (`Icons` tab) with drag-to-canvas and widget icon-slot assignment |
+| `asset_sidebar` | Project Asset Sidebar (`Assets` tab `TreeView`) with broken-reference detection and Re-link modal |
 | `tree_panel` | Screens and Layers hierarchy panels (`TreeView`) |
 | `flow_view` | Visual Screen Flow workspace view (`WorkspaceMode::Flow`): screen cards, directed transition edges, and Flow Inspector |
 | `preview` | Artboard-framed interactive Live Preview (`Cmd+P`) backed by a pane-scoped `NavigationStack` |

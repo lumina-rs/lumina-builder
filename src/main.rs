@@ -5,6 +5,8 @@
 #![cfg_attr(not(test), deny(clippy::expect_used))]
 #![cfg_attr(not(test), deny(clippy::panic))]
 
+mod asset_sidebar;
+mod assets;
 mod autosave;
 mod canvas;
 mod description;
@@ -12,6 +14,7 @@ mod edit;
 mod export;
 mod export_dialog;
 mod flow_view;
+mod icon_browser;
 mod icons;
 mod inspector;
 mod keyboard_directory;
@@ -190,7 +193,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = lumina_ui::app("Lumina Builder")
         .maximized(true)
         .min_size(800, 500)
-        .scroll(false)
+        .scroll(false);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let app = app.on_file_drop({
+        let ws = ws.clone();
+        let mut handler = lumina::FileDropHandler::new()
+            .accept_extensions(crate::assets::SUPPORTED_IMAGE_EXTENSIONS);
+        move |event| match event {
+            lumina_ui::FileDropEvent::Hovered { path } => {
+                handler.on_hover(0.0, 0.0, vec![path]);
+                if let Some(paths) = handler.state().paths()
+                    && let Some(first) = paths.first()
+                {
+                    let name = first
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("image")
+                        .to_string();
+                    ws.canvas.file_drop_hover.set(Some(name));
+                }
+            }
+            lumina_ui::FileDropEvent::Cancelled => {
+                handler.on_leave();
+                ws.canvas.file_drop_hover.set(None);
+            }
+            lumina_ui::FileDropEvent::Dropped { path } => {
+                handler.on_drop(0.0, 0.0, vec![path]);
+                ws.canvas.file_drop_hover.set(None);
+                if let Some((_, _, paths)) = handler.take_dropped() {
+                    ws.handle_dropped_images(paths);
+                }
+            }
+        }
+    });
+
+    let app = app
         .on_key_event({
             let space_held = ws.canvas.space_held.clone();
             let pan_dragging = ws.canvas.pan_dragging.clone();
