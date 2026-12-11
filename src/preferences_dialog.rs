@@ -223,7 +223,8 @@ impl PreferencesState {
                 MAX_AUTOSAVE_INTERVAL_SECS as f32,
             ) as u32;
 
-        target.editor.default_zoom = (self.default_zoom.get_untracked() / 100.0).clamp(0.25, 4.0);
+        target.editor.default_zoom = (self.default_zoom.get_untracked() / 100.0)
+            .clamp(crate::canvas::MIN_ZOOM, crate::canvas::MAX_ZOOM);
     }
 
     /// Take a snapshot of current state (call when dialog opens).
@@ -921,7 +922,10 @@ impl PreferencesState {
                 "Default zoom (%)",
                 widgets::number_input(&self.default_zoom)
                     .key("prefs-default-zoom")
-                    .range(25.0, 400.0)
+                    .range(
+                        crate::canvas::MIN_ZOOM * 100.0,
+                        crate::canvas::MAX_ZOOM * 100.0,
+                    )
                     .step(25.0)
                     .on_change({
                         let live = self.live.clone();
@@ -1191,6 +1195,11 @@ mod tests {
         assert_eq!(target.project.autosave_interval_secs, 30);
         assert!((target.editor.default_zoom - 1.25).abs() < f32::EPSILON);
         assert!(!target.editor.grid_visible);
+
+        // Default zoom matches the canvas's full 25%..500% range.
+        state.default_zoom.set(crate::canvas::MAX_ZOOM * 100.0);
+        state.apply_to(&mut target);
+        assert!((target.editor.default_zoom - crate::canvas::MAX_ZOOM).abs() < f32::EPSILON);
     }
 
     #[test]

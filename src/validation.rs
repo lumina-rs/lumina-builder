@@ -94,7 +94,7 @@ pub struct Bounds {
 }
 
 impl Bounds {
-    const fn new(min: f32, max: f32) -> Self {
+    pub const fn new(min: f32, max: f32) -> Self {
         Self { min, max }
     }
 
@@ -137,6 +137,24 @@ pub const SCREEN_SIZE: Bounds = Bounds::new(1.0, MAX_MAGNITUDE / MAX_ZOOM);
 
 /// Sheet detent fraction bounds (must be positive and at most full height).
 pub const DETENT_FRACTION: Bounds = Bounds::new(0.01, 1.0);
+
+/// Material brightness and rim brightness adjustment bounds.
+pub const BRIGHTNESS: Bounds = Bounds::new(-1.0, 1.0);
+
+/// Material refraction index of refraction (matches `lumina`'s `Material::displacement` clamp).
+pub const DISPLACEMENT_IOR: Bounds = Bounds::new(1.0, 3.0);
+
+/// Material fill gradient angle in degrees.
+pub const FILL_ANGLE: Bounds = Bounds::new(-360.0, 360.0);
+
+/// Material specular sharpness exponent.
+pub const SPECULAR_POWER: Bounds = Bounds::new(0.5, 256.0);
+
+/// Material Fresnel rim intensity (matches `lumina`'s `Material::fresnel` clamp).
+pub const FRESNEL_INTENSITY: Bounds = Bounds::new(0.0, 2.0);
+
+/// Theme spring bounce within `lumina`'s `(-1.0, 1.0]` spring domain at 2-decimal precision.
+pub const SPRING_BOUNCE: Bounds = Bounds::new(-0.99, 1.0);
 
 /// Flow-graph card coordinate bounds (x or y in Flow canvas space).
 const FLOW_COORD: Bounds = Bounds::new(-100_000.0, 100_000.0);
@@ -580,11 +598,7 @@ impl Checker<'_> {
                 Bounds::new(0.125, 1.0),
             );
             self.number(&format!("{prefix}.vibrancy"), bc.vibrancy, NON_NEGATIVE);
-            self.number(
-                &format!("{prefix}.brightness"),
-                bc.brightness,
-                Bounds::new(-1.0, 1.0),
-            );
+            self.number(&format!("{prefix}.brightness"), bc.brightness, BRIGHTNESS);
             self.number(
                 &format!("{prefix}.effect_strength"),
                 bc.effect_strength,
@@ -618,7 +632,7 @@ impl Checker<'_> {
             self.number(
                 &format!("{prefix}.displacement_ior"),
                 bc.displacement_ior,
-                Bounds::new(1.0, 5.0),
+                DISPLACEMENT_IOR,
             );
             self.linear_color(&format!("{prefix}.glass_fill_color"), bc.glass_fill_color);
             self.linear_color(&format!("{prefix}.tint"), bc.tint);
@@ -627,7 +641,7 @@ impl Checker<'_> {
             self.number(
                 &format!("{prefix}.rim_brightness"),
                 bc.rim_brightness,
-                Bounds::new(-1.0, 1.0),
+                BRIGHTNESS,
             );
             if let Some(fallback) = bc.solid_fallback_color {
                 self.linear_color(&format!("{prefix}.solid_fallback_color"), fallback);
@@ -639,7 +653,7 @@ impl Checker<'_> {
             self.number(
                 &format!("{prefix}.fill_gradient.angle_degrees"),
                 grad.angle_degrees,
-                Bounds::new(-360.0, 360.0),
+                FILL_ANGLE,
             );
         }
         self.number(
@@ -650,7 +664,7 @@ impl Checker<'_> {
         self.number(
             &format!("{prefix}.specular_power"),
             cfg.specular_power,
-            Bounds::new(0.5, 256.0),
+            SPECULAR_POWER,
         );
         self.number(
             &format!("{prefix}.fresnel_intensity"),
@@ -1335,5 +1349,26 @@ mod tests {
         dup_proj.screens[0].root.children.push(node);
         let dup_msg = validate(&dup_proj).unwrap_err().to_string();
         assert!(dup_msg.contains("shares its id"), "got: {dup_msg}");
+    }
+
+    #[test]
+    fn displacement_ior_matches_lumina_clamp() {
+        let mut proj = Project::new("IorBounds");
+        let mut ok_def = crate::description::MaterialDef::default();
+        ok_def.config.backdrop = Some(lumina::BackdropConfig {
+            displacement_ior: 3.0,
+            ..Default::default()
+        });
+        proj.materials.insert("MaxIor".into(), ok_def);
+        assert!(validate(&proj).is_ok());
+
+        let mut bad_def = crate::description::MaterialDef::default();
+        bad_def.config.backdrop = Some(lumina::BackdropConfig {
+            displacement_ior: 3.5,
+            ..Default::default()
+        });
+        proj.materials.insert("TooHigh".into(), bad_def);
+        let msg = validate(&proj).unwrap_err().to_string();
+        assert!(msg.contains("displacement_ior"), "got: {msg}");
     }
 }

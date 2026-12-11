@@ -41,8 +41,8 @@ use crate::edit;
 use crate::materials::unique_material_name;
 use crate::undo::UndoStack;
 use crate::validation::{
-    Bounds, FONT_SIZE, NON_NEGATIVE, NUMBER, PRECISION, PREVIEW_COUNT, SCREEN_SIZE, TABLE_ROWS,
-    TEXT_AREA_ROWS, UNIT,
+    Bounds, DETENT_FRACTION, FONT_SIZE, NON_NEGATIVE, NUMBER, PRECISION, PREVIEW_COUNT,
+    SCREEN_SIZE, TABLE_ROWS, TEXT_AREA_ROWS, UNIT,
 };
 
 // =============================================================================
@@ -1501,7 +1501,7 @@ fn build_presentation_section(
                     .number_state("__screen_modal_max_w__", mw);
                 items.push(
                     widgets::number_input(&mw_state)
-                        .range(120.0, SCREEN_SIZE.max)
+                        .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
                         .step(10.0)
                         .on_change({
                             let doc = doc.clone();
@@ -1549,7 +1549,7 @@ fn build_presentation_section(
                     .number_state("__screen_modal_max_h__", mh);
                 items.push(
                     widgets::number_input(&mh_state)
-                        .range(80.0, SCREEN_SIZE.max)
+                        .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
                         .step(10.0)
                         .on_change({
                             let doc = doc.clone();
@@ -1597,7 +1597,7 @@ fn build_presentation_section(
                         });
                     }
                 }),
-                select_option("Fraction (0.1\u{2013}1.0)").on_select({
+                select_option("Fraction (0.01\u{2013}1.0)").on_select({
                     let doc = doc.clone();
                     move || {
                         doc.update_project(move |p| {
@@ -1652,7 +1652,7 @@ fn build_presentation_section(
                                 .color(tc.text_secondary)
                                 .build(),
                             widgets::number_input(&frac_state)
-                                .range(0.1, 1.0)
+                                .range(DETENT_FRACTION.min, DETENT_FRACTION.max)
                                 .step(0.05)
                                 .precision(2)
                                 .on_change({
@@ -1663,9 +1663,10 @@ fn build_presentation_section(
                                                 && let ScreenPresentation::Sheet { detent, .. } =
                                                     &mut s.presentation
                                             {
-                                                *detent = Some(SheetDetent::Fraction(
-                                                    val.clamp(0.1, 1.0),
-                                                ));
+                                                *detent = Some(SheetDetent::Fraction(val.clamp(
+                                                    DETENT_FRACTION.min,
+                                                    DETENT_FRACTION.max,
+                                                )));
                                             }
                                         });
                                     }
@@ -1688,7 +1689,7 @@ fn build_presentation_section(
                                 .color(tc.text_secondary)
                                 .build(),
                             widgets::number_input(&h_state)
-                                .range(80.0, SCREEN_SIZE.max)
+                                .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
                                 .step(10.0)
                                 .on_change({
                                     let doc = doc.clone();
@@ -1787,7 +1788,7 @@ fn build_presentation_section(
                         .color(tc.text_secondary)
                         .build(),
                     widgets::number_input(&size_state)
-                        .range(120.0, SCREEN_SIZE.max)
+                        .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
                         .step(10.0)
                         .on_change({
                             let doc = doc.clone();
@@ -4393,11 +4394,13 @@ fn name_editor(
 // Style Override Editors
 // =============================================================================
 
-/// Builds a slider+number_input row for a style property.
+/// Builds a slider+number_input row for an optional style property.
 ///
-/// Shows label, then a horizontal row of slider + compact number input.
-/// Both the slider and input are bound to the same signal and write back
-/// to the description via `updater`.
+/// `slider_range` sets the ergonomic drag track; `bounds` enforces the actual
+/// validation limit on typed/stepped input so values past the slider track
+/// (e.g. pill/circle corner radii) stay editable. When `value` is `Some`, a
+/// compact reset button clears the override back to `None` so explicit `0.0`
+/// remains distinct from theme default.
 // Internal property-editor builder: each argument is a distinct piece of
 // row configuration; bundling them would only move the list into a struct.
 #[allow(clippy::too_many_arguments)]
@@ -4408,32 +4411,62 @@ fn slider_row(
     label_text: &str,
     cache_key: &str,
     slider_key: &str,
-    value: f32,
-    min: f32,
-    max: f32,
+    value: Option<f32>,
+    default_value: f32,
+    slider_range: (f32, f32),
+    bounds: Bounds,
     precision: usize,
+    extra_action: Option<View>,
     theme: &dyn lumina_ui::theme::Theme,
-    updater: fn(&mut NodeStyle, f32),
+    updater: fn(&mut NodeStyle, Option<f32>),
 ) -> View {
     let body = theme.text_style(TextTier::Body);
     let tc = theme.colors();
-    let num = cache.borrow_mut().number_state(cache_key, value);
+    let (slider_min, slider_max) = slider_range;
+    let num = cache
+        .borrow_mut()
+        .number_state(cache_key, value.unwrap_or(default_value));
     let sig = num.signal();
 
-    let lbl = label(label_text)
-        .typography(body)
-        .color(tc.text_secondary)
-        .build();
+    let mut header_items = vec![
+        label(label_text)
+            .typography(body)
+            .color(tc.text_secondary)
+            .build(),
+        spacer().into(),
+    ];
+    if let Some(action) = extra_action {
+        header_items.push(action);
+    }
+    if value.is_some() {
+        header_items.push(
+            close_icon_btn(format!("Clear {label_text}"), theme).on_click_event({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                move |_| {
+                    doc.update_node(&id, move |node| {
+                        updater(&mut node.style, None);
+                    });
+                    EventResult::Consume
+                }
+            }),
+        );
+    }
+    let header = hstack(header_items)
+        .gap(Space::Xs)
+        .align(LuminaAlignItems::Center)
+        .build()
+        .with_style(|s| s.width_percent(100.0));
 
     let s = widgets::slider(&sig)
         .key(slider_key)
-        .range(min, max)
+        .range(slider_min, slider_max)
         .on_change({
             let doc = doc.clone();
             let id = node_id.to_string();
             move |val: f32| {
                 doc.update_node(&id, move |node| {
-                    updater(&mut node.style, val);
+                    updater(&mut node.style, Some(val));
                 });
             }
         })
@@ -4441,6 +4474,7 @@ fn slider_row(
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
     let ni = widgets::number_input(&num)
+        .range(bounds.min, bounds.max)
         .step(if precision == 0 {
             1.0
         } else {
@@ -4451,20 +4485,20 @@ fn slider_row(
             let doc = doc.clone();
             let id = node_id.to_string();
             move |val: f32| {
-                let val = val.clamp(min, max);
+                let val = val.clamp(bounds.min, bounds.max);
                 doc.update_node(&id, move |node| {
-                    updater(&mut node.style, val);
+                    updater(&mut node.style, Some(val));
                 });
             }
         })
         .build()
-        .with_style(|s| s.width(64.0).flex_shrink(0.0));
+        .with_style(|s| s.width(76.0).flex_shrink(0.0));
 
     let row = hstack(vec![s, ni])
         .gap(Space::Sm)
         .build()
         .with_style(|s| s.width_percent(100.0));
-    vstack(vec![lbl, row]).gap(Space::Xs).build()
+    vstack(vec![header, row]).gap(Space::Xs).build()
 }
 
 /// Dimension editor — mode select (Default/Auto/Px/%) + number input for value.
@@ -5363,12 +5397,14 @@ fn build_style_editors(
                     "Flex Grow",
                     "__style_flex_grow__",
                     "style-flex-grow",
-                    style.flex_grow.unwrap_or(0.0),
+                    style.flex_grow,
                     0.0,
-                    10.0,
+                    (0.0, 10.0),
+                    NON_NEGATIVE,
                     1,
+                    None,
                     theme,
-                    |s, v| s.flex_grow = if v.abs() < 0.001 { None } else { Some(v) },
+                    |s, v| s.flex_grow = v,
                 ),
                 slider_row(
                     doc,
@@ -5377,18 +5413,14 @@ fn build_style_editors(
                     "Flex Shrink",
                     "__style_flex_shrink__",
                     "style-flex-shrink",
-                    style.flex_shrink.unwrap_or(1.0),
-                    0.0,
-                    10.0,
+                    style.flex_shrink,
+                    1.0,
+                    (0.0, 10.0),
+                    NON_NEGATIVE,
                     1,
+                    None,
                     theme,
-                    |s, v| {
-                        s.flex_shrink = if (v - 1.0).abs() < 0.001 {
-                            None
-                        } else {
-                            Some(v)
-                        }
-                    },
+                    |s, v| s.flex_shrink = v,
                 ),
             ]
         },
@@ -5402,6 +5434,33 @@ fn build_style_editors(
         expanded_signal,
         theme,
         || {
+            let full_radius = Radius::Full.resolve(&lumina::RadiusScale::default());
+            let is_full_radius = style
+                .corner_radius
+                .is_some_and(|r| (r - full_radius).abs() < 0.01);
+            let full_radius_btn = widgets::button("Full")
+                .key("style-corner-radius-full")
+                .variant(if is_full_radius {
+                    widgets::ButtonVariant::Secondary
+                } else {
+                    widgets::ButtonVariant::Ghost
+                })
+                .size(ControlSize::Small)
+                .build()
+                .on_click_event({
+                    let doc = doc.clone();
+                    let id = node_id.to_string();
+                    move |_| {
+                        doc.update_node(&id, move |node| {
+                            node.style.corner_radius = if is_full_radius {
+                                None
+                            } else {
+                                Some(full_radius)
+                            };
+                        });
+                        EventResult::Consume
+                    }
+                });
             vec![
                 slider_row(
                     doc,
@@ -5410,18 +5469,14 @@ fn build_style_editors(
                     "Opacity",
                     "__style_opacity__",
                     "style-opacity",
-                    style.opacity.unwrap_or(1.0),
-                    0.0,
+                    style.opacity,
                     1.0,
+                    (0.0, 1.0),
+                    UNIT,
                     2,
+                    None,
                     theme,
-                    |s, v| {
-                        s.opacity = if (v - 1.0).abs() < 0.001 {
-                            None
-                        } else {
-                            Some(v)
-                        }
-                    },
+                    |s, v| s.opacity = v,
                 ),
                 slider_row(
                     doc,
@@ -5430,12 +5485,14 @@ fn build_style_editors(
                     "Corner Radius",
                     "__style_corner_radius__",
                     "style-corner-radius",
-                    style.corner_radius.unwrap_or(0.0),
+                    style.corner_radius,
                     0.0,
-                    32.0,
+                    (0.0, 64.0),
+                    NON_NEGATIVE,
                     1,
+                    Some(full_radius_btn),
                     theme,
-                    |s, v| s.corner_radius = if v.abs() < 0.001 { None } else { Some(v) },
+                    |s, v| s.corner_radius = v,
                 ),
                 slider_row(
                     doc,
@@ -5444,12 +5501,14 @@ fn build_style_editors(
                     "Border Width",
                     "__style_border_width__",
                     "style-border-width",
-                    style.border_width.unwrap_or(0.0),
+                    style.border_width,
                     0.0,
-                    10.0,
+                    (0.0, 10.0),
+                    NON_NEGATIVE,
                     1,
+                    None,
                     theme,
-                    |s, v| s.border_width = if v.abs() < 0.001 { None } else { Some(v) },
+                    |s, v| s.border_width = v,
                 ),
                 color_editor(
                     doc,
@@ -6188,7 +6247,7 @@ fn build_validation_editors(
                             .build(),
                         spacer().into(),
                         widgets::number_input(&min_num)
-                            .range(0.0, 10_000.0)
+                            .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
                             .step(1.0)
                             .width(88.0)
                             .on_change({
@@ -6226,7 +6285,7 @@ fn build_validation_editors(
                             .build(),
                         spacer().into(),
                         widgets::number_input(&max_num)
-                            .range(1.0, 10_000.0)
+                            .range(1.0, NON_NEGATIVE.max)
                             .step(1.0)
                             .width(88.0)
                             .on_change({
@@ -7887,7 +7946,7 @@ fn build_event_toast_section(
                     .build(),
                 spacer().into(),
                 widgets::number_input(&dur_num)
-                    .range(0.5, 10.0)
+                    .range(0.1, NON_NEGATIVE.max)
                     .step(0.5)
                     .on_change({
                         let doc = doc.clone();
@@ -9998,5 +10057,169 @@ mod tests {
         insp.remove_node_state(&card_id, "empty");
         assert!(active_states.get_untracked().is_empty());
         assert!(selection.get_untracked().contains(&card_id));
+    }
+
+    #[test]
+    fn style_slider_rows_accept_large_values_full_radius_and_explicit_zero() {
+        let inspecting = Inspecting::new(Widget::Panel { glass: None });
+        let _ = inspecting.inspector.build();
+        inspecting.inspector.expanded_style_sections.update(|s| {
+            s.insert("Flex");
+            s.insert("Visual");
+        });
+
+        // Helper: find the TextField sharing the same row as a keyed slider and type `text`.
+        let type_next_to_slider = |slider_key: &str, text: &str| {
+            let root = View::new()
+                .style(Style::new().width(320.0).height(4000.0))
+                .child(inspecting.inspector.build());
+            let mut tree = ViewTree::new(root).expect("inspector view");
+            tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+                .expect("layout");
+            let slider_id = tree.find_view_by_key(slider_key).expect("slider key");
+            let sb = tree.get_bounds(slider_id).expect("slider bounds");
+            let mut target = None;
+            tree.for_each_view(|v| {
+                if v.a11y().role == Role::TextField
+                    && let Some(b) = tree.get_bounds(v.id())
+                    && (b.y + b.height * 0.5 - (sb.y + sb.height * 0.5)).abs() < 12.0
+                    && b.x > sb.x
+                {
+                    target = Some(b);
+                }
+            });
+            let field = target.expect("paired number input");
+            assert!(
+                field.x >= sb.x + sb.width - 0.5,
+                "slider and number input must not overlap"
+            );
+            let mut ctx = InteractionContext::new();
+            let press =
+                PointerEvent::new(field.x + field.width * 0.5, field.y + field.height * 0.5);
+            tree.handle_pointer_event(&mut ctx, press, PointerEventKind::Down);
+            tree.handle_pointer_event(&mut ctx, press, PointerEventKind::Up);
+            tree.handle_ime_event(
+                &ctx,
+                ImeEvent::ReplaceRange {
+                    range: (0, usize::MAX),
+                    text: text.to_string(),
+                },
+            );
+        };
+
+        // Corner radius past the slider's 64px soft track persists unclamped.
+        type_next_to_slider("style-corner-radius", "200");
+        assert_eq!(
+            inspecting.project.get_untracked().screens[0].root.children[0]
+                .style
+                .corner_radius,
+            Some(200.0)
+        );
+        // Rebuilding the inspector keeps the large value intact.
+        let _ = inspecting.inspector.build();
+        assert_eq!(
+            inspecting.project.get_untracked().screens[0].root.children[0]
+                .style
+                .corner_radius,
+            Some(200.0)
+        );
+
+        // Border width and Flex Grow past their 10px/10x soft tracks persist unclamped.
+        type_next_to_slider("style-border-width", "24");
+        type_next_to_slider("style-flex-grow", "12");
+        let style = inspecting.project.get_untracked().screens[0].root.children[0]
+            .style
+            .clone();
+        assert_eq!(style.border_width, Some(24.0));
+        assert_eq!(style.flex_grow, Some(12.0));
+
+        // Clicking the Full button sets Radius::Full (9999.0) and exports Radius::Full.
+        let click_button = |key_or_label: &str, by_key: bool| {
+            let root = View::new()
+                .style(Style::new().width(320.0).height(4000.0))
+                .child(inspecting.inspector.build());
+            let mut tree = ViewTree::new(root).expect("inspector view");
+            tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+                .expect("layout");
+            let bounds = if by_key {
+                let id = tree.find_view_by_key(key_or_label).expect("button by key");
+                tree.get_bounds(id).expect("button bounds")
+            } else {
+                let mut found = None;
+                tree.for_each_view(|v| {
+                    if v.a11y().role == Role::Button
+                        && v.a11y().label.as_deref() == Some(key_or_label)
+                    {
+                        found = tree.get_bounds(v.id());
+                    }
+                });
+                found.expect("button by label")
+            };
+            let mut ctx = InteractionContext::new();
+            let click = PointerEvent::new(
+                bounds.x + bounds.width * 0.5,
+                bounds.y + bounds.height * 0.5,
+            );
+            tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+            tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+        };
+
+        let full_radius = Radius::Full.resolve(&lumina::RadiusScale::default());
+        click_button("style-corner-radius-full", true);
+        let proj_full = inspecting.project.get_untracked();
+        assert_eq!(
+            proj_full.screens[0].root.children[0].style.corner_radius,
+            Some(full_radius)
+        );
+        let exported = crate::export::generate(&proj_full).expect("export");
+        assert!(
+            exported.ui_rs.contains("Radius::Full"),
+            "Full corner radius must emit Radius::Full"
+        );
+
+        // Full button and Clear Corner Radius button sit cleanly side by side without overlap.
+        {
+            let root = View::new()
+                .style(Style::new().width(320.0).height(4000.0))
+                .child(inspecting.inspector.build());
+            let mut tree = ViewTree::new(root).expect("inspector view");
+            tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+                .expect("layout");
+            let full_b = tree
+                .get_bounds(tree.find_view_by_key("style-corner-radius-full").unwrap())
+                .expect("full bounds");
+            let mut clear_b = None;
+            tree.for_each_view(|v| {
+                if v.a11y().role == Role::Button
+                    && v.a11y().label.as_deref() == Some("Clear Corner Radius")
+                {
+                    clear_b = tree.get_bounds(v.id());
+                }
+            });
+            let clear_b = clear_b.expect("Clear Corner Radius button");
+            assert!(
+                clear_b.x >= full_b.x + full_b.width - 0.5,
+                "Full ({full_b:?}) and Clear ({clear_b:?}) must not overlap"
+            );
+        }
+
+        // Explicitly typing 0 stores Some(0.0) (sharp corners), distinct from None.
+        type_next_to_slider("style-corner-radius", "0");
+        assert_eq!(
+            inspecting.project.get_untracked().screens[0].root.children[0]
+                .style
+                .corner_radius,
+            Some(0.0)
+        );
+
+        // Clicking Clear Corner Radius resets back to None (theme default).
+        click_button("Clear Corner Radius", false);
+        assert_eq!(
+            inspecting.project.get_untracked().screens[0].root.children[0]
+                .style
+                .corner_radius,
+            None
+        );
+        assert_eq!(validate(&inspecting.project.get_untracked()), Ok(()));
     }
 }

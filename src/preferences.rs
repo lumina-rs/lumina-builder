@@ -276,7 +276,12 @@ impl LiveAppearance {
             size_preset: Signal::new(settings.appearance.size_preset),
             accent_color: Signal::new(accent),
             canvas_background: Signal::new(settings.appearance.canvas_background.clone()),
-            default_zoom: Signal::new(settings.editor.default_zoom.clamp(0.25, 4.0)),
+            default_zoom: Signal::new(
+                settings
+                    .editor
+                    .default_zoom
+                    .clamp(crate::canvas::MIN_ZOOM, crate::canvas::MAX_ZOOM),
+            ),
         };
         if let BuilderTheme::File(ref path) = settings.appearance.builder_theme
             && !path.trim().is_empty()
@@ -420,9 +425,10 @@ impl LiveAppearance {
         self.canvas_background.set(bg);
     }
 
-    /// Apply a default zoom factor (clamped to 25%..400%).
+    /// Apply a default zoom factor (clamped to the canvas zoom range).
     pub fn set_default_zoom(&self, zoom: f32) {
-        self.default_zoom.set(zoom.clamp(0.25, 4.0));
+        self.default_zoom
+            .set(zoom.clamp(crate::canvas::MIN_ZOOM, crate::canvas::MAX_ZOOM));
     }
 
     /// The scheme preference this live state represents, for persisting.

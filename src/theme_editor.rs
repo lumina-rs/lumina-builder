@@ -15,6 +15,7 @@ use lumina_ui::{
 };
 
 use crate::description::{AppTheme, MaterialDef, Project, ProjectCustomTheme, ThemeFileFormat};
+use crate::validation::{Bounds, NON_NEGATIVE, UNIT};
 
 // =============================================================================
 // Built-in Theme Mapping Helpers
@@ -994,11 +995,12 @@ impl WidgetSection {
 pub enum WidgetFieldKind {
     /// Editable color slot.
     Color(Color),
-    /// Editable numeric metric with bounded range and step.
+    /// Editable numeric metric with soft slider track bounds and hard input bounds.
     Number {
         value: f32,
         min: f32,
         max: f32,
+        bounds: Bounds,
         step: f32,
         precision: usize,
     },
@@ -1027,11 +1029,13 @@ pub fn widget_section_specs(
         label,
         kind: WidgetFieldKind::Color(color),
     };
+    let positive = NON_NEGATIVE.at_least(1.0);
     let num = |field: &'static str,
                label: &'static str,
                value: f32,
                min: f32,
                max: f32,
+               bounds: Bounds,
                step: f32,
                precision: usize| WidgetFieldSpec {
         field,
@@ -1040,6 +1044,7 @@ pub fn widget_section_specs(
             value,
             min,
             max,
+            bounds,
             step,
             precision,
         },
@@ -1096,17 +1101,19 @@ pub fn widget_section_specs(
                     "Corner Radius",
                     b.corner_radius,
                     0.0,
-                    24.0,
+                    32.0,
+                    NON_NEGATIVE,
                     0.5,
                     1,
                 ),
-                num("height", "Height", b.height, 22.0, 52.0, 1.0, 0),
+                num("height", "Height", b.height, 22.0, 52.0, positive, 1.0, 0),
                 num(
                     "border_width",
                     "Border Width",
                     b.border_width,
                     0.0,
                     4.0,
+                    NON_NEGATIVE,
                     0.5,
                     1,
                 ),
@@ -1116,6 +1123,7 @@ pub fn widget_section_specs(
                     b.gradient_strength,
                     0.0,
                     0.25,
+                    UNIT,
                     0.01,
                     2,
                 ),
@@ -1156,17 +1164,19 @@ pub fn widget_section_specs(
                     "Corner Radius",
                     t.corner_radius,
                     0.0,
-                    24.0,
+                    26.0,
+                    NON_NEGATIVE,
                     0.5,
                     1,
                 ),
-                num("height", "Height", t.height, 24.0, 52.0, 1.0, 0),
+                num("height", "Height", t.height, 24.0, 52.0, positive, 1.0, 0),
                 num(
                     "border_width",
                     "Border Width",
                     t.border_width,
                     0.0,
                     4.0,
+                    NON_NEGATIVE,
                     0.5,
                     1,
                 ),
@@ -1192,13 +1202,14 @@ pub fn widget_section_specs(
                     "Checkmark Ink",
                     ch.check_color.unwrap_or_else(|| best_ink(chk)),
                 ),
-                num("size", "Box Size", ch.size, 14.0, 28.0, 1.0, 0),
+                num("size", "Box Size", ch.size, 14.0, 28.0, positive, 1.0, 0),
                 num(
                     "corner_radius",
                     "Corner Radius",
                     ch.corner_radius,
                     0.0,
-                    12.0,
+                    14.0,
+                    NON_NEGATIVE,
                     0.5,
                     1,
                 ),
@@ -1225,6 +1236,7 @@ pub fn widget_section_specs(
                     tg.track_width,
                     28.0,
                     64.0,
+                    positive,
                     1.0,
                     0,
                 ),
@@ -1234,6 +1246,7 @@ pub fn widget_section_specs(
                     tg.track_height,
                     16.0,
                     36.0,
+                    positive,
                     1.0,
                     0,
                 ),
@@ -1258,6 +1271,7 @@ pub fn widget_section_specs(
                     sl.track_height,
                     2.0,
                     12.0,
+                    positive,
                     0.5,
                     1,
                 ),
@@ -1267,6 +1281,7 @@ pub fn widget_section_specs(
                     sl.track_radius,
                     0.0,
                     8.0,
+                    NON_NEGATIVE,
                     0.5,
                     1,
                 ),
@@ -1292,6 +1307,7 @@ pub fn widget_section_specs(
                     p.corner_radius,
                     0.0,
                     32.0,
+                    NON_NEGATIVE,
                     1.0,
                     0,
                 ),
@@ -1301,12 +1317,40 @@ pub fn widget_section_specs(
                     p.border_width,
                     0.0,
                     4.0,
+                    NON_NEGATIVE,
                     0.5,
                     1,
                 ),
-                num("padding", "Padding", p.padding, 0.0, 32.0, 1.0, 0),
-                num("glass_blur", "Glass Blur", p.glass_blur, 0.0, 40.0, 1.0, 0),
-                num("shadow", "Shadow Blur", p.shadow, 0.0, 36.0, 1.0, 0),
+                num(
+                    "padding",
+                    "Padding",
+                    p.padding,
+                    0.0,
+                    32.0,
+                    NON_NEGATIVE,
+                    1.0,
+                    0,
+                ),
+                num(
+                    "glass_blur",
+                    "Glass Blur",
+                    p.glass_blur,
+                    0.0,
+                    40.0,
+                    NON_NEGATIVE,
+                    1.0,
+                    0,
+                ),
+                num(
+                    "shadow",
+                    "Shadow Blur",
+                    p.shadow,
+                    0.0,
+                    36.0,
+                    NON_NEGATIVE,
+                    1.0,
+                    0,
+                ),
             ]
         }
         WidgetSection::List => {
@@ -1335,6 +1379,7 @@ pub fn widget_section_specs(
                     l.item_height,
                     22.0,
                     56.0,
+                    positive,
                     1.0,
                     0,
                 ),
@@ -1344,6 +1389,7 @@ pub fn widget_section_specs(
                     l.item_radius,
                     0.0,
                     16.0,
+                    NON_NEGATIVE,
                     0.5,
                     1,
                 ),
@@ -1353,6 +1399,7 @@ pub fn widget_section_specs(
                     l.highlight_inset,
                     0.0,
                     12.0,
+                    NON_NEGATIVE,
                     0.5,
                     1,
                 ),
@@ -1395,6 +1442,7 @@ pub fn widget_section_specs(
                     m.corner_radius,
                     0.0,
                     20.0,
+                    NON_NEGATIVE,
                     0.5,
                     1,
                 ),
@@ -1404,10 +1452,20 @@ pub fn widget_section_specs(
                     m.item_radius,
                     0.0,
                     12.0,
+                    NON_NEGATIVE,
                     0.5,
                     1,
                 ),
-                num("glass_blur", "Glass Blur", m.glass_blur, 0.0, 40.0, 1.0, 0),
+                num(
+                    "glass_blur",
+                    "Glass Blur",
+                    m.glass_blur,
+                    0.0,
+                    40.0,
+                    NON_NEGATIVE,
+                    1.0,
+                    0,
+                ),
             ]
         }
         WidgetSection::Tabs => {
@@ -1433,13 +1491,14 @@ pub fn widget_section_specs(
                     "Hover Fill",
                     tb.hover_background.unwrap_or(c.hover_overlay),
                 ),
-                num("height", "Height", tb.height, 26.0, 52.0, 1.0, 0),
+                num("height", "Height", tb.height, 26.0, 52.0, positive, 1.0, 0),
                 num(
                     "indicator_height",
                     "Indicator Thickness",
                     tb.indicator_height,
                     1.0,
                     6.0,
+                    NON_NEGATIVE,
                     0.5,
                     1,
                 ),
@@ -1480,6 +1539,7 @@ pub fn widget_section_specs(
                     ts.corner_radius,
                     0.0,
                     24.0,
+                    NON_NEGATIVE,
                     0.5,
                     1,
                 ),
@@ -1519,6 +1579,7 @@ pub fn widget_section_specs(
                     tbl.header_height,
                     24.0,
                     52.0,
+                    positive,
                     1.0,
                     0,
                 ),
@@ -1528,6 +1589,7 @@ pub fn widget_section_specs(
                     tbl.row_height,
                     22.0,
                     52.0,
+                    positive,
                     1.0,
                     0,
                 ),
@@ -1554,10 +1616,20 @@ pub fn widget_section_specs(
                     d.corner_radius,
                     0.0,
                     28.0,
+                    NON_NEGATIVE,
                     1.0,
                     0,
                 ),
-                num("padding", "Padding", d.padding, 8.0, 40.0, 1.0, 0),
+                num(
+                    "padding",
+                    "Padding",
+                    d.padding,
+                    0.0,
+                    40.0,
+                    NON_NEGATIVE,
+                    1.0,
+                    0,
+                ),
             ]
         }
         WidgetSection::Tooltip => {
@@ -1580,6 +1652,7 @@ pub fn widget_section_specs(
                     tt.corner_radius,
                     0.0,
                     16.0,
+                    NON_NEGATIVE,
                     0.5,
                     1,
                 ),
@@ -1589,6 +1662,7 @@ pub fn widget_section_specs(
                     tt.border_width,
                     0.0,
                     3.0,
+                    NON_NEGATIVE,
                     0.5,
                     1,
                 ),
@@ -1608,8 +1682,26 @@ pub fn widget_section_specs(
                     "Spinner Color",
                     pr.spinner_color.unwrap_or(c.primary),
                 ),
-                num("bar_height", "Bar Height", pr.bar_height, 2.0, 16.0, 0.5, 1),
-                num("bar_radius", "Bar Radius", pr.bar_radius, 0.0, 8.0, 0.5, 1),
+                num(
+                    "bar_height",
+                    "Bar Height",
+                    pr.bar_height,
+                    2.0,
+                    16.0,
+                    positive,
+                    0.5,
+                    1,
+                ),
+                num(
+                    "bar_radius",
+                    "Bar Radius",
+                    pr.bar_radius,
+                    0.0,
+                    8.0,
+                    NON_NEGATIVE,
+                    0.5,
+                    1,
+                ),
             ]
         }
         WidgetSection::Toolbar => {
@@ -1640,13 +1732,14 @@ pub fn widget_section_specs(
                     "Active Ink",
                     tb.active_text.unwrap_or(c.primary),
                 ),
-                num("height", "Height", tb.height, 28.0, 56.0, 1.0, 0),
+                num("height", "Height", tb.height, 28.0, 56.0, positive, 1.0, 0),
                 num(
                     "item_radius",
                     "Item Radius",
                     tb.item_radius,
                     0.0,
                     14.0,
+                    NON_NEGATIVE,
                     0.5,
                     1,
                 ),
@@ -2004,5 +2097,65 @@ mod tests {
 
         doc.clear_section_overrides(WidgetSection::Button);
         assert_eq!(doc.section_override_count(WidgetSection::Button), 0);
+    }
+
+    #[test]
+    fn widget_section_number_specs_decouple_slider_and_hard_bounds() {
+        let doc = ThemeDocument::from_builtin("obsidian");
+        let resolved = doc.resolve().expect("resolves");
+        for &section in WidgetSection::ALL {
+            for spec in widget_section_specs(section, &resolved) {
+                if let WidgetFieldKind::Number {
+                    min, max, bounds, ..
+                } = spec.kind
+                {
+                    assert!(
+                        bounds.min <= min && bounds.max >= max,
+                        "{section:?}.{} slider ({min}..={max}) must lie within hard bounds {:?}",
+                        spec.field,
+                        bounds
+                    );
+                    if spec.field.contains("radius") {
+                        assert_eq!(
+                            bounds,
+                            crate::validation::NON_NEGATIVE,
+                            "{section:?}.{} radius must allow large pill/circle radii",
+                            spec.field
+                        );
+                    }
+                }
+            }
+        }
+        // Button and Checkbox slider soft tracks reach half their max control height/size.
+        let btn_specs = widget_section_specs(WidgetSection::Button, &resolved);
+        let btn_radius_max = btn_specs
+            .iter()
+            .find_map(|s| match s.kind {
+                WidgetFieldKind::Number { max, .. } if s.field == "corner_radius" => Some(max),
+                _ => None,
+            })
+            .expect("button corner_radius");
+        assert!(btn_radius_max >= 26.0);
+
+        let chk_specs = widget_section_specs(WidgetSection::Checkbox, &resolved);
+        let chk_radius_max = chk_specs
+            .iter()
+            .find_map(|s| match s.kind {
+                WidgetFieldKind::Number { max, .. } if s.field == "corner_radius" => Some(max),
+                _ => None,
+            })
+            .expect("checkbox corner_radius");
+        assert!(chk_radius_max >= 14.0);
+
+        // Dialog padding allows 0 for full-bleed headers.
+        let dlg_specs = widget_section_specs(WidgetSection::Dialog, &resolved);
+        let dlg_pad_min = dlg_specs
+            .iter()
+            .find_map(|s| match s.kind {
+                WidgetFieldKind::Number { bounds, .. } if s.field == "padding" => Some(bounds.min),
+                _ => None,
+            })
+            .expect("dialog padding");
+        assert_eq!(dlg_pad_min, 0.0);
     }
 }

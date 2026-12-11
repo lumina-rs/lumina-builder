@@ -44,6 +44,7 @@ use crate::theme_editor::{
     widget_section_specs,
 };
 use crate::undo::UndoStack;
+use crate::validation::{Bounds, NON_NEGATIVE, SPRING_BOUNCE};
 
 // =============================================================================
 // Stage Mode & Right-Rail Tab
@@ -4145,8 +4146,8 @@ impl ThemeViewState {
         let hue_row = slider_num_row(
             "Neutral Hue (\u{00B0})",
             &self.controls.neutral_hue,
-            0.0,
-            360.0,
+            (0.0, 360.0),
+            Bounds::new(0.0, 360.0),
             5.0,
             0,
             {
@@ -4162,8 +4163,8 @@ impl ThemeViewState {
         let chroma_row = slider_num_row(
             "Neutral Chroma",
             &self.controls.neutral_chroma,
-            0.0,
-            0.04,
+            (0.0, 0.04),
+            Bounds::new(0.0, 0.04),
             0.001,
             3,
             {
@@ -4179,8 +4180,8 @@ impl ThemeViewState {
         let depth_row = slider_num_row(
             "Surface Depth",
             &self.controls.surface_contrast,
-            0.5,
-            2.0,
+            (0.5, 2.0),
+            Bounds::new(0.5, 2.0),
             0.05,
             2,
             {
@@ -4339,8 +4340,8 @@ impl ThemeViewState {
         let radius_row = slider_num_row(
             "Corner Radius Scale",
             &self.controls.radius_scale,
-            0.0,
-            2.5,
+            (0.0, 2.5),
+            Bounds::new(0.0, 2.5),
             0.05,
             2,
             {
@@ -4406,8 +4407,8 @@ impl ThemeViewState {
         let spacing_row = slider_num_row(
             "Spacing Scale",
             &self.controls.spacing_scale,
-            0.75,
-            1.5,
+            (0.75, 1.5),
+            Bounds::new(0.75, 1.5),
             0.02,
             2,
             {
@@ -4423,8 +4424,8 @@ impl ThemeViewState {
         let type_row = slider_num_row(
             "Type Scale",
             &self.controls.type_scale_factor,
-            0.8,
-            1.35,
+            (0.8, 1.35),
+            Bounds::new(0.8, 1.35),
             0.02,
             2,
             {
@@ -4521,8 +4522,8 @@ impl ThemeViewState {
         let dur_row = slider_num_row(
             "Spring Duration (ms)",
             &self.controls.spring_duration,
-            80.0,
-            600.0,
+            (80.0, 600.0),
+            NON_NEGATIVE,
             10.0,
             0,
             {
@@ -4542,8 +4543,8 @@ impl ThemeViewState {
         let bounce_row = slider_num_row(
             "Spring Bounce",
             &self.controls.spring_bounce,
-            0.0,
-            0.6,
+            (0.0, 0.6),
+            SPRING_BOUNCE,
             0.02,
             2,
             {
@@ -4915,7 +4916,7 @@ impl ThemeViewState {
                          field: &'static str,
                          state: &NumberInputState,
                          max: f32| {
-            slider_num_row(title, state, 0.0, max, 1.0, 0, {
+            slider_num_row(title, state, (0.0, max), NON_NEGATIVE, 1.0, 0, {
                 let st = self.clone();
                 move |v| {
                     st.edit_doc(|doc, _| {
@@ -4952,8 +4953,8 @@ impl ThemeViewState {
         let fw = slider_num_row(
             "Focus Ring Width",
             &self.controls.focus_width,
-            1.0,
-            5.0,
+            (1.0, 5.0),
+            NON_NEGATIVE,
             0.5,
             1,
             {
@@ -4968,8 +4969,8 @@ impl ThemeViewState {
         let fo = slider_num_row(
             "Focus Ring Offset",
             &self.controls.focus_offset,
-            0.0,
-            6.0,
+            (0.0, 6.0),
+            NON_NEGATIVE,
             0.5,
             1,
             {
@@ -4984,8 +4985,8 @@ impl ThemeViewState {
         let tf = slider_num_row(
             "Fast Timing (ms)",
             &self.controls.timing_fast,
-            20.0,
-            300.0,
+            (20.0, 300.0),
+            NON_NEGATIVE,
             10.0,
             0,
             {
@@ -5000,8 +5001,8 @@ impl ThemeViewState {
         let tn = slider_num_row(
             "Normal Timing (ms)",
             &self.controls.timing_normal,
-            50.0,
-            600.0,
+            (50.0, 600.0),
+            NON_NEGATIVE,
             10.0,
             0,
             {
@@ -5020,8 +5021,8 @@ impl ThemeViewState {
         let tt = slider_num_row(
             "Tooltip Delay (ms)",
             &self.controls.timing_tooltip,
-            0.0,
-            1500.0,
+            (0.0, 1500.0),
+            NON_NEGATIVE,
             50.0,
             0,
             {
@@ -5251,6 +5252,7 @@ impl ThemeViewState {
                 WidgetFieldKind::Number {
                     min,
                     max,
+                    bounds,
                     step,
                     precision,
                     ..
@@ -5264,13 +5266,20 @@ impl ThemeViewState {
                         continue;
                     };
                     rendered_any = true;
-                    let control =
-                        slider_num_row(spec.label, num_state, min, max, step, precision, {
+                    let control = slider_num_row(
+                        spec.label,
+                        num_state,
+                        (min, max),
+                        bounds,
+                        step,
+                        precision,
+                        {
                             let st = self.clone();
                             move |v| {
                                 st.edit_doc(|d, _| d.set_widget_f32(section, field, v));
                             }
-                        });
+                        },
+                    );
                     if overridden {
                         let st_rst = self.clone();
                         rows.push(
@@ -5336,11 +5345,12 @@ fn specimen_section(preview: &dyn Theme, heading: &str, body: View) -> View {
     .with_style(|s| s.width_percent(100.0))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn slider_num_row(
     title: &str,
     state: &NumberInputState,
-    min: f32,
-    max: f32,
+    slider_range: (f32, f32),
+    bounds: Bounds,
     step: f32,
     precision: usize,
     on_change: impl Fn(f32) + 'static,
@@ -5349,10 +5359,11 @@ fn slider_num_row(
     let tc = theme.colors();
     let caption = theme.text_style(TextTier::Caption);
     let on_change = Rc::new(on_change);
+    let (slider_min, slider_max) = slider_range;
 
     let sig = state.signal();
     let s = slider(&sig)
-        .range(min, max)
+        .range(slider_min, slider_max)
         .on_change({
             let cb = Rc::clone(&on_change);
             let st = state.clone();
@@ -5365,12 +5376,12 @@ fn slider_num_row(
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
     let ni = number_input(state)
-        .range(min, max)
+        .range(bounds.min, bounds.max)
         .step(step)
         .precision(precision)
         .on_change({
             let cb = Rc::clone(&on_change);
-            move |v| cb(v.clamp(min, max))
+            move |v| cb(v.clamp(bounds.min, bounds.max))
         })
         .build()
         .with_style(|s| s.width(80.0).flex_shrink(0.0));

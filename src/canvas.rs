@@ -260,7 +260,7 @@ impl AlignAction {
 /// 25% is enough to see the full artboard structure without being so small
 /// that it becomes a useless speck. Combined with bounded panning, the user
 /// can always see meaningful content.
-const MIN_ZOOM: f32 = 0.25;
+pub(crate) const MIN_ZOOM: f32 = 0.25;
 
 /// Maximum zoom level.
 pub(crate) const MAX_ZOOM: f32 = 5.0;

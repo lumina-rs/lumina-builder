@@ -51,6 +51,10 @@ use crate::materials::{
     delete_material, emit_copy_rust_snippet, material_usages, rename_material, unique_material_name,
 };
 use crate::undo::UndoStack;
+use crate::validation::{
+    BRIGHTNESS, Bounds, DISPLACEMENT_IOR, FILL_ANGLE, FRESNEL_INTENSITY, NON_NEGATIVE, NUMBER,
+    SPECULAR_POWER, UNIT,
+};
 
 // =============================================================================
 // Workspace Mode & Selection
@@ -1832,8 +1836,8 @@ impl MaterialsViewState {
                 "Angle",
                 "mat-fill-angle",
                 &self.controls.fill_angle,
-                0.0,
-                360.0,
+                (0.0, 360.0),
+                FILL_ANGLE,
                 0,
                 {
                     let st = self.clone();
@@ -1875,8 +1879,8 @@ impl MaterialsViewState {
                 "Blur Radius",
                 "mat-blur-radius",
                 &self.controls.blur_radius,
-                0.0,
-                50.0,
+                (0.0, 50.0),
+                NON_NEGATIVE,
                 1,
                 {
                     let st = self.clone();
@@ -1927,8 +1931,8 @@ impl MaterialsViewState {
                 "Vibrancy",
                 "mat-vibrancy",
                 &self.controls.vibrancy,
-                0.0,
-                3.0,
+                (0.0, 3.0),
+                NON_NEGATIVE,
                 2,
                 {
                     let st = self.clone();
@@ -1945,8 +1949,8 @@ impl MaterialsViewState {
                 "Brightness",
                 "mat-brightness",
                 &self.controls.brightness,
-                -1.0,
-                1.0,
+                (-1.0, 1.0),
+                BRIGHTNESS,
                 2,
                 {
                     let st = self.clone();
@@ -1963,8 +1967,8 @@ impl MaterialsViewState {
                 "Effect Mix",
                 "mat-effect-strength",
                 &self.controls.effect_strength,
-                0.0,
-                1.0,
+                (0.0, 1.0),
+                UNIT,
                 2,
                 {
                     let st = self.clone();
@@ -2003,8 +2007,8 @@ impl MaterialsViewState {
                 "Noise Grain",
                 "mat-noise",
                 &self.controls.noise_intensity,
-                0.0,
-                0.15,
+                (0.0, 0.15),
+                UNIT,
                 3,
                 {
                     let st = self.clone();
@@ -2097,8 +2101,8 @@ impl MaterialsViewState {
                     "Edge Pull",
                     "mat-disp-edge-pull",
                     &self.controls.disp_edge_pull,
-                    0.0,
-                    80.0,
+                    (0.0, 80.0),
+                    NON_NEGATIVE,
                     1,
                     {
                         let st = self.clone();
@@ -2115,8 +2119,8 @@ impl MaterialsViewState {
                     "Edge Width",
                     "mat-disp-edge-width",
                     &self.controls.disp_edge_width,
-                    0.5,
-                    32.0,
+                    (0.5, 32.0),
+                    NON_NEGATIVE,
                     1,
                     {
                         let st = self.clone();
@@ -2135,8 +2139,8 @@ impl MaterialsViewState {
                     "Strength",
                     "mat-disp-strength",
                     &self.controls.disp_strength,
-                    0.0,
-                    1.0,
+                    (0.0, 1.0),
+                    UNIT,
                     2,
                     {
                         let st = self.clone();
@@ -2157,8 +2161,8 @@ impl MaterialsViewState {
                         "Edge Strength",
                         "mat-disp-edge-strength",
                         &self.controls.disp_edge_strength,
-                        0.0,
-                        1.0,
+                        (0.0, 1.0),
+                        UNIT,
                         2,
                         {
                             let st = self.clone();
@@ -2176,8 +2180,8 @@ impl MaterialsViewState {
                     "IOR",
                     "mat-disp-ior",
                     &self.controls.disp_ior,
-                    1.0,
-                    3.0,
+                    (1.0, 3.0),
+                    DISPLACEMENT_IOR,
                     2,
                     {
                         let st = self.clone();
@@ -2229,8 +2233,8 @@ impl MaterialsViewState {
                 "Specular",
                 "mat-specular",
                 &self.controls.specular_intensity,
-                0.0,
-                1.0,
+                (0.0, 1.0),
+                NON_NEGATIVE,
                 2,
                 {
                     let st = self.clone();
@@ -2241,8 +2245,8 @@ impl MaterialsViewState {
                 "Sharpness",
                 "mat-spec-power",
                 &self.controls.specular_power,
-                1.0,
-                64.0,
+                (1.0, 64.0),
+                SPECULAR_POWER,
                 1,
                 {
                     let st = self.clone();
@@ -2253,8 +2257,8 @@ impl MaterialsViewState {
                 "Fresnel Rim",
                 "mat-fresnel",
                 &self.controls.fresnel_intensity,
-                0.0,
-                2.0,
+                (0.0, 2.0),
+                FRESNEL_INTENSITY,
                 2,
                 {
                     let st = self.clone();
@@ -2285,8 +2289,8 @@ impl MaterialsViewState {
                 "Light Strength",
                 "mat-light-strength",
                 &self.controls.lighting_strength,
-                0.0,
-                1.0,
+                (0.0, 1.0),
+                UNIT,
                 2,
                 {
                     let st = self.clone();
@@ -2316,8 +2320,8 @@ impl MaterialsViewState {
                 "Effect Intensity",
                 "mat-effect-int",
                 &self.controls.surface_effect_intensity,
-                0.0,
-                1.0,
+                (0.0, 1.0),
+                UNIT,
                 2,
                 {
                     let st = self.clone();
@@ -2335,8 +2339,8 @@ impl MaterialsViewState {
                 "Bevel Intensity",
                 "mat-bevel-int",
                 &self.controls.bevel_intensity,
-                0.0,
-                1.0,
+                (0.0, 1.0),
+                UNIT,
                 2,
                 {
                     let st = self.clone();
@@ -2347,8 +2351,8 @@ impl MaterialsViewState {
                 "Bevel Spread",
                 "mat-bevel-spread",
                 &self.controls.bevel_spread,
-                0.0,
-                32.0,
+                (0.0, 32.0),
+                NON_NEGATIVE,
                 1,
                 {
                     let st = self.clone();
@@ -2363,8 +2367,8 @@ impl MaterialsViewState {
                 "Border Width",
                 "mat-border-w",
                 &self.controls.border_width,
-                0.0,
-                8.0,
+                (0.0, 8.0),
+                NON_NEGATIVE,
                 1,
                 {
                     let st = self.clone();
@@ -2402,8 +2406,8 @@ impl MaterialsViewState {
                 "Corner Smoothing",
                 "mat-corner-smooth",
                 &self.controls.corner_smoothing,
-                0.0,
-                1.0,
+                (0.0, 1.0),
+                UNIT,
                 2,
                 {
                     let st = self.clone();
@@ -2414,8 +2418,8 @@ impl MaterialsViewState {
                 "Preview Radius",
                 "mat-card-radius",
                 &self.card_radius,
-                0.0,
-                64.0,
+                (0.0, DEFAULT_CARD_H * 0.5),
+                NON_NEGATIVE,
                 0,
                 {
                     let card_radius = self.card_radius.clone();
@@ -2449,8 +2453,8 @@ impl MaterialsViewState {
                 "Shadow Blur",
                 "mat-shadow-blur",
                 &self.controls.shadow_blur,
-                0.0,
-                48.0,
+                (0.0, 48.0),
+                NON_NEGATIVE,
                 1,
                 {
                     let st = self.clone();
@@ -2467,8 +2471,8 @@ impl MaterialsViewState {
                 "Shadow Offset Y",
                 "mat-shadow-y",
                 &self.controls.shadow_offset_y,
-                -24.0,
-                32.0,
+                (-24.0, 32.0),
+                NUMBER,
                 1,
                 {
                     let st = self.clone();
@@ -2544,8 +2548,8 @@ impl MaterialsViewState {
                 "Inset Blur",
                 "mat-inset-shadow-blur",
                 &self.controls.inset_shadow_blur,
-                0.0,
-                48.0,
+                (0.0, 48.0),
+                NON_NEGATIVE,
                 1,
                 {
                     let st = self.clone();
@@ -2562,8 +2566,8 @@ impl MaterialsViewState {
                 "Inset Offset Y",
                 "mat-inset-shadow-y",
                 &self.controls.inset_shadow_offset_y,
-                -24.0,
-                24.0,
+                (-24.0, 24.0),
+                NUMBER,
                 1,
                 {
                     let st = self.clone();
@@ -2964,8 +2968,8 @@ fn slider_num_row(
     title: &str,
     slider_key: &str,
     state: &NumberInputState,
-    min: f32,
-    max: f32,
+    slider_range: (f32, f32),
+    bounds: Bounds,
     precision: usize,
     on_change: impl Fn(f32) + 'static,
 ) -> View {
@@ -2974,11 +2978,12 @@ fn slider_num_row(
     let caption = theme.text_style(TextTier::Caption);
     let on_change = Rc::new(on_change);
     let sig = state.signal();
-    let step = ((max - min) / 50.0).max(0.005);
+    let (slider_min, slider_max) = slider_range;
+    let step = ((slider_max - slider_min) / 50.0).max(0.005);
 
     let s = slider(&sig)
         .key(slider_key)
-        .range(min, max)
+        .range(slider_min, slider_max)
         .on_change({
             let cb = Rc::clone(&on_change);
             let st = state.clone();
@@ -2991,12 +2996,12 @@ fn slider_num_row(
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
     let ni = number_input(state)
-        .range(min, max)
+        .range(bounds.min, bounds.max)
         .step(step)
         .precision(precision)
         .on_change({
             let cb = Rc::clone(&on_change);
-            move |v| cb(v.clamp(min, max))
+            move |v| cb(v.clamp(bounds.min, bounds.max))
         })
         .build()
         .with_style(|s| s.width(84.0).flex_shrink(0.0));
@@ -3540,5 +3545,59 @@ mod tests {
         let snippet = st.copy_rust_for_preset(MaterialPreset::RefractiveLens);
         assert!(!snippet.is_empty());
         assert_eq!(st.selected.get_untracked(), prev_sel);
+    }
+
+    #[test]
+    fn material_slider_rows_accept_values_past_soft_track_max() {
+        let st = test_state();
+        let mut def = MaterialDef::default();
+        def.config.backdrop = Some(BackdropConfig::default());
+        let name = st.create_material("HeavyGlass", def).expect("created");
+        st.selected.set(MaterialSelection::Named(name.clone()));
+
+        let root = View::new()
+            .style(Style::new().size(1280.0, 2400.0).column())
+            .child(st.build());
+        let mut tree = lumina::ViewTree::new(root).expect("view tree");
+        tree.compute_layout(1280.0, 2400.0).expect("layout");
+
+        let blur_slider = tree
+            .find_view_by_key("mat-blur-radius")
+            .expect("blur radius slider");
+        let sb = tree.get_bounds(blur_slider).expect("slider bounds");
+        let mut field = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::TextField
+                && let Some(b) = tree.get_bounds(v.id())
+                && (b.y + b.height * 0.5 - (sb.y + sb.height * 0.5)).abs() < 12.0
+                && b.x > sb.x
+            {
+                field = Some(b);
+            }
+        });
+        let fb = field.expect("blur radius number input");
+        let mut ctx = lumina::InteractionContext::new();
+        let press = lumina::PointerEvent::new(fb.x + fb.width * 0.5, fb.y + fb.height * 0.5);
+        tree.handle_pointer_event(&mut ctx, press, lumina::PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, press, lumina::PointerEventKind::Up);
+        tree.handle_ime_event(
+            &ctx,
+            lumina::ImeEvent::ReplaceRange {
+                range: (0, usize::MAX),
+                text: "80".to_string(),
+            },
+        );
+
+        let proj = st.project.get_untracked();
+        let blur = proj
+            .materials
+            .get(&name)
+            .and_then(|d| d.config.backdrop.as_ref())
+            .map(|b| b.blur_radius);
+        assert_eq!(
+            blur,
+            Some(80.0),
+            "blur radius above 50px slider track must not be clamped"
+        );
     }
 }
