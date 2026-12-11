@@ -875,20 +875,16 @@ impl PreferencesState {
 
         let _ = self.settings_revision.get();
         let total_guides = crate::materials_view::WorkspaceMode::ALL.len();
-        let visible_guides = self
-            .shared_settings
-            .borrow()
-            .editor
-            .visible_view_guide_count();
-        let guide_summary = match visible_guides {
-            0 => "All view guides are hidden.".to_string(),
-            n if n == total_guides => format!("All {total_guides} view guides are shown."),
-            n => format!("{n} of {total_guides} view guides are shown."),
+        let seen_guides = self.shared_settings.borrow().editor.seen_view_guide_count();
+        let guide_summary = match seen_guides {
+            0 => "No view guides opened yet.".to_string(),
+            n if n == total_guides => format!("All {total_guides} view guides viewed."),
+            n => format!("{n} of {total_guides} view guides viewed."),
         };
 
-        let show_all_btn = widgets::button("Show All")
+        let reset_indicators_btn = widgets::button("Reset Indicators")
             .variant(widgets::ButtonVariant::Secondary)
-            .disabled(visible_guides == total_guides)
+            .disabled(seen_guides == 0)
             .build()
             .on_click({
                 let shared = self.shared_settings.clone();
@@ -896,27 +892,7 @@ impl PreferencesState {
                 move || {
                     {
                         let mut s = shared.borrow_mut();
-                        s.editor.show_all_view_guides();
-                        #[cfg(not(test))]
-                        if let Err(e) = s.save() {
-                            eprintln!("Failed to save preferences: {e}");
-                        }
-                    }
-                    rev.update(|r| *r = r.wrapping_add(1));
-                }
-            });
-
-        let hide_all_btn = widgets::button("Hide All")
-            .variant(widgets::ButtonVariant::Secondary)
-            .disabled(visible_guides == 0)
-            .build()
-            .on_click({
-                let shared = self.shared_settings.clone();
-                let rev = self.settings_revision.clone();
-                move || {
-                    {
-                        let mut s = shared.borrow_mut();
-                        s.editor.hide_all_view_guides();
+                        s.editor.reset_seen_view_guides();
                         #[cfg(not(test))]
                         if let Err(e) = s.save() {
                             eprintln!("Failed to save preferences: {e}");
@@ -932,8 +908,7 @@ impl PreferencesState {
                 .color(tc.text_secondary)
                 .build()
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-            show_all_btn,
-            hide_all_btn,
+            reset_indicators_btn,
         ])
         .gap(Space::Sm)
         .align(AlignItems::Center)
@@ -962,7 +937,7 @@ impl PreferencesState {
                 .build(),
             section_heading("View Guides", tc.text, body),
             guides_row,
-            label("Per-view guides explain Screens, Flow, Theme, Materials, and Distribute. Toggle anytime with F1 or the toolbar Guide button.")
+            label("Per-view guides open on demand via F1 or the toolbar Guide button. Unviewed guides show an accent dot on the button.")
                 .typography(small)
                 .color(tc.text_tertiary)
                 .wrap()

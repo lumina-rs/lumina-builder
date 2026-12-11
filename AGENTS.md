@@ -94,7 +94,7 @@ The builder is a **consumer** of `lumina-ui`, not part of it. General-purpose wi
 | `version_history` + `version_history_dialog` | Named snapshots, restore, and Version History modal |
 | `autosave` + `recovery_dialog` | Cross-platform crash-recovery drafts (desktop app-data dir + OS locks, web `localStorage` + `sessionStorage` reload handoff) and Recovery modal |
 | `shortcuts` + `keyboard_directory` | Shortcut registry and Keyboard Shortcuts modal |
-| `view_guide` | Collapsible per-view explanatory guides (`Screens`, `Flow`, `Theme`, `Materials`, `Distribute`) |
+| `view_guide` | On-demand tabbed per-view guide popover (`Screens`, `Flow`, `Theme`, `Materials`, `Distribute`) with toolbar unread indicator |
 | `undo`, `edit`, `project_file`, `validation` | Undo/redo stack, tree edits, `.lumina` save/load, and document validation |
 
 ### Distribution via cargo-ship

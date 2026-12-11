@@ -1,39 +1,52 @@
-//! Collapsible per-view explanatory guides for Lumina Builder's five workspaces.
+//! On-demand per-view guide popover for Lumina Builder's five workspaces.
 //!
-//! Renders a non-blocking, height-animated guide band directly beneath the
-//! toolbar so new users can read the spatial map, quick-start workflow, and key
-//! concepts of `Screens`, `Flow`, `Theme`, `Materials`, or `Distribute` while
-//! interacting directly with the live workspace underneath. Visibility is
-//! persisted per view in [`EditorSettings::hidden_view_guides`] through the
-//! shared `Rc<RefCell<Settings>>` cell.
+//! Opens from the toolbar `Guide` button (or `F1` / Help menu) as an anchored
+//! `Popover` so the workspace launches unobstructed and never shifts layout.
+//! Each view's guide (`Screens`, `Flow`, `Theme`, `Materials`, `Distribute`) is
+//! organized into three focused tabs (`Quick Start`, `On Screen`, `Tips`) with
+//! an in-place `Next` link for touring all five modes. Unviewed guides display
+//! a quiet accent dot on the toolbar button until opened, persisted via
+//! [`EditorSettings::seen_view_guides`].
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use lumina::{AlignItems, FontWeight, Signal, Style, View};
-use lumina_ui::Radius;
-use lumina_ui::layout::{columns, hstack, label, vstack};
+use lumina::{
+    AlignItems, Color, CursorStyle, FontWeight, Role, Signal, Style, StyleOverride, View,
+};
+use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier, ThemeColors, ThemeContext};
-use lumina_ui::widgets::{self, ButtonVariant, collapsible, icon};
-use lumina_ui::{Alignment as OverlayAlignment, Tooltip};
+use lumina_ui::widgets::{self, ButtonVariant, ControlSize, icon, icon_button, tabs};
+use lumina_ui::{Alignment as OverlayAlignment, Popover, Radius, Tooltip, WidgetIcons};
 
 use crate::icons::ToolbarIcons;
 use crate::materials_view::WorkspaceMode;
 use crate::preferences::Settings;
 use crate::shortcuts;
 
+/// Logical width of the anchored View Guide popover body.
+const POPOVER_WIDTH: f32 = 384.0;
+
+/// Minimum height of the active tab pane so switching between `Quick Start`,
+/// `On Screen`, and `Tips` keeps the footer vertically steady.
+const TAB_BODY_MIN_HEIGHT: f32 = 132.0;
+
+const TAB_LABELS: [&str; 3] = ["Quick Start", "On Screen", "Tips"];
+
 // =============================================================================
 // State
 // =============================================================================
 
-/// Reactive state for the per-view explanatory guides.
+/// Reactive state for the on-demand per-view guide popover.
 ///
-/// Backed directly by the workspace's shared [`Settings`] cell and
-/// `settings_revision` signal so toggles from the toolbar, Help menu, `F1`
-/// shortcut, guide header, and Preferences dialog stay in sync from a single
-/// source of truth.
+/// Open/closed state and the active tab are session-only so the app always
+/// opens cleanly into the workspace. Per-view "seen" markers are persisted in
+/// the shared [`Settings`] cell so the toolbar's unread dot clears once a view's
+/// guide has been opened.
 #[derive(Clone)]
 pub struct ViewGuideState {
+    open: Signal<bool>,
+    active_tab: Signal<usize>,
     shared_settings: Rc<RefCell<Settings>>,
     settings_revision: Signal<u64>,
 }
@@ -42,76 +55,99 @@ impl ViewGuideState {
     /// Creates view-guide state backed by the workspace's shared settings cell.
     pub fn new(shared_settings: Rc<RefCell<Settings>>, settings_revision: Signal<u64>) -> Self {
         Self {
+            open: Signal::new(false),
+            active_tab: Signal::new(0),
             shared_settings,
             settings_revision,
         }
     }
 
-    /// Returns `true` when the guide for `mode` is currently expanded.
-    ///
-    /// Tracks `settings_revision` so reactive UI components rebuild on change.
-    pub fn is_open(&self, mode: WorkspaceMode) -> bool {
-        let _ = self.settings_revision.get();
-        self.is_open_untracked(mode)
+    /// Underlying visibility signal bound to the toolbar [`Popover`].
+    pub fn open_signal(&self) -> &Signal<bool> {
+        &self.open
     }
 
-    /// Untracked check of whether the guide for `mode` is expanded.
-    pub fn is_open_untracked(&self, mode: WorkspaceMode) -> bool {
+    /// Returns `true` while the guide popover is open, tracking `open`.
+    pub fn is_open(&self) -> bool {
+        self.open.get()
+    }
+
+    /// Returns `true` if the user has not yet opened the guide for `mode`.
+    ///
+    /// Tracks `settings_revision` so the toolbar indicator updates reactively.
+    pub fn has_unseen(&self, mode: WorkspaceMode) -> bool {
+        let _ = self.settings_revision.get();
         !self
             .shared_settings
             .borrow()
             .editor
-            .is_view_guide_hidden(mode)
+            .is_view_guide_seen(mode)
     }
 
-    /// Number of guides currently visible (`0..=5`), tracking `settings_revision`.
-    pub fn visible_count(&self) -> usize {
+    /// Number of workspace view guides opened at least once (`0..=5`).
+    #[cfg(test)]
+    pub fn seen_count(&self) -> usize {
         let _ = self.settings_revision.get();
-        self.shared_settings
-            .borrow()
-            .editor
-            .visible_view_guide_count()
+        self.shared_settings.borrow().editor.seen_view_guide_count()
     }
 
-    /// Toggles the guide for `mode` open or closed and persists settings.
+    /// Opens the guide popover for `mode` and marks `mode` as seen.
+    pub fn open_for(&self, mode: WorkspaceMode) {
+        self.mark_seen(mode);
+        self.open.set(true);
+    }
+
+    /// Closes the guide popover.
+    pub fn close(&self) {
+        self.open.set(false);
+    }
+
+    /// Toggles the guide popover for `mode`, marking `mode` seen on open.
     pub fn toggle(&self, mode: WorkspaceMode) {
-        self.mutate(|settings| {
-            settings.editor.toggle_view_guide(mode);
-        });
+        if self.open.get_untracked() {
+            self.open.set(false);
+        } else {
+            self.open_for(mode);
+        }
     }
 
-    /// Hides the guide for `mode` and persists settings.
-    pub fn hide(&self, mode: WorkspaceMode) {
-        self.mutate(|settings| {
-            settings.editor.set_view_guide_hidden(mode, true);
-        });
+    /// Marks `mode` as seen in persisted settings (no-op if already recorded).
+    pub fn mark_seen(&self, mode: WorkspaceMode) {
+        let changed = {
+            let mut settings = self.shared_settings.borrow_mut();
+            let newly_seen = settings.editor.mark_view_guide_seen(mode);
+            if newly_seen {
+                // Never overwrite the developer's on-disk settings during unit tests.
+                #[cfg(not(test))]
+                if let Err(e) = settings.save() {
+                    eprintln!("Failed to save preferences: {e}");
+                }
+            }
+            newly_seen
+        };
+        if changed {
+            self.settings_revision.update(|r| *r = r.wrapping_add(1));
+        }
     }
 
-    /// Expands all five view guides and persists settings.
-    pub fn show_all(&self) {
-        self.mutate(|settings| {
-            settings.editor.show_all_view_guides();
-        });
-    }
-
-    /// Hides all five view guides and persists settings.
-    pub fn hide_all(&self) {
-        self.mutate(|settings| {
-            settings.editor.hide_all_view_guides();
-        });
-    }
-
-    fn mutate(&self, f: impl FnOnce(&mut Settings)) {
+    /// Clears all persisted seen markers so unread indicators reappear.
+    #[cfg(test)]
+    pub fn reset_seen(&self) {
         {
             let mut settings = self.shared_settings.borrow_mut();
-            f(&mut settings);
-            // Never overwrite the developer's on-disk settings during unit tests.
+            settings.editor.reset_seen_view_guides();
             #[cfg(not(test))]
             if let Err(e) = settings.save() {
                 eprintln!("Failed to save preferences: {e}");
             }
         }
         self.settings_revision.update(|r| *r = r.wrapping_add(1));
+    }
+
+    /// Selects a tab inside the popover (`0` = Quick Start, `1` = On Screen, `2` = Tips).
+    #[cfg(test)]
+    pub fn set_tab(&self, idx: usize) {
+        self.active_tab.set(idx.min(TAB_LABELS.len() - 1));
     }
 }
 
@@ -293,30 +329,155 @@ fn content_for(mode: WorkspaceMode) -> ViewGuideContent {
 }
 
 // =============================================================================
-// View Builder
+// Toolbar Trigger + Anchored Popover
 // =============================================================================
 
-/// Builds the height-animated collapsible View Guide band for `mode`.
+/// Styling parameters inherited from the workspace toolbar so the Guide button
+/// matches sibling controls.
+pub struct GuideButtonStyle {
+    pub height: f32,
+    pub radius: f32,
+    pub active_bg: Color,
+}
+
+/// Callbacks invoked from inside the View Guide popover footer.
+#[derive(Clone)]
+pub struct GuideActions {
+    pub switch_mode: Rc<dyn Fn(WorkspaceMode)>,
+    pub open_shortcuts: Rc<dyn Fn()>,
+}
+
+/// Builds the toolbar `Guide` button wrapped in its anchored [`Popover`] and
+/// hover [`Tooltip`].
 ///
-/// Always returns a container with stable key `"workspace-view-guide"` so
-/// `collapsible` can spring smoothly between `0px` and its natural height when
-/// toggled.
-pub fn build_view_guide(
+/// The popover reads `mode_signal` reactively inside its content builder so
+/// clicking `Next: <Mode> →` switches workspaces and refreshes the guide in
+/// place without dismissing or shifting the anchor.
+pub fn build_guide_toolbar_button(
     state: &ViewGuideState,
-    mode: WorkspaceMode,
-    on_switch_mode: impl Fn(WorkspaceMode) + 'static,
+    mode_signal: Signal<WorkspaceMode>,
+    style: GuideButtonStyle,
+    actions: GuideActions,
 ) -> View {
-    let is_open = state.is_open(mode);
-    let body = build_guide_body(state, mode, on_switch_mode);
-    collapsible(is_open, body)
-        .key("workspace-view-guide")
+    let theme = ThemeContext::current_theme();
+    let tc = theme.colors();
+    let active_mode = mode_signal.get();
+    let guide_open = state.is_open();
+    let has_unseen = state.has_unseen(active_mode);
+
+    let guide_bg = if guide_open {
+        style.active_bg
+    } else {
+        Color::TRANSPARENT
+    };
+    let guide_fg = if guide_open {
+        tc.text
+    } else {
+        tc.text_secondary
+    };
+    let guide_icon_color = if guide_open || has_unseen {
+        tc.primary
+    } else {
+        guide_fg
+    };
+
+    let mut trigger_children = vec![
+        icon(ToolbarIcons::builtin().help)
+            .size(14.0)
+            .color(guide_icon_color)
+            .build(),
+        label("Guide")
+            .typography(theme.text_style(TextTier::Caption))
+            .color(guide_fg)
+            .weight(if guide_open {
+                FontWeight::SemiBold
+            } else {
+                FontWeight::Normal
+            })
+            .build(),
+    ];
+
+    if !guide_open && has_unseen {
+        trigger_children.push(
+            View::new().key("tb-view-guide-dot").style(
+                Style::new()
+                    .width(6.0)
+                    .height(6.0)
+                    .corner_radius(Radius::Full)
+                    .background(tc.primary)
+                    .flex_shrink(0.0),
+            ),
+        );
+    }
+
+    let trigger = View::new()
+        .style(
+            Style::new()
+                .row()
+                .height(style.height)
+                .padding_edges(Space::Px(0.0), Space::Sm, Space::Px(0.0), Space::Sm)
+                .align(AlignItems::Center)
+                .gap(Space::Xs)
+                .corner_radius(Radius::Px(style.radius))
+                .background(guide_bg)
+                .cursor(CursorStyle::Pointer),
+        )
+        .hover_style(StyleOverride::new().background(if guide_open {
+            style.active_bg
+        } else {
+            tc.hover_overlay
+        }))
+        .children(trigger_children)
+        .role(Role::Button)
+        .label(format!("Toggle {} guide", active_mode.label()));
+
+    let popover_state = state.clone();
+    let popover_mode = mode_signal.clone();
+    let toggle_state = state.clone();
+    let popover = Popover::new(state.open_signal())
+        .key("tb-view-guide-popover")
+        .placement(OverlayAlignment::BottomEnd)
+        .offset(6.0)
+        .trigger(trigger)
+        .content(move || {
+            let current_mode = popover_mode.get();
+            build_guide_popover_content(&popover_state, current_mode, &actions)
+        })
+        .build()
+        // Replace Popover's default toggle handler so opening also marks the
+        // current view as seen and clears the unread dot immediately.
+        .on_click(move || toggle_state.toggle(active_mode));
+
+    let guide_tip = if guide_open {
+        format!(
+            "Hide {} guide ({})",
+            active_mode.label(),
+            shortcuts::view_guide().display()
+        )
+    } else {
+        format!(
+            "Open {} guide ({})",
+            active_mode.label(),
+            shortcuts::view_guide().display()
+        )
+    };
+
+    Tooltip::new(guide_tip)
+        .key("tb-view-guide")
+        .trigger(popover)
+        .placement(OverlayAlignment::Bottom)
         .build()
 }
 
-fn build_guide_body(
+// =============================================================================
+// Popover Content
+// =============================================================================
+
+/// Builds the tabbed body rendered inside the anchored View Guide popover.
+pub fn build_guide_popover_content(
     state: &ViewGuideState,
     mode: WorkspaceMode,
-    on_switch_mode: impl Fn(WorkspaceMode) + 'static,
+    actions: &GuideActions,
 ) -> View {
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
@@ -324,27 +485,40 @@ fn build_guide_body(
     let small = theme.text_style(TextTier::Caption);
     let spec = content_for(mode);
 
-    let header = build_header(state, &spec, tc, body, small, on_switch_mode);
+    let header = build_header(state, &spec, tc, body, small);
 
-    let zones_card = build_zones_card(spec.zones, tc, small);
-    let steps_card = build_steps_card(spec.steps, tc, small);
-    let tips_card = build_tips_card(&spec.tips, tc, small);
-
-    let cards = columns([zones_card, steps_card, tips_card])
-        .gap(Space::Md)
+    let summary = label(spec.summary)
+        .typography(small)
+        .color(tc.text_secondary)
+        .wrap()
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .key("view-guide-summary")
+        .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
 
-    let content = vstack([header, cards])
-        .gap(Space::Md)
+    let tab_bar = tabs(&TAB_LABELS, &state.active_tab)
         .build()
-        .with_style(move |s| {
+        .key("view-guide-tabs")
+        .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
+
+    let active_tab = state.active_tab.get();
+    let tab_rows = match active_tab {
+        1 => build_zones_rows(spec.zones, tc, small),
+        2 => build_tips_rows(&spec.tips, tc, small),
+        _ => build_steps_rows(spec.steps, tc, small),
+    };
+
+    let tab_body = vstack(tab_rows)
+        .gap(Space::Sm)
+        .build()
+        .key("view-guide-tab-body")
+        .with_style(|s| {
             s.width_percent(100.0)
-                .padding_vh(Space::Md, Space::Lg)
-                .background(tc.background)
+                .min_height(TAB_BODY_MIN_HEIGHT)
+                .padding_vh(Space::Xs, Space::Px(0.0))
+                .flex_shrink(0.0)
         });
 
-    let bottom_sep = View::new().key("view-guide-bottom-sep").style(
+    let footer_sep = View::new().key("view-guide-footer-sep").style(
         Style::new()
             .width_percent(100.0)
             .height(1.0)
@@ -352,10 +526,13 @@ fn build_guide_body(
             .background(tc.border),
     );
 
-    vstack([content, bottom_sep])
-        .gap(Space::Px(0.0))
+    let footer = build_footer(state, &spec, actions);
+
+    vstack([header, summary, tab_bar, tab_body, footer_sep, footer])
+        .gap(Space::Sm)
         .build()
-        .with_style(|s| s.width_percent(100.0).flex_shrink(0.0))
+        .key("view-guide-popover-content")
+        .with_style(|s| s.width(POPOVER_WIDTH).padding(Space::Xs))
 }
 
 fn build_header(
@@ -364,7 +541,6 @@ fn build_header(
     tc: &ThemeColors,
     body: TextMetrics,
     small: TextMetrics,
-    on_switch_mode: impl Fn(WorkspaceMode) + 'static,
 ) -> View {
     let help_icon = icon(ToolbarIcons::builtin().help)
         .size(14.0)
@@ -395,135 +571,32 @@ fn build_header(
             .flex_shrink(0.0)
     });
 
-    let summary = label(spec.summary)
-        .typography(small)
-        .color(tc.text_secondary)
-        .wrap()
-        .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+    let spacer = View::new().style(Style::new().flex_grow(1.0));
 
-    let mut actions: Vec<View> = Vec::new();
-    if let Some(next) = spec.next_mode {
-        actions.push(
-            widgets::button(format!("Next: {} \u{2192}", next.label()))
-                .variant(ButtonVariant::Ghost)
-                .build()
-                .on_click(move || on_switch_mode(next)),
-        );
-    }
-
-    let hide_state = state.clone();
-    let hide_mode = spec.mode;
-    let hide_btn = widgets::button("Hide")
-        .variant(ButtonVariant::Secondary)
-        .build()
-        .label(format!("Hide {} guide", spec.mode.label()))
-        .on_click(move || hide_state.hide(hide_mode));
-
-    let hide_wrapped = Tooltip::new(format!(
-        "Hide {} guide ({})",
-        spec.mode.label(),
+    let close_state = state.clone();
+    let close_btn = icon_button(
+        WidgetIcons::builtin().close,
+        format!("Close {} guide", spec.mode.label()),
+    )
+    .tooltip(format!(
+        "Close guide ({})",
         shortcuts::view_guide().display()
     ))
-    .key(format!("view-guide-hide-{}", spec.mode.key()))
-    .trigger(hide_btn)
-    .placement(OverlayAlignment::Bottom)
-    .build();
+    .size(12.0)
+    .color(tc.text_secondary)
+    .build()
+    .on_click(move || close_state.close());
 
-    actions.push(hide_wrapped);
-
-    let trailing = hstack(actions)
-        .gap(Space::Xs)
-        .align(AlignItems::Center)
-        .build()
-        .with_style(|s| s.flex_shrink(0.0));
-
-    hstack([help_icon, title, step_pill, summary, trailing])
+    hstack([help_icon, title, step_pill, spacer, close_btn])
         .gap(Space::Sm)
         .align(AlignItems::Center)
         .build()
-        .with_style(|s| s.width_percent(100.0))
+        .key("view-guide-header")
+        .with_style(|s| s.width_percent(100.0).flex_shrink(0.0))
 }
 
-fn card_container(
-    key: &'static str,
-    title: &str,
-    rows: Vec<View>,
-    tc: &ThemeColors,
-    small: TextMetrics,
-) -> View {
-    let heading = label(title)
-        .typography(small)
-        .color(tc.text)
-        .weight(FontWeight::SemiBold)
-        .build();
-
-    let mut children = Vec::with_capacity(rows.len() + 1);
-    children.push(heading);
-    children.extend(rows);
-
-    vstack(children)
-        .gap(Space::Sm)
-        .build()
-        .key(key)
-        .with_style(move |s| {
-            // `width(0.0)` with `flex_grow(1.0)` gives all three cards strictly
-            // equal widths regardless of line-length differences.
-            s.width(0.0)
-                .flex_grow(1.0)
-                .min_width(0.0)
-                .padding(Space::Md)
-                .background(tc.surface)
-                .border(1.0, tc.border)
-                .corner_radius(Radius::Md)
-        })
-}
-
-fn build_zones_card(zones: &[ZoneItem], tc: &ThemeColors, small: TextMetrics) -> View {
-    let rows = zones
-        .iter()
-        .map(|z| {
-            let area_tag = label(z.area)
-                .typography(small)
-                .color(tc.text)
-                .weight(FontWeight::Medium)
-                .build()
-                .with_style(move |s| {
-                    s.min_width(54.0)
-                        .padding_vh(Space::Px(1.0), Space::Px(6.0))
-                        .center()
-                        .background(tc.background)
-                        .border(1.0, tc.border)
-                        .corner_radius(Radius::Sm)
-                        .flex_shrink(0.0)
-                });
-
-            let detail = label(z.detail)
-                .typography(small)
-                .color(tc.text_secondary)
-                .wrap()
-                .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0));
-
-            hstack([area_tag, detail])
-                .gap(Space::Sm)
-                .align(AlignItems::Start)
-                .build()
-                .with_style(|s| s.width_percent(100.0))
-        })
-        .collect();
-
-    card_container(
-        "view-guide-card-zones",
-        "What\u{2019}s on Screen",
-        rows,
-        tc,
-        small,
-    )
-}
-
-fn build_steps_card(steps: &[&'static str], tc: &ThemeColors, small: TextMetrics) -> View {
-    let rows = steps
+fn build_steps_rows(steps: &[&'static str], tc: &ThemeColors, small: TextMetrics) -> Vec<View> {
+    steps
         .iter()
         .enumerate()
         .map(|(i, step)| {
@@ -543,7 +616,7 @@ fn build_steps_card(steps: &[&'static str], tc: &ThemeColors, small: TextMetrics
 
             let text = label(*step)
                 .typography(small)
-                .color(tc.text_secondary)
+                .color(tc.text)
                 .wrap()
                 .build()
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0));
@@ -554,24 +627,56 @@ fn build_steps_card(steps: &[&'static str], tc: &ThemeColors, small: TextMetrics
                 .build()
                 .with_style(|s| s.width_percent(100.0))
         })
-        .collect();
-
-    card_container("view-guide-card-steps", "Quick Start", rows, tc, small)
+        .collect()
 }
 
-fn build_tips_card(tips: &[String], tc: &ThemeColors, small: TextMetrics) -> View {
-    let rows = tips
+fn build_zones_rows(zones: &[ZoneItem], tc: &ThemeColors, small: TextMetrics) -> Vec<View> {
+    zones
         .iter()
+        .map(|z| {
+            let area_tag = label(z.area)
+                .typography(small)
+                .color(tc.text)
+                .weight(FontWeight::Medium)
+                .build()
+                .with_style(move |s| {
+                    s.min_width(54.0)
+                        .padding_vh(Space::Px(1.0), Space::Px(6.0))
+                        .center()
+                        .background(tc.background)
+                        .border(1.0, tc.border)
+                        .corner_radius(Radius::Sm)
+                        .flex_shrink(0.0)
+                });
+
+            let detail = label(z.detail)
+                .typography(small)
+                .color(tc.text)
+                .wrap()
+                .build()
+                .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+
+            hstack([area_tag, detail])
+                .gap(Space::Sm)
+                .align(AlignItems::Start)
+                .build()
+                .with_style(|s| s.width_percent(100.0))
+        })
+        .collect()
+}
+
+fn build_tips_rows(tips: &[String], tc: &ThemeColors, small: TextMetrics) -> Vec<View> {
+    tips.iter()
         .map(|tip| {
             let dot = label("\u{2022}")
                 .typography(small)
-                .color(tc.text_tertiary)
+                .color(tc.primary)
                 .build()
                 .with_style(|s| s.flex_shrink(0.0));
 
             let text = label(tip)
                 .typography(small)
-                .color(tc.text_secondary)
+                .color(tc.text)
                 .wrap()
                 .build()
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0));
@@ -582,9 +687,52 @@ fn build_tips_card(tips: &[String], tc: &ThemeColors, small: TextMetrics) -> Vie
                 .build()
                 .with_style(|s| s.width_percent(100.0))
         })
-        .collect();
+        .collect()
+}
 
-    card_container("view-guide-card-tips", "Good to Know", rows, tc, small)
+fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &GuideActions) -> View {
+    let shortcuts_state = state.clone();
+    let open_shortcuts = actions.open_shortcuts.clone();
+    let shortcuts_btn = widgets::button(format!(
+        "Shortcuts ({})",
+        shortcuts::keyboard_directory().display()
+    ))
+    .variant(ButtonVariant::Ghost)
+    .size(ControlSize::Small)
+    .build()
+    .on_click(move || {
+        shortcuts_state.close();
+        open_shortcuts();
+    });
+
+    let spacer = View::new().style(Style::new().flex_grow(1.0));
+
+    let trailing = if let Some(next) = spec.next_mode {
+        let next_state = state.clone();
+        let switch_mode = actions.switch_mode.clone();
+        widgets::button(format!("Next: {} \u{2192}", next.label()))
+            .variant(ButtonVariant::Secondary)
+            .size(ControlSize::Small)
+            .build()
+            .on_click(move || {
+                next_state.mark_seen(next);
+                switch_mode(next);
+            })
+    } else {
+        let done_state = state.clone();
+        widgets::button("Done")
+            .variant(ButtonVariant::Primary)
+            .size(ControlSize::Small)
+            .build()
+            .on_click(move || done_state.close())
+    };
+
+    hstack([shortcuts_btn, spacer, trailing])
+        .gap(Space::Sm)
+        .align(AlignItems::Center)
+        .build()
+        .key("view-guide-footer")
+        .with_style(|s| s.width_percent(100.0).flex_shrink(0.0))
 }
 
 // =============================================================================
@@ -594,11 +742,43 @@ fn build_tips_card(tips: &[String], tc: &ThemeColors, small: TextMetrics) -> Vie
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lumina::{TextMeasurer, ViewTree};
+    use lumina_ui::OverlayRegistration;
 
     fn test_state() -> ViewGuideState {
         let settings = Rc::new(RefCell::new(Settings::default()));
         let rev = Signal::new(0u64);
         ViewGuideState::new(settings, rev)
+    }
+
+    fn noop_actions() -> GuideActions {
+        GuideActions {
+            switch_mode: Rc::new(|_| {}),
+            open_shortcuts: Rc::new(|| {}),
+        }
+    }
+
+    struct CharMeasurer;
+    impl TextMeasurer for CharMeasurer {
+        fn measure_text(
+            &mut self,
+            text: &str,
+            font_size: f32,
+            line_height: f32,
+            max_width: Option<f32>,
+            _font_weight: Option<u16>,
+            _font_family: Option<&str>,
+        ) -> (f32, f32) {
+            let char_w = font_size * 0.55;
+            let natural_w = text.chars().count() as f32 * char_w;
+            match max_width {
+                Some(max_w) if max_w > 0.0 && natural_w > max_w => {
+                    let lines = (natural_w / max_w).ceil().max(1.0);
+                    (max_w, lines * line_height)
+                }
+                _ => (natural_w, line_height),
+            }
+        }
     }
 
     #[test]
@@ -632,123 +812,150 @@ mod tests {
     }
 
     #[test]
-    fn toggle_hide_and_bulk_actions_update_per_view_state() {
+    fn popover_starts_closed_and_tracks_seen_views() {
         let state = test_state();
-        assert_eq!(state.visible_count(), WorkspaceMode::ALL.len());
-        assert!(state.is_open(WorkspaceMode::Screens));
-        assert!(state.is_open(WorkspaceMode::Materials));
+        assert!(!state.is_open());
+        assert_eq!(state.seen_count(), 0);
+        for mode in WorkspaceMode::ALL {
+            assert!(state.has_unseen(mode));
+        }
 
-        state.hide(WorkspaceMode::Screens);
-        assert!(!state.is_open(WorkspaceMode::Screens));
-        assert!(state.is_open(WorkspaceMode::Materials));
-        assert_eq!(state.visible_count(), 4);
-
+        // Opening for Screens marks only Screens as seen.
         state.toggle(WorkspaceMode::Screens);
-        assert!(state.is_open(WorkspaceMode::Screens));
-        assert_eq!(state.visible_count(), 5);
+        assert!(state.is_open());
+        assert!(!state.has_unseen(WorkspaceMode::Screens));
+        assert!(state.has_unseen(WorkspaceMode::Flow));
+        assert_eq!(state.seen_count(), 1);
 
-        state.hide_all();
-        assert_eq!(state.visible_count(), 0);
-        for mode in WorkspaceMode::ALL {
-            assert!(!state.is_open(mode));
-        }
+        // Toggling again closes while preserving seen state.
+        state.toggle(WorkspaceMode::Screens);
+        assert!(!state.is_open());
+        assert!(!state.has_unseen(WorkspaceMode::Screens));
 
-        state.show_all();
-        assert_eq!(state.visible_count(), WorkspaceMode::ALL.len());
-        for mode in WorkspaceMode::ALL {
-            assert!(state.is_open(mode));
-        }
+        // Reset restores all unread indicators.
+        state.reset_seen();
+        assert_eq!(state.seen_count(), 0);
+        assert!(state.has_unseen(WorkspaceMode::Screens));
     }
 
     #[test]
-    fn expanded_and_collapsed_layout_bounds_across_all_views() {
-        use lumina::{TextMeasurer, ViewTree};
-
-        struct CharMeasurer;
-        impl TextMeasurer for CharMeasurer {
-            fn measure_text(
-                &mut self,
-                text: &str,
-                font_size: f32,
-                line_height: f32,
-                max_width: Option<f32>,
-                _font_weight: Option<u16>,
-                _font_family: Option<&str>,
-            ) -> (f32, f32) {
-                let char_w = font_size * 0.55;
-                let natural_w = text.chars().count() as f32 * char_w;
-                match max_width {
-                    Some(max_w) if max_w > 0.0 && natural_w > max_w => {
-                        let lines = (natural_w / max_w).ceil().max(1.0);
-                        (max_w, lines * line_height)
-                    }
-                    _ => (natural_w, line_height),
-                }
-            }
-        }
-
+    fn toolbar_trigger_registers_popover_and_clears_unread_dot_when_seen() {
         let state = test_state();
+        let mode_sig = Signal::new(WorkspaceMode::Screens);
+        let style = || GuideButtonStyle {
+            height: 28.0,
+            radius: 6.0,
+            active_bg: Color::TRANSPARENT,
+        };
+
+        let unseen_view =
+            build_guide_toolbar_button(&state, mode_sig.clone(), style(), noop_actions());
+        let unseen_tree = ViewTree::new(unseen_view).expect("unseen toolbar button");
+        assert!(
+            unseen_tree.view_by_key("tb-view-guide-dot").is_some(),
+            "unread dot should appear before Screens guide is opened"
+        );
+        let mut has_popover = false;
+        unseen_tree.for_each_view(|v| {
+            if v.get_key() == Some("tb-view-guide-popover")
+                && matches!(
+                    v.get_user_data::<OverlayRegistration>(),
+                    Some(OverlayRegistration::Popover(_))
+                )
+            {
+                has_popover = true;
+            }
+        });
+        assert!(has_popover, "toolbar button must register a Popover");
+
+        state.open_for(WorkspaceMode::Screens);
+        state.close();
+
+        let seen_view = build_guide_toolbar_button(&state, mode_sig, style(), noop_actions());
+        let seen_tree = ViewTree::new(seen_view).expect("seen toolbar button");
+        assert!(
+            seen_tree.view_by_key("tb-view-guide-dot").is_none(),
+            "unread dot should disappear once Screens guide has been seen"
+        );
+    }
+
+    #[test]
+    fn popover_layout_bounds_and_non_overlapping_sections_across_all_views_and_tabs() {
+        let state = test_state();
+        let actions = noop_actions();
+
         for mode in WorkspaceMode::ALL {
-            let mut open_tree =
-                ViewTree::new(build_view_guide(&state, mode, |_| {})).expect("open view guide");
-            open_tree
-                .compute_layout_with_text(1280.0, 900.0, &mut CharMeasurer)
-                .expect("layout");
+            for tab_idx in 0..TAB_LABELS.len() {
+                state.set_tab(tab_idx);
+                let mut tree = ViewTree::new(build_guide_popover_content(&state, mode, &actions))
+                    .expect("guide popover content");
+                tree.compute_layout_with_text(1280.0, 900.0, &mut CharMeasurer)
+                    .expect("layout");
 
-            let (_, guide) = open_tree
-                .view_by_key("workspace-view-guide")
-                .expect("guide container");
-            let (_, sep) = open_tree
-                .view_by_key("view-guide-bottom-sep")
-                .expect("bottom sep");
-            let (_, zones_card) = open_tree
-                .view_by_key("view-guide-card-zones")
-                .expect("zones card");
-            let (_, steps_card) = open_tree
-                .view_by_key("view-guide-card-steps")
-                .expect("steps card");
-            let (_, tips_card) = open_tree
-                .view_by_key("view-guide-card-tips")
-                .expect("tips card");
+                let (_, root) = tree
+                    .view_by_key("view-guide-popover-content")
+                    .expect("popover root");
+                let (_, header) = tree.view_by_key("view-guide-header").expect("header");
+                let (_, summary) = tree.view_by_key("view-guide-summary").expect("summary");
+                let (_, tab_bar) = tree.view_by_key("view-guide-tabs").expect("tab bar");
+                let (_, body) = tree.view_by_key("view-guide-tab-body").expect("tab body");
+                let (_, sep) = tree
+                    .view_by_key("view-guide-footer-sep")
+                    .expect("footer separator");
+                let (_, footer) = tree.view_by_key("view-guide-footer").expect("footer");
 
-            assert!(
-                guide.height > 100.0 && guide.height < 320.0,
-                "{} guide height out of bounds: {} px",
-                mode.label(),
-                guide.height
-            );
-            assert!(
-                sep.height >= 1.0,
-                "{} bottom separator collapsed: {:?}",
-                mode.label(),
-                sep
-            );
-            assert!(
-                (zones_card.width - steps_card.width).abs() < 2.0
-                    && (steps_card.width - tips_card.width).abs() < 2.0,
-                "{} guide cards should share width equally: zones={}, steps={}, tips={}",
-                mode.label(),
-                zones_card.width,
-                steps_card.width,
-                tips_card.width
-            );
-
-            state.hide(mode);
-            let mut closed_tree =
-                ViewTree::new(build_view_guide(&state, mode, |_| {})).expect("closed view guide");
-            closed_tree
-                .compute_layout_with_text(1280.0, 900.0, &mut CharMeasurer)
-                .expect("layout");
-
-            let (_, collapsed) = closed_tree
-                .view_by_key("workspace-view-guide")
-                .expect("collapsed guide container");
-            assert!(
-                collapsed.height < 0.5,
-                "{} collapsed guide should take 0px, got {} px",
-                mode.label(),
-                collapsed.height
-            );
+                assert!(
+                    (root.width - POPOVER_WIDTH).abs() < 1.0,
+                    "{} tab {} width mismatch: {}",
+                    mode.label(),
+                    tab_idx,
+                    root.width
+                );
+                assert!(
+                    root.height > 200.0 && root.height < 460.0,
+                    "{} tab {} height out of bounds: {} px",
+                    mode.label(),
+                    tab_idx,
+                    root.height
+                );
+                assert!(
+                    sep.height >= 1.0,
+                    "{} tab {} footer separator collapsed: {:?}",
+                    mode.label(),
+                    tab_idx,
+                    sep
+                );
+                assert!(
+                    header.y + header.height <= summary.y + 0.5,
+                    "header overlaps summary in {} tab {}",
+                    mode.label(),
+                    tab_idx
+                );
+                assert!(
+                    summary.y + summary.height <= tab_bar.y + 0.5,
+                    "summary overlaps tab bar in {} tab {}",
+                    mode.label(),
+                    tab_idx
+                );
+                assert!(
+                    tab_bar.y + tab_bar.height <= body.y + 0.5,
+                    "tab bar overlaps body in {} tab {}",
+                    mode.label(),
+                    tab_idx
+                );
+                assert!(
+                    body.y + body.height <= sep.y + 0.5,
+                    "body overlaps separator in {} tab {}",
+                    mode.label(),
+                    tab_idx
+                );
+                assert!(
+                    sep.y + sep.height <= footer.y + 0.5,
+                    "separator overlaps footer in {} tab {}",
+                    mode.label(),
+                    tab_idx
+                );
+            }
         }
     }
 }
