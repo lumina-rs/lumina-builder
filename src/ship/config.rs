@@ -270,6 +270,7 @@ pub fn build_ship_config(
         web,
         assets: None,
         hooks: Default::default(),
+        build: Default::default(),
     }
 }
 

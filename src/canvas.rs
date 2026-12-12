@@ -3647,7 +3647,9 @@ fn preview_copy_view(
     let mut view = render_preview_subtree(child, ctx, Some(repeater_ctx))
         .key(format!("rep-{}-{}", copy - 1, child.id.0))
         .with_style(|mut s| {
-            s.opacity = 0.6;
+            // Use `subtree_opacity` (not `opacity`) so the entire preview copy
+            // subtree — text, badges, borders, controls — dims uniformly.
+            s.subtree_opacity = 0.6;
             if selection.is_some() {
                 s.inert = false;
             }
@@ -7103,6 +7105,7 @@ mod tests {
             text: "Static".into(),
         })
         .with_binding("text", "row.title");
+        let lbl_id = lbl.id.0.clone();
         let rep = WidgetNode::new(Widget::VStack { gap: Some(6.0) })
             .with_repeater(RepeaterBinding {
                 collection: "state.rows".into(),
@@ -7113,7 +7116,7 @@ mod tests {
                     serde_json::json!({ "id": 2, "title": "Beta" }),
                     serde_json::json!({ "id": 3, "title": "Gamma" }),
                 ]),
-                sample_count: 1,
+                sample_count: 3,
             })
             .with_child(lbl);
         let rep_id = rep.id.0.clone();
@@ -7122,8 +7125,12 @@ mod tests {
         let canvas = test_canvas();
         canvas.project.update(|p| p.screens[0].root = root.clone());
         let theme = test_theme();
-        // sample_data has 3 entries even though sample_count is 1.
         assert_eq!(canvas.render_children(&rep, &theme).len(), 3);
+
+        // Dialing sample_count down from 3 -> 2 updates the canvas copy count immediately.
+        let mut rep_two = rep.clone();
+        rep_two.repeater.as_mut().unwrap().sample_count = 2;
+        assert_eq!(canvas.render_children(&rep_two, &theme).len(), 2);
 
         canvas.selection.update(|s| {
             s.insert(rep_id);
@@ -7131,6 +7138,16 @@ mod tests {
         let view = canvas.build(&root, 400.0, 300.0, &theme);
         let mut tree = ViewTree::new(view).expect("canvas tree");
         tree.compute_layout(600.0, 400.0).expect("layout");
+        // Preview copies (rep-0-*, rep-1-*) must use subtree_opacity 0.6 so children dim.
+        let copy1_style = tree
+            .find_view_by_key(&format!("rep-0-{lbl_id}"))
+            .and_then(|id| tree.get_style(id))
+            .expect("first preview copy");
+        assert!(
+            (copy1_style.subtree_opacity - 0.6).abs() < 1e-4,
+            "expected preview copy subtree_opacity 0.6, got {}",
+            copy1_style.subtree_opacity
+        );
         canvas.sync_selection_overlay(&mut tree);
         let layer = tree
             .overlay(SELECTION_OVERLAY_KEY)

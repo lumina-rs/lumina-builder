@@ -6469,8 +6469,9 @@ fn build_repeater_editors(
 
         let mut sample_body: Vec<View> = vec![
             widgets::text_area(&sample_state)
+                .key(format!("repeater-sample-json-{node_id}"))
                 .placeholder("[{\"id\": \"1\", \"name\": \"Item 1\"}]")
-                .rows(5)
+                .rows(8)
                 .build(),
         ];
         if let Some(err_msg) = sample_err.get() {
@@ -6504,11 +6505,13 @@ fn build_repeater_editors(
                                 err_sig.set(None);
                                 doc.update_node(&id, move |node| {
                                     if let Some(r) = &mut node.repeater {
-                                        r.sample_data = if arr.is_empty() {
-                                            None
+                                        if arr.is_empty() {
+                                            r.sample_data = None;
                                         } else {
-                                            Some(arr.clone())
-                                        };
+                                            r.sample_count =
+                                                arr.len().clamp(1, PREVIEW_COUNT.max as usize);
+                                            r.sample_data = Some(arr.clone());
+                                        }
                                     }
                                 });
                             }

@@ -1393,13 +1393,12 @@ pub struct RepeaterBinding {
 }
 
 impl RepeaterBinding {
-    /// Number of instances to render in canvas/preview: the length of
-    /// `sample_data` when non-empty, otherwise `sample_count`.
+    /// Number of instances to render in canvas/preview, governed by
+    /// `sample_count` (clamped to at least 1). When `sample_data` is present,
+    /// each copy `i` reads `sample_item(i)` and falls back to numbered
+    /// placeholders if `sample_count` exceeds `sample_data.len()`.
     pub fn preview_len(&self) -> usize {
-        self.sample_data
-            .as_ref()
-            .filter(|items| !items.is_empty())
-            .map_or(self.sample_count, Vec::len)
+        self.sample_count.max(1)
     }
 
     /// Returns the sample JSON value for instance `index`, if `sample_data` is
@@ -6422,7 +6421,7 @@ mod tests {
         let rep_id = rep_node.id.0.clone();
 
         let rep = rep_node.repeater.as_ref().unwrap();
-        assert_eq!(rep.preview_len(), 2);
+        assert_eq!(rep.preview_len(), 5);
         assert_eq!(rep.sample_field_names(), vec!["id", "meta"]);
         assert!(rep_node.ancestor_repeater(&rep_id).is_none());
         assert_eq!(
