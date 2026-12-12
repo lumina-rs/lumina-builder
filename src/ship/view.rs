@@ -1200,6 +1200,7 @@ impl DistributeViewState {
             _ => {
                 let mut btn =
                     widgets::button(format!("Ship for {}", platform_display_name(platform)))
+                        .key("ship-primary-action")
                         .variant(ButtonVariant::Primary)
                         .disabled(!can_ship)
                         .build();
@@ -1522,6 +1523,7 @@ impl DistributeViewState {
         if !log_lines.is_empty() || is_active {
             let expanded = self.log_expanded.get();
             let toggle_btn = widgets::button(if expanded { "Hide" } else { "Show" })
+                .key("ship-log-toggle")
                 .variant(ButtonVariant::Ghost)
                 .build()
                 .on_click({

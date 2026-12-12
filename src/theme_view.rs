@@ -1667,6 +1667,7 @@ impl ThemeViewState {
             };
             let st_fmt = self.clone();
             let fmt_btn = widgets::button(fmt_label)
+                .key("theme-format-toggle")
                 .variant(ButtonVariant::Ghost)
                 .build()
                 .on_click(move || {
@@ -1731,6 +1732,7 @@ impl ThemeViewState {
             };
             active_rows.push(
                 widgets::button(fork_label)
+                    .key("theme-fork-custom")
                     .variant(ButtonVariant::Secondary)
                     .build()
                     .on_click(move || st_fork.fork_active_to_custom()),
@@ -3737,6 +3739,7 @@ impl ThemeViewState {
             ThemeFileFormat::Json => "Copy JSON",
         };
         let copy_btn = widgets::button(copy_label)
+            .key("theme-copy-source")
             .variant(ButtonVariant::Primary)
             .size(ControlSize::Small)
             .build()
@@ -4844,6 +4847,7 @@ impl ThemeViewState {
             let st_pal = self.clone();
             items.push(
                 widgets::button(if cur_ref.is_some() { "$*" } else { "$" })
+                    .key(format!("theme-palette-ref-{role_idx}"))
                     .variant(ButtonVariant::Ghost)
                     .build()
                     .on_click(move || {

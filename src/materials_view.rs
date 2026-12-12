@@ -1393,6 +1393,7 @@ impl MaterialsViewState {
             CardShape::RoundedRect => "Rect",
             CardShape::Ellipse => "Ellipse",
         })
+        .key("materials-card-shape")
         .variant(ButtonVariant::Secondary)
         .size(ControlSize::Small)
         .build()

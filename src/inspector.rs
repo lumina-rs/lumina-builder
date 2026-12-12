@@ -3349,6 +3349,7 @@ fn build_multi_selection_inspector(
 
     // Bulk state actions: Hide/Show, Lock/Unlock, Clear Styles, Delete
     let hide_btn = widgets::button(if all_hidden { "Show All" } else { "Hide All" })
+        .key("inspector-bulk-hide")
         .variant(widgets::ButtonVariant::Ghost)
         .build()
         .on_click_event({
@@ -3369,6 +3370,7 @@ fn build_multi_selection_inspector(
         });
 
     let lock_btn = widgets::button(if all_locked { "Unlock All" } else { "Lock All" })
+        .key("inspector-bulk-lock")
         .variant(widgets::ButtonVariant::Ghost)
         .build()
         .on_click_event({
@@ -4308,6 +4310,7 @@ fn build_property_editors(
                 let alt_is_default = alt.is_empty() || alt == "Image";
                 action_btns.push(
                     button(browse_label)
+                        .key("inspector-image-browse")
                         .variant(UiButtonVariant::Secondary)
                         .size(ControlSize::Small)
                         .theme(theme)
@@ -10848,6 +10851,7 @@ fn build_project_shortcut_list(
             } else {
                 combo_str
             })
+            .key(format!("inspector-project-shortcut-record-{i}"))
             .variant(if is_recording {
                 UiButtonVariant::Primary
             } else {
