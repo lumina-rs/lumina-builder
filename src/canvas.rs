@@ -4301,7 +4301,7 @@ impl CanvasState {
         };
         let layer = OverlayLayer::new(crate::focus_overlay::FOCUS_OVERLAY_KEY, overlay_tree)
             .blocks_pointer(false)
-            .hit_test_content(false)
+            .hit_test_content(true)
             .focus(OverlayFocus::Unreachable)
             .layout_size(vw, vh)
             .entry(identity)
@@ -8827,6 +8827,87 @@ mod tests {
         assert!(
             tree.overlay(crate::focus_overlay::FOCUS_OVERLAY_KEY)
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn focus_overlay_passes_pointer_events_to_hud_buttons_and_canvas_widgets() {
+        use lumina::{InteractionContext, PointerEvent, PointerEventKind};
+
+        let mut proj = Project::new("Focus Clicks");
+        let mut root = WidgetNode::new(Widget::VStack { gap: Some(8.0) });
+        let btn1 = WidgetNode::new(Widget::Button {
+            text: "First".into(),
+            variant: crate::description::ButtonVariant::Primary,
+            icon: None,
+        });
+        let btn1_id = btn1.id.0.clone();
+        let btn2 = WidgetNode::new(Widget::Button {
+            text: "Second".into(),
+            variant: crate::description::ButtonVariant::Secondary,
+            icon: None,
+        });
+        let btn2_id = btn2.id.0.clone();
+        root.children = vec![btn1, btn2];
+        proj.screens[0].root = root;
+
+        let canvas = CanvasState::new(
+            Signal::new(proj),
+            Signal::new(0),
+            Rc::new(RefCell::new(UndoStack::new())),
+            ToastHost::new(),
+        );
+        canvas.set_focus_overlay(true);
+
+        let root_view = View::new()
+            .style(Style::new().size(800.0, 600.0).column())
+            .child(canvas.build_active());
+        let mut tree = ViewTree::new(root_view).expect("canvas tree");
+        tree.compute_layout(800.0, 600.0).expect("layout");
+        canvas.sync_focus_overlay(&mut tree);
+        assert!(
+            tree.overlay(crate::focus_overlay::FOCUS_OVERLAY_KEY)
+                .is_some()
+        );
+
+        let mut ctx = InteractionContext::new();
+        let click_key = |tree: &mut ViewTree, ctx: &mut InteractionContext, key: &str| {
+            let vid = tree.find_view_by_key(key).expect(key);
+            let b = tree.get_rendered_bounds(vid).expect("bounds");
+            let ev = PointerEvent::new(b.x + b.width * 0.5, b.y + b.height * 0.5);
+            tree.handle_pointer_event(ctx, ev, PointerEventKind::Down);
+            tree.handle_pointer_event(ctx, ev, PointerEventKind::Up);
+        };
+
+        // 1. Clicking a canvas widget passes through the focus overlay layer.
+        click_key(&mut tree, &mut ctx, &canvas_node_key(&btn2_id));
+        assert_eq!(
+            canvas.selection.get_untracked(),
+            HashSet::from([btn2_id.clone()]),
+            "clicking canvas widget must work while focus overlay is active"
+        );
+
+        // 2. Clicking the HUD Next button steps focus order (btn2 -> wraps to btn1).
+        click_key(&mut tree, &mut ctx, "focus-hud-next");
+        assert_eq!(
+            canvas.selection.get_untracked(),
+            HashSet::from([btn1_id.clone()]),
+            "clicking focus-hud-next must step selection"
+        );
+
+        // 3. Clicking the HUD Prev button steps focus order back (btn1 -> btn2).
+        click_key(&mut tree, &mut ctx, "focus-hud-prev");
+        assert_eq!(
+            canvas.selection.get_untracked(),
+            HashSet::from([btn2_id]),
+            "clicking focus-hud-prev must step selection backward"
+        );
+
+        // 4. Clicking the HUD Close button dismisses the focus overlay mode.
+        click_key(&mut tree, &mut ctx, "focus-hud-close");
+        assert!(
+            !canvas.focus_overlay.get_untracked(),
+            "clicking focus-hud-close must exit focus overlay mode"
         );
     }
 }

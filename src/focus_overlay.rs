@@ -658,7 +658,8 @@ pub fn build_focus_overlay(snapshot: &FocusOverlaySnapshot, theme: &dyn Theme) -
                             .typography(theme.text_style(TextTier::Caption))
                             .color(text_col)
                             .weight(FontWeight::SemiBold)
-                            .build(),
+                            .build()
+                            .with_style(|s| s.pointer_events_none()),
                     ),
             );
         }
@@ -769,7 +770,8 @@ fn build_stop_badge(
                 .typography(theme.text_style(TextTier::Caption))
                 .color(fg)
                 .weight(FontWeight::SemiBold)
-                .build(),
+                .build()
+                .with_style(|s| s.pointer_events_none()),
         )
 }
 
@@ -804,7 +806,8 @@ fn build_skipped_badge(
                 .typography(theme.text_style(TextTier::Caption))
                 .color(pal.muted)
                 .weight(FontWeight::Medium)
-                .build(),
+                .build()
+                .with_style(|s| s.pointer_events_none()),
         )
 }
 
