@@ -46,6 +46,7 @@ const OVERLAY_SHEET_SVG: &[u8] = include_bytes!("overlay_sheet.svg");
 const OVERLAY_DRAWER_SVG: &[u8] = include_bytes!("overlay_drawer.svg");
 const OVERLAY_FULLSCREEN_SVG: &[u8] = include_bytes!("overlay_fullscreen.svg");
 const ROTATE_ORIENTATION_SVG: &[u8] = include_bytes!("rotate_orientation.svg");
+const FOCUS_ORDER_SVG: &[u8] = include_bytes!("focus_order.svg");
 
 /// Speech-bubble badge icon shown on selected canvas widgets that have a tooltip (§1.20).
 pub const TOOLTIP_BADGE_ICON: IconSource = IconSource::Svg(TOOLTIP_BADGE_SVG);
@@ -61,6 +62,9 @@ pub const SIDEBAR_RIGHT_ICON: IconSource = IconSource::Svg(SIDEBAR_RIGHT_SVG);
 
 /// Device-rotation icon for flipping artboard orientation (Portrait ↔ Landscape, §1.10).
 pub const ROTATE_ORIENTATION_ICON: IconSource = IconSource::Svg(ROTATE_ORIENTATION_SVG);
+
+/// Dual Tab-arrow icon for toggling the canvas keyboard navigation overlay.
+pub const FOCUS_ORDER_ICON: IconSource = IconSource::Svg(FOCUS_ORDER_SVG);
 
 /// Presentation style icon for overlay screens in the screen list and Flow view (§1.14).
 pub fn overlay_presentation_icon(

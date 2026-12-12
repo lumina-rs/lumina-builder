@@ -156,6 +156,10 @@ pub fn flip_artboard_orientation() -> Shortcut {
     primary_shift(Key::R)
 }
 
+pub fn focus_overlay() -> Shortcut {
+    Shortcut::new(Modifier::Shift, Key::T)
+}
+
 // ── Alignment ───────────────────────────────────────────────────────────
 
 pub fn align_left() -> Shortcut {

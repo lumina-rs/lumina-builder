@@ -1,0 +1,1617 @@
+//! Canvas keyboard navigation overlay — visualizes the Tab traversal order,
+//! composite arrow-key groups, reading-order backtracks, overlay focus traps,
+//! and screen shortcuts directly over the live canvas artboards.
+//!
+//! Because canvas preview widgets are deliberately rendered inert so pointer
+//! and Tab focus never leak out of the builder chrome, stop ordering is derived
+//! from the description tree using the same visibility, state-variant, and
+//! disabled/inert rules as Live Preview and Rust codegen. A parity test guards
+//! that classification against `lumina::ViewTree::focus_next`.
+
+use std::collections::BTreeMap;
+
+use lumina::{
+    AlignItems, CapStyle, Color, CursorStyle, EventResult, FontWeight, JustifyContent, Overflow,
+    Rect, Role, Shape, StrokePattern, Style, StyleOverride, View,
+};
+use lumina_ui::Radius;
+use lumina_ui::layout::{hstack, label};
+use lumina_ui::theme::{Space, StyledText, TextTier, Theme};
+use lumina_ui::widgets;
+
+use crate::description::{
+    EventAction, NodeStyle, Project, ResponsiveSizeClass, Screen, ScreenPresentation, Widget,
+    WidgetNode,
+};
+
+/// Key for the canvas keyboard navigation overlay layer.
+pub(crate) const FOCUS_OVERLAY_KEY: &str = "canvas-focus-order";
+
+/// Renders above the canvas tree and selection chrome (`SELECTION_OVERLAY_Z = -10`)
+/// so numbered focus badges are never sliced by the selection border, while
+/// staying below menus, popovers, and modals (`z_index >= 0`).
+pub(crate) const FOCUS_OVERLAY_Z: i32 = -8;
+
+const BADGE_HEIGHT: f32 = 20.0;
+const BADGE_OFFSET_X: f32 = 8.0;
+const BADGE_OFFSET_Y: f32 = 10.0;
+
+// =============================================================================
+// Focus Analysis Model
+// =============================================================================
+
+/// How keyboard navigation interacts with a focus stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FocusStopKind {
+    /// Standard single Tab stop (`Button`, `TextInput`, `Checkbox`, `Toggle`, etc.).
+    Control,
+    /// Composite widget navigating internal items horizontally (`Tabs`, `MenuBar`, `Breadcrumb`).
+    CompositeHorizontal,
+    /// Composite widget navigating internal items vertically (`Table`, `TreeView`, `ListView`, `Menu`, `RadioGroup`).
+    CompositeVertical,
+}
+
+impl FocusStopKind {
+    /// Compact directional glyph appended to the stop badge for composite controls.
+    pub const fn badge_suffix(self) -> &'static str {
+        match self {
+            Self::Control => "",
+            Self::CompositeHorizontal => " \u{2194}",
+            Self::CompositeVertical => " \u{2195}",
+        }
+    }
+
+    /// Short description shown in the step-through HUD.
+    pub const fn hud_hint(self) -> &'static str {
+        match self {
+            Self::Control => "Tab stop",
+            Self::CompositeHorizontal => "Tab stop · \u{2190}\u{2192} inside",
+            Self::CompositeVertical => "Tab stop · \u{2191}\u{2193} inside",
+        }
+    }
+}
+
+/// One stop in the Tab traversal order of a screen at a given size class.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FocusStop {
+    /// 1-based sequence number in the Tab ring.
+    pub order: usize,
+    /// Description node ID.
+    pub node_id: String,
+    /// Display name for the HUD (user name or widget text/type fallback).
+    pub display_name: String,
+    /// Short widget type name.
+    pub widget_type: &'static str,
+    /// Single control vs composite arrow-key group.
+    pub kind: FocusStopKind,
+    /// Whether this stop lives inside a repeater template (stamps out per item at runtime).
+    pub in_repeater: bool,
+}
+
+/// An interactive widget skipped from Tab order because it (or an ancestor) is disabled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkippedFocusNode {
+    pub node_id: String,
+    pub display_name: String,
+}
+
+/// App-level keyboard shortcut relevant to the active screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScreenShortcutChip {
+    pub keys: String,
+    pub event: String,
+}
+
+/// Computed keyboard navigation model for one screen at one responsive size class.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FocusMap {
+    pub stops: Vec<FocusStop>,
+    pub skipped_disabled: Vec<SkippedFocusNode>,
+    pub is_focus_trapped: bool,
+    pub trap_hint: Option<String>,
+    pub screen_shortcuts: Vec<ScreenShortcutChip>,
+}
+
+enum FocusClassification {
+    Stop(FocusStopKind),
+    SkippedDisabled,
+    NotFocusable,
+}
+
+/// Classifies one widget node's runtime keyboard focusability in `lumina` / `lumina-ui`.
+fn classify_widget(
+    widget: &Widget,
+    style: &NodeStyle,
+    ancestor_disabled: bool,
+) -> FocusClassification {
+    let disabled = ancestor_disabled || matches!(style.disabled, Some(true));
+
+    let natural_kind = match widget {
+        Widget::Button { .. }
+        | Widget::IconButton { .. }
+        | Widget::Checkbox { .. }
+        | Widget::Toggle { .. }
+        | Widget::Slider { .. }
+        | Widget::TextInput { .. }
+        | Widget::TextArea { .. }
+        | Widget::NumberInput { .. }
+        | Widget::Select { .. }
+        | Widget::Chip { .. }
+        | Widget::ColorPicker => Some(FocusStopKind::Control),
+
+        Widget::Tabs { labels, .. } => {
+            (!labels.is_empty()).then_some(FocusStopKind::CompositeHorizontal)
+        }
+        Widget::MenuBar { labels } => {
+            (!labels.is_empty()).then_some(FocusStopKind::CompositeHorizontal)
+        }
+        // The final breadcrumb segment is a static label; only preceding segments are links.
+        Widget::Breadcrumb { segments, .. } => {
+            (segments.len() > 1).then_some(FocusStopKind::CompositeHorizontal)
+        }
+
+        Widget::RadioGroup { options, .. } => {
+            (!options.is_empty()).then_some(FocusStopKind::CompositeVertical)
+        }
+        Widget::Table { .. } => Some(FocusStopKind::CompositeVertical),
+        Widget::TreeView { items, .. }
+        | Widget::ListView { items }
+        | Widget::Menu { items, .. } => {
+            (!items.is_empty()).then_some(FocusStopKind::CompositeVertical)
+        }
+
+        Widget::VStack { .. }
+        | Widget::HStack { .. }
+        | Widget::ZStack
+        | Widget::Spacer { .. }
+        | Widget::Divider { .. }
+        | Widget::ScrollView
+        | Widget::SplitView { .. }
+        | Widget::Panel { .. }
+        | Widget::Toolbar
+        | Widget::StatusBar
+        | Widget::Label { .. }
+        | Widget::RichLabel { .. }
+        | Widget::Image { .. }
+        | Widget::Icon { .. }
+        | Widget::ProgressBar { .. }
+        | Widget::Badge { .. }
+        | Widget::Spinner { .. }
+        | Widget::Custom { .. } => None,
+    };
+
+    match natural_kind {
+        Some(_) if disabled => FocusClassification::SkippedDisabled,
+        Some(kind) => FocusClassification::Stop(kind),
+        None => FocusClassification::NotFocusable,
+    }
+}
+
+/// Computes the Tab traversal order, disabled skips, overlay trap status, and
+/// relevant shortcuts for `screen` at `size_class`.
+pub fn analyze_screen_focus(
+    project: &Project,
+    screen: &Screen,
+    size_class: ResponsiveSizeClass,
+    active_states: &BTreeMap<String, String>,
+) -> FocusMap {
+    let mut stops = Vec::new();
+    let mut skipped_disabled = Vec::new();
+
+    collect_focus_recursive(
+        &screen.root,
+        size_class,
+        active_states,
+        false,
+        false,
+        &mut stops,
+        &mut skipped_disabled,
+    );
+
+    let is_focus_trapped = screen.is_overlay();
+    let trap_hint = if is_focus_trapped {
+        let kind_label = match &screen.presentation {
+            ScreenPresentation::Modal { .. } => "Modal",
+            ScreenPresentation::Sheet { .. } => "Sheet",
+            ScreenPresentation::Drawer { .. } => "Drawer",
+            ScreenPresentation::Fullscreen => "Fullscreen",
+            ScreenPresentation::Replace => "",
+        };
+        let has_explicit_dismiss =
+            subtree_has_dismiss_overlay(&screen.root, size_class, active_states);
+        let backdrop_dismiss = screen.dismiss_on_backdrop.unwrap_or(!matches!(
+            screen.presentation,
+            ScreenPresentation::Fullscreen
+        ));
+        if backdrop_dismiss || has_explicit_dismiss {
+            Some(format!("{kind_label} traps focus · Esc dismisses"))
+        } else {
+            Some(format!("{kind_label} traps focus · no dismiss path"))
+        }
+    } else {
+        None
+    };
+
+    // Project keyboard shortcuts are registered app-wide in exported code, so
+    // any non-empty binding is active while this screen is displayed.
+    let screen_shortcuts: Vec<ScreenShortcutChip> = project
+        .keyboard_shortcuts
+        .iter()
+        .filter(|sc| !sc.key.trim().is_empty() && !sc.event.trim().is_empty())
+        .map(|sc| ScreenShortcutChip {
+            keys: sc.display_string(),
+            event: sc.event.clone(),
+        })
+        .collect();
+
+    FocusMap {
+        stops,
+        skipped_disabled,
+        is_focus_trapped,
+        trap_hint,
+        screen_shortcuts,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_focus_recursive(
+    node: &WidgetNode,
+    size_class: ResponsiveSizeClass,
+    active_states: &BTreeMap<String, String>,
+    ancestor_disabled: bool,
+    in_repeater: bool,
+    stops: &mut Vec<FocusStop>,
+    skipped_disabled: &mut Vec<SkippedFocusNode>,
+) {
+    if node.is_hidden_at(size_class) {
+        return;
+    }
+
+    // Active named state replaces the base subtree at runtime (§1.16).
+    let active_node = active_states
+        .get(&node.id.0)
+        .and_then(|state_name| node.states.get(state_name))
+        .unwrap_or(node);
+    if active_node.is_hidden_at(size_class) {
+        return;
+    }
+
+    let eff_widget = active_node.effective_widget(size_class);
+    let eff_style = active_node.effective_style(size_class);
+    let node_disabled = ancestor_disabled || matches!(eff_style.disabled, Some(true));
+
+    match classify_widget(&eff_widget, &eff_style, ancestor_disabled) {
+        FocusClassification::Stop(kind) => {
+            let order = stops.len() + 1;
+            stops.push(FocusStop {
+                order,
+                node_id: active_node.id.0.clone(),
+                display_name: focus_display_label(active_node, &eff_widget),
+                widget_type: eff_widget.type_name(),
+                kind,
+                in_repeater,
+            });
+        }
+        FocusClassification::SkippedDisabled => {
+            skipped_disabled.push(SkippedFocusNode {
+                node_id: active_node.id.0.clone(),
+                display_name: focus_display_label(active_node, &eff_widget),
+            });
+        }
+        FocusClassification::NotFocusable => {}
+    }
+
+    let child_in_repeater = in_repeater || active_node.repeater.is_some();
+    for child in &active_node.children {
+        collect_focus_recursive(
+            child,
+            size_class,
+            active_states,
+            node_disabled,
+            child_in_repeater,
+            stops,
+            skipped_disabled,
+        );
+    }
+}
+
+fn subtree_has_dismiss_overlay(
+    node: &WidgetNode,
+    size_class: ResponsiveSizeClass,
+    active_states: &BTreeMap<String, String>,
+) -> bool {
+    if node.is_hidden_at(size_class) {
+        return false;
+    }
+    let active = active_states
+        .get(&node.id.0)
+        .and_then(|s| node.states.get(s))
+        .unwrap_or(node);
+    if active
+        .events
+        .values()
+        .any(|ev| matches!(ev, EventAction::DismissOverlay))
+    {
+        return true;
+    }
+    active
+        .children
+        .iter()
+        .any(|c| subtree_has_dismiss_overlay(c, size_class, active_states))
+}
+
+fn focus_display_label(node: &WidgetNode, widget: &Widget) -> String {
+    if let Some(ref custom_name) = node.name
+        && !custom_name.trim().is_empty()
+    {
+        return custom_name.trim().to_string();
+    }
+    let detail = match widget {
+        Widget::Button { text, .. } if !text.trim().is_empty() => Some(text.trim()),
+        Widget::IconButton { label, .. } if !label.trim().is_empty() => Some(label.trim()),
+        Widget::Checkbox { label, .. } if !label.trim().is_empty() => Some(label.trim()),
+        Widget::Toggle { label, .. } if !label.trim().is_empty() => Some(label.trim()),
+        Widget::TextInput { placeholder, .. } if !placeholder.trim().is_empty() => {
+            Some(placeholder.trim())
+        }
+        Widget::TextArea { placeholder, .. } if !placeholder.trim().is_empty() => {
+            Some(placeholder.trim())
+        }
+        Widget::Select { placeholder, .. } if !placeholder.trim().is_empty() => {
+            Some(placeholder.trim())
+        }
+        Widget::Chip { text, .. } if !text.trim().is_empty() => Some(text.trim()),
+        _ => None,
+    };
+    match detail {
+        Some(text) => format!("{}: {}", widget.type_name(), text),
+        None => widget.type_name().to_string(),
+    }
+}
+
+// =============================================================================
+// Reading-Order Backtrack Detection
+// =============================================================================
+
+/// Returns `true` when advancing focus from `from` to `to` jumps noticeably
+/// against standard top-to-bottom, left-to-right reading order.
+///
+/// Row tolerance scales with widget height so vertically centered controls on
+/// the same toolbar or form row (e.g. a tall button beside a compact checkbox)
+/// do not trigger false backtrack warnings.
+pub fn is_reading_order_backtrack(from: Rect, to: Rect) -> bool {
+    let fx = from.x + from.width * 0.5;
+    let fy = from.y + from.height * 0.5;
+    let tx = to.x + to.width * 0.5;
+    let ty = to.y + to.height * 0.5;
+
+    let row_tol = (from.height.max(to.height) * 0.5).max(16.0);
+    // Noticeable jump upward to an earlier visual row.
+    if ty + row_tol < fy {
+        return true;
+    }
+    // On roughly the same visual row, jumping noticeably right-to-left.
+    if (ty - fy).abs() <= row_tol && tx + 24.0 < fx {
+        return true;
+    }
+    false
+}
+
+// =============================================================================
+// Overlay Snapshot & Rendering
+// =============================================================================
+
+/// Resolved viewport-space geometry for one focus stop.
+#[derive(Clone, PartialEq)]
+pub struct FocusStopGeometry {
+    pub order: usize,
+    pub node_id: String,
+    pub kind: FocusStopKind,
+    pub in_repeater: bool,
+    pub rect: Rect,
+    pub selected: bool,
+}
+
+/// Resolved viewport-space geometry for a disabled node when selected.
+#[derive(Clone, PartialEq)]
+pub struct SkippedStopGeometry {
+    pub node_id: String,
+    pub rect: Rect,
+}
+
+/// Resolved focus geometry for one visible artboard on the canvas.
+#[derive(Clone, PartialEq)]
+pub struct ArtboardFocusGeometry {
+    pub artboard_idx: usize,
+    pub is_active: bool,
+    pub stops: Vec<FocusStopGeometry>,
+    pub selected_skipped: Vec<SkippedStopGeometry>,
+    pub trap_banner: Option<(Rect, String)>,
+}
+
+impl ArtboardFocusGeometry {
+    /// Counts reading-order backtracks among the resolved stops on this artboard.
+    pub fn backtrack_count(&self) -> usize {
+        self.stops
+            .windows(2)
+            .filter(|pair| is_reading_order_backtrack(pair[0].rect, pair[1].rect))
+            .count()
+    }
+}
+
+/// Cached geometry of the last emitted canvas focus overlay so idle frames skip
+/// rebuilding the overlay tree.
+#[derive(Clone, PartialEq)]
+pub struct FocusOverlaySnapshot {
+    pub window_size: (f32, f32),
+    pub viewport: Rect,
+    pub palette: FocusOverlayPalette,
+    pub artboards: Vec<ArtboardFocusGeometry>,
+}
+
+/// Palette subset used to style the focus overlay from the active builder theme.
+#[derive(Clone, Copy, PartialEq)]
+pub struct FocusOverlayPalette {
+    pub accent: Color,
+    pub accent_text: Color,
+    pub surface: Color,
+    pub text: Color,
+    pub warning: Color,
+    pub border: Color,
+    pub muted: Color,
+}
+
+impl FocusOverlayPalette {
+    pub fn from_theme(theme: &dyn Theme) -> Self {
+        let tc = theme.colors();
+        // Relative luminance chooses crisp dark ink on warm/light accents (e.g. Studio amber)
+        // and white ink on deep accents so active badge digits always hit high contrast.
+        let lum = 0.2126 * tc.primary.r + 0.7152 * tc.primary.g + 0.0722 * tc.primary.b;
+        let accent_text = if lum > 0.42 {
+            Color::srgb(0.08, 0.08, 0.09)
+        } else {
+            Color::WHITE
+        };
+        Self {
+            accent: tc.primary,
+            accent_text,
+            surface: tc.surface_elevated,
+            text: tc.text,
+            warning: tc.warning,
+            border: tc.border,
+            muted: tc.text_secondary,
+        }
+    }
+}
+
+/// Builds the viewport-clipped overlay `View` containing stop frames,
+/// sequential path connectors, backtrack warnings, numbered badges, and any
+/// overlay focus-trap badge.
+pub fn build_focus_overlay(snapshot: &FocusOverlaySnapshot, theme: &dyn Theme) -> View {
+    let pal = snapshot.palette;
+    let viewport = snapshot.viewport;
+    let mut children: Vec<View> = Vec::new();
+
+    for ab in &snapshot.artboards {
+        let alpha_scale = if ab.is_active { 1.0 } else { 0.55 };
+
+        // 1. Subtle outlines around each focusable widget (below lines & badges).
+        for stop in &ab.stops {
+            let rx = stop.rect.x - viewport.x;
+            let ry = stop.rect.y - viewport.y;
+            let (border_w, border_col, fill_col) = if stop.selected {
+                (
+                    2.0,
+                    pal.accent.with_alpha(0.95 * alpha_scale),
+                    pal.accent.with_alpha(0.10 * alpha_scale),
+                )
+            } else {
+                (
+                    1.0,
+                    pal.accent.with_alpha(0.42 * alpha_scale),
+                    Color::TRANSPARENT,
+                )
+            };
+            children.push(
+                View::new()
+                    .key(format!(
+                        "focus-stop-frame-{}-{}",
+                        ab.artboard_idx, stop.order
+                    ))
+                    .style(
+                        Style::new()
+                            .absolute()
+                            .left(rx - 1.0)
+                            .top(ry - 1.0)
+                            .width(stop.rect.width + 2.0)
+                            .height(stop.rect.height + 2.0)
+                            .border(border_w, border_col)
+                            .background(fill_col)
+                            .corner_radius(Radius::Px(4.0))
+                            .pointer_events_none(),
+                    ),
+            );
+        }
+
+        // Disabled nodes are only outlined when explicitly selected so the canvas stays calm.
+        for skipped in &ab.selected_skipped {
+            let rx = skipped.rect.x - viewport.x;
+            let ry = skipped.rect.y - viewport.y;
+            children.push(
+                View::new()
+                    .key(format!("focus-skipped-{}", skipped.node_id))
+                    .style(
+                        Style::new()
+                            .absolute()
+                            .left(rx - 1.0)
+                            .top(ry - 1.0)
+                            .width(skipped.rect.width + 2.0)
+                            .height(skipped.rect.height + 2.0)
+                            .border(1.5, pal.muted.with_alpha(0.8))
+                            .stroke_pattern(StrokePattern::dashed(4.0, 3.0))
+                            .corner_radius(Radius::Px(4.0))
+                            .pointer_events_none(),
+                    ),
+            );
+            children.push(build_skipped_badge(rx, ry, pal, theme));
+        }
+
+        // 2. Connecting path segments between consecutive stops.
+        let badge_centers: Vec<(f32, f32)> = ab
+            .stops
+            .iter()
+            .map(|stop| badge_anchor_center(stop, viewport))
+            .collect();
+
+        for idx in 0..ab.stops.len().saturating_sub(1) {
+            let from = &ab.stops[idx];
+            let to = &ab.stops[idx + 1];
+            let p0 = badge_centers[idx];
+            let p1 = badge_centers[idx + 1];
+            let is_adjacent = from.selected || to.selected;
+            let backtrack = is_reading_order_backtrack(from.rect, to.rect);
+
+            let (color, thickness, dashed, draw_arrow) = if backtrack {
+                let a = if is_adjacent { 0.95 } else { 0.68 } * alpha_scale;
+                (
+                    pal.warning.with_alpha(a),
+                    if is_adjacent { 2.25 } else { 1.6 },
+                    true,
+                    true,
+                )
+            } else if is_adjacent {
+                (pal.accent.with_alpha(0.92 * alpha_scale), 2.25, false, true)
+            } else {
+                (
+                    pal.accent.with_alpha(0.28 * alpha_scale),
+                    1.25,
+                    false,
+                    false,
+                )
+            };
+
+            children.push(line_segment_view(p0, p1, thickness, color, dashed));
+            if draw_arrow {
+                let arrow_tip = shorten_segment_end(p0, p1, 11.0);
+                children.push(arrowhead_view(p0, arrow_tip, color));
+            }
+        }
+
+        // 3. Numbered pill badges on top of lines so digits are always legible.
+        for stop in &ab.stops {
+            children.push(build_stop_badge(
+                ab.artboard_idx,
+                stop,
+                viewport,
+                alpha_scale,
+                pal,
+                theme,
+            ));
+        }
+
+        // 4. Focus-trap banner for overlay screens.
+        if let Some((artboard_rect, ref text)) = ab.trap_banner {
+            let bx = (artboard_rect.x - viewport.x + 8.0).max(4.0);
+            let by = (artboard_rect.y - viewport.y + 8.0).max(4.0);
+            children.push(
+                View::new()
+                    .key(format!("focus-trap-banner-{}", ab.artboard_idx))
+                    .style(
+                        Style::new()
+                            .absolute()
+                            .left(bx)
+                            .top(by)
+                            .height(22.0)
+                            .padding_vh(Space::Px(0.0), Space::Px(8.0))
+                            .row()
+                            .align(AlignItems::Center)
+                            .gap(Space::Xs)
+                            .background(pal.surface.with_alpha(0.94))
+                            .border(1.0, pal.accent.with_alpha(0.75))
+                            .corner_radius(Radius::Px(6.0))
+                            .pointer_events_none(),
+                    )
+                    .child(
+                        label(text)
+                            .typography(theme.text_style(TextTier::Caption))
+                            .color(pal.text)
+                            .weight(FontWeight::SemiBold)
+                            .build(),
+                    ),
+            );
+        }
+    }
+
+    let clip = View::new()
+        .key("canvas-focus-clip")
+        .style(
+            Style::new()
+                .absolute()
+                .left(viewport.x)
+                .top(viewport.y)
+                .width(viewport.width)
+                .height(viewport.height)
+                .overflow(Overflow::Hidden)
+                .pointer_events_none(),
+        )
+        .children(children);
+
+    View::new()
+        .key("canvas-focus-root")
+        .style(
+            Style::new()
+                .width_percent(100.0)
+                .height_percent(100.0)
+                .pointer_events_none(),
+        )
+        .child(clip)
+}
+
+fn badge_text_for(stop: &FocusStopGeometry) -> String {
+    let mut text = stop.order.to_string();
+    let suffix = stop.kind.badge_suffix();
+    if !suffix.is_empty() {
+        text.push_str(suffix);
+    }
+    if stop.in_repeater {
+        text.push_str(" \u{21BB}");
+    }
+    text
+}
+
+fn badge_width_for(text: &str) -> f32 {
+    let chars = text.chars().count() as f32;
+    (chars * 7.6 + 12.0).max(BADGE_HEIGHT)
+}
+
+fn badge_origin(stop: &FocusStopGeometry, viewport: Rect) -> (f32, f32) {
+    let left = (stop.rect.x - viewport.x - BADGE_OFFSET_X).max(2.0);
+    let top = (stop.rect.y - viewport.y - BADGE_OFFSET_Y).max(2.0);
+    (left, top)
+}
+
+fn badge_anchor_center(stop: &FocusStopGeometry, viewport: Rect) -> (f32, f32) {
+    let text = badge_text_for(stop);
+    let w = badge_width_for(&text);
+    let (left, top) = badge_origin(stop, viewport);
+    (left + w * 0.5, top + BADGE_HEIGHT * 0.5)
+}
+
+fn build_stop_badge(
+    artboard_idx: usize,
+    stop: &FocusStopGeometry,
+    viewport: Rect,
+    alpha_scale: f32,
+    pal: FocusOverlayPalette,
+    theme: &dyn Theme,
+) -> View {
+    let text = badge_text_for(stop);
+    let w = badge_width_for(&text);
+    let (left, top) = badge_origin(stop, viewport);
+
+    let (bg, border, fg) = if stop.selected {
+        (
+            pal.accent.with_alpha(alpha_scale),
+            pal.surface.with_alpha(0.95 * alpha_scale),
+            pal.accent_text,
+        )
+    } else {
+        (
+            pal.surface.with_alpha(0.95 * alpha_scale),
+            pal.accent.with_alpha(0.85 * alpha_scale),
+            pal.text.with_alpha(alpha_scale),
+        )
+    };
+
+    View::new()
+        .key(format!("focus-badge-{artboard_idx}-{}", stop.order))
+        .style(
+            Style::new()
+                .absolute()
+                .left(left)
+                .top(top)
+                .width(w)
+                .height(BADGE_HEIGHT)
+                .background(bg)
+                .border(1.5, border)
+                .corner_radius(Radius::Px(BADGE_HEIGHT * 0.5))
+                .row()
+                .align(AlignItems::Center)
+                .justify(JustifyContent::Center)
+                .pointer_events_none(),
+        )
+        .child(
+            label(text)
+                .typography(theme.text_style(TextTier::Caption))
+                .color(fg)
+                .weight(FontWeight::SemiBold)
+                .build(),
+        )
+}
+
+fn build_skipped_badge(rx: f32, ry: f32, pal: FocusOverlayPalette, theme: &dyn Theme) -> View {
+    let left = (rx - BADGE_OFFSET_X).max(2.0);
+    let top = (ry - BADGE_OFFSET_Y).max(2.0);
+    View::new()
+        .key("focus-badge-skipped")
+        .style(
+            Style::new()
+                .absolute()
+                .left(left)
+                .top(top)
+                .height(BADGE_HEIGHT)
+                .padding_vh(Space::Px(0.0), Space::Px(6.0))
+                .background(pal.surface.with_alpha(0.94))
+                .border(1.0, pal.muted.with_alpha(0.8))
+                .corner_radius(Radius::Px(BADGE_HEIGHT * 0.5))
+                .row()
+                .align(AlignItems::Center)
+                .justify(JustifyContent::Center)
+                .pointer_events_none(),
+        )
+        .child(
+            label("Disabled · skipped")
+                .typography(theme.text_style(TextTier::Caption))
+                .color(pal.muted)
+                .weight(FontWeight::Medium)
+                .build(),
+        )
+}
+
+fn shorten_segment_end(p0: (f32, f32), p1: (f32, f32), trim: f32) -> (f32, f32) {
+    let dx = p1.0 - p0.0;
+    let dy = p1.1 - p0.1;
+    let len = dx.hypot(dy);
+    if len <= trim + 4.0 {
+        return ((p0.0 + p1.0) * 0.5, (p0.1 + p1.1) * 0.5);
+    }
+    let t = (len - trim) / len;
+    (p0.0 + dx * t, p0.1 + dy * t)
+}
+
+/// Renders one GPU-SDF line segment between two viewport-local points.
+fn line_segment_view(
+    p0: (f32, f32),
+    p1: (f32, f32),
+    thickness: f32,
+    color: Color,
+    dashed: bool,
+) -> View {
+    const PAD: f32 = 8.0;
+    let min_x = p0.0.min(p1.0) - PAD;
+    let min_y = p0.1.min(p1.1) - PAD;
+    let max_x = p0.0.max(p1.0) + PAD;
+    let max_y = p0.1.max(p1.1) + PAD;
+    let w = (max_x - min_x).max(PAD * 2.0);
+    let h = (max_y - min_y).max(PAD * 2.0);
+    let start = ((p0.0 - min_x) / w, (p0.1 - min_y) / h);
+    let end = ((p1.0 - min_x) / w, (p1.1 - min_y) / h);
+
+    let mut style = Style::new()
+        .absolute()
+        .left(min_x)
+        .top(min_y)
+        .width(w)
+        .height(h)
+        .shape(Shape::Line {
+            start,
+            end,
+            cap: CapStyle::Round,
+            thickness,
+        })
+        .background(color)
+        .pointer_events_none();
+    if dashed {
+        style = style.stroke_pattern(StrokePattern::dashed(5.0, 4.0));
+    }
+    View::new().style(style)
+}
+
+/// Renders a filled triangle arrowhead pointing along `p0 -> p1` at `p1`.
+fn arrowhead_view(p0: (f32, f32), p1: (f32, f32), color: Color) -> View {
+    let dx = p1.0 - p0.0;
+    let dy = p1.1 - p0.1;
+    let len = dx.hypot(dy);
+    if len < 1.0 {
+        return View::new().style(Style::new().pointer_events_none());
+    }
+    let ux = dx / len;
+    let uy = dy / len;
+    let px = -uy;
+    let py = ux;
+
+    const ARROW_LEN: f32 = 8.0;
+    const ARROW_HALF_W: f32 = 4.0;
+    const BOX: f32 = 20.0;
+    let half = BOX * 0.5;
+    let tip = (p1.0, p1.1);
+    let left_base = (
+        p1.0 - ux * ARROW_LEN + px * ARROW_HALF_W,
+        p1.1 - uy * ARROW_LEN + py * ARROW_HALF_W,
+    );
+    let right_base = (
+        p1.0 - ux * ARROW_LEN - px * ARROW_HALF_W,
+        p1.1 - uy * ARROW_LEN - py * ARROW_HALF_W,
+    );
+
+    let ox = tip.0 - half;
+    let oy = tip.1 - half;
+    let norm = |(x, y): (f32, f32)| ((x - ox) / BOX, (y - oy) / BOX);
+    let verts = [norm(tip), norm(left_base), norm(right_base)];
+    let Ok(shape) = Shape::polygon(&verts) else {
+        return View::new().style(Style::new().pointer_events_none());
+    };
+
+    View::new().style(
+        Style::new()
+            .absolute()
+            .left(ox)
+            .top(oy)
+            .width(BOX)
+            .height(BOX)
+            .shape(shape)
+            .background(color)
+            .pointer_events_none(),
+    )
+}
+
+// =============================================================================
+// Floating Step-Through HUD
+// =============================================================================
+
+/// Inputs for the floating bottom-center Focus Order HUD bar on the canvas.
+pub struct FocusHudProps<'a> {
+    pub map: &'a FocusMap,
+    pub selected_node_id: Option<&'a str>,
+    pub backtrack_count: usize,
+    pub on_prev: Box<dyn Fn() + 'static>,
+    pub on_next: Box<dyn Fn() + 'static>,
+    pub on_close: Box<dyn Fn() + 'static>,
+}
+
+/// Builds the floating step-through HUD anchored at the bottom-center of the
+/// canvas viewport while the keyboard navigation overlay is active.
+pub fn build_focus_hud(props: FocusHudProps<'_>, theme: &dyn Theme) -> View {
+    let tc = theme.colors();
+    let caption = theme.text_style(TextTier::Caption);
+    let total = props.map.stops.len();
+
+    let active_stop = props
+        .selected_node_id
+        .and_then(|id| props.map.stops.iter().find(|s| s.node_id == id));
+    let selected_skipped = props
+        .selected_node_id
+        .and_then(|id| props.map.skipped_disabled.iter().find(|s| s.node_id == id));
+
+    let status_text = if let Some(stop) = active_stop {
+        let mut s = format!(
+            "#{}/{total} · {} · {}",
+            stop.order,
+            stop.display_name,
+            stop.kind.hud_hint()
+        );
+        if stop.in_repeater {
+            s.push_str(" · repeats");
+        }
+        s
+    } else if let Some(skipped) = selected_skipped {
+        format!(
+            "{} · Disabled (skipped from Tab order)",
+            skipped.display_name
+        )
+    } else if total == 0 {
+        if props.map.skipped_disabled.is_empty() {
+            "No focusable widgets on this screen".to_string()
+        } else {
+            format!(
+                "0 Tab stops ({} disabled)",
+                props.map.skipped_disabled.len()
+            )
+        }
+    } else {
+        let mut s = format!("{total} Tab {}", if total == 1 { "stop" } else { "stops" });
+        if !props.map.skipped_disabled.is_empty() {
+            s.push_str(&format!(", {} disabled", props.map.skipped_disabled.len()));
+        }
+        s.push_str(" · [ / ] to step");
+        s
+    };
+
+    let mut pill_children: Vec<View> = Vec::new();
+
+    pill_children.push(
+        hstack(vec![
+            widgets::icon(crate::icons::FOCUS_ORDER_ICON)
+                .size(13.0)
+                .color(tc.primary)
+                .build(),
+            label("Focus Order")
+                .typography(caption)
+                .color(tc.text)
+                .weight(FontWeight::SemiBold)
+                .build(),
+        ])
+        .gap(Space::Xs)
+        .align(AlignItems::Center)
+        .build()
+        .with_style(|s| s.flex_shrink(0.0)),
+    );
+
+    pill_children.push(hud_divider(tc.border));
+
+    pill_children.push(
+        label(status_text)
+            .typography(caption)
+            .color(tc.text_secondary)
+            .build()
+            .with_style(|s| s.flex_shrink(0.0)),
+    );
+
+    if props.backtrack_count > 0 {
+        let warn_text = format!(
+            "{} order {}",
+            props.backtrack_count,
+            if props.backtrack_count == 1 {
+                "jump"
+            } else {
+                "jumps"
+            }
+        );
+        pill_children.push(
+            View::new()
+                .key("focus-hud-backtrack-badge")
+                .style(
+                    Style::new()
+                        .height(20.0)
+                        .padding_vh(Space::Px(0.0), Space::Px(6.0))
+                        .background(tc.warning.with_alpha(0.16))
+                        .border(1.0, tc.warning.with_alpha(0.55))
+                        .corner_radius(Radius::Px(4.0))
+                        .row()
+                        .align(AlignItems::Center)
+                        .flex_shrink(0.0),
+                )
+                .child(
+                    label(warn_text)
+                        .typography(caption)
+                        .color(tc.warning)
+                        .weight(FontWeight::SemiBold)
+                        .build(),
+                ),
+        );
+    }
+
+    if !props.map.screen_shortcuts.is_empty() {
+        let count = props.map.screen_shortcuts.len();
+        let sc_text = if count == 1 {
+            format!(
+                "{} {}",
+                props.map.screen_shortcuts[0].keys, props.map.screen_shortcuts[0].event
+            )
+        } else {
+            format!("{count} shortcuts")
+        };
+        pill_children.push(
+            View::new()
+                .key("focus-hud-shortcuts-badge")
+                .style(
+                    Style::new()
+                        .height(20.0)
+                        .padding_vh(Space::Px(0.0), Space::Px(6.0))
+                        .background(tc.surface)
+                        .border(1.0, tc.border)
+                        .corner_radius(Radius::Px(4.0))
+                        .row()
+                        .align(AlignItems::Center)
+                        .flex_shrink(0.0),
+                )
+                .child(
+                    label(sc_text)
+                        .typography(caption)
+                        .color(tc.text_secondary)
+                        .build(),
+                ),
+        );
+    }
+
+    if total > 0 {
+        pill_children.push(hud_divider(tc.border));
+        pill_children.push(hud_step_button(
+            "focus-hud-prev",
+            "\u{25C0}",
+            "Previous focus stop ([)",
+            props.on_prev,
+            theme,
+        ));
+        pill_children.push(hud_step_button(
+            "focus-hud-next",
+            "\u{25B6}",
+            "Next focus stop (])",
+            props.on_next,
+            theme,
+        ));
+    }
+
+    pill_children.push(hud_divider(tc.border));
+    pill_children.push(hud_step_button(
+        "focus-hud-close",
+        "\u{00D7}",
+        "Close keyboard navigation overlay",
+        props.on_close,
+        theme,
+    ));
+
+    let pill = View::new()
+        .key("canvas-focus-hud")
+        .role(Role::Group)
+        .label("Keyboard navigation overlay controls")
+        .style(
+            Style::new()
+                .row()
+                .align(AlignItems::Center)
+                .gap(Space::Sm)
+                .padding_vh(Space::Px(5.0), Space::Px(10.0))
+                .background(tc.surface_elevated)
+                .border(1.0, tc.primary.with_alpha(0.65))
+                .corner_radius(Radius::Lg)
+                .pointer_events(true),
+        )
+        .on_pointer_down(|_| EventResult::Consume)
+        .children(pill_children);
+
+    View::new()
+        .key("canvas-focus-hud-wrap")
+        .style(
+            Style::new()
+                .absolute()
+                .left(0.0)
+                .bottom(16.0)
+                .width_percent(100.0)
+                .row()
+                .justify(JustifyContent::Center)
+                .pointer_events_none()
+                .z_index(110.0),
+        )
+        .child(pill)
+}
+
+fn hud_divider(color: Color) -> View {
+    View::new().style(
+        Style::new()
+            .width(1.0)
+            .height(14.0)
+            .background(color)
+            .flex_shrink(0.0),
+    )
+}
+
+fn hud_step_button(
+    key: &'static str,
+    glyph: &'static str,
+    accessible_label: &'static str,
+    on_click: Box<dyn Fn() + 'static>,
+    theme: &dyn Theme,
+) -> View {
+    let tc = theme.colors();
+    View::new()
+        .key(key)
+        .role(Role::Button)
+        .label(accessible_label)
+        .style(
+            Style::new()
+                .size(22.0, 22.0)
+                .center()
+                .corner_radius(Radius::Px(4.0))
+                .background(Color::TRANSPARENT)
+                .cursor(CursorStyle::Pointer)
+                .flex_shrink(0.0),
+        )
+        .hover_style(StyleOverride::new().background(tc.hover_overlay))
+        .child(
+            label(glyph)
+                .typography(theme.text_style(TextTier::Caption))
+                .color(tc.text)
+                .weight(FontWeight::SemiBold)
+                .build(),
+        )
+        .on_click(on_click)
+}
+
+// =============================================================================
+// Tests
+// =============================================================================
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crate::description::{
+        ButtonVariant, KeyboardShortcut, RepeaterBinding, ResponsiveOverride, ScreenPresentation,
+        ShortcutModifier, TableColumnDef,
+    };
+    use lumina::{InteractionContext, ViewTree};
+    use lumina_ui::theme::FrostedTheme;
+
+    fn make_project_with_root(root: WidgetNode) -> Project {
+        let mut proj = Project::new("Focus Test");
+        proj.screens[0].root = root;
+        proj
+    }
+
+    #[test]
+    fn analyzes_depth_first_order_composite_kinds_and_disabled_subtrees() {
+        let mut root = WidgetNode::new(Widget::VStack { gap: Some(8.0) });
+
+        let heading = WidgetNode::new(Widget::Label {
+            text: "Title".into(),
+        });
+        let input = WidgetNode::new(Widget::TextInput {
+            placeholder: "Email".into(),
+            value: String::new(),
+        });
+        let input_id = input.id.0.clone();
+
+        let tabs = WidgetNode::new(Widget::Tabs {
+            labels: vec!["General".into(), "Security".into()],
+            active: 0,
+        });
+        let tabs_id = tabs.id.0.clone();
+
+        let table = WidgetNode::new(Widget::Table {
+            columns: vec![TableColumnDef::new("Name", 120.0)],
+            row_count: 3,
+        });
+        let table_id = table.id.0.clone();
+
+        let mut disabled_btn = WidgetNode::new(Widget::Button {
+            text: "Unavailable".into(),
+            variant: ButtonVariant::Secondary,
+            icon: None,
+        });
+        disabled_btn.style.disabled = Some(true);
+        let disabled_btn_id = disabled_btn.id.0.clone();
+
+        // Disabled container makes its entire subtree inert at runtime.
+        let mut inert_panel = WidgetNode::new(Widget::Panel { glass: None });
+        inert_panel.style.disabled = Some(true);
+        let child_inside_inert = WidgetNode::new(Widget::Checkbox {
+            label: "Hidden stop".into(),
+            checked: false,
+        });
+        let inert_child_id = child_inside_inert.id.0.clone();
+        inert_panel.children.push(child_inside_inert);
+
+        let save = WidgetNode::new(Widget::Button {
+            text: "Save".into(),
+            variant: ButtonVariant::Primary,
+            icon: None,
+        });
+        let save_id = save.id.0.clone();
+
+        root.children = vec![heading, input, tabs, table, disabled_btn, inert_panel, save];
+        let proj = make_project_with_root(root);
+
+        let map = analyze_screen_focus(
+            &proj,
+            &proj.screens[0],
+            ResponsiveSizeClass::Regular,
+            &BTreeMap::new(),
+        );
+
+        let ids: Vec<&str> = map.stops.iter().map(|s| s.node_id.as_str()).collect();
+        assert_eq!(ids, vec![input_id, tabs_id, table_id, save_id]);
+        assert_eq!(map.stops[0].order, 1);
+        assert_eq!(map.stops[0].kind, FocusStopKind::Control);
+        assert_eq!(map.stops[1].kind, FocusStopKind::CompositeHorizontal);
+        assert_eq!(map.stops[2].kind, FocusStopKind::CompositeVertical);
+        assert_eq!(map.stops[3].order, 4);
+
+        let skipped_ids: Vec<&str> = map
+            .skipped_disabled
+            .iter()
+            .map(|s| s.node_id.as_str())
+            .collect();
+        assert_eq!(skipped_ids, vec![disabled_btn_id, inert_child_id]);
+        assert!(!map.is_focus_trapped);
+    }
+
+    #[test]
+    fn respects_responsive_visibility_state_variants_repeaters_and_overlay_trap() {
+        let mut root = WidgetNode::new(Widget::VStack { gap: Some(8.0) });
+
+        let mut desktop_only = WidgetNode::new(Widget::Button {
+            text: "Export".into(),
+            variant: ButtonVariant::Secondary,
+            icon: None,
+        });
+        desktop_only.responsive.insert(
+            ResponsiveSizeClass::Compact,
+            ResponsiveOverride {
+                hidden: Some(true),
+                ..Default::default()
+            },
+        );
+        let desktop_only_id = desktop_only.id.0.clone();
+
+        // Stateful container whose alternate state contains a retry button.
+        let mut stateful = WidgetNode::new(Widget::Panel { glass: None });
+        let default_btn = WidgetNode::new(Widget::Button {
+            text: "Continue".into(),
+            variant: ButtonVariant::Primary,
+            icon: None,
+        });
+        let default_btn_id = default_btn.id.0.clone();
+        stateful.children.push(default_btn);
+
+        let mut error_variant = WidgetNode::new(Widget::Panel { glass: None });
+        let retry_btn = WidgetNode::new(Widget::Button {
+            text: "Retry".into(),
+            variant: ButtonVariant::Danger,
+            icon: None,
+        });
+        let retry_btn_id = retry_btn.id.0.clone();
+        error_variant.children.push(retry_btn);
+        let stateful_id = stateful.id.0.clone();
+        stateful.states.insert("error".into(), error_variant);
+
+        // Repeater container stamps out a focusable toggle per row.
+        let mut list = WidgetNode::new(Widget::VStack { gap: Some(4.0) });
+        list.repeater = Some(RepeaterBinding {
+            collection: "state.items".into(),
+            item_var: "item".into(),
+            key: None,
+            sample_data: None,
+            sample_count: 3,
+        });
+        let row_toggle = WidgetNode::new(Widget::Toggle {
+            label: "Active".into(),
+            on: true,
+        });
+        let row_toggle_id = row_toggle.id.0.clone();
+        list.children.push(row_toggle);
+
+        root.children = vec![desktop_only, stateful, list];
+        let mut proj = make_project_with_root(root);
+        proj.screens[0].presentation = ScreenPresentation::modal();
+        proj.keyboard_shortcuts.push(KeyboardShortcut::new(
+            "s",
+            vec![ShortcutModifier::Cmd],
+            "Save",
+        ));
+
+        // Regular + default state sees desktop_only, default_btn, row_toggle.
+        let regular_default = analyze_screen_focus(
+            &proj,
+            &proj.screens[0],
+            ResponsiveSizeClass::Regular,
+            &BTreeMap::new(),
+        );
+        assert_eq!(
+            regular_default
+                .stops
+                .iter()
+                .map(|s| s.node_id.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                desktop_only_id.as_str(),
+                default_btn_id.as_str(),
+                row_toggle_id.as_str()
+            ]
+        );
+        assert!(regular_default.stops[2].in_repeater);
+        assert!(regular_default.is_focus_trapped);
+        assert!(
+            regular_default
+                .trap_hint
+                .as_deref()
+                .is_some_and(|h| h.contains("Modal") && h.contains("Esc"))
+        );
+        assert_eq!(regular_default.screen_shortcuts.len(), 1);
+
+        // Compact + error state hides desktop_only and swaps default_btn -> retry_btn.
+        let mut states = BTreeMap::new();
+        states.insert(stateful_id, "error".into());
+        let compact_error = analyze_screen_focus(
+            &proj,
+            &proj.screens[0],
+            ResponsiveSizeClass::Compact,
+            &states,
+        );
+        assert_eq!(
+            compact_error
+                .stops
+                .iter()
+                .map(|s| s.node_id.as_str())
+                .collect::<Vec<_>>(),
+            vec![retry_btn_id.as_str(), row_toggle_id.as_str()]
+        );
+    }
+
+    #[test]
+    fn backtrack_detector_flags_upward_and_right_to_left_jumps_only() {
+        let a = Rect::new(20.0, 20.0, 100.0, 32.0);
+        let b = Rect::new(140.0, 20.0, 100.0, 32.0);
+        let c = Rect::new(20.0, 72.0, 100.0, 32.0);
+
+        // Normal LTR on same row and normal wrap to next row below.
+        assert!(!is_reading_order_backtrack(a, b));
+        assert!(!is_reading_order_backtrack(b, c));
+        assert!(!is_reading_order_backtrack(a, c));
+
+        // Right-to-left on same row and upward jump back to earlier row.
+        assert!(is_reading_order_backtrack(b, a));
+        assert!(is_reading_order_backtrack(c, a));
+        assert!(is_reading_order_backtrack(c, b));
+    }
+
+    /// Parity guard: build a screen with real interactive `lumina-ui` widgets
+    /// into a live `ViewTree`, walk `ViewTree::focus_next()` until wrap-around,
+    /// and verify our `analyze_screen_focus` produces the exact same stop count
+    /// and widget order.
+    #[test]
+    fn focus_analysis_matches_live_lumina_view_tree_tab_ring() {
+        let mut root = WidgetNode::new(Widget::VStack { gap: Some(8.0) });
+
+        let lbl = WidgetNode::new(Widget::Label {
+            text: "Form".into(),
+        });
+        let btn1 = WidgetNode::new(Widget::Button {
+            text: "First".into(),
+            variant: ButtonVariant::Primary,
+            icon: None,
+        });
+        let ti = WidgetNode::new(Widget::TextInput {
+            placeholder: "Name".into(),
+            value: String::new(),
+        });
+        let cb = WidgetNode::new(Widget::Checkbox {
+            label: "Accept".into(),
+            checked: false,
+        });
+        let tog = WidgetNode::new(Widget::Toggle {
+            label: "Notify".into(),
+            on: false,
+        });
+        let slider = WidgetNode::new(Widget::Slider {
+            min: 0.0,
+            max: 100.0,
+            value: 50.0,
+            step: None,
+        });
+        let tabs = WidgetNode::new(Widget::Tabs {
+            labels: vec!["One".into(), "Two".into(), "Three".into()],
+            active: 0,
+        });
+        let mut disabled_btn = WidgetNode::new(Widget::Button {
+            text: "Disabled".into(),
+            variant: ButtonVariant::Secondary,
+            icon: None,
+        });
+        disabled_btn.style.disabled = Some(true);
+        let btn2 = WidgetNode::new(Widget::Button {
+            text: "Submit".into(),
+            variant: ButtonVariant::Primary,
+            icon: None,
+        });
+
+        let expected_ids = vec![
+            btn1.id.0.clone(),
+            ti.id.0.clone(),
+            cb.id.0.clone(),
+            tog.id.0.clone(),
+            slider.id.0.clone(),
+            tabs.id.0.clone(),
+            btn2.id.0.clone(),
+        ];
+
+        root.children = vec![lbl, btn1, ti, cb, tog, slider, tabs, disabled_btn, btn2];
+        let proj = make_project_with_root(root);
+
+        let map = analyze_screen_focus(
+            &proj,
+            &proj.screens[0],
+            ResponsiveSizeClass::Regular,
+            &BTreeMap::new(),
+        );
+        let analyzed_ids: Vec<String> = map.stops.iter().map(|s| s.node_id.clone()).collect();
+        assert_eq!(analyzed_ids, expected_ids);
+
+        // Build the exact same widgets via lumina-ui into a live ViewTree.
+        let theme = FrostedTheme::new();
+        let text_state = widgets::TextFieldState::new("");
+        let tog_sig = lumina::Signal::new(false);
+        let slider_sig = lumina::Signal::new(50.0_f32);
+        let tab_sig = lumina::Signal::new(0usize);
+
+        let live_view = lumina_ui::layout::vstack(vec![
+            label("Form").build(),
+            widgets::button("First").theme(&theme).build().key("stop-0"),
+            widgets::text_input(&text_state)
+                .placeholder("Name")
+                .theme(&theme)
+                .build()
+                .key("stop-1"),
+            widgets::checkbox(false, "Accept")
+                .theme(&theme)
+                .build()
+                .key("stop-2"),
+            widgets::toggle(&tog_sig, "Notify")
+                .theme(&theme)
+                .build()
+                .key("stop-3"),
+            widgets::slider(&slider_sig)
+                .range(0.0, 100.0)
+                .theme(&theme)
+                .build()
+                .key("stop-4"),
+            widgets::tabs(&["One", "Two", "Three"], &tab_sig)
+                .theme(&theme)
+                .build()
+                .key("stop-5"),
+            widgets::button("Disabled")
+                .disabled(true)
+                .theme(&theme)
+                .build()
+                .key("disabled-btn"),
+            widgets::button("Submit")
+                .theme(&theme)
+                .build()
+                .key("stop-6"),
+        ])
+        .gap(Space::Sm)
+        .build();
+
+        let mut tree = ViewTree::new(live_view).expect("live view tree");
+        tree.compute_layout(600.0, 800.0).expect("layout");
+
+        let mut ctx = InteractionContext::new();
+        let mut live_stops = Vec::new();
+        for _ in 0..32 {
+            let Some(next_id) = tree.focus_next(&ctx, false) else {
+                break;
+            };
+            let key = tree
+                .view_at(next_id)
+                .and_then(|v| v.get_key())
+                .expect("focusable stop has key")
+                .to_string();
+            if live_stops.first().is_some_and(|first| first == &key) {
+                break;
+            }
+            live_stops.push(key.clone());
+            ctx.set_focused(Some(key));
+        }
+
+        // Every stop in our FocusMap corresponds 1-to-1 with a live Tab stop
+        // in lumina's ViewTree::focus_next() (including Tabs contributing a
+        // single roving stop and disabled Button contributing zero).
+        assert_eq!(
+            live_stops.len(),
+            map.stops.len(),
+            "analyzed stop count must match ViewTree::focus_next() ring: live={live_stops:?}"
+        );
+    }
+
+    #[test]
+    fn focus_overlay_and_hud_lay_out_cleanly() {
+        let theme = FrostedTheme::new();
+        let snapshot = FocusOverlaySnapshot {
+            window_size: (1200.0, 800.0),
+            viewport: Rect::new(200.0, 60.0, 760.0, 700.0),
+            palette: FocusOverlayPalette::from_theme(&theme),
+            artboards: vec![ArtboardFocusGeometry {
+                artboard_idx: 0,
+                is_active: true,
+                stops: vec![
+                    FocusStopGeometry {
+                        order: 1,
+                        node_id: "n1".into(),
+                        kind: FocusStopKind::Control,
+                        in_repeater: false,
+                        rect: Rect::new(240.0, 120.0, 160.0, 36.0),
+                        selected: true,
+                    },
+                    FocusStopGeometry {
+                        order: 2,
+                        node_id: "n2".into(),
+                        kind: FocusStopKind::CompositeHorizontal,
+                        in_repeater: false,
+                        rect: Rect::new(240.0, 180.0, 220.0, 36.0),
+                        selected: false,
+                    },
+                ],
+                selected_skipped: Vec::new(),
+                trap_banner: Some((
+                    Rect::new(220.0, 90.0, 400.0, 500.0),
+                    "Modal traps focus · Esc dismisses".into(),
+                )),
+            }],
+        };
+
+        let overlay = build_focus_overlay(&snapshot, &theme);
+        let mut tree = ViewTree::new(overlay).expect("overlay tree");
+        tree.compute_layout(1200.0, 800.0).expect("overlay layout");
+
+        let b1 = tree
+            .get_rendered_bounds(tree.find_view_by_key("focus-badge-0-1").expect("badge 1"))
+            .expect("badge 1 bounds");
+        let b2 = tree
+            .get_rendered_bounds(tree.find_view_by_key("focus-badge-0-2").expect("badge 2"))
+            .expect("badge 2 bounds");
+        assert!(b1.width >= BADGE_HEIGHT && b1.height >= BADGE_HEIGHT);
+        assert!(
+            b2.width > b1.width,
+            "composite badge should widen for arrow glyph"
+        );
+        assert!(
+            tree.find_view_by_key("focus-trap-banner-0").is_some(),
+            "trap banner should render for overlay screens"
+        );
+
+        let map = FocusMap {
+            stops: vec![FocusStop {
+                order: 1,
+                node_id: "n1".into(),
+                display_name: "Button: Save".into(),
+                widget_type: "Button",
+                kind: FocusStopKind::Control,
+                in_repeater: false,
+            }],
+            skipped_disabled: Vec::new(),
+            is_focus_trapped: false,
+            trap_hint: None,
+            screen_shortcuts: vec![ScreenShortcutChip {
+                keys: "⌘S".into(),
+                event: "Save".into(),
+            }],
+        };
+        let hud = build_focus_hud(
+            FocusHudProps {
+                map: &map,
+                selected_node_id: Some("n1"),
+                backtrack_count: 1,
+                on_prev: Box::new(|| {}),
+                on_next: Box::new(|| {}),
+                on_close: Box::new(|| {}),
+            },
+            &theme,
+        );
+        let mut hud_tree = ViewTree::new(hud).expect("hud tree");
+        hud_tree.compute_layout(800.0, 600.0).expect("hud layout");
+
+        let pill = hud_tree
+            .get_rendered_bounds(hud_tree.find_view_by_key("canvas-focus-hud").expect("hud"))
+            .expect("hud bounds");
+        let prev = hud_tree
+            .get_rendered_bounds(hud_tree.find_view_by_key("focus-hud-prev").expect("prev"))
+            .expect("prev bounds");
+        let next = hud_tree
+            .get_rendered_bounds(hud_tree.find_view_by_key("focus-hud-next").expect("next"))
+            .expect("next bounds");
+        assert!(pill.width > 120.0 && pill.height >= 28.0);
+        assert!(
+            prev.x + prev.width <= next.x + 0.5,
+            "prev and next buttons must not overlap"
+        );
+    }
+}

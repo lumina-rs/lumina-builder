@@ -3231,6 +3231,13 @@ impl Workspace {
                 let c_out = self.canvas.clone();
                 let c_fit = self.canvas.clone();
                 let c_sel = self.canvas.clone();
+                let c_focus = self.canvas.clone();
+                let focus_on = self.canvas.focus_overlay.get();
+                let focus_menu_label = if focus_on {
+                    "Hide Keyboard Navigation Overlay"
+                } else {
+                    "Show Keyboard Navigation Overlay"
+                };
                 let ws_screens = self.clone();
                 let ws_flow = self.clone();
                 let ws_theme = self.clone();
@@ -3264,6 +3271,11 @@ impl Workspace {
                     menu_item("Live Preview")
                         .shortcut_opt(actions.shortcut(keybindings::CANVAS_PREVIEW))
                         .action(move || ws_preview.toggle_preview())
+                        .into(),
+                    menu_item(focus_menu_label)
+                        .shortcut_opt(actions.shortcut(keybindings::VIEW_FOCUS_OVERLAY))
+                        .disabled(not_screens)
+                        .action(move || c_focus.toggle_focus_overlay())
                         .into(),
                     menu_separator(),
                     menu_item("Zoom In")
@@ -4147,7 +4159,62 @@ impl Workspace {
             ));
         }
 
+        let focus_on = self.canvas.focus_overlay.get();
+        let focus_tip = keybindings::tooltip_with_shortcut(
+            "Keyboard navigation overlay",
+            actions,
+            keybindings::VIEW_FOCUS_OVERLAY,
+        );
+        let focus_overlay_btn = {
+            let color = if focus_on { tc.primary } else { tc.text };
+            let bg = if focus_on {
+                active_bg
+            } else {
+                lumina::Color::TRANSPARENT
+            };
+            let icon_view = icon(crate::icons::FOCUS_ORDER_ICON)
+                .size(icon_size)
+                .color(color)
+                .build();
+            let canvas = self.canvas.clone();
+            let btn = View::new()
+                .key("tb-focus-overlay-btn")
+                .style(
+                    Style::new()
+                        .width(btn_size)
+                        .height(btn_size)
+                        .center()
+                        .corner_radius(Radius::Px(btn_radius))
+                        .background(bg)
+                        .cursor(CursorStyle::Pointer),
+                )
+                .hover_style(StyleOverride::new().background(if focus_on {
+                    active_bg
+                } else {
+                    tc.hover_overlay
+                }))
+                .focused_style(
+                    StyleOverride::new()
+                        .outline(focus.width, tc.focus_ring)
+                        .outline_offset(focus.offset),
+                )
+                .child(icon_view)
+                .role(Role::Button)
+                .label("Keyboard navigation overlay")
+                .a11y_checked(focus_on)
+                .on_click(move || canvas.toggle_focus_overlay());
+            ToolbarItem::custom(
+                Tooltip::new(&focus_tip)
+                    .key("tb-focus-overlay")
+                    .trigger(btn)
+                    .placement(OverlayAlignment::Bottom)
+                    .build(),
+            )
+        };
+
         items.push(ToolbarItem::Spacer);
+        items.push(focus_overlay_btn);
+        items.push(ToolbarItem::Separator);
         items.push(guide_btn);
         items.push(ToolbarItem::Separator);
         items.push(preview_btn);

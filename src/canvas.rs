@@ -646,6 +646,16 @@ pub struct CanvasState {
 
     /// Shared live action registry for user-customizable shortcut display.
     pub actions: lumina_ui::ActionRegistry,
+
+    /// Whether the keyboard navigation / Tab-order canvas overlay is active.
+    pub focus_overlay: Signal<bool>,
+
+    /// Reading-order backtrack count resolved by `sync_focus_overlay` for the
+    /// active artboard so the floating HUD displays live jump warnings.
+    focus_backtracks: Signal<usize>,
+
+    /// Last rendered focus overlay geometry for skipping redundant rebuilds.
+    focus_overlay_cache: Rc<RefCell<Option<crate::focus_overlay::FocusOverlaySnapshot>>>,
 }
 
 impl CanvasState {
@@ -695,6 +705,9 @@ impl CanvasState {
             )),
             custom_widgets_revision: Signal::new(0),
             actions: crate::keybindings::default_registry(),
+            focus_overlay: Signal::new(false),
+            focus_backtracks: Signal::new(0),
+            focus_overlay_cache: Rc::new(RefCell::new(None)),
         }
     }
 
@@ -2269,6 +2282,8 @@ impl CanvasState {
         }
         if let Some(guide) = self.build_snap_guide_overlay() {
             vp_children.push(guide);
+        } else if let Some(focus_hud) = self.build_focus_hud_overlay() {
+            vp_children.push(focus_hud);
         }
         if let Some(drop_overlay) = self.build_file_drop_overlay() {
             vp_children.push(drop_overlay);
@@ -2292,6 +2307,118 @@ impl CanvasState {
         lumina_ui::record_build_phase("canvas:compose", compose_start.elapsed());
 
         composed
+    }
+
+    /// Floating step-through HUD anchored at bottom-center while the keyboard
+    /// navigation overlay is active.
+    #[inline(never)]
+    fn build_focus_hud_overlay(&self) -> Option<View> {
+        if !self.focus_overlay.get() {
+            return None;
+        }
+        let proj = self.project.get();
+        let screen_idx = self.active_screen.get();
+        let screen = proj.screens.get(screen_idx)?;
+        let size_class = if screen.is_overlay() {
+            proj.breakpoints.classify(screen.width)
+        } else {
+            let artboards = proj.effective_artboards(screen_idx);
+            let ab_idx = self
+                .active_artboard
+                .get()
+                .min(artboards.len().saturating_sub(1));
+            let w = artboards.get(ab_idx).map_or(screen.width, |a| a.width);
+            proj.breakpoints.classify(w)
+        };
+        let active_states = self.active_states.get();
+        let map =
+            crate::focus_overlay::analyze_screen_focus(&proj, screen, size_class, &active_states);
+        let sel = self.selection.get();
+        let selected_node_id = if sel.len() == 1 {
+            sel.iter().next().cloned()
+        } else {
+            None
+        };
+        let backtrack_count = self.focus_backtracks.get();
+        let theme = ThemeContext::current_theme();
+
+        let prev_canvas = self.clone();
+        let next_canvas = self.clone();
+        let close_canvas = self.clone();
+        Some(crate::focus_overlay::build_focus_hud(
+            crate::focus_overlay::FocusHudProps {
+                map: &map,
+                selected_node_id: selected_node_id.as_deref(),
+                backtrack_count,
+                on_prev: Box::new(move || prev_canvas.step_focus_stop(true)),
+                on_next: Box::new(move || next_canvas.step_focus_stop(false)),
+                on_close: Box::new(move || close_canvas.set_focus_overlay(false)),
+            },
+            &*theme,
+        ))
+    }
+
+    /// Toggles the canvas keyboard navigation / Tab-order overlay.
+    pub fn toggle_focus_overlay(&self) {
+        let next = !self.focus_overlay.get_untracked();
+        self.set_focus_overlay(next);
+    }
+
+    /// Sets whether the canvas keyboard navigation overlay is active.
+    pub fn set_focus_overlay(&self, enabled: bool) {
+        if self.focus_overlay.get_untracked() != enabled {
+            self.focus_overlay.set(enabled);
+        }
+        if !enabled && self.focus_backtracks.get_untracked() != 0 {
+            self.focus_backtracks.set(0);
+        }
+    }
+
+    /// Steps selection forward (`reverse == false`) or backward (`reverse == true`)
+    /// along the active screen's Tab order while wrapping at the ends.
+    pub fn step_focus_stop(&self, reverse: bool) {
+        let proj = self.project.get_untracked();
+        let screen_idx = self.active_screen.get_untracked();
+        let Some(screen) = proj.screens.get(screen_idx) else {
+            return;
+        };
+        let size_class = if screen.is_overlay() {
+            proj.breakpoints.classify(screen.width)
+        } else {
+            let artboards = proj.effective_artboards(screen_idx);
+            let ab_idx = self
+                .active_artboard
+                .get_untracked()
+                .min(artboards.len().saturating_sub(1));
+            let w = artboards.get(ab_idx).map_or(screen.width, |a| a.width);
+            proj.breakpoints.classify(w)
+        };
+        let active_states = self.active_states.get_untracked();
+        let map =
+            crate::focus_overlay::analyze_screen_focus(&proj, screen, size_class, &active_states);
+        if map.stops.is_empty() {
+            return;
+        }
+        let sel = self.selection.get_untracked();
+        let current_idx = if sel.len() == 1 {
+            sel.iter()
+                .next()
+                .and_then(|id| map.stops.iter().position(|s| s.node_id == *id))
+        } else {
+            None
+        };
+        let len = map.stops.len();
+        let next_idx = match (current_idx, reverse) {
+            (None, false) => 0,
+            (None, true) => len - 1,
+            (Some(i), false) => (i + 1) % len,
+            (Some(i), true) => (i + len - 1) % len,
+        };
+        let target_id = map.stops[next_idx].node_id.clone();
+        self.selection.update(|s| {
+            s.clear();
+            s.insert(target_id);
+        });
     }
 
     /// Floating pill shown at bottom-center while drag-resizing an artboard (§1.10).
@@ -3787,6 +3914,188 @@ impl CanvasState {
             tree.remove_overlay(SELECTION_OVERLAY_KEY);
         }
         self.selection_overlay_cache.borrow_mut().take();
+    }
+
+    /// Synchronizes the canvas keyboard navigation overlay layer against the
+    /// current laid-out widget bounds (called from `after_layout` alongside
+    /// [`Self::sync_selection_overlay`]).
+    pub fn sync_focus_overlay(&self, tree: &mut ViewTree) {
+        if !self.focus_overlay.get_untracked() {
+            self.clear_focus_overlay(tree);
+            return;
+        }
+        let Some(vp_id) = tree.find_view_by_key("canvas-viewport").or_else(|| {
+            tree.find_view_by_key("canvas-surface")
+                .and_then(|surface| tree.find_parent(surface))
+        }) else {
+            self.clear_focus_overlay(tree);
+            return;
+        };
+        let Some(viewport) = tree.get_rendered_bounds(vp_id) else {
+            self.clear_focus_overlay(tree);
+            return;
+        };
+
+        let proj = self.project.get_untracked();
+        let screen_idx = self.active_screen.get_untracked();
+        let Some(screen) = proj.screens.get(screen_idx) else {
+            self.clear_focus_overlay(tree);
+            return;
+        };
+
+        let active_states = self.active_states.get_untracked();
+        let sel = self.selection.get_untracked();
+
+        // Build per-artboard focus geometry so multi-artboard responsive views
+        // show each breakpoint's live Tab order side-by-side.
+        let artboard_specs: Vec<(usize, ResponsiveSizeClass, bool)> = if screen.is_overlay() {
+            vec![(0, proj.breakpoints.classify(screen.width), true)]
+        } else {
+            let artboards = proj.effective_artboards(screen_idx);
+            let active_ab = self
+                .active_artboard
+                .get_untracked()
+                .min(artboards.len().saturating_sub(1));
+            artboards
+                .iter()
+                .enumerate()
+                .map(|(i, ab)| (i, proj.breakpoints.classify(ab.width), i == active_ab))
+                .collect()
+        };
+
+        let mut artboards_geom = Vec::with_capacity(artboard_specs.len());
+        let mut active_backtracks = 0usize;
+
+        for (ab_idx, size_class, is_active) in artboard_specs {
+            let map = crate::focus_overlay::analyze_screen_focus(
+                &proj,
+                screen,
+                size_class,
+                &active_states,
+            );
+            let node_key_for = |id: &str| {
+                if is_active {
+                    canvas_node_key(id)
+                } else {
+                    format!("canvas-ab-{ab_idx}-node-{id}")
+                }
+            };
+
+            let mut stops_geom = Vec::with_capacity(map.stops.len());
+            for stop in &map.stops {
+                let key = node_key_for(&stop.node_id);
+                if let Some(view_id) = tree.find_view_by_key(&key)
+                    && let Some(rect) = tree.get_rendered_bounds(view_id)
+                    && (rect.width > 0.0 || rect.height > 0.0)
+                {
+                    stops_geom.push(crate::focus_overlay::FocusStopGeometry {
+                        order: stop.order,
+                        node_id: stop.node_id.clone(),
+                        kind: stop.kind,
+                        in_repeater: stop.in_repeater,
+                        rect,
+                        selected: sel.contains(&stop.node_id),
+                    });
+                }
+            }
+
+            let mut selected_skipped = Vec::new();
+            for skipped in &map.skipped_disabled {
+                if !sel.contains(&skipped.node_id) {
+                    continue;
+                }
+                let key = node_key_for(&skipped.node_id);
+                if let Some(view_id) = tree.find_view_by_key(&key)
+                    && let Some(rect) = tree.get_rendered_bounds(view_id)
+                    && (rect.width > 0.0 || rect.height > 0.0)
+                {
+                    selected_skipped.push(crate::focus_overlay::SkippedStopGeometry {
+                        node_id: skipped.node_id.clone(),
+                        rect,
+                    });
+                }
+            }
+
+            let trap_banner = map.trap_hint.and_then(|hint| {
+                tree.find_view_by_key("artboard")
+                    .and_then(|id| tree.get_rendered_bounds(id))
+                    .map(|rect| (rect, hint))
+            });
+
+            let ab_geom = crate::focus_overlay::ArtboardFocusGeometry {
+                artboard_idx: ab_idx,
+                is_active,
+                stops: stops_geom,
+                selected_skipped,
+                trap_banner,
+            };
+            if is_active {
+                active_backtracks = ab_geom.backtrack_count();
+            }
+            artboards_geom.push(ab_geom);
+        }
+
+        if self.focus_backtracks.get_untracked() != active_backtracks {
+            self.focus_backtracks.set(active_backtracks);
+        }
+
+        let (vw, vh) = tree
+            .cached_bounds()
+            .map(|b| (b.width, b.height))
+            .unwrap_or((viewport.x + viewport.width, viewport.y + viewport.height));
+
+        let theme = ThemeContext::current_theme();
+        let snapshot = crate::focus_overlay::FocusOverlaySnapshot {
+            window_size: (vw, vh),
+            viewport,
+            palette: crate::focus_overlay::FocusOverlayPalette::from_theme(&*theme),
+            artboards: artboards_geom,
+        };
+
+        if tree
+            .overlay(crate::focus_overlay::FOCUS_OVERLAY_KEY)
+            .is_some()
+            && self.focus_overlay_cache.borrow().as_ref() == Some(&snapshot)
+        {
+            return;
+        }
+
+        let overlay_view = crate::focus_overlay::build_focus_overlay(&snapshot, &*theme);
+        let Ok(mut overlay_tree) = ViewTree::new(overlay_view) else {
+            return;
+        };
+        if overlay_tree.compute_layout(vw, vh).is_err() {
+            return;
+        }
+
+        let identity = ViewTransition {
+            opacity: 1.0,
+            scale: 1.0,
+            scale_anchor: [0.5, 0.5],
+            offset: [0.0, 0.0],
+        };
+        let layer = OverlayLayer::new(crate::focus_overlay::FOCUS_OVERLAY_KEY, overlay_tree)
+            .blocks_pointer(false)
+            .hit_test_content(false)
+            .focus(OverlayFocus::Unreachable)
+            .layout_size(vw, vh)
+            .entry(identity)
+            .spring(Transition::INSTANT)
+            .initial_progress(1.0)
+            .z_index(crate::focus_overlay::FOCUS_OVERLAY_Z);
+
+        tree.set_overlay(layer);
+        *self.focus_overlay_cache.borrow_mut() = Some(snapshot);
+    }
+
+    fn clear_focus_overlay(&self, tree: &mut ViewTree) {
+        if tree
+            .overlay(crate::focus_overlay::FOCUS_OVERLAY_KEY)
+            .is_some()
+        {
+            tree.remove_overlay(crate::focus_overlay::FOCUS_OVERLAY_KEY);
+        }
+        self.focus_overlay_cache.borrow_mut().take();
     }
 
     #[inline(never)]
@@ -8228,5 +8537,91 @@ mod tests {
         let mvid = mat_tree.find_view_by_key("per-edge-mat").expect("view");
         let mst = mat_tree.get_style(mvid).expect("style");
         assert_eq!(mst.border_widths(), [0.0, 0.0, 0.0, 5.0]);
+    }
+
+    #[test]
+    fn focus_overlay_syncs_badges_steps_selection_and_clears_when_toggled_off() {
+        let mut proj = Project::new("Focus Overlay Test");
+        let mut root = WidgetNode::new(Widget::VStack { gap: Some(8.0) });
+        let heading = WidgetNode::new(Widget::Label {
+            text: "Header".into(),
+        });
+        let first_btn = WidgetNode::new(Widget::Button {
+            text: "First".into(),
+            variant: ButtonVariant::Primary,
+            icon: None,
+        });
+        let first_id = first_btn.id.0.clone();
+        let input = WidgetNode::new(Widget::TextInput {
+            placeholder: "Search".into(),
+            value: String::new(),
+        });
+        let input_id = input.id.0.clone();
+        let second_btn = WidgetNode::new(Widget::Button {
+            text: "Done".into(),
+            variant: ButtonVariant::Secondary,
+            icon: None,
+        });
+        let second_id = second_btn.id.0.clone();
+        root.children = vec![heading, first_btn, input, second_btn];
+        proj.screens[0].root = root;
+
+        let canvas = CanvasState::new(
+            Signal::new(proj),
+            Signal::new(0),
+            Rc::new(RefCell::new(UndoStack::new())),
+            ToastHost::new(),
+        );
+
+        // Off by default: neither HUD nor overlay layer is mounted.
+        let mut tree = ViewTree::new(canvas.build_active()).expect("canvas tree");
+        tree.compute_layout(800.0, 600.0).expect("layout");
+        canvas.sync_focus_overlay(&mut tree);
+        assert!(
+            tree.overlay(crate::focus_overlay::FOCUS_OVERLAY_KEY)
+                .is_none()
+        );
+        assert!(tree.find_view_by_key("canvas-focus-hud").is_none());
+
+        // Turn on: HUD renders inside viewport and overlay layer shows 3 badges.
+        canvas.toggle_focus_overlay();
+        assert!(canvas.focus_overlay.get_untracked());
+        let mut tree = ViewTree::new(canvas.build_active()).expect("canvas tree on");
+        tree.compute_layout(800.0, 600.0).expect("layout on");
+        canvas.sync_focus_overlay(&mut tree);
+        assert!(tree.find_view_by_key("canvas-focus-hud").is_some());
+        let layer = tree
+            .overlay(crate::focus_overlay::FOCUS_OVERLAY_KEY)
+            .expect("focus overlay layer mounted");
+        assert!(layer.tree.find_view_by_key("focus-badge-0-1").is_some());
+        assert!(layer.tree.find_view_by_key("focus-badge-0-2").is_some());
+        assert!(layer.tree.find_view_by_key("focus-badge-0-3").is_some());
+        assert!(layer.tree.find_view_by_key("focus-badge-0-4").is_none());
+
+        // Stepping forward wraps 1 -> 2 -> 3 -> 1, backward wraps 1 -> 3.
+        canvas.step_focus_stop(false);
+        assert_eq!(
+            canvas.selection.get_untracked(),
+            HashSet::from([first_id.clone()])
+        );
+        canvas.step_focus_stop(false);
+        assert_eq!(canvas.selection.get_untracked(), HashSet::from([input_id]));
+        canvas.step_focus_stop(false);
+        assert_eq!(
+            canvas.selection.get_untracked(),
+            HashSet::from([second_id.clone()])
+        );
+        canvas.step_focus_stop(false);
+        assert_eq!(canvas.selection.get_untracked(), HashSet::from([first_id]));
+        canvas.step_focus_stop(true);
+        assert_eq!(canvas.selection.get_untracked(), HashSet::from([second_id]));
+
+        // Turn off: overlay layer is removed cleanly.
+        canvas.set_focus_overlay(false);
+        canvas.sync_focus_overlay(&mut tree);
+        assert!(
+            tree.overlay(crate::focus_overlay::FOCUS_OVERLAY_KEY)
+                .is_none()
+        );
     }
 }

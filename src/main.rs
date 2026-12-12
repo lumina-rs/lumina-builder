@@ -16,6 +16,7 @@ mod edit;
 mod export;
 mod export_dialog;
 mod flow_view;
+mod focus_overlay;
 mod icon_browser;
 mod icons;
 mod inspector;
@@ -292,6 +293,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ws.preview.handle_shortcut_key(key, mods);
                     return true;
                 }
+                if ws.canvas.focus_overlay.get_untracked()
+                    && ws.mode.get_untracked() == crate::materials_view::WorkspaceMode::Screens
+                    && !ws.search_visible.get_untracked()
+                    && mods.is_empty()
+                {
+                    match key {
+                        Key::BracketLeft => {
+                            ws.canvas.step_focus_stop(true);
+                            return true;
+                        }
+                        Key::BracketRight => {
+                            ws.canvas.step_focus_stop(false);
+                            return true;
+                        }
+                        _ => {}
+                    }
+                }
                 false
             }
         })
@@ -536,6 +554,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let ws = ws.clone();
             move || ws.toggle_preview()
         })
+        .action(keybindings::spec_for(keybindings::VIEW_FOCUS_OVERLAY), {
+            let ws = ws.clone();
+            move || {
+                if ws.mode.get_untracked() == crate::materials_view::WorkspaceMode::Screens
+                    && !ws.preview.active.get_untracked()
+                {
+                    ws.canvas.toggle_focus_overlay();
+                }
+            }
+        })
         // ── Escape (global — fires even when a text input has focus) ──
         // Priority: keybinding capture > inspector shortcut record > search palette >
         // live preview > screen rename > tree panel rename.
@@ -554,6 +582,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ws.cancel_screen_rename();
                 } else if ws.tree_panel.rename_target.get_untracked().is_some() {
                     ws.tree_panel.cancel_rename();
+                } else if ws.canvas.focus_overlay.get_untracked() {
+                    ws.canvas.set_focus_overlay(false);
                 }
             }
         })
@@ -669,7 +699,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .after_layout({
             let canvas = ws.canvas.clone();
-            move |tree| canvas.sync_selection_overlay(tree)
+            move |tree| {
+                canvas.sync_selection_overlay(tree);
+                canvas.sync_focus_overlay(tree);
+            }
         });
 
     // Live-reload external `.theme.toml` / `.theme.json` files for both the
