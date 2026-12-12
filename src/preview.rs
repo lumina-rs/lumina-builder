@@ -684,23 +684,18 @@ impl PreviewState {
                 artboard_w.round() as i32
             );
             vp_btns.push(
-                Tooltip::new(flip_tip)
-                    .key("preview-vp-flip-tooltip")
-                    .placement(lumina_ui::overlay::Alignment::Bottom)
-                    .trigger(
-                        widgets::icon_button(
-                            crate::icons::ROTATE_ORIENTATION_ICON,
-                            format!("Rotate viewport to {next_orient}"),
-                        )
-                        .size(15.0)
-                        .build()
-                        .key("preview-vp-flip")
-                        .on_click(move || {
-                            let (w, h) = vp_flip.get_untracked();
-                            vp_flip.set((h, w));
-                        }),
-                    )
-                    .build(),
+                widgets::icon_button(
+                    crate::icons::ROTATE_ORIENTATION_ICON,
+                    format!("Rotate viewport to {next_orient}"),
+                )
+                .tooltip(flip_tip)
+                .size(15.0)
+                .build()
+                .key("preview-vp-flip")
+                .on_click(move || {
+                    let (w, h) = vp_flip.get_untracked();
+                    vp_flip.set((h, w));
+                }),
             );
             hud_items.push(
                 hstack(vp_btns)
