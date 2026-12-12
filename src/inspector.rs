@@ -280,16 +280,16 @@ impl InspectorState {
             cache: Rc::new(RefCell::new(EditorCache::default())),
             expanded_style_sections: Signal::new(HashSet::new()),
             sec_properties: Signal::new(true),
-            sec_repeater: Signal::new(true),
+            sec_repeater: Signal::new(false),
             sec_tooltip: Signal::new(false),
             sec_validation: Signal::new(false),
-            sec_events: Signal::new(true),
+            sec_events: Signal::new(false),
             sec_states: Signal::new(false),
             sec_artboard: Signal::new(true),
             sec_artboards: Signal::new(false),
             sec_breakpoints: Signal::new(false),
-            sec_presentation: Signal::new(true),
-            sec_navigation: Signal::new(true),
+            sec_presentation: Signal::new(false),
+            sec_navigation: Signal::new(false),
             sec_toast_reactions: Signal::new(false),
             sec_confirmation_guards: Signal::new(false),
             sec_keyboard_shortcuts: Signal::new(false),
@@ -800,11 +800,19 @@ impl InspectorState {
             cache.ensure_for(&cache_key);
             if node_changed && !same_node_scope_switch {
                 self.scroll.scroll_signal().set(ScrollState::new());
-                let mut init_sections = initial_expanded_style_sections(&inspected_style);
+                let mut extra = initial_expanded_style_sections(&inspected_style);
                 if scope.is_some() {
-                    init_sections.insert("Responsive Layout");
+                    extra.insert("Responsive Layout");
                 }
-                self.expanded_style_sections.set_quiet(init_sections);
+                // Keep user-opened style sections open while auto-opening any
+                // sections that carry overrides on the newly selected node.
+                if !extra.is_empty() {
+                    let mut next = self.expanded_style_sections.get_untracked();
+                    next.extend(extra);
+                    self.expanded_style_sections.set_quiet(next);
+                }
+                self.sec_repeater.set_quiet(node.repeater.is_some());
+                self.sec_events.set_quiet(!node.events.is_empty());
                 self.sec_tooltip.set_quiet(node.has_tooltip());
                 self.sec_validation.set_quiet(node.has_validation());
                 self.sec_states.set_quiet(states_owner.has_states());
@@ -906,7 +914,8 @@ impl InspectorState {
         lumina_ui::record_build_phase("inspector:property_editors", props_start.elapsed());
 
         if !props.is_empty() {
-            primary_groups.push(section_disclosure(
+            sections.push(divider().build());
+            sections.push(section_disclosure(
                 "Properties",
                 &self.sec_properties,
                 props,
@@ -914,7 +923,54 @@ impl InspectorState {
             ));
         }
 
-        // Repeater section (containers only) — right under widget properties.
+        // Unified Style & Layout section — promoted right below Properties so
+        // the highest-frequency visual/layout edits don't sit below empty
+        // Repeater/Events/Tooltip sections.
+        #[cfg(feature = "profiler")]
+        let style_start = Instant::now();
+
+        let expanded = self.expanded_style_sections.get();
+        let active_ab_class = {
+            let abs = proj.effective_artboards(idx);
+            let ab_i = self.active_artboard.get().min(abs.len().saturating_sub(1));
+            abs.get(ab_i)
+                .map(|a| proj.breakpoints.classify(a.width))
+                .unwrap_or(ResponsiveSizeClass::Regular)
+        };
+        sections.push(divider().build());
+        sections.extend(build_responsive_scope_controls(
+            &edits,
+            &self.cache,
+            node,
+            &proj.breakpoints,
+            scope,
+            active_ab_class,
+            &self.active_breakpoint_scope,
+            &expanded,
+            &self.expanded_style_sections,
+            &*theme,
+        ));
+
+        let style_editors = build_style_editors(
+            &edits,
+            &self.cache,
+            id,
+            idx,
+            &proj,
+            &node.widget,
+            &inspected_style,
+            &expanded,
+            &self.expanded_style_sections,
+            self.on_edit_material.as_ref(),
+            &*theme,
+        );
+        sections.extend(style_editors);
+
+        #[cfg(feature = "profiler")]
+        lumina_ui::record_build_phase("inspector:style_editors", style_start.elapsed());
+
+        // Behavior & interactivity sections (collapsed by default unless configured)
+        // Repeater section (containers only)
         if node.widget.is_container() {
             let rep_editors =
                 build_repeater_editors(&edits, &self.cache, id, node.repeater.as_ref(), &*theme);
@@ -967,8 +1023,7 @@ impl InspectorState {
             ));
         }
 
-        // Events section — above States and Style Overrides whenever this widget
-        // supports events or already has bindings.
+        // Events section
         let avail_events = available_events(&node.widget);
         if !avail_events.is_empty() || !node.events.is_empty() {
             let screen_names: Vec<String> = proj.screens.iter().map(|s| s.name.clone()).collect();
@@ -987,15 +1042,20 @@ impl InspectorState {
                 &*theme,
                 &*app_theme,
             );
+            let ev_title = if node.events.is_empty() {
+                "Events".to_string()
+            } else {
+                format!("Events ({})", node.events.len())
+            };
             primary_groups.push(section_disclosure(
-                "Events",
+                &ev_title,
                 &self.sec_events,
                 ev_editors,
                 &*theme,
             ));
         }
 
-        // States section — below Events, above Style Overrides (§1.16).
+        // States section (§1.16)
         {
             let states_editors = build_states_editors(
                 self,
@@ -1021,50 +1081,6 @@ impl InspectorState {
             sections.push(divider().build());
             sections.extend(primary_groups);
         }
-
-        // Unified Style & Layout section with integrated breakpoint scope bar (§1.10)
-        #[cfg(feature = "profiler")]
-        let style_start = Instant::now();
-
-        let expanded = self.expanded_style_sections.get();
-        let active_ab_class = {
-            let abs = proj.effective_artboards(idx);
-            let ab_i = self.active_artboard.get().min(abs.len().saturating_sub(1));
-            abs.get(ab_i)
-                .map(|a| proj.breakpoints.classify(a.width))
-                .unwrap_or(ResponsiveSizeClass::Regular)
-        };
-        sections.push(divider().build());
-        sections.extend(build_responsive_scope_controls(
-            &edits,
-            &self.cache,
-            node,
-            &proj.breakpoints,
-            scope,
-            active_ab_class,
-            &self.active_breakpoint_scope,
-            &expanded,
-            &self.expanded_style_sections,
-            &*theme,
-        ));
-
-        let style_editors = build_style_editors(
-            &edits,
-            &self.cache,
-            id,
-            idx,
-            &proj,
-            &node.widget,
-            &inspected_style,
-            &expanded,
-            &self.expanded_style_sections,
-            self.on_edit_material.as_ref(),
-            &*theme,
-        );
-        sections.extend(style_editors);
-
-        #[cfg(feature = "profiler")]
-        lumina_ui::record_build_phase("inspector:style_editors", style_start.elapsed());
 
         let result = build_panel(header, sections, &self.scroll);
         let result = self.attach_delete_state_modal(result);
@@ -1135,11 +1151,11 @@ fn section_disclosure(
 fn build_panel(header: View, items: Vec<View>, scroll: &ScrollController) -> View {
     let header = header.with_style(|s| {
         s.flex_shrink(0.0)
-            .padding_edges(Space::Md, Space::Px(12.0), Space::Sm, Space::Px(12.0))
+            .padding_edges(Space::Md, Space::Md, Space::Sm, Space::Md)
     });
     let content = vstack(items).gap(Space::Sm).build().with_style(|s| {
         s.width_percent(100.0)
-            .padding_edges(Space::Sm, Space::Sm, Space::Md, Space::Px(12.0))
+            .padding_edges(Space::Sm, Space::Md, Space::Lg, Space::Md)
     });
     let scrollable = scroll_view(content).controller(scroll).build();
 
@@ -1176,7 +1192,6 @@ fn build_screen_inspector(
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
     let tc = theme.colors();
-    let body = theme.text_style(TextTier::Body);
     let small = theme.text_style(TextTier::Caption);
 
     let effective_abs = proj.effective_artboards(screen_idx);
@@ -1292,10 +1307,11 @@ fn build_screen_inspector(
     };
     let name_field = vstack(vec![
         label("Name")
-            .typography(body)
+            .typography(small)
             .color(tc.text_secondary)
             .build(),
         text_input(&name_state)
+            .size(ControlSize::Small)
             .placeholder("Screen name")
             .on_submit({
                 let commit = commit_name.clone();
@@ -1352,10 +1368,11 @@ fn build_screen_inspector(
 
     let width_col = vstack(vec![
         label("Width")
-            .typography(body)
+            .typography(small)
             .color(tc.text_secondary)
             .build(),
         widgets::number_input(&w_num)
+            .size(ControlSize::Small)
             .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
             .step(10.0)
             .on_change({
@@ -1388,10 +1405,11 @@ fn build_screen_inspector(
 
     let height_col = vstack(vec![
         label("Height")
-            .typography(body)
+            .typography(small)
             .color(tc.text_secondary)
             .build(),
         widgets::number_input(&h_num)
+            .size(ControlSize::Small)
             .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
             .step(10.0)
             .on_change({
@@ -1427,70 +1445,70 @@ fn build_screen_inspector(
         .build()
         .with_style(|s| s.width_percent(100.0));
 
-    // Quick Size presets (Desktop / Wide / Mobile)
-    let preset_buttons: Vec<View> = QUICK_SCREEN_PRESETS
-        .iter()
-        .map(|preset| {
-            let pw = preset.width;
-            let ph = preset.height;
-            let preset_name = preset.name;
-            let active = (active_ab.width - pw).abs() < 1.0 && (active_ab.height - ph).abs() < 1.0;
-            let variant = if active {
-                widgets::ButtonVariant::Secondary
-            } else {
-                widgets::ButtonVariant::Ghost
-            };
-            widgets::button(preset_name)
-                .variant(variant)
-                .build()
-                .on_click_event({
-                    let doc = doc.clone();
-                    let on_fit = inspector.on_fit_canvas.clone();
-                    move |_| {
-                        let needs_resize = {
-                            let proj = doc.project.get_untracked();
-                            if proj.artboards.is_empty() {
-                                proj.screens.get(screen_idx).is_some_and(|s| {
-                                    (s.width - pw).abs() > f32::EPSILON
-                                        || (s.height - ph).abs() > f32::EPSILON
-                                })
-                            } else {
-                                proj.artboards.get(active_ab_idx).is_some_and(|a| {
-                                    (a.width - pw).abs() > f32::EPSILON
-                                        || (a.height - ph).abs() > f32::EPSILON
-                                })
-                            }
-                        };
-                        if needs_resize {
-                            doc.update_project(move |proj| {
-                                if proj.artboards.is_empty() {
-                                    if let Some(s) = proj.screens.get_mut(screen_idx) {
-                                        s.width = pw;
-                                        s.height = ph;
-                                    }
-                                } else {
-                                    if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
-                                        a.width = pw;
-                                        a.height = ph;
-                                        a.name = preset_name.to_string();
-                                    }
-                                    if active_ab_idx == 0
-                                        && let Some(s) = proj.screens.get_mut(screen_idx)
-                                    {
-                                        s.width = pw;
-                                        s.height = ph;
-                                    }
-                                }
-                            });
-                        }
-                        if let Some(fit) = &on_fit {
-                            fit();
-                        }
-                        EventResult::Consume
+    // Quick Size presets (Desktop / Wide / Mobile) as a real segmented control
+    let quick_preset_names: Vec<&str> = QUICK_SCREEN_PRESETS.iter().map(|p| p.name).collect();
+    let active_quick_preset = QUICK_SCREEN_PRESETS.iter().position(|preset| {
+        (active_ab.width - preset.width).abs() < 1.0
+            && (active_ab.height - preset.height).abs() < 1.0
+    });
+    let quick_presets_control =
+        widgets::segmented_control_controlled(&quick_preset_names, active_quick_preset, {
+            let doc = doc.clone();
+            let on_fit = inspector.on_fit_canvas.clone();
+            move |preset_idx: usize| {
+                let Some(preset) = QUICK_SCREEN_PRESETS.get(preset_idx) else {
+                    return;
+                };
+                let pw = preset.width;
+                let ph = preset.height;
+                let preset_name = preset.name;
+                let needs_resize = {
+                    let proj = doc.project.get_untracked();
+                    if proj.artboards.is_empty() {
+                        proj.screens.get(screen_idx).is_some_and(|s| {
+                            (s.width - pw).abs() > f32::EPSILON
+                                || (s.height - ph).abs() > f32::EPSILON
+                        })
+                    } else {
+                        proj.artboards.get(active_ab_idx).is_some_and(|a| {
+                            (a.width - pw).abs() > f32::EPSILON
+                                || (a.height - ph).abs() > f32::EPSILON
+                        })
                     }
-                })
+                };
+                if needs_resize {
+                    doc.update_project(move |proj| {
+                        if proj.artboards.is_empty() {
+                            if let Some(s) = proj.screens.get_mut(screen_idx) {
+                                s.width = pw;
+                                s.height = ph;
+                            }
+                        } else {
+                            if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
+                                a.width = pw;
+                                a.height = ph;
+                                a.name = preset_name.to_string();
+                            }
+                            if active_ab_idx == 0
+                                && let Some(s) = proj.screens.get_mut(screen_idx)
+                            {
+                                s.width = pw;
+                                s.height = ph;
+                            }
+                        }
+                    });
+                }
+                if let Some(fit) = &on_fit {
+                    fit();
+                }
+            }
         })
-        .collect();
+        .key("inspector-quick-presets")
+        .label("Quick artboard size presets")
+        .size(ControlSize::Small)
+        .full_width(true)
+        .theme(theme)
+        .build();
 
     // Categorized Device Preset picker (Phone / Tablet / Desktop + Custom presets)
     let mut device_opts: Vec<SelectOption> = Vec::new();
@@ -1598,6 +1616,7 @@ fn build_screen_inspector(
             .color(tc.text_secondary)
             .build(),
         select_items(&device_opts, &dev_sig, &dev_open)
+            .size(ControlSize::Small)
             .theme(theme)
             .build()
             .with_style(|s| s.width_percent(100.0)),
@@ -1649,7 +1668,7 @@ fn build_screen_inspector(
         artboard_actions.push(
             widgets::button("Fit Content")
                 .key("inspector-fit-content")
-                .variant(widgets::ButtonVariant::Ghost)
+                .variant(widgets::ButtonVariant::Secondary)
                 .size(ControlSize::Small)
                 .build()
                 .on_click_event(move |_| {
@@ -1665,21 +1684,23 @@ fn build_screen_inspector(
 
     // Device bezel chrome toggle
     let show_bezel = active_ab.show_bezel;
-    let bezel_toggle = widgets::checkbox(show_bezel, "Device bezel frame")
-        .build()
-        .on_click_event({
+    let bezel_sig = cache
+        .borrow_mut()
+        .bool_signal("__screen_bezel__", show_bezel);
+    let bezel_toggle = widgets::toggle(&bezel_sig, "Device bezel frame")
+        .theme(theme)
+        .on_change({
             let doc = doc.clone();
-            move |_| {
-                let next = !show_bezel;
+            move |next: bool| {
                 doc.update_project(move |proj| {
                     proj.materialize_artboards(screen_idx);
                     if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
                         a.show_bezel = next;
                     }
                 });
-                EventResult::Consume
             }
-        });
+        })
+        .build();
 
     // Save current dimensions as a project custom preset
     let cp_name_state = cache
@@ -1710,6 +1731,7 @@ fn build_screen_inspector(
     };
     let save_custom_row = hstack(vec![
         text_input(&cp_name_state)
+            .size(ControlSize::Small)
             .placeholder("Save preset name\u{2026}")
             .on_submit({
                 let save = save_custom_preset.clone();
@@ -1734,19 +1756,24 @@ fn build_screen_inspector(
     .build()
     .with_style(|s| s.width_percent(100.0));
 
-    let mut presets_children = vec![
+    let quick_presets_group = vstack(vec![
         label("Presets")
             .typography(small)
             .color(tc.text_secondary)
             .build(),
-        hstack(preset_buttons)
-            .gap(Space::Xs)
-            .build()
-            .with_style(|s| s.width_percent(100.0)),
+        quick_presets_control,
+    ])
+    .gap(Space::Xs)
+    .build();
+
+    let mut artboard_items = vec![
+        size_class_row,
+        dims_row,
+        quick_presets_group,
         device_picker,
+        save_custom_row,
         actions_row,
         bezel_toggle,
-        save_custom_row,
     ];
     let target_w = screen.width;
     let target_h = screen.height;
@@ -1756,7 +1783,7 @@ fn build_screen_inspector(
                 && ((s.width - target_w).abs() >= 1.0 || (s.height - target_h).abs() >= 1.0)
         });
     if other_screens_differ {
-        presets_children.push(
+        artboard_items.push(
             widgets::button("Apply size to all screens")
                 .variant(widgets::ButtonVariant::Secondary)
                 .size(ControlSize::Small)
@@ -1777,27 +1804,33 @@ fn build_screen_inspector(
                 }),
         );
     }
-    let presets_block = vstack(presets_children).gap(Space::Xs).build();
 
-    // Start screen toggle (disabled for overlay screens)
+    // Start screen toggle (screen-level identity property; disabled for overlays)
     let is_start = screen.is_start;
     let is_overlay = screen.is_overlay();
-    let start_toggle = widgets::checkbox(is_start, "Start screen")
+    let start_sig = cache
+        .borrow_mut()
+        .bool_signal("__screen_is_start__", is_start);
+    let start_toggle = widgets::toggle(&start_sig, "Start screen")
+        .theme(theme)
         .disabled(is_overlay)
-        .build()
-        .on_click_event({
+        .on_change({
             let doc = doc.clone();
-            move |_| {
-                if !is_start && !is_overlay {
+            let sig = start_sig.clone();
+            move |checked: bool| {
+                if checked && !is_start && !is_overlay {
                     doc.update_project(move |proj| {
                         for (i, s) in proj.screens.iter_mut().enumerate() {
                             s.is_start = i == screen_idx;
                         }
                     });
+                } else if !checked && is_start {
+                    // A project always needs a start screen; keep active until another screen is promoted.
+                    sig.set(true);
                 }
-                EventResult::Consume
             }
-        });
+        })
+        .build();
 
     // Multi-Artboards manager section (§1.10)
     let artboards_items = build_artboards_manager_section(
@@ -1811,9 +1844,9 @@ fn build_screen_inspector(
         theme,
     );
     let artboards_title = if effective_abs.len() > 1 {
-        format!("Artboards ({})", effective_abs.len())
+        format!("Responsive Artboards ({})", effective_abs.len())
     } else {
-        "Artboards".to_string()
+        "Responsive Artboards".to_string()
     };
 
     // Project Responsive Breakpoints + Min Window Size section (§1.10)
@@ -1831,7 +1864,7 @@ fn build_screen_inspector(
     let presentation_items =
         build_presentation_section(doc, cache, screen_idx, screen, proj, theme);
 
-    let identity = vstack(vec![title_row, name_field])
+    let identity = vstack(vec![title_row, name_field, start_toggle])
         .gap(Space::Sm)
         .build()
         .with_style(|s| s.width_percent(100.0));
@@ -1858,10 +1891,11 @@ fn build_screen_inspector(
         .collect();
     let default_transition_field = vstack(vec![
         label("Default Transition")
-            .typography(body)
+            .typography(small)
             .color(tc.text_secondary)
             .build(),
         select_items(&def_tr_options, &def_tr_sig, &def_tr_open)
+            .size(ControlSize::Small)
             .theme(theme)
             .build()
             .with_style(|s| s.width_percent(100.0)),
@@ -1909,15 +1943,21 @@ fn build_screen_inspector(
     let guard_items = build_project_guard_list(doc, cache, proj, theme, &*app_theme);
     let shortcut_items = build_project_shortcut_list(inspector, doc, cache, proj, theme);
 
+    let project_heading = label("PROJECT")
+        .typography(small)
+        .color(tc.text_tertiary)
+        .weight(FontWeight::SemiBold)
+        .build()
+        .role(Role::Heading { level: 3 })
+        .with_style(|s| s.padding_top(Space::Xs));
+
     vec![
         identity,
         divider().build(),
-        section_disclosure(
-            "Artboard",
-            sec_artboard,
-            vec![size_class_row, dims_row, presets_block, start_toggle],
-            theme,
-        ),
+        section_disclosure("Artboard", sec_artboard, artboard_items, theme),
+        section_disclosure("Presentation", sec_presentation, presentation_items, theme),
+        divider().build(),
+        project_heading,
         section_disclosure(&artboards_title, sec_artboards, artboards_items, theme),
         section_disclosure(
             &breakpoints_title,
@@ -1925,7 +1965,6 @@ fn build_screen_inspector(
             breakpoints_items,
             theme,
         ),
-        section_disclosure("Presentation", sec_presentation, presentation_items, theme),
         section_disclosure(
             "Navigation",
             sec_navigation,
@@ -2393,34 +2432,20 @@ fn build_responsive_scope_controls(
         (Some(ResponsiveSizeClass::Expanded), "Expanded"),
     ];
 
-    let pills: Vec<View> = scope_options
+    let scope_labels: Vec<String> = scope_options
         .iter()
         .map(|&(opt, lbl)| {
-            let selected = active_scope == opt;
-            let has_ov = opt.is_some_and(|c| node.has_override_for(c));
-            let text = if has_ov {
+            if opt.is_some_and(|c| node.has_override_for(c)) {
                 format!("{lbl} \u{2022}")
             } else {
                 lbl.to_string()
-            };
-            let variant = if selected {
-                widgets::ButtonVariant::Secondary
-            } else {
-                widgets::ButtonVariant::Ghost
-            };
-            let sig = scope_sig.clone();
-            widgets::button(text)
-                .key(format!("inspector-bp-scope-{}", lbl.to_ascii_lowercase()))
-                .variant(variant)
-                .size(ControlSize::Small)
-                .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0))
-                .on_click_event(move |_| {
-                    sig.set(opt);
-                    EventResult::Consume
-                })
+            }
         })
         .collect();
+    let active_scope_idx = scope_options
+        .iter()
+        .position(|&(opt, _)| opt == active_scope)
+        .unwrap_or(0);
 
     // Single unified heading row: "STYLE & LAYOUT" + right-aligned context & Clear action
     let mut heading_row = vec![
@@ -2431,11 +2456,7 @@ fn build_responsive_scope_controls(
             } else {
                 tc.text_secondary
             })
-            .weight(if active_scope.is_some() {
-                FontWeight::SemiBold
-            } else {
-                FontWeight::Normal
-            })
+            .weight(FontWeight::SemiBold)
             .build()
             .role(Role::Heading { level: 3 }),
         spacer().into(),
@@ -2474,19 +2495,21 @@ fn build_responsive_scope_controls(
         }
     }
 
-    let segmented_bar = View::new()
-        .key("inspector-bp-segmented-bar")
-        .style(
-            Style::new()
-                .row()
-                .width_percent(100.0)
-                .gap(Space::Px(2.0))
-                .padding(Space::Px(2.0))
-                .corner_radius(Radius::Md)
-                .background(tc.surface)
-                .border(1.0, tc.border.with_alpha(0.5)),
-        )
-        .children(pills);
+    let segmented_bar =
+        widgets::segmented_control_controlled(&scope_labels, Some(active_scope_idx), {
+            let sig = scope_sig.clone();
+            move |idx: usize| {
+                if let Some(&(opt, _)) = scope_options.get(idx) {
+                    sig.set(opt);
+                }
+            }
+        })
+        .key("inspector-bp-scope")
+        .label("Responsive breakpoint scope")
+        .size(ControlSize::Small)
+        .full_width(true)
+        .theme(theme)
+        .build();
 
     let mut out = vec![
         hstack(heading_row)
@@ -2520,32 +2543,34 @@ fn build_responsive_scope_controls(
 
             // Visibility override at `class`: Inherit / Show / Hide
             let vis_ov = ov.and_then(|o| o.hidden);
-            let vis_btns: Vec<View> = [
-                (None, "Inherit"),
-                (Some(false), "Show"),
-                (Some(true), "Hide"),
-            ]
-            .into_iter()
-            .map(|(val, lbl)| {
-                let doc_c = doc.clone();
-                let id = node_id.clone();
-                widgets::button(lbl)
-                    .key(format!("inspector-bp-vis-{}", lbl.to_ascii_lowercase()))
-                    .variant(if vis_ov == val {
-                        widgets::ButtonVariant::Secondary
-                    } else {
-                        widgets::ButtonVariant::Ghost
-                    })
-                    .size(ControlSize::Small)
-                    .build()
-                    .on_click_event(move |_| {
+            let vis_idx = match vis_ov {
+                None => 0,
+                Some(false) => 1,
+                Some(true) => 2,
+            };
+            let vis_seg = widgets::segmented_control_controlled(
+                &["Inherit", "Show", "Hide"],
+                Some(vis_idx),
+                {
+                    let doc_c = doc.clone();
+                    let id = node_id.clone();
+                    move |idx: usize| {
+                        let val = match idx {
+                            1 => Some(false),
+                            2 => Some(true),
+                            _ => None,
+                        };
                         doc_c.update_node(&id, move |n| {
                             n.edit_responsive_override(class, |o| o.hidden = val);
                         });
-                        EventResult::Consume
-                    })
-            })
-            .collect();
+                    }
+                },
+            )
+            .key("inspector-bp-vis")
+            .label("Responsive visibility override")
+            .size(ControlSize::Small)
+            .theme(theme)
+            .build();
             body.push(
                 hstack(vec![
                     label("Visibility")
@@ -2553,7 +2578,7 @@ fn build_responsive_scope_controls(
                         .color(tc.text_secondary)
                         .build(),
                     spacer().into(),
-                    hstack(vis_btns).gap(Space::Px(2.0)).build(),
+                    vis_seg,
                 ])
                 .gap(Space::Xs)
                 .align(LuminaAlignItems::Center)
@@ -2564,32 +2589,34 @@ fn build_responsive_scope_controls(
             // Layout axis override (VStack ↔ HStack, SplitView / Divider orientation)
             if node.supports_direction_override() {
                 let dir_ov = ov.and_then(|o| o.direction);
-                let dir_btns: Vec<View> = [
-                    (None, "Inherit"),
-                    (Some(StackDirection::Vertical), "Vertical"),
-                    (Some(StackDirection::Horizontal), "Horizontal"),
-                ]
-                .into_iter()
-                .map(|(val, lbl)| {
-                    let doc_c = doc.clone();
-                    let id = node_id.clone();
-                    widgets::button(lbl)
-                        .key(format!("inspector-bp-dir-{}", lbl.to_ascii_lowercase()))
-                        .variant(if dir_ov == val {
-                            widgets::ButtonVariant::Secondary
-                        } else {
-                            widgets::ButtonVariant::Ghost
-                        })
-                        .size(ControlSize::Small)
-                        .build()
-                        .on_click_event(move |_| {
+                let dir_idx = match dir_ov {
+                    None => 0,
+                    Some(StackDirection::Vertical) => 1,
+                    Some(StackDirection::Horizontal) => 2,
+                };
+                let dir_seg = widgets::segmented_control_controlled(
+                    &["Inherit", "Vertical", "Horizontal"],
+                    Some(dir_idx),
+                    {
+                        let doc_c = doc.clone();
+                        let id = node_id.clone();
+                        move |idx: usize| {
+                            let val = match idx {
+                                1 => Some(StackDirection::Vertical),
+                                2 => Some(StackDirection::Horizontal),
+                                _ => None,
+                            };
                             doc_c.update_node(&id, move |n| {
                                 n.edit_responsive_override(class, |o| o.direction = val);
                             });
-                            EventResult::Consume
-                        })
-                })
-                .collect();
+                        }
+                    },
+                )
+                .key("inspector-bp-dir")
+                .label("Responsive direction override")
+                .size(ControlSize::Small)
+                .theme(theme)
+                .build();
                 body.push(
                     hstack(vec![
                         label("Direction")
@@ -2597,7 +2624,7 @@ fn build_responsive_scope_controls(
                             .color(tc.text_secondary)
                             .build(),
                         spacer().into(),
-                        hstack(dir_btns).gap(Space::Px(2.0)).build(),
+                        dir_seg,
                     ])
                     .gap(Space::Xs)
                     .align(LuminaAlignItems::Center)
@@ -2618,6 +2645,7 @@ fn build_responsive_scope_controls(
                         .build(),
                     spacer().into(),
                     widgets::number_input(&gap_num)
+                        .size(ControlSize::Small)
                         .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
                         .step(2.0)
                         .on_change({
@@ -3332,7 +3360,9 @@ fn build_multi_selection_inspector(
         let ids = ids_vec.clone();
         widgets::button(btn_label)
             .variant(widgets::ButtonVariant::Secondary)
+            .size(ControlSize::Small)
             .build()
+            .with_style(|s| s.flex_grow(1.0).min_width(0.0))
             .on_click_event(move |_| {
                 let ids_for_edit = ids.clone();
                 let new_wrapper_id: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
@@ -3384,8 +3414,10 @@ fn build_multi_selection_inspector(
     // Bulk state actions: Hide/Show, Lock/Unlock, Clear Styles, Delete
     let hide_btn = widgets::button(if all_hidden { "Show All" } else { "Hide All" })
         .key("inspector-bulk-hide")
-        .variant(widgets::ButtonVariant::Ghost)
+        .variant(widgets::ButtonVariant::Secondary)
+        .size(ControlSize::Small)
         .build()
+        .with_style(|s| s.flex_grow(1.0).min_width(0.0))
         .on_click_event({
             let doc = doc.clone();
             let ids = ids_vec.clone();
@@ -3405,8 +3437,10 @@ fn build_multi_selection_inspector(
 
     let lock_btn = widgets::button(if all_locked { "Unlock All" } else { "Lock All" })
         .key("inspector-bulk-lock")
-        .variant(widgets::ButtonVariant::Ghost)
+        .variant(widgets::ButtonVariant::Secondary)
+        .size(ControlSize::Small)
         .build()
+        .with_style(|s| s.flex_grow(1.0).min_width(0.0))
         .on_click_event({
             let doc = doc.clone();
             let ids = ids_vec.clone();
@@ -3430,9 +3464,11 @@ fn build_multi_selection_inspector(
         .with_style(|s| s.width_percent(100.0));
 
     let clear_styles_btn = widgets::button("Clear Style Overrides")
-        .variant(widgets::ButtonVariant::Ghost)
+        .variant(widgets::ButtonVariant::Secondary)
+        .size(ControlSize::Small)
         .disabled(!any_styled)
         .build()
+        .with_style(|s| s.width_percent(100.0))
         .on_click_event({
             let doc = doc.clone();
             let ids = ids_vec.clone();
@@ -3454,8 +3490,10 @@ fn build_multi_selection_inspector(
 
     let delete_btn = widgets::button("Delete Selected")
         .variant(widgets::ButtonVariant::Danger)
+        .size(ControlSize::Small)
         .disabled(deletable_count == 0)
         .build()
+        .with_style(|s| s.width_percent(100.0))
         .on_click_event({
             let doc = doc.clone();
             let selection = selection.clone();
@@ -3484,7 +3522,12 @@ fn build_multi_selection_inspector(
         section_disclosure(
             "Bulk Actions",
             sec_bulk_actions,
-            vec![visibility_row, clear_styles_btn, delete_btn],
+            vec![
+                visibility_row,
+                clear_styles_btn,
+                divider().build(),
+                delete_btn,
+            ],
             theme,
         ),
     ]
@@ -6033,15 +6076,16 @@ fn text_editor(
     theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut Widget, String),
 ) -> View {
-    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
     let state = cache.borrow_mut().text_state(label_text, value);
 
     let lbl = label(label_text)
-        .typography(body)
+        .typography(small)
         .color(tc.text_secondary)
         .build();
     let input = text_input(&state)
+        .size(ControlSize::Small)
         .on_change({
             let doc = doc.clone();
             let id = node_id.to_string();
@@ -6109,15 +6153,16 @@ fn number_editor_with_precision(
     theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut Widget, f32),
 ) -> View {
-    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
     let state = cache.borrow_mut().number_state(label_text, value);
 
     let lbl = label(label_text)
-        .typography(body)
+        .typography(small)
         .color(tc.text_secondary)
         .build();
     let input = widgets::number_input(&state)
+        .size(ControlSize::Small)
         .range(bounds.min, bounds.max)
         .precision(precision)
         .step(step)
@@ -6149,7 +6194,7 @@ fn enum_editor(
     theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut Widget, usize),
 ) -> View {
-    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
     let sig = cache.borrow_mut().enum_signal(label_text, current);
     let open = cache
@@ -6157,10 +6202,11 @@ fn enum_editor(
         .bool_signal(&format!("{label_text}_open"), false);
 
     let lbl = label(label_text)
-        .typography(body)
+        .typography(small)
         .color(tc.text_secondary)
         .build();
     let sel = widgets::select(options, &sig, &open)
+        .size(ControlSize::Small)
         .on_change({
             let doc = doc.clone();
             let id = node_id.to_string();
@@ -6211,15 +6257,16 @@ fn name_editor(
     current_name: &str,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> View {
-    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
     let state = cache.borrow_mut().text_state("__name__", current_name);
 
     let lbl = label("Name")
-        .typography(body)
+        .typography(small)
         .color(tc.text_secondary)
         .build();
     let input = text_input(&state)
+        .size(ControlSize::Small)
         .placeholder("(unnamed)")
         .on_change({
             let doc = doc.clone();
@@ -6269,7 +6316,7 @@ fn slider_row(
     theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut NodeStyle, Option<f32>),
 ) -> View {
-    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
     let (slider_min, slider_max) = slider_range;
     let num = cache
@@ -6279,7 +6326,7 @@ fn slider_row(
 
     let mut header_items = vec![
         label(label_text)
-            .typography(body)
+            .typography(small)
             .color(tc.text_secondary)
             .build(),
         spacer().into(),
@@ -6323,6 +6370,7 @@ fn slider_row(
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
     let ni = widgets::number_input(&num)
+        .size(ControlSize::Small)
         .range(bounds.min, bounds.max)
         .step(if precision == 0 {
             1.0
@@ -6363,7 +6411,7 @@ fn dimension_editor(
     theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut NodeStyle, Option<Dimension>),
 ) -> View {
-    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
 
     let (mode_idx, num_val) = match value {
@@ -6385,7 +6433,7 @@ fn dimension_editor(
     let val_sig = val_num.signal();
 
     let lbl = label(label_text)
-        .typography(body)
+        .typography(small)
         .color(tc.text_secondary)
         .build();
 
@@ -6438,12 +6486,14 @@ fn dimension_editor(
     let has_numeric_value = matches!(mode_idx, 2 | 3);
 
     let mode_select = select_items(&options, &mode_sig, &open_sig)
+        .size(ControlSize::Small)
         .theme(theme)
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
     let row = if has_numeric_value {
         let ni = widgets::number_input(&val_num)
+            .size(ControlSize::Small)
             .range(NUMBER.min, NUMBER.max)
             .step(1.0)
             .on_change({
@@ -6482,7 +6532,7 @@ fn edges_editor(
     theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut NodeStyle, Option<Edges>),
 ) -> View {
-    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
 
     let [top, right, bottom, left] = match value {
@@ -6492,13 +6542,76 @@ fn edges_editor(
     let is_individual = matches!(value, Some(Edges::Individual { .. }));
 
     let lbl = label(label_text)
-        .typography(body)
+        .typography(small)
         .color(tc.text_secondary)
         .build();
 
+    // Anchor the Individual checkbox and optional Clear button in a fixed header
+    // row so toggling between uniform and per-side modes never jumps vertically.
+    let mode_toggle = widgets::checkbox(is_individual, "Individual")
+        .build()
+        .on_click_event({
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            let cache_ref = cache.clone();
+            let label_t = label_text.to_string();
+            let v_uniform = top;
+            move |_| {
+                if is_individual {
+                    let v = cache_ref
+                        .borrow()
+                        .numbers
+                        .get(&format!("__edges_{label_t}_0__"))
+                        .map(|s| s.get_untracked())
+                        .unwrap_or(0.0);
+                    doc.update_style(&id, move |style| {
+                        updater(
+                            style,
+                            if v.abs() < 0.001 {
+                                None
+                            } else {
+                                Some(Edges::Uniform(v))
+                            },
+                        );
+                    });
+                } else {
+                    doc.update_style(&id, move |style| {
+                        updater(
+                            style,
+                            Some(Edges::Individual {
+                                top: v_uniform,
+                                right: v_uniform,
+                                bottom: v_uniform,
+                                left: v_uniform,
+                            }),
+                        );
+                    });
+                }
+                EventResult::Consume
+            }
+        });
+
+    let mut header_items = vec![lbl, spacer().into(), mode_toggle];
+    if value.is_some() {
+        header_items.push(
+            close_icon_btn(format!("Clear {label_text}"), theme).on_click_event({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                move |_| {
+                    doc.update_style(&id, move |style| updater(style, None));
+                    EventResult::Consume
+                }
+            }),
+        );
+    }
+    let header = hstack(header_items)
+        .gap(Space::Xs)
+        .align(LuminaAlignItems::Center)
+        .build()
+        .with_style(|s| s.width_percent(100.0));
+
     if is_individual {
         // Four individual inputs in a spacious 2×2 grid (Top/Right, Bottom/Left).
-        let small = theme.text_style(TextTier::Caption);
         let names = ["Top", "Right", "Bottom", "Left"];
         let vals = [top, right, bottom, left];
         let mut cells = Vec::with_capacity(4);
@@ -6507,6 +6620,7 @@ fn edges_editor(
                 .borrow_mut()
                 .number_state(&format!("__edges_{label_text}_{i}__"), val);
             let ni = widgets::number_input(&num)
+                .size(ControlSize::Small)
                 .range(NUMBER.min, NUMBER.max)
                 .step(1.0)
                 .on_change({
@@ -6577,42 +6691,14 @@ fn edges_editor(
             .build()
             .with_style(|s| s.width_percent(100.0));
 
-        // Toggle back to uniform (using the current top value from cache)
-        let toggle = widgets::checkbox(true, "Individual")
-            .build()
-            .on_click_event({
-                let doc = doc.clone();
-                let id = node_id.to_string();
-                let cache_ref = cache.clone();
-                let label_t = label_text.to_string();
-                move |_| {
-                    let v = cache_ref
-                        .borrow()
-                        .numbers
-                        .get(&format!("__edges_{label_t}_0__"))
-                        .map(|s| s.get_untracked())
-                        .unwrap_or(0.0);
-                    doc.update_style(&id, move |style| {
-                        updater(
-                            style,
-                            if v.abs() < 0.001 {
-                                None
-                            } else {
-                                Some(Edges::Uniform(v))
-                            },
-                        );
-                    });
-                    EventResult::Consume
-                }
-            });
-
-        vstack(vec![lbl, toggle, row1, row2]).gap(Space::Xs).build()
+        vstack(vec![header, row1, row2]).gap(Space::Xs).build()
     } else {
         // Uniform: single number input
         let num = cache
             .borrow_mut()
             .number_state(&format!("__edges_{label_text}_uniform__"), top);
         let ni = widgets::number_input(&num)
+            .size(ControlSize::Small)
             .range(NUMBER.min, NUMBER.max)
             .step(1.0)
             .on_change({
@@ -6634,30 +6720,7 @@ fn edges_editor(
             .build()
             .with_style(|s| s.width_percent(100.0));
 
-        // Toggle to individual (always opens the 4-side editor, even when starting from 0)
-        let toggle = widgets::checkbox(false, "Individual")
-            .build()
-            .on_click_event({
-                let doc = doc.clone();
-                let id = node_id.to_string();
-                let v = top;
-                move |_| {
-                    doc.update_style(&id, move |style| {
-                        updater(
-                            style,
-                            Some(Edges::Individual {
-                                top: v,
-                                right: v,
-                                bottom: v,
-                                left: v,
-                            }),
-                        );
-                    });
-                    EventResult::Consume
-                }
-            });
-
-        vstack(vec![lbl, ni, toggle]).gap(Space::Xs).build()
+        vstack(vec![header, ni]).gap(Space::Xs).build()
     }
 }
 
@@ -6675,7 +6738,7 @@ fn color_editor(
     theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut NodeStyle, Option<ColorValue>),
 ) -> View {
-    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
 
     let color = value.as_ref().and_then(|c| c.to_color()).unwrap_or(default);
@@ -6684,7 +6747,7 @@ fn color_editor(
     let swatch_state = cache.borrow_mut().swatch_state(&key, color);
 
     let lbl = label(label_text)
-        .typography(body)
+        .typography(small)
         .color(tc.text_secondary)
         .build();
 
@@ -6703,7 +6766,6 @@ fn color_editor(
         })
         .build();
 
-    let small = theme.text_style(TextTier::Caption);
     let value_label = match value {
         Some(cv) => label(&cv.0).typography(small).color(tc.text).build(),
         None => label("Default")
@@ -6716,6 +6778,7 @@ fn color_editor(
     if value.is_some() {
         let clear = widgets::button("Clear")
             .variant(lumina_ui::widgets::ButtonVariant::Ghost)
+            .size(ControlSize::Small)
             .theme(theme)
             .build()
             .on_click_event({
@@ -6746,29 +6809,20 @@ fn border_editor(
     style: &NodeStyle,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> View {
-    let body = theme.text_style(TextTier::Body);
     let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
 
     let is_per_edge = matches!(style.border_width, Some(Edges::Individual { .. }))
         || matches!(style.border_color, Some(BorderColors::Individual { .. }));
 
-    let make_pill = |label_text: &str, key: &str, active: bool, to_per_edge: bool| {
-        let variant = if active {
-            UiButtonVariant::Secondary
-        } else {
-            UiButtonVariant::Ghost
-        };
-        let doc_c = doc.clone();
-        let id = node_id.to_string();
-        widgets::button(label_text)
-            .key(key)
-            .variant(variant)
-            .size(ControlSize::Small)
-            .theme(theme)
-            .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0))
-            .on_click_event(move |_| {
+    let mode_bar = widgets::segmented_control_controlled(
+        &["All", "Per Edge"],
+        Some(usize::from(is_per_edge)),
+        {
+            let doc_c = doc.clone();
+            let id = node_id.to_string();
+            move |idx: usize| {
+                let to_per_edge = idx == 1;
                 doc_c.update_style(&id, move |s| {
                     if to_per_edge {
                         if !matches!(s.border_width, Some(Edges::Individual { .. })) {
@@ -6795,36 +6849,25 @@ fn border_editor(
                         s.border_color = col.map(BorderColors::Uniform);
                     }
                 });
-                EventResult::Consume
-            })
-    };
-
-    let mode_bar = View::new()
-        .key("style-border-mode-bar")
-        .style(
-            Style::new()
-                .row()
-                .gap(Space::Px(2.0))
-                .padding(Space::Px(2.0))
-                .corner_radius(Radius::Md)
-                .background(tc.surface)
-                .border(1.0, tc.border.with_alpha(0.5)),
-        )
-        .children([
-            make_pill("All", "style-border-mode-all", !is_per_edge, false),
-            make_pill("Per Edge", "style-border-mode-per-edge", is_per_edge, true),
-        ]);
+            }
+        },
+    )
+    .key("style-border-mode-bar")
+    .label("Border mode")
+    .size(ControlSize::Small)
+    .theme(theme)
+    .build();
 
     let mut header_children: Vec<View> = vec![
         label("Border")
-            .typography(body)
+            .typography(small)
             .color(tc.text_secondary)
             .build(),
         spacer().into(),
         mode_bar,
     ];
 
-    if is_per_edge && (style.border_width.is_some() || style.border_color.is_some()) {
+    if style.border_width.is_some() || style.border_color.is_some() {
         let doc_c = doc.clone();
         let id = node_id.to_string();
         header_children.push(
@@ -6869,6 +6912,7 @@ fn border_editor(
                 .number_state(&format!("__style_border_w_{i}__"), widths[i]);
             let ni = widgets::number_input(&num_state)
                 .key(format!("style-border-{side_slug}-w"))
+                .size(ControlSize::Small)
                 .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
                 .step(0.5)
                 .precision(1)
@@ -6989,7 +7033,7 @@ fn style_select_editor(
     current: usize,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> View {
-    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
 
     let sig = cache
@@ -7000,11 +7044,12 @@ fn style_select_editor(
         .bool_signal(&format!("__style_{label_text}_open__"), false);
 
     let lbl = label(label_text)
-        .typography(body)
+        .typography(small)
         .color(tc.text_secondary)
         .build();
 
     let sel = select_items(&options, &sig, &open)
+        .size(ControlSize::Small)
         .theme(theme)
         .build()
         .with_style(|s| s.width_percent(100.0));
@@ -7396,7 +7441,6 @@ fn build_style_editors(
     on_edit_material: Option<&EditMaterialCallback>,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
-    let body = theme.text_style(TextTier::Body);
     let tc = theme.colors();
     let counts = style_override_counts(style);
     let count_of = |name: &str| {
@@ -7641,12 +7685,32 @@ fn build_style_editors(
                 let fs_num = cache
                     .borrow_mut()
                     .number_state("__style_font_size__", fs_val);
-                let font_size = vstack(vec![
+                let small = theme.text_style(TextTier::Caption);
+                let mut fs_header = vec![
                     label("Font Size")
-                        .typography(body)
+                        .typography(small)
                         .color(tc.text_secondary)
                         .build(),
+                    spacer().into(),
+                ];
+                if style.font_size.is_some() {
+                    fs_header.push(close_icon_btn("Clear Font Size", theme).on_click_event({
+                        let doc = doc.clone();
+                        let id = node_id.to_string();
+                        move |_| {
+                            doc.update_style(&id, |s| s.font_size = None);
+                            EventResult::Consume
+                        }
+                    }));
+                }
+                let font_size = vstack(vec![
+                    hstack(fs_header)
+                        .gap(Space::Xs)
+                        .align(LuminaAlignItems::Center)
+                        .build()
+                        .with_style(|s| s.width_percent(100.0)),
                     widgets::number_input(&fs_num)
+                        .size(ControlSize::Small)
                         .range(FONT_SIZE.min, FONT_SIZE.max)
                         .precision(1)
                         .step(1.0)
@@ -11537,10 +11601,10 @@ mod tests {
         tree.compute_layout_with_text(300.0, 800.0, &mut FlatMeasurer)
             .expect("layout");
 
-        // Click the "Mobile" preset button (390×844)
+        // Click the "Mobile" preset segment (390×844)
         let mut mobile_bounds = None;
         tree.for_each_view(|v| {
-            if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("Mobile") {
+            if v.a11y().role == Role::RadioButton && v.a11y().label.as_deref() == Some("Mobile") {
                 mobile_bounds = tree.get_bounds(v.id());
             }
         });
@@ -12021,8 +12085,8 @@ mod tests {
         assert!(
             disclosure_labels
                 .iter()
-                .any(|(l, exp)| l == "Events" && *exp == Some(true)),
-            "Events should be an expanded disclosure group, got {disclosure_labels:?}"
+                .any(|(l, exp)| l == "Events" && *exp == Some(false)),
+            "Events should start collapsed when empty, got {disclosure_labels:?}"
         );
 
         let b = props_header.expect("Properties header bounds");
@@ -12625,8 +12689,8 @@ mod tests {
             tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
         };
 
-        click_key("inspector-bp-dir-vertical");
-        click_key("inspector-bp-vis-hide");
+        click_key("inspector-bp-dir-1");
+        click_key("inspector-bp-vis-2");
         click_key("style-corner-radius-full");
 
         let proj = inspecting.project.get_untracked();
@@ -12680,7 +12744,7 @@ mod tests {
         };
 
         // Switch to Per Edge mode — uniform 1px becomes Individual { 1, 1, 1, 1 }.
-        click_key("style-border-mode-per-edge");
+        click_key("style-border-mode-bar-1");
         assert_eq!(
             inspecting.project.get_untracked().screens[0].root.children[0]
                 .style
@@ -12744,7 +12808,7 @@ mod tests {
         );
 
         // Switching back to All collapses to the prominent edge (5px).
-        click_key("style-border-mode-all");
+        click_key("style-border-mode-bar-0");
         assert_eq!(
             inspecting.project.get_untracked().screens[0].root.children[0]
                 .style

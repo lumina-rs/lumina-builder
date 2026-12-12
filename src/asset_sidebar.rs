@@ -11,8 +11,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use lumina::{
-    AlignItems, CursorStyle, DragData, EventResult, JustifyContent, Overflow, Role, Signal, Style,
-    View,
+    AlignItems, CursorStyle, DragData, EventResult, JustifyContent, Overflow, Signal, Style, View,
 };
 use lumina_ui::layout::{divider, hstack, label, vstack};
 use lumina_ui::overlay::Modal;
@@ -87,6 +86,17 @@ pub struct AssetSidebarState {
 
 const CAT_IMAGES_ID: u64 = 1;
 const CAT_ICONS_ID: u64 = 2;
+
+/// Deterministic 64-bit FNV-1a hash with high bit set so asset tree node IDs
+/// stay stable across edits and never collide with `CAT_IMAGES_ID` / `CAT_ICONS_ID`.
+fn stable_asset_node_id(tag: u8, key: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ u64::from(tag);
+    for b in key.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h | (1u64 << 63)
+}
 
 impl AssetSidebarState {
     pub fn new(
@@ -213,23 +223,30 @@ impl AssetSidebarState {
 
         let broken_images = report.broken_image_count();
 
-        // ── Header ──────────────────────────────────────────────────────
+        // ── Compact summary + Import action row (tab bar above already labels Assets) ──
+        let summary_text = format!(
+            "{} image{} \u{00B7} {} icon{}",
+            report.images.len(),
+            if report.images.len() == 1 { "" } else { "s" },
+            report.icons.len(),
+            if report.icons.len() == 1 { "" } else { "s" },
+        );
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-        let mut title_children = vec![
-            label("Assets")
-                .typography(theme.text_style(TextTier::Subheading))
-                .color(tc.text)
+        let mut action_row_children = vec![
+            label(summary_text)
+                .typography(caption)
+                .color(tc.text_secondary)
+                .truncate()
                 .build()
-                .role(Role::Heading { level: 2 })
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
         ];
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(ref import_cb) = self.on_import_images {
             let cb = import_cb.clone();
             let dir = proj_dir.clone();
-            title_children.push(
+            action_row_children.push(
                 button("+ Image")
-                    .variant(ButtonVariant::Ghost)
+                    .variant(ButtonVariant::Secondary)
                     .size(ControlSize::Small)
                     .build()
                     .on_click(move || {
@@ -247,7 +264,7 @@ impl AssetSidebarState {
         }
 
         let mut header_children = vec![
-            hstack(title_children)
+            hstack(action_row_children)
                 .gap(Space::Xs)
                 .align(AlignItems::Center)
                 .build()
@@ -333,17 +350,18 @@ impl AssetSidebarState {
                     .build(),
                 )
         } else {
-            let mut next_id = 100u64;
             let mut image_nodes: Vec<TreeNode<AssetTreeItem>> = Vec::new();
             for entry in &report.images {
-                let entry_id = next_id;
-                next_id += 1;
+                let entry_id = stable_asset_node_id(1, &entry.source);
                 let usage_children: Vec<TreeNode<AssetTreeItem>> = entry
                     .usages
                     .iter()
-                    .map(|u| {
-                        let uid = next_id;
-                        next_id += 1;
+                    .enumerate()
+                    .map(|(ui, u)| {
+                        let uid = stable_asset_node_id(
+                            2,
+                            &format!("{}:{}:{}:{}", entry.source, u.screen_idx, u.node_id, ui),
+                        );
                         TreeNode::leaf(uid, AssetTreeItem::Usage(u.clone()))
                     })
                     .collect();
@@ -362,14 +380,16 @@ impl AssetSidebarState {
 
             let mut icon_nodes: Vec<TreeNode<AssetTreeItem>> = Vec::new();
             for entry in &report.icons {
-                let entry_id = next_id;
-                next_id += 1;
+                let entry_id = stable_asset_node_id(3, &entry.name);
                 let usage_children: Vec<TreeNode<AssetTreeItem>> = entry
                     .usages
                     .iter()
-                    .map(|u| {
-                        let uid = next_id;
-                        next_id += 1;
+                    .enumerate()
+                    .map(|(ui, u)| {
+                        let uid = stable_asset_node_id(
+                            4,
+                            &format!("{}:{}:{}:{}", entry.name, u.screen_idx, u.node_id, ui),
+                        );
                         TreeNode::leaf(uid, AssetTreeItem::Usage(u.clone()))
                     })
                     .collect();
@@ -525,7 +545,14 @@ impl AssetSidebarState {
                             .gap(Space::Xs)
                             .align(AlignItems::Center)
                             .build()
-                            .with_style(|s| s.width_percent(100.0).cursor(CursorStyle::Grab));
+                            .with_style(|s| {
+                                let s = s.width_percent(100.0);
+                                if is_missing {
+                                    s
+                                } else {
+                                    s.cursor(CursorStyle::Grab)
+                                }
+                            });
 
                         if is_missing {
                             row

@@ -7,20 +7,24 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use lumina::{AlignItems, CursorStyle, DragData, EventResult, Role, Signal, Style, View};
+use lumina::{
+    AlignItems, CursorStyle, DragData, EventResult, Key, KeyEvent, Role, Signal, Style,
+    StyleOverride, View,
+};
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::widgets::{
-    TextFieldState, ToastHost, disclosure_group_controlled, draggable, panel, scroll_view,
-    text_input,
+    ControlSize, TextFieldState, ToastHost, disclosure_group_controlled, draggable, icon, panel,
+    scroll_view, text_input,
 };
 use lumina_ui::{Radius, ScrollController};
 
 use crate::canvas::PaletteDragPayload;
 use crate::description::{Dimension, NodeStyle, Project, RepeaterBinding, Widget, WidgetNode};
 use crate::edit;
+use crate::icons::TreeIcons;
 use crate::undo::UndoStack;
 
 // =============================================================================
@@ -384,16 +388,59 @@ impl PaletteState {
         let body = theme.text_style(TextTier::Body);
         let small = theme.text_style(TextTier::Caption);
 
-        let header = label("Palette")
-            .typography(theme.text_style(TextTier::Subheading))
-            .color(tc.text)
-            .build()
-            .role(Role::Heading { level: 2 });
-
         let search_text = self.search.get();
+        let filter = search_text.trim().to_lowercase();
+        let is_searching = !filter.is_empty();
+
+        // Compute the first matching built-in widget so Enter in search inserts it.
+        let top_match_name: Option<&'static str> = if is_searching {
+            CATEGORIES
+                .iter()
+                .flat_map(|c| c.widgets.iter())
+                .find(|w| {
+                    w.name.to_lowercase().contains(&filter)
+                        || w.description.to_lowercase().contains(&filter)
+                })
+                .map(|w| w.name)
+        } else {
+            None
+        };
+
         let search_input = text_input(&self.search)
+            .size(ControlSize::Small)
             .placeholder("Search widgets\u{2026}")
+            .on_submit({
+                let project = self.project.clone();
+                let active_screen = self.active_screen.clone();
+                let sel = self.selection.clone();
+                let undo = self.undo.clone();
+                let toasts = self.toasts.clone();
+                let search = self.search.clone();
+                move |_| {
+                    if let Some(name) = top_match_name {
+                        add_widget_to_project(&project, &active_screen, &sel, &undo, &toasts, name);
+                        search.set("");
+                    }
+                }
+            })
             .build()
+            .on_key_down({
+                let search = self.search.clone();
+                move |evt| {
+                    if matches!(
+                        evt,
+                        KeyEvent::Down {
+                            key: Key::Escape,
+                            ..
+                        }
+                    ) && !search.get_untracked().is_empty()
+                    {
+                        search.set("");
+                        return EventResult::Consume;
+                    }
+                    EventResult::Propagate
+                }
+            })
             .with_style(|s| s.flex_grow(1.0).min_width(0.0));
         let search_bar = if search_text.is_empty() {
             search_input.with_style(|s| s.width_percent(100.0))
@@ -419,20 +466,15 @@ impl PaletteState {
                 .with_style(|s| s.width_percent(100.0))
         };
 
-        let header_block = vstack(vec![header, search_bar])
-            .gap(Space::Sm)
-            .build()
-            .with_style(|s| {
-                s.width_percent(100.0).flex_shrink(0.0).padding_edges(
-                    Space::Md,
-                    Space::Px(12.0),
-                    Space::Sm,
-                    Space::Px(12.0),
-                )
-            });
+        let header_block = View::new()
+            .style(
+                Style::new()
+                    .width_percent(100.0)
+                    .flex_shrink(0.0)
+                    .padding_edges(Space::Sm, Space::Px(10.0), Space::Sm, Space::Px(10.0)),
+            )
+            .child(search_bar);
 
-        let filter = search_text.trim().to_lowercase();
-        let is_searching = !filter.is_empty();
         let expanded = self.expanded.get();
         let _ = self.custom_widgets_revision.get();
 
@@ -458,9 +500,17 @@ impl PaletteState {
             let body_view = if is_expanded {
                 let rows: Vec<View> = matching
                     .into_iter()
-                    .map(|entry| self.build_widget_item(entry, body, tc.text))
+                    .map(|entry| {
+                        self.build_widget_item(
+                            entry,
+                            body,
+                            tc.text,
+                            tc.text_secondary,
+                            tc.hover_overlay,
+                        )
+                    })
                     .collect();
-                Some(vstack(rows).gap(Space::Xs).build())
+                Some(vstack(rows).gap(Space::Px(2.0)).build())
             } else {
                 None
             };
@@ -524,10 +574,12 @@ impl PaletteState {
                                 manifest.as_ref(),
                                 body,
                                 tc.text,
+                                tc.text_secondary,
+                                tc.hover_overlay,
                             )
                         })
                         .collect();
-                    Some(vstack(rows).gap(Space::Xs).build())
+                    Some(vstack(rows).gap(Space::Px(2.0)).build())
                 } else {
                     None
                 };
@@ -581,12 +633,14 @@ impl PaletteState {
             .label("Widget palette")
     }
 
-    /// Builds a single widget item row — draggable, with tooltip, and click-to-add.
+    /// Builds a single widget item row — draggable, with full-row hover + tooltip, and click-to-add.
     fn build_widget_item(
         &self,
         entry: &WidgetEntry,
         style: TextMetrics,
         text_color: lumina::Color,
+        icon_color: lumina::Color,
+        hover_bg: lumina::Color,
     ) -> View {
         let widget_name = entry.name;
         let description = entry.description;
@@ -598,43 +652,58 @@ impl PaletteState {
         let toasts = self.toasts.clone();
         let name = widget_name.to_string();
 
-        // Tooltip anchors on the text itself so the arrow points at the label,
-        // not the full-width padded row.
-        let text_label = label(widget_name)
-            .typography(style)
-            .color(text_color)
-            .build();
-        let with_tooltip = Tooltip::new(description)
-            .trigger(text_label)
-            .delay_group("palette")
-            .build();
+        let mut row_children: Vec<View> = Vec::with_capacity(2);
+        if let Some(src) = TreeIcons.for_widget_type(widget_name) {
+            row_children.push(
+                icon(src)
+                    .size(14.0)
+                    .color(icon_color)
+                    .build()
+                    .with_style(|s| s.flex_shrink(0.0).pointer_events(false)),
+            );
+        }
+        row_children.push(
+            label(widget_name)
+                .typography(style)
+                .color(text_color)
+                .truncate()
+                .build()
+                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+        );
 
-        // Row wrapper adds padding, cursor, and click-to-add.
-        // The tooltip view must NOT stretch (no width_fill on it or its parent
-        // wrapper) so the anchor bounds match the text width.
         let item_row = View::new()
             .style(
                 Style::new()
                     .row()
-                    .padding_left(Space::Px(20.0))
-                    .padding_top(Space::Px(2.0))
-                    .padding_bottom(Space::Px(2.0))
+                    .align(AlignItems::Center)
+                    .gap(Space::Sm)
+                    .padding_edges(Space::Px(4.0), Space::Sm, Space::Px(4.0), Space::Px(12.0))
+                    .corner_radius(Radius::Sm)
                     .width_fill()
                     .cursor(CursorStyle::Pointer),
             )
-            .child(with_tooltip)
+            .hover_style(StyleOverride::new().background(hover_bg))
+            .children(row_children)
             .role(Role::ListItem)
             .label(widget_name)
             .on_click(move || {
                 add_widget_to_project(&project, &active_screen, &sel, &undo, &toasts, &name);
             });
 
-        // Draggable wraps the row
+        let with_tooltip = Tooltip::new(description)
+            .trigger(item_row)
+            .delay_group("palette")
+            .build()
+            .with_style(|s| s.width_percent(100.0));
+
         let drag_data = DragData::new(palette_drag_payload(widget_name));
-        draggable(item_row, drag_data).build()
+        draggable(with_tooltip, drag_data)
+            .build()
+            .with_style(|s| s.width_percent(100.0))
     }
 
     /// Builds a draggable/clickable row for a custom widget manifest or opaque Slot (§1.12).
+    #[allow(clippy::too_many_arguments)]
     fn build_custom_widget_item(
         &self,
         display_name: &str,
@@ -642,6 +711,8 @@ impl PaletteState {
         manifest: Option<&crate::custom_widgets::CustomWidgetManifest>,
         style: TextMetrics,
         text_color: lumina::Color,
+        icon_color: lumina::Color,
+        hover_bg: lumina::Color,
     ) -> View {
         let project = self.project.clone();
         let active_screen = self.active_screen.clone();
@@ -650,26 +721,38 @@ impl PaletteState {
         let toasts = self.toasts.clone();
         let manifest_cloned = manifest.cloned();
 
-        let text_label = label(display_name)
-            .typography(style)
-            .color(text_color)
-            .build();
-        let with_tooltip = Tooltip::new(description)
-            .trigger(text_label)
-            .delay_group("palette")
-            .build();
+        let mut row_children: Vec<View> = Vec::with_capacity(2);
+        if let Some(src) = TreeIcons.for_widget_type("Custom") {
+            row_children.push(
+                icon(src)
+                    .size(14.0)
+                    .color(icon_color)
+                    .build()
+                    .with_style(|s| s.flex_shrink(0.0).pointer_events(false)),
+            );
+        }
+        row_children.push(
+            label(display_name)
+                .typography(style)
+                .color(text_color)
+                .truncate()
+                .build()
+                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+        );
 
         let item_row = View::new()
             .style(
                 Style::new()
                     .row()
-                    .padding_left(Space::Px(20.0))
-                    .padding_top(Space::Px(2.0))
-                    .padding_bottom(Space::Px(2.0))
+                    .align(AlignItems::Center)
+                    .gap(Space::Sm)
+                    .padding_edges(Space::Px(4.0), Space::Sm, Space::Px(4.0), Space::Px(12.0))
+                    .corner_radius(Radius::Sm)
                     .width_fill()
                     .cursor(CursorStyle::Pointer),
             )
-            .child(with_tooltip)
+            .hover_style(StyleOverride::new().background(hover_bg))
+            .children(row_children)
             .role(Role::ListItem)
             .label(display_name)
             .on_click(move || {
@@ -677,8 +760,16 @@ impl PaletteState {
                 insert_palette_node(&project, &active_screen, &sel, &undo, &toasts, node);
             });
 
+        let with_tooltip = Tooltip::new(description)
+            .trigger(item_row)
+            .delay_group("palette")
+            .build()
+            .with_style(|s| s.width_percent(100.0));
+
         let drag_data = DragData::new(custom_drag_payload(manifest));
-        draggable(item_row, drag_data).build()
+        draggable(with_tooltip, drag_data)
+            .build()
+            .with_style(|s| s.width_percent(100.0))
     }
 }
 
@@ -720,6 +811,10 @@ fn insert_palette_node(
                     variant.children.push(node.clone());
                     return;
                 }
+            }
+            if let Some((parent_children, idx)) = root.find_parent_of_mut(id) {
+                parent_children.insert(idx + 1, node.clone());
+                return;
             }
         }
         root.children.push(node.clone());
@@ -790,6 +885,11 @@ fn add_widget_to_project(
                 new_id.set(None);
                 return;
             }
+            // If a leaf widget is selected, insert right after it inside its parent container.
+            if let Some((parent_children, idx)) = root.find_parent_of_mut(id) {
+                parent_children.insert(idx + 1, node);
+                return;
+            }
         }
 
         // Fall back: add to root
@@ -852,8 +952,8 @@ mod tests {
         });
         let row = row.expect("a palette row for Button");
         let bounds = tree.get_bounds(row).expect("row bounds");
-        // Just inside the name, past the row's 20 px leading padding.
-        let (x, y) = (bounds.x + 24.0, bounds.y + bounds.height / 2.0);
+        // Just inside the name, past the row's leading padding and 14px icon.
+        let (x, y) = (bounds.x + 40.0, bounds.y + bounds.height / 2.0);
         assert_ne!(
             tree.node_at(x, y),
             Some(row),
@@ -890,24 +990,20 @@ mod tests {
         tree.compute_layout_with_text(240.0, 300.0, &mut FlatMeasurer)
             .expect("layout");
 
-        let mut heading_rect = None;
         let mut search_rect = None;
         let mut first_item_rect = None;
         tree.for_each_view(|v| {
-            if matches!(v.a11y().role, Role::Heading { .. }) {
-                heading_rect = tree.get_bounds(v.id());
-            } else if v.a11y().role == Role::TextField {
+            if v.a11y().role == Role::TextField {
                 search_rect = tree.get_bounds(v.id());
             } else if first_item_rect.is_none() && v.a11y().role == Role::ListItem {
                 first_item_rect = tree.get_bounds(v.id());
             }
         });
-        let heading_before = heading_rect.expect("Palette heading");
         let search_before = search_rect.expect("Palette search");
         let _ = first_item_rect.expect("Palette item");
 
-        // Scroll the palette list down; heading and search must stay outside the
-        // scroll content (their laid-out positions don't shift with scroll offset).
+        // Scroll the palette list down; search must stay outside the scroll
+        // content (its laid-out position doesn't shift with scroll offset).
         let mut scroll = palette.scroll.scroll_signal().get_untracked();
         scroll.set_vertical_bounds(800.0, 180.0);
         scroll.set_offset(120.0);
@@ -920,16 +1016,12 @@ mod tests {
         tree.compute_layout_with_text(240.0, 300.0, &mut FlatMeasurer)
             .expect("layout scrolled");
 
-        let mut heading_after = None;
         let mut search_after = None;
         tree.for_each_view(|v| {
-            if matches!(v.a11y().role, Role::Heading { .. }) {
-                heading_after = tree.get_bounds(v.id());
-            } else if v.a11y().role == Role::TextField {
+            if v.a11y().role == Role::TextField {
                 search_after = tree.get_bounds(v.id());
             }
         });
-        assert_eq!(heading_after.expect("heading after").y, heading_before.y);
         assert_eq!(search_after.expect("search after").y, search_before.y);
         // Verify heading is a direct child of the panel's header block, not
         // inside the scroll viewport.

@@ -1591,7 +1591,7 @@ impl Workspace {
             #[cfg(not(target_arch = "wasm32"))]
             build_runner,
             distribute_view,
-            outer_ratio: Signal::new(0.15),
+            outer_ratio: Signal::new(0.18),
             inner_ratio: Signal::new(0.75),
             app_theme_idx,
             app_theme_open: Signal::new(false),
@@ -3633,7 +3633,7 @@ impl Workspace {
 
     #[inline(never)]
     fn build_left_sidebar(&self) -> View {
-        let mut sidebar_children = Vec::with_capacity(3);
+        let mut sidebar_children = Vec::with_capacity(4);
         sidebar_children.push(component("screen_list", {
             let ws = self.clone();
             move || {
@@ -3645,6 +3645,7 @@ impl Workspace {
                 v
             }
         }));
+        sidebar_children.push(divider().build());
         sidebar_children.push(component("layers", {
             let tree_panel = self.tree_panel.clone();
             move || tree_panel.build()
@@ -3760,7 +3761,11 @@ impl Workspace {
                         .align(AlignItems::Center)
                         .cursor(CursorStyle::Pointer),
                 )
-                .hover_style(StyleOverride::new().background(tc.hover_overlay))
+                .hover_style(StyleOverride::new().background(if is_active {
+                    bg
+                } else {
+                    tc.hover_overlay
+                }))
                 .child(
                     label(&text)
                         .typography(caption)
@@ -3817,13 +3822,13 @@ impl Workspace {
             .ratio(&self.inner_ratio)
             .min_first(200.0)
             .min_second(220.0)
-            .max_second(300.0)
+            .max_second(380.0)
             .build();
 
         let outer_split = split_view(left_sidebar, inner_split)
             .ratio(&self.outer_ratio)
-            .min_first(80.0)
-            .max_first(260.0)
+            .min_first(180.0)
+            .max_first(360.0)
             .min_second(400.0)
             .build();
 
@@ -3936,7 +3941,7 @@ impl Workspace {
         );
 
         let active_ws_mode = self.mode.get();
-        let mode_pill = |lbl: &str, target: WorkspaceMode| -> View {
+        let mode_pill = |lbl: &str, tip: &str, target: WorkspaceMode| -> View {
             let is_on = active_ws_mode == target;
             let bg = if is_on {
                 active_bg
@@ -3945,8 +3950,9 @@ impl Workspace {
             };
             let fg = if is_on { tc.text } else { tc.text_secondary };
             let ws_switch = self.clone();
-            View::new()
-                .key(format!("tb-mode-{}", target.label().to_lowercase()))
+            let slug = target.label().to_lowercase();
+            let pill = View::new()
+                .key(format!("tb-mode-{slug}"))
                 .style(
                     Style::new()
                         .height(btn_size)
@@ -3979,16 +3985,41 @@ impl Workspace {
                 )
                 .role(Role::Button)
                 .label(format!("{lbl} workspace"))
-                .on_click(move || ws_switch.switch_mode(target))
+                .on_click(move || ws_switch.switch_mode(target));
+            Tooltip::new(tip)
+                .key(format!("tb-mode-tip-{slug}"))
+                .trigger(pill)
+                .placement(OverlayAlignment::Bottom)
+                .build()
         };
 
         let mode_switcher = ToolbarItem::custom(
             lumina_ui::layout::hstack([
-                mode_pill("Screens", WorkspaceMode::Screens),
-                mode_pill("Flow", WorkspaceMode::Flow),
-                mode_pill("Theme", WorkspaceMode::Theme),
-                mode_pill("Materials", WorkspaceMode::Materials),
-                mode_pill("Distribute", WorkspaceMode::Distribute),
+                mode_pill(
+                    "Screens",
+                    "Visual canvas, layers, and inspector",
+                    WorkspaceMode::Screens,
+                ),
+                mode_pill(
+                    "Flow",
+                    "Screen navigation graph and transitions",
+                    WorkspaceMode::Flow,
+                ),
+                mode_pill(
+                    "Theme",
+                    "Colors, typography, and contrast audit",
+                    WorkspaceMode::Theme,
+                ),
+                mode_pill(
+                    "Materials",
+                    "Reusable surfaces, borders, and elevation",
+                    WorkspaceMode::Materials,
+                ),
+                mode_pill(
+                    "Distribute",
+                    "Package and export standalone builds",
+                    WorkspaceMode::Distribute,
+                ),
             ])
             .gap(Space::Px(2.0))
             .align(AlignItems::Center)
@@ -4019,15 +4050,26 @@ impl Workspace {
             },
         ));
 
+        let preview_tip = keybindings::tooltip_with_shortcut(
+            "Toggle live preview",
+            actions,
+            keybindings::CANVAS_PREVIEW,
+        );
         let preview_btn = ToolbarItem::custom(
-            widgets::button("\u{25B6} Preview")
-                .variant(widgets::ButtonVariant::Secondary)
-                .size(widgets::ControlSize::Small)
-                .build()
-                .on_click({
-                    let ws = self.clone();
-                    move || ws.toggle_preview()
-                }),
+            Tooltip::new(&preview_tip)
+                .key("tb-preview")
+                .trigger(
+                    widgets::button("\u{25B6} Preview")
+                        .variant(widgets::ButtonVariant::Secondary)
+                        .size(widgets::ControlSize::Small)
+                        .build()
+                        .on_click({
+                            let ws = self.clone();
+                            move || ws.toggle_preview()
+                        }),
+                )
+                .placement(OverlayAlignment::Bottom)
+                .build(),
         );
 
         if active_ws_mode != WorkspaceMode::Screens {
@@ -4102,24 +4144,19 @@ impl Workspace {
             });
         }
 
-        // ── Alignment & distribution ─────────────────────────────────────
-        {
+        // ── Alignment & distribution (contextual when selection is alignable) ──
+        if self.canvas.can_align() {
             let ti = toolbar_icons;
-            let can_align = self.canvas.can_align();
 
             items.push(ToolbarItem::Separator);
 
             let align_btn =
                 |source: IconSource, lbl: &str, tip: &str, action: AlignAction| -> ToolbarItem {
-                    if can_align {
-                        ToolbarItem::icon(source, lbl, {
-                            let canvas = self.canvas.clone();
-                            move || canvas.align_selected(action)
-                        })
-                        .with_tooltip(tip)
-                    } else {
-                        ToolbarItem::icon_disabled(source, lbl).with_tooltip(tip)
-                    }
+                    ToolbarItem::icon(source, lbl, {
+                        let canvas = self.canvas.clone();
+                        move || canvas.align_selected(action)
+                    })
+                    .with_tooltip(tip)
                 };
 
             items.push(align_btn(
@@ -4316,22 +4353,32 @@ impl Workspace {
             })
             .build();
 
-        let zoom_readout = label(format!("{zoom_pct}%"))
-            .typography(small)
-            .color(tc.text_secondary)
-            .build()
-            .with_style(|s| {
-                s.padding_vh(Space::Px(1.0), Space::Px(4.0))
-                    .corner_radius(Radius::Px(3.0))
-                    .cursor(CursorStyle::Pointer)
-            })
-            .hover_style(StyleOverride::new().background(tc.hover_overlay))
-            .role(Role::Button)
-            .label(format!("Zoom {zoom_pct}% — click to fit"))
-            .on_click({
-                let canvas = self.canvas.clone();
-                move || canvas.zoom_to_fit()
-            });
+        let actions = &self.keyboard_directory.actions;
+        let _ = actions.revision().get();
+        let zoom_tip =
+            keybindings::tooltip_with_shortcut("Zoom to fit", actions, keybindings::VIEW_ZOOM_FIT);
+        let zoom_readout = Tooltip::new(&zoom_tip)
+            .key("sb-zoom-tip")
+            .trigger(
+                label(format!("{zoom_pct}%"))
+                    .typography(small)
+                    .color(tc.text_secondary)
+                    .build()
+                    .with_style(|s| {
+                        s.padding_vh(Space::Px(1.0), Space::Px(4.0))
+                            .corner_radius(Radius::Px(3.0))
+                            .cursor(CursorStyle::Pointer)
+                    })
+                    .hover_style(StyleOverride::new().background(tc.hover_overlay))
+                    .role(Role::Button)
+                    .label(format!("Zoom {zoom_pct}% — click to fit"))
+                    .on_click({
+                        let canvas = self.canvas.clone();
+                        move || canvas.zoom_to_fit()
+                    }),
+            )
+            .placement(OverlayAlignment::Top)
+            .build();
 
         // File label uses primary color when dirty so the bullet glyph reads
         // as a state indicator, not just punctuation.
@@ -4356,6 +4403,7 @@ impl Workspace {
                                 .corner_radius(Radius::Px(4.0))
                                 .cursor(CursorStyle::Pointer)
                         })
+                        .hover_style(StyleOverride::new().background(tc.primary.with_alpha(0.20)))
                         .role(Role::Button)
                         .label("Open Distribute build progress")
                         .on_click(move || ws_open.switch_mode(WorkspaceMode::Distribute));
@@ -4371,6 +4419,7 @@ impl Workspace {
                                 .corner_radius(Radius::Px(4.0))
                                 .cursor(CursorStyle::Pointer)
                         })
+                        .hover_style(StyleOverride::new().background(tc.error.with_alpha(0.20)))
                         .role(Role::Button)
                         .label("Cancel active build")
                         .on_click(move || runner_cancel.cancel());
@@ -4399,23 +4448,32 @@ impl Workspace {
         if contrast_warnings > 0 && self.mode.get() != WorkspaceMode::Theme {
             let ws_audit = self.clone();
             right_items.push(
-                label(format!("\u{26A0} {contrast_warnings} contrast"))
-                    .typography(small)
-                    .color(tc.warning)
-                    .weight(lumina::FontWeight::SemiBold)
-                    .build()
-                    .with_style(|s| {
-                        s.padding_vh(Space::Px(1.0), Space::Px(6.0))
-                            .background(tc.warning.with_alpha(0.14))
-                            .corner_radius(Radius::Px(4.0))
-                            .cursor(CursorStyle::Pointer)
-                    })
-                    .role(Role::Button)
-                    .label("Open Theme contrast audit")
-                    .on_click(move || {
-                        ws_audit.theme_view.open_contrast_audit();
-                        ws_audit.switch_mode(WorkspaceMode::Theme);
-                    }),
+                Tooltip::new("Open Theme contrast audit")
+                    .key("sb-contrast-tip")
+                    .trigger(
+                        label(format!("\u{26A0} {contrast_warnings} contrast"))
+                            .typography(small)
+                            .color(tc.warning)
+                            .weight(lumina::FontWeight::SemiBold)
+                            .build()
+                            .with_style(|s| {
+                                s.padding_vh(Space::Px(1.0), Space::Px(6.0))
+                                    .background(tc.warning.with_alpha(0.14))
+                                    .corner_radius(Radius::Px(4.0))
+                                    .cursor(CursorStyle::Pointer)
+                            })
+                            .hover_style(
+                                StyleOverride::new().background(tc.warning.with_alpha(0.24)),
+                            )
+                            .role(Role::Button)
+                            .label("Open Theme contrast audit")
+                            .on_click(move || {
+                                ws_audit.theme_view.open_contrast_audit();
+                                ws_audit.switch_mode(WorkspaceMode::Theme);
+                            }),
+                    )
+                    .placement(OverlayAlignment::Top)
+                    .build(),
             );
         }
         // Appearance mode badge + Design canvas Light/Dark preview toggle.
@@ -4432,47 +4490,60 @@ impl Workspace {
             } else {
                 crate::theme_editor::ThemePole::Dark
             };
+            let tip_text = if is_dark {
+                "Preview Light mode on canvas"
+            } else {
+                "Preview Dark mode on canvas"
+            };
             let pole_sig = self.theme_view.active_pole.clone();
-            label(pill_text)
-                .typography(small)
-                .color(tc.primary)
-                .weight(lumina::FontWeight::Medium)
+            Tooltip::new(tip_text)
+                .key("sb-appearance-tip")
+                .trigger(
+                    label(pill_text)
+                        .typography(small)
+                        .color(tc.primary)
+                        .weight(lumina::FontWeight::Medium)
+                        .build()
+                        .with_style(|s| {
+                            s.padding_vh(Space::Px(1.0), Space::Px(6.0))
+                                .background(tc.primary.with_alpha(0.12))
+                                .corner_radius(Radius::Px(4.0))
+                                .cursor(CursorStyle::Pointer)
+                        })
+                        .hover_style(StyleOverride::new().background(tc.primary.with_alpha(0.20)))
+                        .role(Role::Button)
+                        .label(tip_text)
+                        .on_click(move || pole_sig.set(next_pole)),
+                )
+                .placement(OverlayAlignment::Top)
                 .build()
-                .with_style(|s| {
-                    s.padding_vh(Space::Px(1.0), Space::Px(6.0))
-                        .background(tc.primary.with_alpha(0.12))
-                        .corner_radius(Radius::Px(4.0))
-                        .cursor(CursorStyle::Pointer)
-                })
-                .hover_style(StyleOverride::new().background(tc.primary.with_alpha(0.20)))
-                .role(Role::Button)
-                .label(if is_dark {
-                    "Preview Light mode on canvas"
-                } else {
-                    "Preview Dark mode on canvas"
-                })
-                .on_click(move || pole_sig.set(next_pole))
         } else {
             let pill_text = match proj.active_color_scheme() {
                 lumina::ColorScheme::Dark => "Dark only",
                 lumina::ColorScheme::Light => "Light only",
             };
             let ws_theme = self.clone();
-            label(pill_text)
-                .typography(small)
-                .color(tc.text_secondary)
+            Tooltip::new("Open Theme workspace to configure app appearance")
+                .key("sb-appearance-tip")
+                .trigger(
+                    label(pill_text)
+                        .typography(small)
+                        .color(tc.text_secondary)
+                        .build()
+                        .with_style(|s| {
+                            s.padding_vh(Space::Px(1.0), Space::Px(6.0))
+                                .background(tc.surface_elevated)
+                                .border(0.75, tc.border)
+                                .corner_radius(Radius::Px(4.0))
+                                .cursor(CursorStyle::Pointer)
+                        })
+                        .hover_style(StyleOverride::new().background(tc.hover_overlay))
+                        .role(Role::Button)
+                        .label("Open Theme workspace to configure app appearance")
+                        .on_click(move || ws_theme.switch_mode(WorkspaceMode::Theme)),
+                )
+                .placement(OverlayAlignment::Top)
                 .build()
-                .with_style(|s| {
-                    s.padding_vh(Space::Px(1.0), Space::Px(6.0))
-                        .background(tc.surface_elevated)
-                        .border(0.75, tc.border)
-                        .corner_radius(Radius::Px(4.0))
-                        .cursor(CursorStyle::Pointer)
-                })
-                .hover_style(StyleOverride::new().background(tc.hover_overlay))
-                .role(Role::Button)
-                .label("Open Theme workspace to configure app appearance")
-                .on_click(move || ws_theme.switch_mode(WorkspaceMode::Theme))
         };
         let active_screen_idx = self.active_screen.get();
         let artboards = proj.effective_artboards(active_screen_idx);
@@ -4501,22 +4572,33 @@ impl Workspace {
                     cls.label()
                 )
             };
-            let ab_readout = label(ab_text)
-                .typography(small)
-                .color(tc.text_secondary)
-                .build()
-                .with_style(|s| {
-                    s.padding_vh(Space::Px(1.0), Space::Px(5.0))
-                        .corner_radius(Radius::Px(3.0))
-                        .cursor(CursorStyle::Pointer)
-                })
-                .hover_style(StyleOverride::new().background(tc.hover_overlay))
-                .role(Role::Button)
-                .label("Artboard dimensions and size class — click to cycle size preset")
-                .on_click({
-                    let canvas = self.canvas.clone();
-                    move || canvas.cycle_preset()
-                });
+            let ab_tip = keybindings::tooltip_with_shortcut(
+                "Cycle artboard size preset",
+                actions,
+                keybindings::VIEW_CYCLE_ARTBOARD_PRESET,
+            );
+            let ab_readout = Tooltip::new(&ab_tip)
+                .key("sb-artboard-tip")
+                .trigger(
+                    label(ab_text)
+                        .typography(small)
+                        .color(tc.text_secondary)
+                        .build()
+                        .with_style(|s| {
+                            s.padding_vh(Space::Px(1.0), Space::Px(5.0))
+                                .corner_radius(Radius::Px(3.0))
+                                .cursor(CursorStyle::Pointer)
+                        })
+                        .hover_style(StyleOverride::new().background(tc.hover_overlay))
+                        .role(Role::Button)
+                        .label("Artboard dimensions and size class — click to cycle size preset")
+                        .on_click({
+                            let canvas = self.canvas.clone();
+                            move || canvas.cycle_preset()
+                        }),
+                )
+                .placement(OverlayAlignment::Top)
+                .build();
             right_items.push(ab_readout);
         }
         right_items.push(appearance_pill);
@@ -5555,8 +5637,8 @@ mod tests {
             sb.y + sb.height
         );
         assert!(
-            (layers.y - (screens.y + screens.height)).abs() < 1.0,
-            "layers top ({}) should sit flush below screens ({})",
+            (layers.y - (screens.y + screens.height) - 1.0).abs() < 1.0,
+            "layers top ({}) should sit below screens ({}) separated by a 1px divider",
             layers.y,
             screens.y + screens.height
         );
@@ -6285,7 +6367,7 @@ mod tests {
             tree.compute_layout(300.0, 900.0).expect("layout");
             let mut btn_bounds = None;
             tree.for_each_view(|v| {
-                if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some(name) {
+                if v.a11y().role == Role::RadioButton && v.a11y().label.as_deref() == Some(name) {
                     btn_bounds = tree.get_bounds(v.id());
                 }
             });

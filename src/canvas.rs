@@ -2350,6 +2350,7 @@ impl CanvasState {
 
         let prev_canvas = self.clone();
         let next_canvas = self.clone();
+        let bt_canvas = self.clone();
         let close_canvas = self.clone();
         Some(crate::focus_overlay::build_focus_hud(
             crate::focus_overlay::FocusHudProps {
@@ -2358,6 +2359,7 @@ impl CanvasState {
                 backtrack_count,
                 on_prev: Box::new(move || prev_canvas.step_focus_stop(true)),
                 on_next: Box::new(move || next_canvas.step_focus_stop(false)),
+                on_jump_backtrack: Some(Box::new(move || bt_canvas.jump_to_next_backtrack())),
                 on_close: Box::new(move || close_canvas.set_focus_overlay(false)),
             },
             &*theme,
@@ -2423,8 +2425,84 @@ impl CanvasState {
         let target_id = map.stops[next_idx].node_id.clone();
         self.selection.update(|s| {
             s.clear();
-            s.insert(target_id);
+            s.insert(target_id.clone());
         });
+        self.ensure_node_in_view(&target_id);
+    }
+
+    /// Selects and scrolls into view the next reading-order backtrack stop on
+    /// the active artboard, cycling through all detected backtracks.
+    pub fn jump_to_next_backtrack(&self) {
+        let backtrack_targets: Vec<String> = {
+            let cache = self.focus_overlay_cache.borrow();
+            let Some(snapshot) = cache.as_ref() else {
+                return;
+            };
+            let Some(active_ab) = snapshot.artboards.iter().find(|ab| ab.is_active) else {
+                return;
+            };
+            active_ab
+                .stops
+                .windows(2)
+                .filter(|pair| {
+                    crate::focus_overlay::is_reading_order_backtrack(pair[0].rect, pair[1].rect)
+                })
+                .map(|pair| pair[1].node_id.clone())
+                .collect()
+        };
+        if backtrack_targets.is_empty() {
+            return;
+        }
+        let sel = self.selection.get_untracked();
+        let current = if sel.len() == 1 {
+            sel.iter()
+                .next()
+                .and_then(|id| backtrack_targets.iter().position(|t| t == id))
+        } else {
+            None
+        };
+        let next = match current {
+            Some(i) => (i + 1) % backtrack_targets.len(),
+            None => 0,
+        };
+        let target_id = backtrack_targets[next].clone();
+        self.selection.update(|s| {
+            s.clear();
+            s.insert(target_id.clone());
+        });
+        self.ensure_node_in_view(&target_id);
+    }
+
+    /// Pans the canvas viewport if `node_id`'s cached viewport-local bounds sit
+    /// outside the comfortable visible region (leaving room for the bottom HUD).
+    fn ensure_node_in_view(&self, node_id: &str) {
+        let Some(rect) = self.last_node_bounds.borrow().get(node_id).copied() else {
+            return;
+        };
+        let [vw, vh] = self.viewport_size.get_untracked();
+        if vw <= 1.0 || vh <= 1.0 {
+            return;
+        }
+        let margin_x = 32.0_f32.min(vw * 0.15);
+        let margin_top = 32.0_f32.min(vh * 0.15);
+        let margin_bottom = 72.0_f32.min(vh * 0.25);
+        let in_x = rect.x >= margin_x && rect.x + rect.width <= vw - margin_x;
+        let in_y = rect.y >= margin_top && rect.y + rect.height <= vh - margin_bottom;
+        if in_x && in_y {
+            return;
+        }
+        let cx = rect.x + rect.width * 0.5;
+        let cy = rect.y + rect.height * 0.5;
+        let target_cx = vw * 0.5;
+        let target_cy = (vh - margin_bottom + margin_top) * 0.5;
+        if !in_x {
+            let px = self.pan_x.get_untracked();
+            self.pan_x.set(px + (target_cx - cx));
+        }
+        if !in_y {
+            let py = self.pan_y.get_untracked();
+            self.pan_y.set(py + (target_cy - cy));
+        }
     }
 
     /// Floating pill shown at bottom-center while drag-resizing an artboard (§1.10).
@@ -4313,6 +4391,10 @@ impl CanvasState {
                     EventResult::Consume
                 }
             });
+        if !is_root {
+            wrapper = wrapper
+                .hover_style(StyleOverride::new().outline(1.0, SELECTION_COLOR.with_alpha(0.45)));
+        }
 
         if is_container {
             wrapper = self.attach_drop_zone(wrapper, id.clone());
@@ -4813,7 +4895,7 @@ fn build_node_widget(
     // Render the widget visual (pointer-events disabled), themed with the app theme.
     // Empty containers get a placeholder instead of the invisible zero-sized widget.
     let mut widget_view = if eff_widget.is_container() && node.children.is_empty() {
-        build_empty_container_placeholder(eff_widget.type_name(), ctx.theme)
+        build_empty_container_placeholder(eff_widget.type_name(), is_root, ctx.theme)
     } else {
         render_widget_with_validation(eff_widget, &eff_style, child_views, ctx, preview_validation)
     };
@@ -5796,8 +5878,30 @@ pub(crate) fn resolved_text(style: &NodeStyle, theme: &dyn Theme) -> Option<Text
 }
 
 #[inline(never)]
-fn build_empty_container_placeholder(type_name: &str, theme: &dyn Theme) -> View {
-    let text_color = theme.colors().text_secondary;
+fn build_empty_container_placeholder(type_name: &str, is_root: bool, theme: &dyn Theme) -> View {
+    let tc = theme.colors();
+
+    let content = if is_root {
+        vstack(vec![
+            label("Empty screen")
+                .typography(theme.text_style(TextTier::Body))
+                .color(tc.text_secondary.with_alpha(0.85))
+                .weight(FontWeight::Medium)
+                .build(),
+            label("Click or drag a widget from the Palette")
+                .typography(theme.text_style(TextTier::Caption))
+                .color(tc.text_tertiary.with_alpha(0.85))
+                .build(),
+        ])
+        .gap(Space::Xs)
+        .align(AlignItems::Center)
+        .build()
+    } else {
+        label(type_name)
+            .font_size(11.0)
+            .color(tc.text_secondary.with_alpha(0.6))
+            .build()
+    };
 
     View::new()
         .style(
@@ -5812,12 +5916,7 @@ fn build_empty_container_placeholder(type_name: &str, theme: &dyn Theme) -> View
                 .padding(Space::Px(8.0))
                 .inert(),
         )
-        .child(
-            label(type_name)
-                .font_size(11.0)
-                .color(text_color.with_alpha(0.6))
-                .build(),
-        )
+        .child(content)
 }
 
 /// Applies NodeStyle overrides to a rendered widget view.

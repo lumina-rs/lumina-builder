@@ -11,13 +11,15 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use lumina::{AlignItems, CursorStyle, DragData, EventResult, Overflow, Role, Signal, Style, View};
+use lumina::{AlignItems, CursorStyle, DragData, EventResult, Overflow, Signal, Style, View};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, hstack, label, vstack};
+use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
+use lumina_ui::widgets::ControlSize;
 #[cfg(not(target_arch = "wasm32"))]
-use lumina_ui::widgets::{ButtonVariant, ControlSize, button};
+use lumina_ui::widgets::{ButtonVariant, button};
 use lumina_ui::widgets::{
     ListItem, ListState, TextFieldState, ToastHost, ToastVariant, draggable, icon_button,
     list_view, panel, select, text_input, toast,
@@ -243,35 +245,28 @@ impl IconBrowserState {
             .map(|(id, _)| id.as_str())
             .unwrap_or("all");
 
-        // ── Header + Folder button ──────────────────────────────────────
+        // ── Set filter dropdown + Folder button on one compact row ──────
+        let set_picker = select(&option_refs, &self.set_index, &self.set_open)
+            .size(ControlSize::Small)
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-        let mut title_row_children = vec![
-            label("Icons")
-                .typography(theme.text_style(TextTier::Subheading))
-                .color(tc.text)
-                .build()
-                .role(Role::Heading { level: 2 })
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-        ];
+        let mut top_row_children = vec![set_picker];
         #[cfg(not(target_arch = "wasm32"))]
         {
             let st = self.clone();
-            title_row_children.push(
+            top_row_children.push(
                 button("+ Folder")
-                    .variant(ButtonVariant::Ghost)
+                    .variant(ButtonVariant::Secondary)
                     .size(ControlSize::Small)
                     .build()
                     .on_click(move || st.add_svg_folder()),
             );
         }
-        let title_row = hstack(title_row_children)
+        let top_row = hstack(top_row_children)
             .gap(Space::Xs)
             .align(AlignItems::Center)
-            .build()
-            .with_style(|s| s.width_percent(100.0));
-
-        // ── Set filter dropdown ─────────────────────────────────────────
-        let set_picker = select(&option_refs, &self.set_index, &self.set_open)
             .build()
             .with_style(|s| s.width_percent(100.0));
 
@@ -279,6 +274,7 @@ impl IconBrowserState {
         let search_text = self.search.get();
         let search_input = text_input(&self.search)
             .key("icon-browser-search")
+            .size(ControlSize::Small)
             .placeholder("Search icons\u{2026}")
             .consume_vertical_arrows(false)
             .build()
@@ -306,7 +302,7 @@ impl IconBrowserState {
         };
 
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-        let mut header_children = vec![title_row, set_picker, search_bar];
+        let mut header_children = vec![top_row, search_bar];
 
         // ── Configured custom SVG folders (removable) ───────────────────
         #[cfg(not(target_arch = "wasm32"))]
@@ -385,6 +381,11 @@ impl IconBrowserState {
             .icons
             .search(active_set_id, &search_text);
         let list_body = if entries.is_empty() {
+            let empty_msg = if search_text.trim().is_empty() {
+                "No icons in this folder."
+            } else {
+                "No icons match your search."
+            };
             View::new()
                 .style(
                     Style::new()
@@ -394,7 +395,7 @@ impl IconBrowserState {
                         .padding(Space::Md),
                 )
                 .child(
-                    label("No icons match your search.")
+                    label(empty_msg)
                         .typography(caption)
                         .color(tc.text_secondary)
                         .build(),
@@ -412,7 +413,6 @@ impl IconBrowserState {
                     .collect(),
             );
             let st_activate = self.clone();
-            let st_click = self.clone();
             let text_col = tc.text;
             let secondary_col = tc.text_secondary;
             let primary_col = tc.primary;
@@ -443,15 +443,23 @@ impl IconBrowserState {
                         .cursor(CursorStyle::Grab)
                 });
 
-                let icon_ref_click = entry.reference.clone();
-                let st_row = st_click.clone();
+                let tip_text = format!(
+                    "{} ({}) \u{2014} double-click or drag to add",
+                    entry.display_name, entry.set_label
+                );
+                let with_tip = Tooltip::new(tip_text)
+                    .trigger(row)
+                    .delay_group("icon-browser")
+                    .build()
+                    .with_style(|s| s.width_percent(100.0));
+
                 let drag_payload = DragData::new(IconDragPayload {
                     icon_name: entry.reference.clone(),
                 });
 
-                draggable(row, drag_payload).build().on_click(move || {
-                    st_row.apply_or_insert_icon(icon_ref_click.clone());
-                })
+                draggable(with_tip, drag_payload)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0))
             })
             .key("icon-browser-list")
             .item_height(30.0)

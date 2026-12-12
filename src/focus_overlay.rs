@@ -11,13 +11,14 @@
 use std::collections::BTreeMap;
 
 use lumina::{
-    AlignItems, CapStyle, Color, CursorStyle, EventResult, FontWeight, JustifyContent, Overflow,
-    Rect, Role, Shape, StrokePattern, Style, StyleOverride, View,
+    AlignItems, CapStyle, Color, CursorStyle, Dimension, EventResult, FontWeight, JustifyContent,
+    Overflow, Rect, Role, Shape, StrokePattern, Style, StyleOverride, View,
 };
-use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label};
+use lumina_ui::overlay::{Alignment as OverlayAlignment, Tooltip};
 use lumina_ui::theme::{Space, StyledText, TextTier, Theme};
-use lumina_ui::widgets;
+use lumina_ui::widgets::{self, IconSource};
+use lumina_ui::{Radius, WidgetIcons};
 
 use crate::description::{
     EventAction, NodeStyle, Project, ResponsiveSizeClass, Screen, ScreenPresentation, Widget,
@@ -496,6 +497,7 @@ impl FocusOverlayPalette {
 pub fn build_focus_overlay(snapshot: &FocusOverlaySnapshot, theme: &dyn Theme) -> View {
     let pal = snapshot.palette;
     let viewport = snapshot.viewport;
+    let caption_size = theme.text_style(TextTier::Caption).size;
     let mut children: Vec<View> = Vec::new();
 
     for ab in &snapshot.artboards {
@@ -566,7 +568,7 @@ pub fn build_focus_overlay(snapshot: &FocusOverlaySnapshot, theme: &dyn Theme) -
         let badge_centers: Vec<(f32, f32)> = ab
             .stops
             .iter()
-            .map(|stop| badge_anchor_center(stop, viewport))
+            .map(|stop| badge_anchor_center(stop, viewport, caption_size))
             .collect();
 
         for idx in 0..ab.stops.len().saturating_sub(1) {
@@ -699,9 +701,10 @@ fn badge_text_for(stop: &FocusStopGeometry) -> String {
     text
 }
 
-fn badge_width_for(text: &str) -> f32 {
+fn badge_width_for(text: &str, caption_size: f32) -> f32 {
     let chars = text.chars().count() as f32;
-    (chars * 7.6 + 12.0).max(BADGE_HEIGHT)
+    let char_w = (caption_size * 0.65).max(7.2);
+    (chars * char_w + 12.0).max(BADGE_HEIGHT)
 }
 
 fn badge_origin(stop: &FocusStopGeometry, viewport: Rect) -> (f32, f32) {
@@ -710,9 +713,9 @@ fn badge_origin(stop: &FocusStopGeometry, viewport: Rect) -> (f32, f32) {
     (left, top)
 }
 
-fn badge_anchor_center(stop: &FocusStopGeometry, viewport: Rect) -> (f32, f32) {
+fn badge_anchor_center(stop: &FocusStopGeometry, viewport: Rect, caption_size: f32) -> (f32, f32) {
     let text = badge_text_for(stop);
-    let w = badge_width_for(&text);
+    let w = badge_width_for(&text, caption_size);
     let (left, top) = badge_origin(stop, viewport);
     (left + w * 0.5, top + BADGE_HEIGHT * 0.5)
 }
@@ -726,7 +729,8 @@ fn build_stop_badge(
     theme: &dyn Theme,
 ) -> View {
     let text = badge_text_for(stop);
-    let w = badge_width_for(&text);
+    let caption = theme.text_style(TextTier::Caption);
+    let w = badge_width_for(&text, caption.size);
     let (left, top) = badge_origin(stop, viewport);
 
     let (bg, border, fg) = if stop.selected {
@@ -912,6 +916,7 @@ pub struct FocusHudProps<'a> {
     pub backtrack_count: usize,
     pub on_prev: Box<dyn Fn() + 'static>,
     pub on_next: Box<dyn Fn() + 'static>,
+    pub on_jump_backtrack: Option<Box<dyn Fn() + 'static>>,
     pub on_close: Box<dyn Fn() + 'static>,
 }
 
@@ -989,8 +994,9 @@ pub fn build_focus_hud(props: FocusHudProps<'_>, theme: &dyn Theme) -> View {
         label(status_text)
             .typography(caption)
             .color(tc.text_secondary)
+            .truncate()
             .build()
-            .with_style(|s| s.flex_shrink(0.0)),
+            .with_style(|s| s.flex_shrink(1.0).min_width(0.0)),
     );
 
     if props.backtrack_count > 0 {
@@ -1003,27 +1009,47 @@ pub fn build_focus_hud(props: FocusHudProps<'_>, theme: &dyn Theme) -> View {
                 "jumps"
             }
         );
-        pill_children.push(
-            View::new()
-                .key("focus-hud-backtrack-badge")
-                .style(
-                    Style::new()
-                        .height(20.0)
-                        .padding_vh(Space::Px(0.0), Space::Px(6.0))
-                        .background(tc.warning.with_alpha(0.16))
-                        .border(1.0, tc.warning.with_alpha(0.55))
-                        .corner_radius(Radius::Px(4.0))
-                        .row()
-                        .align(AlignItems::Center)
-                        .flex_shrink(0.0),
+        let focus = theme.focus_ring();
+        let mut badge_style = Style::new()
+            .height(20.0)
+            .padding_vh(Space::Px(0.0), Space::Px(6.0))
+            .background(tc.warning.with_alpha(0.16))
+            .border(1.0, tc.warning.with_alpha(0.55))
+            .corner_radius(Radius::Px(4.0))
+            .row()
+            .align(AlignItems::Center)
+            .flex_shrink(0.0);
+        if props.on_jump_backtrack.is_some() {
+            badge_style = badge_style.cursor(CursorStyle::Pointer);
+        }
+        let mut badge = View::new()
+            .key("focus-hud-backtrack-badge")
+            .style(badge_style)
+            .child(
+                label(warn_text)
+                    .typography(caption)
+                    .color(tc.warning)
+                    .weight(FontWeight::SemiBold)
+                    .build(),
+            );
+        if let Some(on_jump) = props.on_jump_backtrack {
+            badge = badge
+                .role(Role::Button)
+                .label("Jump to next reading-order backtrack")
+                .hover_style(StyleOverride::new().background(tc.warning.with_alpha(0.28)))
+                .focused_style(
+                    StyleOverride::new()
+                        .outline(focus.width, tc.focus_ring)
+                        .outline_offset(focus.offset),
                 )
-                .child(
-                    label(warn_text)
-                        .typography(caption)
-                        .color(tc.warning)
-                        .weight(FontWeight::SemiBold)
-                        .build(),
-                ),
+                .on_click(on_jump);
+        }
+        pill_children.push(
+            Tooltip::new("Jump to next reading-order backtrack")
+                .key("focus-hud-backtrack-tip")
+                .trigger(badge)
+                .placement(OverlayAlignment::Top)
+                .build(),
         );
     }
 
@@ -1037,41 +1063,54 @@ pub fn build_focus_hud(props: FocusHudProps<'_>, theme: &dyn Theme) -> View {
         } else {
             format!("{count} shortcuts")
         };
+        let sc_tooltip = props
+            .map
+            .screen_shortcuts
+            .iter()
+            .map(|sc| format!("{} {}", sc.keys, sc.event))
+            .collect::<Vec<_>>()
+            .join(" \u{00B7} ");
+        let sc_badge = View::new()
+            .key("focus-hud-shortcuts-badge")
+            .style(
+                Style::new()
+                    .height(20.0)
+                    .padding_vh(Space::Px(0.0), Space::Px(6.0))
+                    .background(tc.surface)
+                    .border(1.0, tc.border)
+                    .corner_radius(Radius::Px(4.0))
+                    .row()
+                    .align(AlignItems::Center)
+                    .flex_shrink(0.0),
+            )
+            .child(
+                label(sc_text)
+                    .typography(caption)
+                    .color(tc.text_secondary)
+                    .build(),
+            );
         pill_children.push(
-            View::new()
-                .key("focus-hud-shortcuts-badge")
-                .style(
-                    Style::new()
-                        .height(20.0)
-                        .padding_vh(Space::Px(0.0), Space::Px(6.0))
-                        .background(tc.surface)
-                        .border(1.0, tc.border)
-                        .corner_radius(Radius::Px(4.0))
-                        .row()
-                        .align(AlignItems::Center)
-                        .flex_shrink(0.0),
-                )
-                .child(
-                    label(sc_text)
-                        .typography(caption)
-                        .color(tc.text_secondary)
-                        .build(),
-                ),
+            Tooltip::new(sc_tooltip)
+                .key("focus-hud-shortcuts-tip")
+                .trigger(sc_badge)
+                .placement(OverlayAlignment::Top)
+                .build(),
         );
     }
 
+    let icons = WidgetIcons::builtin();
     if total > 0 {
         pill_children.push(hud_divider(tc.border));
         pill_children.push(hud_step_button(
             "focus-hud-prev",
-            "\u{25C0}",
+            icons.chevron_left,
             "Previous focus stop ([)",
             props.on_prev,
             theme,
         ));
         pill_children.push(hud_step_button(
             "focus-hud-next",
-            "\u{25B6}",
+            icons.chevron_right,
             "Next focus stop (])",
             props.on_next,
             theme,
@@ -1081,27 +1120,28 @@ pub fn build_focus_hud(props: FocusHudProps<'_>, theme: &dyn Theme) -> View {
     pill_children.push(hud_divider(tc.border));
     pill_children.push(hud_step_button(
         "focus-hud-close",
-        "\u{00D7}",
-        "Close keyboard navigation overlay",
+        icons.close,
+        "Close keyboard navigation overlay (Esc)",
         props.on_close,
         theme,
     ));
+
+    let mut pill_style = Style::new()
+        .row()
+        .align(AlignItems::Center)
+        .gap(Space::Sm)
+        .padding_vh(Space::Px(5.0), Space::Px(10.0))
+        .background(tc.surface_elevated)
+        .border(1.0, tc.primary.with_alpha(0.65))
+        .corner_radius(Radius::Lg)
+        .pointer_events(true);
+    pill_style.max_width = Dimension::Percent(100.0);
 
     let pill = View::new()
         .key("canvas-focus-hud")
         .role(Role::Group)
         .label("Keyboard navigation overlay controls")
-        .style(
-            Style::new()
-                .row()
-                .align(AlignItems::Center)
-                .gap(Space::Sm)
-                .padding_vh(Space::Px(5.0), Space::Px(10.0))
-                .background(tc.surface_elevated)
-                .border(1.0, tc.primary.with_alpha(0.65))
-                .corner_radius(Radius::Lg)
-                .pointer_events(true),
-        )
+        .style(pill_style)
         .on_pointer_down(|_| EventResult::Consume)
         .children(pill_children);
 
@@ -1113,6 +1153,7 @@ pub fn build_focus_hud(props: FocusHudProps<'_>, theme: &dyn Theme) -> View {
                 .left(0.0)
                 .bottom(16.0)
                 .width_percent(100.0)
+                .padding_vh(Space::Px(0.0), Space::Md)
                 .row()
                 .justify(JustifyContent::Center)
                 .pointer_events_none()
@@ -1133,14 +1174,14 @@ fn hud_divider(color: Color) -> View {
 
 fn hud_step_button(
     key: &'static str,
-    glyph: &'static str,
+    icon_src: IconSource,
     accessible_label: &'static str,
     on_click: Box<dyn Fn() + 'static>,
     theme: &dyn Theme,
 ) -> View {
     let tc = theme.colors();
-    View::new()
-        .key(key)
+    let focus = theme.focus_ring();
+    let btn = View::new()
         .role(Role::Button)
         .label(accessible_label)
         .style(
@@ -1153,14 +1194,18 @@ fn hud_step_button(
                 .flex_shrink(0.0),
         )
         .hover_style(StyleOverride::new().background(tc.hover_overlay))
-        .child(
-            label(glyph)
-                .typography(theme.text_style(TextTier::Caption))
-                .color(tc.text)
-                .weight(FontWeight::SemiBold)
-                .build(),
+        .focused_style(
+            StyleOverride::new()
+                .outline(focus.width, tc.focus_ring)
+                .outline_offset(focus.offset),
         )
-        .on_click(on_click)
+        .child(widgets::icon(icon_src).size(12.0).color(tc.text).build())
+        .on_click(on_click);
+    Tooltip::new(accessible_label)
+        .key(key)
+        .trigger(btn)
+        .placement(OverlayAlignment::Top)
+        .build()
 }
 
 // =============================================================================
@@ -1618,6 +1663,7 @@ mod tests {
                 backtrack_count: 1,
                 on_prev: Box::new(|| {}),
                 on_next: Box::new(|| {}),
+                on_jump_backtrack: Some(Box::new(|| {})),
                 on_close: Box::new(|| {}),
             },
             &theme,

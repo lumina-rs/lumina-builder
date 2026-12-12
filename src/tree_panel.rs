@@ -572,19 +572,20 @@ impl TreePanelState {
         let items: Vec<MenuEntry> = if let Some(ref nid) = target {
             let proj = canvas.project.get_untracked();
             let idx = canvas.active_screen.get_untracked();
-            let (is_container, is_repeater, is_locked, is_hidden) = proj
+            let (is_container, has_children, is_repeater, is_locked, is_hidden) = proj
                 .screens
                 .get(idx)
                 .and_then(|s| s.root.find_node(nid))
                 .map(|n| {
                     (
                         n.widget.is_container(),
+                        !n.children.is_empty(),
                         n.repeater.is_some(),
                         n.locked,
                         n.hidden,
                     )
                 })
-                .unwrap_or((false, false, false, false));
+                .unwrap_or((false, false, false, false, false));
             let repeater_label = if is_repeater {
                 "Disable Repeater"
             } else {
@@ -621,6 +622,7 @@ impl TreePanelState {
             let mut entries: Vec<MenuEntry> = vec![
                 menu_item("Cut")
                     .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_CUT))
+                    .disabled(is_root)
                     .action({
                         let c = canvas.clone();
                         move || c.cut_selected()
@@ -643,6 +645,7 @@ impl TreePanelState {
                     .into(),
                 menu_item("Duplicate")
                     .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_DUPLICATE))
+                    .disabled(is_root)
                     .action({
                         let c = canvas.clone();
                         move || c.duplicate_selected()
@@ -650,6 +653,7 @@ impl TreePanelState {
                     .into(),
                 menu_item("Delete")
                     .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_DELETE))
+                    .disabled(is_root)
                     .action({
                         let c = canvas.clone();
                         move || c.delete_selected()
@@ -676,24 +680,28 @@ impl TreePanelState {
             entries.extend([
                 menu_item("Wrap in VStack")
                     .shortcut_opt(canvas.actions.shortcut(keybindings::CANVAS_WRAP))
+                    .disabled(is_root)
                     .action({
                         let c = canvas.clone();
                         move || c.wrap_selected_in(Widget::VStack { gap: Some(8.0) })
                     })
                     .into(),
                 menu_item("Wrap in HStack")
+                    .disabled(is_root)
                     .action({
                         let c = canvas.clone();
                         move || c.wrap_selected_in(Widget::HStack { gap: Some(8.0) })
                     })
                     .into(),
                 menu_item("Wrap in ZStack")
+                    .disabled(is_root)
                     .action({
                         let c = canvas.clone();
                         move || c.wrap_selected_in(Widget::ZStack)
                     })
                     .into(),
                 menu_item("Wrap in Panel")
+                    .disabled(is_root)
                     .action({
                         let c = canvas.clone();
                         move || c.wrap_selected_in(Widget::Panel { glass: None })
@@ -701,7 +709,7 @@ impl TreePanelState {
                     .into(),
                 menu_item("Unwrap")
                     .shortcut_opt(canvas.actions.shortcut(keybindings::CANVAS_UNWRAP))
-                    .disabled(!is_container)
+                    .disabled(!is_container || is_root || !has_children)
                     .action({
                         let c = canvas.clone();
                         move || c.unwrap_selected()
