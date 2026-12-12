@@ -1,90 +1,71 @@
 # Lumina Builder Workflow
 
-This document describes the design-to-code workflow in Lumina Builder.
+This document summarizes the design-to-code workflow in Lumina Builder. For the full multi-chapter user manual covering all five workspaces (`Screens`, `Flow`, `Theme`, `Materials`, `Distribute`), Repeaters, Node States, Custom Widget manifests, and `cargo-ship` signing, see the [Builder Manual](https://github.com/lumina-rs/lumina-website/tree/main/docs-src/builder).
 
 ## Overview
 
-Lumina Builder separates **visual design** from **behavioral logic**. You design your UI visually in the builder, wire up events by naming them, export to code, then implement your logic in a file the builder never overwrites. This gives you a safe round-trip: re-export as many times as you want without losing your code.
+Lumina Builder separates **visual design** from **behavioral logic**. You design your UI visually in the builder, wire navigation, overlays, and named events, export a standalone Cargo crate, and implement your logic in files the builder never overwrites. Re-exporting regenerates the UI layer safely without touching your code.
 
-The generated code is **signal-native** — it looks like a hand-written lumina-ui app. State lives in `Signal`s on an `AppState` struct; events mutate those signals (or the navigation stack) and the view rebuilds reactively. There is no message enum and no central `update()` reducer — that is an MVU pattern from other toolkits (Iced/Elm), and lumina-ui is a fine-grained reactive toolkit (the Leptos/SwiftUI family), so the builder generates against *its* model.
+The generated code is **signal-native** — it looks like a hand-written `lumina-ui` app. Control values and node states live in `Signal<T>` fields on a generated `UiState` struct held by `AppState`; handlers mutate signals (or `state.nav`) and the view rebuilds reactively. There is no message enum and no central `update()` reducer.
 
 ## The Five Steps
 
 ### 1. Design
 
-Drag widgets from the palette onto the canvas. Arrange layout with containers (rows, columns, stacks). Set properties in the inspector — text, colors, spacing, constraints. Pick a theme (Frosted, Obsidian, or custom) — the canvas renders widgets under the chosen app theme so they look exactly as they will at runtime, while the builder's own chrome stays on the Studio theme.
-
-Everything you do here is stored in the **description format**, a JSON UI tree that serves as the single source of truth for your design.
+Arrange flexbox containers (`VStack`, `HStack`, `ZStack`, `ScrollView`, `SplitView`, `Panel`) and widgets in **Screens**, map multi-screen transitions and overlays in **Flow**, tune themes in **Theme**, and author optical surfaces in **Materials**. Everything is stored in a single portable JSON project file (`.lumina`).
 
 ### 2. Name & Wire Events
 
-Select a widget and declare what events it emits from a list appropriate to that widget type. For example:
+Select a widget and configure its events in the Inspector:
 
-- A button offers `on_click`
-- A text input offers `on_change`, `on_submit`
-- A select offers `on_select`
+- **Navigation & Overlays** (`NavigateTo`, `NavigateBack`, `PresentOverlay`, `DismissOverlay`) — lower directly to `state.nav` and overlay stack calls with no Rust boilerplate.
+- **Named Actions** (`Handler { name }`) — lower to plain Rust functions in `src/app.rs` (for example, `SaveClicked` → `crate::app::save_clicked(&state)`), optionally paired with project-level **Toast Reactions**, **Confirmation Guards**, or repeater `item_args`.
 
-Each event is wired to one of two things:
-
-- **A navigation** — go to another screen. This needs *no code*: it lowers directly to a `state.nav` call (push / replace / reset, per the chosen mode).
-- **A named action** — e.g., the "Save" button's click becomes `Saved`, the filename input's submit becomes `FilenameSubmitted`. Each name becomes a **handler function** you implement in `app.rs`.
-
-The builder shows a live sidebar of all wired events across your design.
+Press `Cmd+P` (`Ctrl+P`) anytime to test navigation, overlays, validation rules, toasts, and guards in **Live Preview**.
 
 ### 3. Export
 
-The builder generates code with a clean separation between generated and user-owned files:
+Press `Cmd+Shift+E` (`Ctrl+Shift+E`) or open **File → Export** to generate or update a standalone Cargo crate:
 
+```text
+my-app/
+├── Cargo.toml                   # USER-OWNED — scaffolded once
+├── index.html                   # USER-OWNED — Trunk web shell, scaffolded once
+├── .gitignore                   # USER-OWNED — scaffolded once
+├── .lumina-export-manifest.json # GENERATED — structural baseline for re-export diffs
+├── assets/                      # Copied project image/SVG assets
+└── src/
+    ├── ui.rs                    # GENERATED — overwritten on every export
+    │   ├── enum Screen          # route enum (one variant per screen)
+    │   ├── struct UiState       # Signal fields for inputs & Node State enums
+    │   └── fn view(&AppState)   # navigation stack, overlays, and screen trees
+    ├── main.rs                  # GENERATED — window setup, theme, shortcuts, run loop
+    ├── theme.toml / theme.json  # GENERATED — written when using a custom theme
+    ├── app.rs                   # USER-OWNED — scaffolded once, never overwritten
+    └── slots.rs                 # USER-OWNED — scaffolded once when custom slots exist
 ```
-src/
-├── ui.rs          # GENERATED — regenerated on every export
-│   ├── enum Screen   # the route type (one variant per screen)
-│   └── view()        # the navigation stack + per-screen widget trees
-│
-├── app.rs         # USER-OWNED — scaffolded once, never overwritten
-│   ├── struct AppState   # your nav + Signal fields
-│   └── fn saved(state)   # one handler per named event, you fill in
-│
-└── main.rs        # GENERATED glue — window, Escape→back, run loop
-```
-
-- `ui.rs` is always safe to overwrite — it contains no user logic. Its event closures call your handlers (`crate::app::saved(&state)`) and make navigation calls directly.
-- `app.rs` is scaffolded once with stub handler functions. On re-export the builder adds nothing and overwrites nothing — it *reports* what changed (new or removed events, a moved start screen) so you can reconcile it.
 
 ### 4. Implement Logic
 
-Open `app.rs` and fill in each handler. A handler takes `&AppState` and mutates its signals (or `state.nav`); the view rebuilds reactively:
+Open `src/app.rs` and fill in each scaffolded handler. Handlers take `&AppState` (plus value or repeater arguments) and read/write signals on `state.ui` or your own fields:
 
 ```rust
-pub fn saved(state: &AppState) {
-    state.saved.set(true);
+pub fn save_clicked(state: &AppState) {
+    let name = state.ui.filename.get();
+    state.status.set(format!("Saved {name}"));
     state.nav.push(Screen::Confirmation);
-}
-
-pub fn filename_submitted(state: &AppState, value: String) {
-    state.filename.set(value);
 }
 ```
 
-You can export and run with zero logic first — every handler is an empty no-op — then add behavior one handler at a time.
+### 5. Iterate & Distribute
 
-### 5. Iterate
+Modify your design in Builder and re-export. `src/ui.rs` and `src/main.rs` regenerate cleanly while `src/app.rs`, `src/slots.rs`, and `Cargo.toml` remain untouched. Builder diffs against `.lumina-export-manifest.json` and reports any added/removed handlers, changed start screen, updated Node State enums, added/removed slots, or orphaned reactions.
 
-Go back to the builder, add widgets, wire new events, re-export. `ui.rs` is regenerated from the description format. The builder detects that `app.rs` exists and, rather than touch it, prints a summary:
-
-- *"New event `ThemeToggled` — add `pub fn theme_toggled(state: &AppState)` to app.rs"* (the regenerated `ui.rs` now calls it), or
-- *"Event `Saved` removed — its handler `fn saved` in app.rs is now unused."*
-
-Your existing logic is never touched.
+When ready to ship native installers (`.app`/`.dmg`, `.deb`/AppImage/pacman, NSIS/WiX) or Web/PWA bundles, switch to the **Distribute** workspace (`cargo-ship`).
 
 ## Design Principles
 
-**Signal-native, not message-routed.** Events handle the way every lumina-ui app handles them: a closure mutates a `Signal` (or the `NavPath`), and the reactive system rebuilds what changed. There is no `Message` enum and no `update()` reducer to route through. This keeps the generated code idiomatic — it reads like a hand-written lumina-ui app — and lets value-bearing events (a text field's new contents, a slider's value) flow straight into their handler as an argument, which a payloadless message variant could not express.
-
-**Navigation is structural, not behavioral.** Moving between screens is wired visually and lowers to a direct `state.nav` call — it needs no handler and no user code. Logic-driven navigation is still available: any handler can call `state.nav.push(..)`.
-
-**Clean separation.** Generated code and user code never share a file after the initial scaffold. `ui.rs` is a derived artifact from the description format; `app.rs` (your `AppState` and handlers) is yours.
-
-**Readable output.** The generated `ui.rs` is idiomatic Lumina UI Rust code. You can read it, learn from it, and eventually graduate to writing UI code by hand if you choose.
-
-**Round-trip safety.** The description format (JSON) is the source of truth. `ui.rs` is regenerated from it. `app.rs` is user-owned. There is no conflict.
+- **Signal-native, not message-routed:** Generated code matches idiomatic hand-written `lumina-ui` apps, with value-bearing and repeater arguments passed directly to handlers.
+- **Navigation is structural:** Screen routing and overlays need no user handler code unless driven conditionally from logic.
+- **Clean file boundary:** Generated code (`ui.rs`, `main.rs`) and user code (`app.rs`, `slots.rs`, `Cargo.toml`) never share a file after the initial scaffold.
+- **Zero lock-in:** Output is `rustfmt`-clean Rust with no proprietary runtime; you can stop re-exporting and maintain the crate by hand at any point.

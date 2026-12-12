@@ -3302,15 +3302,24 @@ impl Workspace {
                 let active_mode = self.mode.get();
                 let guide_open = self.view_guide.is_open();
                 let vg_toggle = self.view_guide.clone();
+                let ws_mode_docs = self.clone();
+                let ws_home_docs = self.clone();
                 let toggle_label = if guide_open {
                     format!("Hide {} Guide", active_mode.label())
                 } else {
                     format!("Show {} Guide", active_mode.label())
                 };
+                let mode_manual_label = format!("Open {} Manual\u{2026}", active_mode.label());
                 vec![
                     menu_item(&toggle_label)
                         .shortcut_opt(actions.shortcut(keybindings::APP_VIEW_GUIDE))
                         .action(move || vg_toggle.toggle(active_mode))
+                        .into(),
+                    menu_item(&mode_manual_label)
+                        .action(move || ws_mode_docs.open_manual_for(Some(active_mode)))
+                        .into(),
+                    menu_item("Builder Manual\u{2026}")
+                        .action(move || ws_home_docs.open_manual_for(None))
                         .into(),
                     menu_separator(),
                     menu_item("Keyboard Shortcuts\u{2026}")
@@ -3343,6 +3352,19 @@ impl Workspace {
     pub fn toggle_active_view_guide(&self) {
         let active = self.mode.get_untracked();
         self.view_guide.toggle(active);
+    }
+
+    /// Opens the hosted Lumina Builder Manual (either the chapter for `mode` or
+    /// the overview when `None`) in the user's browser, surfacing launch errors
+    /// via a toast.
+    pub fn open_manual_for(&self, mode: Option<WorkspaceMode>) {
+        let res = match mode {
+            Some(m) => crate::docs_links::open_mode_manual(m),
+            None => crate::docs_links::open_manual_home(),
+        };
+        if let Err(err) = res {
+            self.show_error_toast(&format!("Could not open manual: {err}"));
+        }
     }
 
     pub fn build(&self) -> View {
@@ -3931,6 +3953,10 @@ impl Workspace {
                 open_shortcuts: {
                     let kbd = self.keyboard_directory.clone();
                     Rc::new(move || kbd.open())
+                },
+                open_docs: {
+                    let ws_docs = self.clone();
+                    Rc::new(move |mode| ws_docs.open_manual_for(Some(mode)))
                 },
             },
         ));

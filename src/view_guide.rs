@@ -25,7 +25,7 @@ use crate::materials_view::WorkspaceMode;
 use crate::preferences::Settings;
 
 /// Logical width of the anchored View Guide popover body.
-const POPOVER_WIDTH: f32 = 384.0;
+const POPOVER_WIDTH: f32 = 416.0;
 
 /// Minimum height of the active tab pane so switching between `Quick Start`,
 /// `On Screen`, and `Tips` keeps the footer vertically steady.
@@ -377,6 +377,7 @@ pub struct GuideButtonStyle {
 pub struct GuideActions {
     pub switch_mode: Rc<dyn Fn(WorkspaceMode)>,
     pub open_shortcuts: Rc<dyn Fn()>,
+    pub open_docs: Rc<dyn Fn(WorkspaceMode)>,
 }
 
 /// Builds the toolbar `Guide` button wrapped in its anchored [`Popover`] and
@@ -766,6 +767,24 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
         open_shortcuts();
     });
 
+    let docs_state = state.clone();
+    let open_docs = actions.open_docs.clone();
+    let docs_mode = spec.mode;
+    let docs_btn = Tooltip::new(format!("Open {} manual in browser", spec.mode.label()))
+        .key("view-guide-manual")
+        .placement(OverlayAlignment::Top)
+        .trigger(
+            widgets::button("Manual \u{2197}")
+                .variant(ButtonVariant::Ghost)
+                .size(ControlSize::Small)
+                .build()
+                .on_click(move || {
+                    docs_state.close();
+                    open_docs(docs_mode);
+                }),
+        )
+        .build();
+
     let spacer = View::new().style(Style::new().flex_grow(1.0));
 
     // Share one stable key across Next and Done so advancing views keeps focus
@@ -792,8 +811,8 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
             .on_click(move || done_state.close())
     };
 
-    hstack([shortcuts_btn, spacer, trailing])
-        .gap(Space::Sm)
+    hstack([shortcuts_btn, docs_btn, spacer, trailing])
+        .gap(Space::Xs)
         .align(AlignItems::Center)
         .build()
         .key("view-guide-footer")
@@ -820,6 +839,7 @@ mod tests {
         GuideActions {
             switch_mode: Rc::new(|_| {}),
             open_shortcuts: Rc::new(|| {}),
+            open_docs: Rc::new(|_| {}),
         }
     }
 
@@ -1021,6 +1041,27 @@ mod tests {
                     mode.label(),
                     tab_idx
                 );
+
+                let (_, shortcuts_b) = tree
+                    .view_by_key("view-guide-shortcuts")
+                    .expect("shortcuts btn");
+                let (_, manual_b) = tree.view_by_key("view-guide-manual").expect("manual btn");
+                let (_, next_b) = tree.view_by_key("view-guide-next").expect("next btn");
+                assert!(
+                    shortcuts_b.x + shortcuts_b.width <= manual_b.x + 0.5,
+                    "shortcuts overlaps manual button in {}",
+                    mode.label()
+                );
+                assert!(
+                    manual_b.x + manual_b.width <= next_b.x + 0.5,
+                    "manual button overlaps next/done button in {}",
+                    mode.label()
+                );
+                assert!(
+                    next_b.x + next_b.width <= root.x + root.width + 0.5,
+                    "footer overflows popover width in {}",
+                    mode.label()
+                );
             }
         }
     }
@@ -1129,6 +1170,7 @@ mod tests {
                 Rc::new(move |next| mode_sig.set(next))
             },
             open_shortcuts: Rc::new(|| {}),
+            open_docs: Rc::new(|_| {}),
         };
         let btn_style = || GuideButtonStyle {
             height: 28.0,
@@ -1199,11 +1241,13 @@ mod tests {
         let stop1 = tab(&mut tree, &mut ctx, false);
         let stop2 = tab(&mut tree, &mut ctx, false);
         let stop3 = tab(&mut tree, &mut ctx, false);
+        let stop4 = tab(&mut tree, &mut ctx, false);
         let wrap = tab(&mut tree, &mut ctx, false);
         assert_eq!(stop0, "view-guide-close");
         assert!(stop1.contains("tabs"), "expected active tab, got {stop1}");
         assert_eq!(stop2, "view-guide-shortcuts");
-        assert_eq!(stop3, "view-guide-next");
+        assert_eq!(stop3, "view-guide-manual");
+        assert_eq!(stop4, "view-guide-next");
         assert_eq!(wrap, "view-guide-close");
 
         // Move back onto Next and tour every remaining view via Enter.
@@ -1268,6 +1312,7 @@ mod tests {
                 Rc::new(move |next| mode_sig.set(next))
             },
             open_shortcuts: Rc::new(|| {}),
+            open_docs: Rc::new(|_| {}),
         };
         let build_root = || {
             lumina_ui::reset_build_ids();
@@ -1335,5 +1380,43 @@ mod tests {
         assert!(tree.handle_key_event(&mut ctx, KeyEvent::down(Key::Tab, Modifiers::default())));
         assert_eq!(ctx.focused(), Some("view-guide-close"));
         assert!(ctx.is_focus_visible());
+    }
+
+    #[test]
+    fn manual_button_closes_popover_and_opens_active_mode_docs() {
+        use lumina::{InteractionContext, PointerEvent, PointerEventKind};
+
+        let state = test_state();
+        state.open_for(WorkspaceMode::Materials);
+        let opened = Rc::new(RefCell::new(None::<WorkspaceMode>));
+        let actions = GuideActions {
+            switch_mode: Rc::new(|_| {}),
+            open_shortcuts: Rc::new(|| {}),
+            open_docs: {
+                let opened = opened.clone();
+                Rc::new(move |m| *opened.borrow_mut() = Some(m))
+            },
+        };
+
+        let mut tree = ViewTree::new(build_guide_popover_content(
+            &state,
+            WorkspaceMode::Materials,
+            &actions,
+        ))
+        .expect("guide popover");
+        tree.compute_layout_with_text(1280.0, 900.0, &mut CharMeasurer)
+            .expect("layout");
+
+        let (_, btn) = tree
+            .view_by_key("view-guide-manual")
+            .expect("manual button");
+        let (cx, cy) = (btn.x + btn.width * 0.5, btn.y + btn.height * 0.5);
+
+        let mut ctx = InteractionContext::new();
+        tree.handle_pointer_event(&mut ctx, PointerEvent::new(cx, cy), PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, PointerEvent::new(cx, cy), PointerEventKind::Up);
+
+        assert!(!state.is_open(), "clicking Manual should close the popover");
+        assert_eq!(*opened.borrow(), Some(WorkspaceMode::Materials));
     }
 }

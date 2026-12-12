@@ -4,104 +4,86 @@
 
 Lumina Builder is a visual application builder for the [Lumina](https://github.com/lumina-rs/lumina) ecosystem. It unifies the designer's experience with the programmer's — the designer builds the real UI, not a mockup, and the developer wires up behavior. Nothing gets lost in translation because there is no translation.
 
-Built entirely with [Lumina UI](https://github.com/lumina-rs/lumina-ui), the builder is also the flagship proof of the toolkit: every panel, canvas, and inspector widget is a Lumina UI component.
+Built entirely with [Lumina UI](https://github.com/lumina-rs/lumina-ui), the builder is also the flagship showcase of the toolkit: every panel, canvas, tree view, and inspector widget is a `lumina-ui` component.
 
 ## The Idea
 
 Traditional tools create a handoff gap. Designers produce mockups in one tool; developers reimplement the vision in another. The mockup drifts from reality. Details are lost. Time is wasted.
 
-Lumina Builder eliminates the gap. The designer's canvas produces the actual `View` tree that ships. The developer's only job is to fill in the logic — one handler function per named interaction. The visual artifact IS the production UI.
+Lumina Builder eliminates the gap. The designer's canvas produces the actual `View` tree that ships. The developer's job is to fill in the logic — one handler function per named interaction. The visual artifact is the production UI.
 
-App building becomes the art of writing callbacks.
+## Five Workspaces
 
-## What It Does
+Every `.lumina` project file feeds five specialized workspaces:
 
-### Today (Foundation)
+- **Screens** — Compose flexbox widget trees (`VStack`, `HStack`, `ZStack`, `ScrollView`, `SplitView`, `Panel`, and 30+ built-in widgets), configure artboards and `Compact`/`Regular`/`Expanded` responsive overrides, manage Icons and Assets, author Repeaters, Node States, Form Validation rules, Tooltips, and Custom Widgets (`widgets/*.json` manifests or `src/slots.rs` slots).
+- **Flow** — Inspect and edit multi-screen navigation as a pannable graph (`Push`/`Replace`/`Reset`, per-edge transitions, broken-link warnings) and configure Overlay Screens (`Modal`, `Sheet` with detents, `Drawer`, `Fullscreen`).
+- **Theme** — Customize any of 14 built-in themes progressively (`DNA → Tokens → Widgets`) with Single vs. Follow OS appearance, live Specimen and Split Diff previews, WCAG AA Contrast Health + Auto-Fix, and `.theme.toml`/`.json` export.
+- **Materials** — Author reusable optical surfaces (backdrop blur, vibrancy, refractive displacement, specular lighting, bevels, shadows) across 17 presets on a live GPU stage, bind them by name, or copy standalone Rust code.
+- **Distribute** — Run host preflight checks, compile release builds, and bundle native installers (`.app`/`.dmg`, `.deb`/AppImage/pacman, NSIS/WiX) or Web/PWA packages via integrated [cargo-ship](https://github.com/lumina-rs/cargo-ship).
 
-- Design UIs visually with drag-and-drop widget placement
-- Edit properties (colors, spacing, text, enums) in a live inspector
-- Preview in real time — the canvas IS Lumina rendering, there's no separate "preview mode"
-- Switch between Frosted, Obsidian, and custom themes instantly
-- Export clean, idiomatic Lumina UI Rust code from any design
-- Save and load projects as portable JSON files
+Press `Cmd+P` (`Ctrl+P`) from any workspace for an artboard-framed **Live Preview** with working navigation transitions, overlays, validation, toast reactions, and confirmation guards.
 
-### Tomorrow (Vision)
+## Documentation
 
-- **Live collaboration** — designer and developer on the same tree simultaneously
-- **Design tokens as reactive signals** — tweak a corner radius, every widget updates live
-- **AI-assisted wiring** — select a button, describe what it should do, get the callback
-- **Visual state machine editor** — draw interaction flows, fill in transition logic
-- **Component marketplace** — `lumina add datepicker` for themed, accessible, ready-to-use widgets
-- **Target-agnostic export** — same design outputs to native Lumina, SwiftUI, Compose, or HTML
-- **Built-in accessibility auditing** — live overlay showing focus order, screen reader output, missing labels
-- **Live Connect** — inspect and edit running Lumina apps like browser DevTools
+- **Builder Manual (12 chapters):** Complete user guide covering all five workspaces, Repeaters & Node States, Custom Widget manifests, round-trip codegen, `SHIP_*` signing variables, and shortcuts — source lives in [lumina-website/docs-src/builder](https://github.com/lumina-rs/lumina-website/tree/main/docs-src/builder) and is linked directly from Builder's **View Guide** (`F1`) and **Help** menu.
+- **Workflow overview:** [docs/reference/workflow.md](docs/reference/workflow.md) — concise summary of the `ui.rs` / `app.rs` codegen contract.
+- **Studio Design System:** [docs/reference/DESIGN_SYSTEM.md](docs/reference/DESIGN_SYSTEM.md) — Builder's own warm stone & amber chrome specification.
 
 ## Workflow
 
 Lumina Builder separates **visual design** from **behavioral logic**:
 
-1. **Design** — drag widgets onto the canvas, arrange layout, set properties, pick a theme
-2. **Name & Wire** — select widgets and name the events they emit (e.g., `SaveClicked`, `FilenameSubmitted`), or point them at another screen to wire navigation directly
-3. **Export** — generate `ui.rs` and `main.rs` (regenerated every export) and `app.rs` (scaffolded once, never overwritten)
-4. **Implement** — fill in the handler `app.rs` scaffolds for each named event: mutate a `Signal` on `AppState` and the view rebuilds reactively
-5. **Iterate** — modify the design, re-export; your logic is never touched
-
-See [docs/reference/workflow.md](docs/reference/workflow.md) for the full workflow documentation.
+1. **Design** — arrange widgets on the canvas, configure themes, optical materials, responsive overrides, and states
+2. **Name & Wire** — wire navigation and overlays directly, or name events (`SaveClicked`, `FilenameSubmitted`) with optional toast reactions and confirmation guards
+3. **Export** — generate `src/ui.rs` and `src/main.rs` (regenerated every export) alongside user-owned `src/app.rs`, `src/slots.rs`, and `Cargo.toml` (scaffolded once, never overwritten)
+4. **Implement** — fill in the scaffolded handlers in `src/app.rs`: read or mutate `Signal`s on `AppState` / `UiState` and the view rebuilds reactively
+5. **Iterate & Ship** — modify the design, re-export safely with `.lumina-export-manifest.json` drift reporting, and package native installers in **Distribute**
 
 ## Architecture
 
 ```
 lumina-builder (this crate — application binary)
 ├── lumina-ui   (widget toolkit — buttons, inputs, panels, tabs, trees, ...)
-└── lumina      (rendering, layout, events, accessibility)
+├── lumina      (rendering, layout, events, accessibility)
+└── cargo-ship  (build, bundle, sign, and package pipeline — desktop only)
 ```
 
-The builder is a **consumer** of lumina-ui, not part of it. General-purpose widgets live in lumina-ui; editor-specific infrastructure (description format, canvas, code export) lives here.
+The builder is a **consumer** of `lumina-ui`, not part of it. General-purpose widgets and primitives belong in `lumina-ui` and `lumina`; editor-specific infrastructure lives here.
 
-### Modules (planned)
+### Modules
 
 | Module | Purpose |
 |--------|---------|
-| `description` | Serializable UI tree format (JSON), round-trips to live Views |
-| `canvas` | Pannable/zoomable workspace for placing and arranging widgets |
-| `inspector` | Typed property editors bound to the description format |
-| `palette` | Widget catalog sidebar with drag-to-canvas |
-| `assets` | Image and icon asset management for projects |
-| `export` | Template-based Rust code generation |
-| `collaboration` | Real-time multi-user editing via CRDT |
-| `marketplace` | Component registry browsing and installation |
-| `ai` | Context-aware callback generation and design assistance |
-| `workspace` | Top-level split-pane layout tying everything together |
-
-## Design Language
-
-The builder has its own visual identity called **Studio** — warm stone neutrals with an amber accent that echoes the "Lumina" name (light). Studio is independently designed for light and dark modes, not a vendor imitation, and optimized for the density and long-session comfort a design tool demands.
-
-See [docs/reference/DESIGN_SYSTEM.md](docs/reference/DESIGN_SYSTEM.md) for the full design system specification.
-
-## Status
-
-Early development. See [docs/implementation_plans/IMPLEMENTATION_PLAN.md](docs/implementation_plans/IMPLEMENTATION_PLAN.md) for the full roadmap.
-
-Core widget prerequisites in lumina-ui are in progress:
-
-- **Phase 3.10**: Menu system (menu bar, nested dropdowns, context menus)
-- **Phase 3.11**: Icons & images (View::image(), SVG, Icon widget, IconSet)
-- **Phase 3.12**: Core widgets (toggle, radio, progress, text area, number input)
-- **Phase 3.13**: Compound widgets (split view, table, dialog)
-- **Lumina**: Drag-and-drop primitive (events, hit-test, visual feedback)
+| `description` | Serializable `.lumina` UI tree format (JSON), screens, artboards, responsive overrides, repeaters, reactions, validation |
+| `canvas` | Pannable/zoomable flexbox artboard workspace, selection chrome, drag/drop, live theme preview |
+| `inspector` | Context-sensitive property, layout, style override, material, validation, state, and event editors |
+| `palette` | Searchable widget catalog sidebar with drag-to-canvas |
+| `icon_browser` + `asset_sidebar` + `assets` | Bundled Lucide/Material SVG icons, user SVG folders, image cache, and broken-asset Re-link |
+| `tree_panel` | Screens list and Layers hierarchy tree |
+| `flow_view` | Visual navigation graph (`WorkspaceMode::Flow`) and Flow Inspector |
+| `theme_view` + `theme_editor` | Progressive Theme Studio (`WorkspaceMode::Theme`), Contrast Health, Split Diff, `.theme.toml`/`.json` |
+| `materials` + `materials_view` | Optical material presets, live GPU stage (`WorkspaceMode::Materials`), and Copy Rust |
+| `ship` | Integrated `cargo-ship` packaging workspace (`WorkspaceMode::Distribute`) |
+| `preview` | Artboard-framed interactive Live Preview (`Cmd+P`) |
+| `export` + `export_dialog` | Signal-native Rust codegen (`ui.rs`, `main.rs`, `app.rs`, `slots.rs`, `.lumina-export-manifest.json`) |
+| `custom_widgets` | Hot-reloading `<project>/widgets/*.json` manifest registry and Slot support |
+| `view_guide` + `docs_links` | On-demand per-view guide popover (`F1`) and browser links into the Builder Manual |
+| `autosave` + `recovery_dialog` + `version_history` | Crash recovery (desktop OS locks & web `localStorage`) and sidecar `.lumina.history/` snapshots |
+| `workspace`, `welcome`, `preferences`, `keybindings`, `validation`, `undo` | Application shell, startup dialog, settings, remappable shortcuts, invariant validation, undo/redo |
 
 ## Building
 
 ```bash
-cargo run
+cargo run          # build and run natively (macOS, Linux, Windows)
+trunk serve        # build and serve WebGPU build at localhost:8080
 ```
 
-Requires sibling checkouts of `lumina` and `lumina-ui` at `../lumina` and `../lumina-ui`.
+Requires sibling checkouts of `lumina`, `lumina-ui`, `fontdf`, `lumina-devtools`, and `cargo-ship` beside `lumina-builder`.
 
 ## Contributing
 
-Bug reports and feature requests are welcome without a patch — open an [issue](https://github.com/lumina-rs/lumina-builder/issues). See [CONTRIBUTING.md](CONTRIBUTING.md) for what makes a report actionable, where code belongs between the builder and lumina-ui, the UX conventions, and the checks CI runs.
+Bug reports and feature requests are welcome without a patch — open an [issue](https://github.com/lumina-rs/lumina-builder/issues). See [CONTRIBUTING.md](CONTRIBUTING.md) for what makes a report actionable, where code belongs between the builder and `lumina-ui`, the UX conventions, and the checks CI runs.
 
 ## AI built, human stewarded
 

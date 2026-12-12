@@ -11,6 +11,7 @@ mod autosave;
 mod canvas;
 mod custom_widgets;
 mod description;
+mod docs_links;
 mod edit;
 mod export;
 mod export_dialog;
