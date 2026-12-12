@@ -2167,6 +2167,7 @@ impl DistributeViewState {
                 let log_scroller = scroll_view(log_body)
                     .scroll(&self.log_scroll)
                     .key_prefix("distribute-log")
+                    .stick_to_bottom(true)
                     .build();
 
                 let log_box = View::new()
@@ -2589,5 +2590,101 @@ mod tests {
         assert!(project.get_untracked().ship.icon.is_none());
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn distribute_build_log_pins_to_bottom_unpins_on_scroll_up_and_repins() {
+        use cargo_ship::pipeline::PipelineEvent;
+
+        let project = Signal::new(Project::new("LogPinTest"));
+        let state = make_state(project);
+        let actions = make_actions(None);
+
+        let layout_view = |state: &DistributeViewState| {
+            let root = View::new()
+                .style(Style::new().size(1280.0, 800.0).column())
+                .child(state.build(&actions));
+            let mut tree = lumina::ViewTree::new(root).expect("view tree");
+            tree.compute_layout_with_text(1280.0, 800.0, &mut CharMeasurer)
+                .expect("layout");
+            lumina_ui::scroll_registry::drive_bounds(&tree);
+            tree
+        };
+
+        // Stream enough lines to overflow the 320px build log viewport.
+        for i in 0..40 {
+            state.runner.apply_event(PipelineEvent::Output {
+                line: format!("Compiling crate_{i:03} v0.1.0"),
+                is_stderr: true,
+            });
+        }
+        let _tree = layout_view(&state);
+        let first = state.log_scroll.get_untracked();
+        let first_max = (first.content_height() - first.viewport_height()).max(0.0);
+        assert!(
+            first_max > 100.0,
+            "expected overflowing build log, got content={} viewport={}",
+            first.content_height(),
+            first.viewport_height()
+        );
+        assert!(
+            (first.offset() - first_max).abs() < 0.5,
+            "build log should pin to bottom ({first_max}), got {}",
+            first.offset()
+        );
+
+        // Additional lines keep the viewport pinned to the new bottom.
+        for i in 40..65 {
+            state.runner.apply_event(PipelineEvent::Output {
+                line: format!("Compiling crate_{i:03} v0.1.0"),
+                is_stderr: true,
+            });
+        }
+        let _tree = layout_view(&state);
+        let second = state.log_scroll.get_untracked();
+        let second_max = (second.content_height() - second.viewport_height()).max(0.0);
+        assert!(second_max > first_max + 50.0);
+        assert!(
+            (second.offset() - second_max).abs() < 0.5,
+            "streaming lines should keep build log pinned at {second_max}, got {}",
+            second.offset()
+        );
+
+        // Scrolling up unpins so earlier lines remain in view while output streams.
+        let read_pos = (second_max * 0.35).floor();
+        state.log_scroll.update(|s| s.scroll_to(read_pos, false));
+        for i in 65..85 {
+            state.runner.apply_event(PipelineEvent::Output {
+                line: format!("Compiling crate_{i:03} v0.1.0"),
+                is_stderr: true,
+            });
+        }
+        let _tree = layout_view(&state);
+        let unpinned = state.log_scroll.get_untracked();
+        let third_max = (unpinned.content_height() - unpinned.viewport_height()).max(0.0);
+        assert!(third_max > second_max + 50.0);
+        assert!(
+            (unpinned.offset() - read_pos).abs() < 0.5,
+            "scrolling up must unpin build log at {read_pos}, got {}",
+            unpinned.offset()
+        );
+
+        // Scrolling back down to the bottom re-engages pinning for subsequent lines.
+        state.log_scroll.update(|s| s.scroll_to(third_max, false));
+        for i in 85..105 {
+            state.runner.apply_event(PipelineEvent::Output {
+                line: format!("Compiling crate_{i:03} v0.1.0"),
+                is_stderr: true,
+            });
+        }
+        let _tree = layout_view(&state);
+        let repinned = state.log_scroll.get_untracked();
+        let fourth_max = (repinned.content_height() - repinned.viewport_height()).max(0.0);
+        assert!(fourth_max > third_max + 50.0);
+        assert!(
+            (repinned.offset() - fourth_max).abs() < 0.5,
+            "returning to bottom should re-pin build log at {fourth_max}, got {}",
+            repinned.offset()
+        );
     }
 }
