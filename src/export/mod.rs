@@ -2763,4 +2763,112 @@ mod tests {
         let _ = std::fs::remove_dir_all(&proj_dir);
         let _ = std::fs::remove_dir_all(&export_dir);
     }
+
+    #[test]
+    fn responsive_breakpoints_and_overrides_export_rustfmt_clean() {
+        use crate::description::{
+            Dimension, Edges, ProjectBreakpoints, ResponsiveSizeClass, StackDirection,
+        };
+
+        let mut project = Project::new("ResponsiveExport");
+        project.breakpoints = ProjectBreakpoints {
+            compact: 540.0,
+            expanded: 1120.0,
+        };
+        project.min_window_size = Some([320.0, 480.0]);
+
+        // Sidebar hidden on Compact
+        let mut sidebar = named(
+            "Sidebar",
+            Widget::Label {
+                text: "Navigation".into(),
+            },
+        );
+        sidebar.style.width = Some(Dimension::Px(220.0));
+        sidebar.edit_responsive_override(ResponsiveSizeClass::Compact, |ov| {
+            ov.hidden = Some(true);
+        });
+
+        // Heading scales tier down on Compact
+        let mut heading = named(
+            "Heading",
+            Widget::Label {
+                text: "Dashboard".into(),
+            },
+        );
+        heading.style.text_tier = Some(TextTier::Title);
+        heading.edit_responsive_override(ResponsiveSizeClass::Compact, |ov| {
+            ov.style.text_tier = Some(TextTier::Subheading);
+        });
+
+        // Main shell flips HStack → VStack on Compact and tightens gap + padding
+        let mut shell = parent(
+            named("Shell", Widget::HStack { gap: Some(24.0) }),
+            vec![sidebar, heading],
+        );
+        shell.style.padding = Some(Edges::Uniform(24.0));
+        shell.edit_responsive_override(ResponsiveSizeClass::Compact, |ov| {
+            ov.direction = Some(StackDirection::Vertical);
+            ov.gap = Some(8.0);
+            ov.style.padding = Some(Edges::Uniform(12.0));
+        });
+        project.screens[0].root = shell;
+
+        let generated = generate(&project).expect("responsive export succeeds");
+
+        // main.rs emits custom breakpoints and min_size
+        assert!(
+            generated.main_rs.contains(".min_size(320, 480)"),
+            "main.rs:\n{}",
+            generated.main_rs
+        );
+        assert!(
+            generated.main_rs.contains(".breakpoints(540.0, 1120.0)"),
+            "main.rs:\n{}",
+            generated.main_rs
+        );
+
+        // ui.rs emits width_class() for child visibility, layout direction, style, and label tier
+        assert!(
+            generated
+                .ui_rs
+                .contains("if width_class() != SizeClass::Compact"),
+            "ui.rs:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains("match width_class()"),
+            "ui.rs:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains("vstack(children)"),
+            "ui.rs:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains("hstack(children)"),
+            "ui.rs:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains("TextTier::Subheading"),
+            "ui.rs:\n{}",
+            generated.ui_rs
+        );
+
+        // Every generated file must be rustfmt-clean
+        for (name, src) in [
+            ("ui.rs", &generated.ui_rs),
+            ("app.rs", &generated.app_rs),
+            ("main.rs", &generated.main_rs),
+        ] {
+            if let Some(formatted) = rustfmt(src) {
+                assert_eq!(
+                    src, &formatted,
+                    "responsive export {name} must be rustfmt-clean"
+                );
+            }
+        }
+    }
 }

@@ -292,6 +292,77 @@ pub fn validate(project: &Project) -> Result<(), InvalidProject> {
         on_toast.number("duration_secs", toast.duration_secs, NON_NEGATIVE);
     }
 
+    {
+        let mut on_project = Checker {
+            place: "The project",
+            id: None,
+            problems: &mut problems,
+        };
+        on_project.number(
+            "breakpoints.compact",
+            project.breakpoints.compact,
+            SCREEN_SIZE,
+        );
+        on_project.number(
+            "breakpoints.expanded",
+            project.breakpoints.expanded,
+            SCREEN_SIZE,
+        );
+        if project.breakpoints.compact.is_finite()
+            && project.breakpoints.expanded.is_finite()
+            && project.breakpoints.compact >= project.breakpoints.expanded
+        {
+            on_project.report(format!(
+                "breakpoints.compact ({}) must be strictly less than breakpoints.expanded ({})",
+                project.breakpoints.compact, project.breakpoints.expanded
+            ));
+        }
+        on_project.number("artboard_gap", project.artboard_gap, NON_NEGATIVE);
+        if let Some([mw, mh]) = project.min_window_size {
+            on_project.number("min_window_size.width", mw, SCREEN_SIZE);
+            on_project.number("min_window_size.height", mh, SCREEN_SIZE);
+        }
+    }
+
+    let mut artboard_ids = HashSet::new();
+    for artboard in &project.artboards {
+        let place = format!("Artboard \u{201C}{}\u{201D}", artboard.name);
+        let mut on_ab = Checker {
+            place: &place,
+            id: None,
+            problems: &mut problems,
+        };
+        if artboard.name.trim().is_empty() {
+            on_ab.report("an artboard cannot have an empty name");
+        }
+        if artboard.id.trim().is_empty() {
+            on_ab.report("an artboard cannot have an empty id");
+        } else if !artboard_ids.insert(artboard.id.as_str()) {
+            on_ab
+                .report("it shares its id with another artboard; every artboard id must be unique");
+        }
+        on_ab.number("width", artboard.width, SCREEN_SIZE);
+        on_ab.number("height", artboard.height, SCREEN_SIZE);
+        if let Some([ax, ay]) = artboard.position {
+            on_ab.number("position.x", ax, FLOW_COORD);
+            on_ab.number("position.y", ay, FLOW_COORD);
+        }
+    }
+
+    for preset in &project.custom_presets {
+        let place = format!("Custom preset \u{201C}{}\u{201D}", preset.name);
+        let mut on_preset = Checker {
+            place: &place,
+            id: None,
+            problems: &mut problems,
+        };
+        if preset.name.trim().is_empty() {
+            on_preset.report("a custom preset cannot have an empty name");
+        }
+        on_preset.number("width", preset.width, SCREEN_SIZE);
+        on_preset.number("height", preset.height, SCREEN_SIZE);
+    }
+
     let mut ids = HashSet::new();
     for screen in &project.screens {
         check_screen(screen, &mut ids, &mut problems);
@@ -338,6 +409,12 @@ fn check_screen<'a>(screen: &'a Screen, ids: &mut HashSet<&'a str>, problems: &m
         on_node.depth(node, depth);
         on_node.widget(&node.widget);
         on_node.style(&node.style);
+        for (class, ov) in &node.responsive {
+            let prefix = format!("responsive.{}", class.label().to_ascii_lowercase());
+            on_node.optional(&format!("{prefix}.gap"), ov.gap, NON_NEGATIVE);
+            on_node.optional(&format!("{prefix}.split_ratio"), ov.split_ratio, UNIT);
+            on_node.style(&ov.style);
+        }
         if let Some(repeater) = &node.repeater {
             on_node.repeater(repeater);
         }
@@ -1370,5 +1447,55 @@ mod tests {
         proj.materials.insert("TooHigh".into(), bad_def);
         let msg = validate(&proj).unwrap_err().to_string();
         assert!(msg.contains("displacement_ior"), "got: {msg}");
+    }
+
+    #[test]
+    fn responsive_breakpoints_artboards_and_overrides_validated() {
+        let mut ok = Project::new("ResponsiveValid");
+        ok.breakpoints = crate::description::ProjectBreakpoints {
+            compact: 500.0,
+            expanded: 960.0,
+        };
+        ok.min_window_size = Some([320.0, 480.0]);
+        ok.artboards
+            .push(crate::description::Artboard::new("Desktop", 880.0, 620.0));
+        ok.artboards
+            .push(crate::description::Artboard::new("Mobile", 390.0, 844.0));
+        let mut stack = WidgetNode::new(Widget::HStack { gap: Some(12.0) });
+        stack.edit_responsive_override(crate::description::ResponsiveSizeClass::Compact, |ov| {
+            ov.direction = Some(crate::description::StackDirection::Vertical);
+            ov.gap = Some(6.0);
+        });
+        ok.screens[0].root.children.push(stack);
+        assert!(validate(&ok).is_ok());
+
+        // compact >= expanded fails
+        let mut bad_bp = Project::new("BadBp");
+        bad_bp.breakpoints.compact = 1024.0;
+        bad_bp.breakpoints.expanded = 1024.0;
+        let msg = validate(&bad_bp).unwrap_err().to_string();
+        assert!(msg.contains("breakpoints.compact"), "got: {msg}");
+
+        // duplicate artboard id & empty name fail
+        let mut bad_ab = Project::new("BadAb");
+        let a = crate::description::Artboard::new("A", 800.0, 600.0);
+        let mut b = a.clone();
+        b.name = "  ".into();
+        bad_ab.artboards = vec![a, b];
+        let ab_msg = validate(&bad_ab).unwrap_err().to_string();
+        assert!(ab_msg.contains("empty name"), "got: {ab_msg}");
+        assert!(ab_msg.contains("shares its id"), "got: {ab_msg}");
+
+        // invalid responsive override gap / style fails
+        let mut bad_ov = Project::new("BadOv");
+        let mut n = WidgetNode::new(Widget::VStack { gap: Some(8.0) });
+        n.edit_responsive_override(crate::description::ResponsiveSizeClass::Compact, |ov| {
+            ov.gap = Some(-4.0);
+            ov.style.font_size = Some(0.0);
+        });
+        bad_ov.screens[0].root.children.push(n);
+        let ov_msg = validate(&bad_ov).unwrap_err().to_string();
+        assert!(ov_msg.contains("responsive.compact.gap"), "got: {ov_msg}");
+        assert!(ov_msg.contains("font_size"), "got: {ov_msg}");
     }
 }

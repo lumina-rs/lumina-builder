@@ -26,9 +26,10 @@ use lumina_ui::widgets::{
 };
 
 use crate::description::{
-    AppTheme, BadgeVariant, ButtonVariant, DrawerEdgeKind, FontWeight as DescFontWeight,
-    MaterialDef, NodeStyle, Project, RepeaterBinding, Screen, ScreenPresentation, SheetDetent,
-    Widget, WidgetNode, state_variant_name, validate_state_name,
+    AppTheme, Artboard, BadgeVariant, ButtonVariant, DrawerEdgeKind, FontWeight as DescFontWeight,
+    MaterialDef, NodeStyle, Project, QUICK_SCREEN_PRESETS, RepeaterBinding, ResponsiveSizeClass,
+    Screen, ScreenPresentation, SheetDetent, Widget, WidgetNode, state_variant_name,
+    validate_state_name,
 };
 use crate::edit;
 use crate::preferences::{CanvasBackground, LiveAppearance, parse_hex_color};
@@ -447,6 +448,87 @@ struct OverlayResizeDrag {
     undo_pushed: bool,
 }
 
+/// Which edge or corner of an artboard is being drag-resized (§1.10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArtboardResizeKind {
+    Right,
+    Bottom,
+    Corner,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ArtboardResizeDrag {
+    kind: ArtboardResizeKind,
+    artboard_idx: usize,
+    screen_idx: usize,
+    start_x: f32,
+    start_y: f32,
+    start_w: f32,
+    start_h: f32,
+    undo_pushed: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ArtboardMoveDrag {
+    artboard_idx: usize,
+    screen_idx: usize,
+    start_x: f32,
+    start_y: f32,
+    origin_x: f32,
+    origin_y: f32,
+    undo_pushed: bool,
+}
+
+/// Computed world-space artboard origins and combined bounding box (§1.10).
+pub(crate) struct ArtboardLayout {
+    pub(crate) origins: Vec<(f32, f32)>,
+    pub(crate) bounds: Rect,
+}
+
+/// Computes per-artboard origins and combined bounding box in world space (§1.10).
+///
+/// Auto-arranged artboards (`position: None`) line up in a horizontal row from
+/// `(0, 0)` separated by `gap`; manually positioned artboards stay at their
+/// stored `[x, y]`. For a single unpositioned artboard this reduces exactly to
+/// `origins = [(0, 0)]`, `bounds = Rect(0, 0, w, h)`.
+pub(crate) fn compute_artboard_layout(artboards: &[Artboard], gap: f32) -> ArtboardLayout {
+    if artboards.is_empty() {
+        return ArtboardLayout {
+            origins: Vec::new(),
+            bounds: Rect::new(0.0, 0.0, 0.0, 0.0),
+        };
+    }
+    let mut origins = Vec::with_capacity(artboards.len());
+    let mut cursor_x = 0.0_f32;
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+
+    for ab in artboards {
+        let (x, y) = match ab.position {
+            Some([px, py]) => (px, py),
+            None => {
+                let x = cursor_x;
+                cursor_x += ab.width + gap.max(0.0);
+                (x, 0.0)
+            }
+        };
+        origins.push((x, y));
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x + ab.width);
+        max_y = max_y.max(y + ab.height);
+    }
+
+    let total_w = (max_x - min_x).max(0.0);
+    let total_h = (max_y - min_y).max(0.0);
+    ArtboardLayout {
+        origins,
+        bounds: Rect::new(min_x, min_y, total_w, total_h),
+    }
+}
+
 /// State for the canvas workspace.
 #[derive(Clone)]
 pub struct CanvasState {
@@ -542,6 +624,18 @@ pub struct CanvasState {
 
     /// Active OS file drop hover indicator (filename being dragged over window).
     pub file_drop_hover: Signal<Option<String>>,
+
+    /// Active artboard index into `project.effective_artboards(active_screen)` (§1.10).
+    pub active_artboard: Signal<usize>,
+
+    /// In-flight artboard edge/corner resize drag (§1.10).
+    artboard_resize: Rc<RefCell<Option<ArtboardResizeDrag>>>,
+
+    /// In-flight artboard header free-position drag (§1.10).
+    artboard_move: Rc<RefCell<Option<ArtboardMoveDrag>>>,
+
+    /// Transient pill readout shown while drag-resizing an artboard (§1.10).
+    pub snap_guide_label: Signal<Option<String>>,
 }
 
 impl CanvasState {
@@ -582,6 +676,10 @@ impl CanvasState {
             assets_revision: Signal::new(0),
             project_file: None,
             file_drop_hover: Signal::new(None),
+            active_artboard: Signal::new(0),
+            artboard_resize: Rc::new(RefCell::new(None)),
+            artboard_move: Rc::new(RefCell::new(None)),
+            snap_guide_label: Signal::new(None),
         }
     }
 
@@ -626,25 +724,178 @@ impl CanvasState {
         self
     }
 
-    /// Centers the artboard in the given viewport dimensions at the current zoom.
+    /// Centers the artboard(s) in the given viewport dimensions at the current zoom.
     pub fn center_in_viewport(&self, viewport_w: f32, viewport_h: f32) {
         self.viewport_size.set([viewport_w, viewport_h]);
         let proj = self.project.get_untracked();
         let idx = self.active_screen.get_untracked();
         let zoom = self.zoom.get_untracked();
-        if let Some(screen) = proj.screens.get(idx) {
-            self.pan_x.set((viewport_w - screen.width * zoom) / 2.0);
-            self.pan_y.set((viewport_h - screen.height * zoom) / 2.0);
+        let artboards = proj.effective_artboards(idx);
+        if artboards.is_empty() {
+            return;
+        }
+        let layout = compute_artboard_layout(&artboards, proj.artboard_gap);
+        let b = layout.bounds;
+        self.pan_x
+            .set((viewport_w - b.width * zoom) / 2.0 - b.x * zoom);
+        self.pan_y
+            .set((viewport_h - b.height * zoom) / 2.0 - b.y * zoom);
+        if b.x.abs() < f32::EPSILON && b.y.abs() < f32::EPSILON {
             clamp_pan(
                 &self.pan_x,
                 &self.pan_y,
-                screen.width,
-                screen.height,
+                b.width,
+                b.height,
                 zoom,
                 viewport_w,
                 viewport_h,
             );
         }
+    }
+
+    /// Returns `(clamped_index, active_artboard, active_size_class)` for the current screen (§1.10).
+    pub fn active_artboard_info(&self) -> Option<(usize, Artboard, ResponsiveSizeClass)> {
+        let proj = self.project.get_untracked();
+        let idx = self.active_screen.get_untracked();
+        let artboards = proj.effective_artboards(idx);
+        if artboards.is_empty() {
+            return None;
+        }
+        let ab_idx = self
+            .active_artboard
+            .get_untracked()
+            .min(artboards.len().saturating_sub(1));
+        let ab = artboards[ab_idx].clone();
+        let class = proj.breakpoints.classify(ab.width);
+        Some((ab_idx, ab, class))
+    }
+
+    /// Returns the [`ResponsiveSizeClass`] of the active artboard (§1.10).
+    pub fn active_size_class(&self) -> ResponsiveSizeClass {
+        self.active_artboard_info()
+            .map(|(_, _, c)| c)
+            .unwrap_or(ResponsiveSizeClass::Regular)
+    }
+
+    /// Updates artboard `ab_idx`'s dimensions (and syncs `screen.width`/`height`
+    /// when editing single-artboard mode or artboard 0) (§1.10).
+    pub fn set_artboard_size(&self, ab_idx: usize, width: f32, height: f32) {
+        let screen_idx = self.active_screen.get_untracked();
+        let w = width.clamp(
+            crate::validation::SCREEN_SIZE.min,
+            crate::validation::SCREEN_SIZE.max,
+        );
+        let h = height.clamp(
+            crate::validation::SCREEN_SIZE.min,
+            crate::validation::SCREEN_SIZE.max,
+        );
+        let needs_change = {
+            let proj = self.project.get_untracked();
+            if proj.artboards.is_empty() {
+                proj.screens.get(screen_idx).is_some_and(|s| {
+                    (s.width - w).abs() > f32::EPSILON || (s.height - h).abs() > f32::EPSILON
+                })
+            } else {
+                proj.artboards.get(ab_idx).is_some_and(|a| {
+                    (a.width - w).abs() > f32::EPSILON || (a.height - h).abs() > f32::EPSILON
+                })
+            }
+        };
+        if needs_change {
+            edit::commit(&self.project, &self.undo, &self.toasts, |proj| {
+                if proj.artboards.is_empty() {
+                    if let Some(s) = proj.screens.get_mut(screen_idx) {
+                        s.width = w;
+                        s.height = h;
+                    }
+                } else {
+                    if let Some(ab) = proj.artboards.get_mut(ab_idx) {
+                        ab.width = w;
+                        ab.height = h;
+                    }
+                    if ab_idx == 0
+                        && let Some(s) = proj.screens.get_mut(screen_idx)
+                    {
+                        s.width = w;
+                        s.height = h;
+                    }
+                }
+            });
+        }
+        self.zoom_to_fit();
+    }
+
+    /// Flips the active artboard between portrait and landscape (swaps width ↔ height) (§1.10).
+    pub fn flip_active_artboard_orientation(&self) {
+        let Some((ab_idx, ab, _)) = self.active_artboard_info() else {
+            return;
+        };
+        self.set_artboard_size(ab_idx, ab.height, ab.width);
+    }
+
+    /// Cycles the active artboard through the quick presets (`Desktop` → `Wide` → `Mobile`) (§1.10).
+    pub fn cycle_preset(&self) {
+        let Some((ab_idx, ab, _)) = self.active_artboard_info() else {
+            return;
+        };
+        let cur = QUICK_SCREEN_PRESETS
+            .iter()
+            .position(|p| (ab.width - p.width).abs() < 1.0 && (ab.height - p.height).abs() < 1.0);
+        let next_idx = match cur {
+            Some(i) => (i + 1) % QUICK_SCREEN_PRESETS.len(),
+            None => 0,
+        };
+        let next = QUICK_SCREEN_PRESETS[next_idx];
+        self.set_artboard_size(ab_idx, next.width, next.height);
+    }
+
+    /// Shrink-wraps or expands the active artboard's height to match the active
+    /// screen's laid-out natural content height at the current artboard width (§1.10).
+    pub fn fit_active_artboard_to_content(&self) {
+        let proj = self.project.get_untracked();
+        let screen_idx = self.active_screen.get_untracked();
+        let Some(screen) = proj.screens.get(screen_idx) else {
+            return;
+        };
+        let Some((ab_idx, ab, size_class)) = self.active_artboard_info() else {
+            return;
+        };
+        let preview_dark =
+            self.preview_pole.get_untracked() == crate::theme_editor::ThemePole::Dark;
+        let app_theme = resolve_project_theme_for_pole(&proj, preview_dark);
+        let scheme = proj.color_scheme_for_preview(preview_dark);
+        #[cfg(not(target_arch = "wasm32"))]
+        let proj_dir = self.project_dir();
+        let ctx = RenderContext {
+            theme: &*app_theme,
+            materials: &proj.materials,
+            scheme,
+            size_class,
+            error_preview: None,
+            assets: &self.assets,
+            #[cfg(not(target_arch = "wasm32"))]
+            project_dir: proj_dir.as_deref(),
+        };
+        let probe = View::new()
+            .key("fit-probe-root")
+            .style(Style::new().width(ab.width).column().gap(Space::Px(0.0)))
+            .child(render_preview_subtree(&screen.root, &ctx));
+        let Ok(mut tree) = ViewTree::new(probe) else {
+            return;
+        };
+        // Lay out with generous vertical room so intrinsic content height is measured.
+        if tree.compute_layout(ab.width, 16_000.0).is_err() {
+            return;
+        }
+        let measured_h = tree
+            .find_view_by_key("fit-probe-root")
+            .and_then(|id| tree.get_bounds(id))
+            .map(|b| b.height)
+            .unwrap_or(ab.height);
+        let fitted_h = measured_h
+            .ceil()
+            .clamp(120.0, crate::validation::SCREEN_SIZE.max);
+        self.set_artboard_size(ab_idx, ab.width, fitted_h);
     }
 
     /// Re-centers the active screen artboard in the last known canvas viewport
@@ -895,7 +1146,15 @@ impl CanvasState {
                     parse_hex_color(&hex).unwrap_or(default_pasteboard)
                 }
             };
-            let overlay_content = self.render_root(&screen.root, &*app_theme);
+            let size_class = proj.breakpoints.classify(screen.width);
+            let overlay_content = self.render_subtree_for_artboard(
+                &screen.root,
+                &*app_theme,
+                true,
+                size_class,
+                0,
+                true,
+            );
             let composited = self.compose_overlay_artboard_content(
                 &proj,
                 idx,
@@ -913,7 +1172,503 @@ impl CanvasState {
             );
         }
 
-        self.build(&screen.root, screen.width, screen.height, &*app_theme)
+        let artboards = proj.effective_artboards(idx);
+        if artboards.is_empty() {
+            return View::new();
+        }
+        let ab_idx = self
+            .active_artboard
+            .get()
+            .min(artboards.len().saturating_sub(1));
+        let artboard_bg = app_theme.colors().background;
+        let default_pasteboard = Color::srgb(
+            artboard_bg.r * 0.65,
+            artboard_bg.g * 0.65,
+            artboard_bg.b * 0.65,
+        );
+        let pasteboard = match self.canvas_background.get() {
+            CanvasBackground::ThemeDefault => default_pasteboard,
+            CanvasBackground::SystemWindow => ThemeContext::current_theme().colors().background,
+            CanvasBackground::Custom(hex) => parse_hex_color(&hex).unwrap_or(default_pasteboard),
+        };
+        let multi = artboards.len() > 1;
+        let layout = compute_artboard_layout(&artboards, proj.artboard_gap);
+        let positions = layout.origins;
+        let total_w = layout.bounds.width;
+        let total_h = layout.bounds.height;
+
+        #[cfg(feature = "profiler")]
+        RENDER_NODE_COUNT.set(0);
+        #[cfg(feature = "profiler")]
+        let tree_start = Instant::now();
+
+        let mut units = Vec::with_capacity(artboards.len());
+        for (i, ab) in artboards.iter().enumerate() {
+            let size_class = proj.breakpoints.classify(ab.width);
+            let is_active = i == ab_idx;
+            let content = self.render_subtree_for_artboard(
+                &screen.root,
+                &*app_theme,
+                true,
+                size_class,
+                i,
+                is_active,
+            );
+            let (px, py) = positions.get(i).copied().unwrap_or((0.0, 0.0));
+            units.push(self.build_artboard_unit(
+                idx,
+                i,
+                ab,
+                size_class,
+                is_active,
+                multi,
+                px,
+                py,
+                content,
+                artboard_bg,
+            ));
+        }
+
+        #[cfg(feature = "profiler")]
+        lumina_ui::record_build_phase("canvas:render_tree", tree_start.elapsed());
+
+        self.compose_viewport_units(units, total_w, total_h, pasteboard)
+    }
+
+    /// Builds one artboard on the canvas surface: floating header (name, dimensions,
+    /// active SizeClass badge), optional device bezel chrome, bounded `"artboard"`
+    /// frame, and edge/corner drag-resize handles (§1.10).
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn build_artboard_unit(
+        &self,
+        screen_idx: usize,
+        ab_idx: usize,
+        ab: &Artboard,
+        size_class: ResponsiveSizeClass,
+        is_active: bool,
+        multi: bool,
+        pos_x: f32,
+        pos_y: f32,
+        content: View,
+        artboard_bg: Color,
+    ) -> View {
+        let studio = ThemeContext::current_theme();
+        let stc = studio.colors();
+        let small = studio.text_style(TextTier::Caption);
+
+        let badge_color = match size_class {
+            ResponsiveSizeClass::Compact => stc.warning,
+            ResponsiveSizeClass::Regular => stc.primary,
+            ResponsiveSizeClass::Expanded => stc.secondary,
+        };
+
+        let header_text_color = if is_active && multi {
+            stc.primary
+        } else {
+            stc.text_secondary
+        };
+
+        let dim_text = format!(
+            "{} \u{00D7} {}",
+            ab.width.round() as i32,
+            ab.height.round() as i32
+        );
+        let size_badge = View::new()
+            .style(
+                Style::new()
+                    .padding_vh(Space::Px(1.0), Space::Px(5.0))
+                    .corner_radius(Radius::Px(3.0))
+                    .background(badge_color.with_alpha(0.16)),
+            )
+            .child(
+                label(size_class.label())
+                    .font_size((small.size - 1.0).max(9.0))
+                    .color(badge_color)
+                    .weight(FontWeight::SemiBold)
+                    .build(),
+            );
+
+        let header_move_down = Rc::clone(&self.artboard_move);
+        let header_move_move = Rc::clone(&self.artboard_move);
+        let header_move_up = Rc::clone(&self.artboard_move);
+        let header_project = self.project.clone();
+        let header_zoom = self.zoom.clone();
+        let header_undo = Rc::clone(&self.undo);
+        let header_active_ab = self.active_artboard.clone();
+        let header_sel = self.selection.clone();
+
+        let header = View::new()
+            .key(format!("artboard-header-{ab_idx}"))
+            .style(
+                Style::new()
+                    .absolute()
+                    .left(0.0)
+                    .top(-26.0)
+                    .height(22.0)
+                    .row()
+                    .align(AlignItems::Center)
+                    .gap(Space::Xs)
+                    .cursor(if multi {
+                        CursorStyle::Grab
+                    } else {
+                        CursorStyle::Pointer
+                    })
+                    .z_index(14.0),
+            )
+            .children(vec![
+                label(ab.name.clone())
+                    .typography(small)
+                    .color(header_text_color)
+                    .weight(if is_active && multi {
+                        FontWeight::SemiBold
+                    } else {
+                        FontWeight::Medium
+                    })
+                    .build(),
+                label(dim_text)
+                    .typography(small)
+                    .color(stc.text_secondary)
+                    .build(),
+                size_badge,
+            ])
+            .on_pointer_down(move |e| {
+                header_active_ab.set(ab_idx);
+                header_sel.set(HashSet::new());
+                if multi {
+                    *header_move_down.borrow_mut() = Some(ArtboardMoveDrag {
+                        artboard_idx: ab_idx,
+                        screen_idx,
+                        start_x: e.x,
+                        start_y: e.y,
+                        origin_x: pos_x,
+                        origin_y: pos_y,
+                        undo_pushed: false,
+                    });
+                    EventResult::ConsumeAndCapture
+                } else {
+                    EventResult::Consume
+                }
+            })
+            .on_pointer_move(move |e| {
+                let mut guard = header_move_move.borrow_mut();
+                let Some(ref mut drag) = *guard else {
+                    return EventResult::Propagate;
+                };
+                let zoom = header_zoom.get_untracked().max(0.1);
+                let dx = (e.x - drag.start_x) / zoom;
+                let dy = (e.y - drag.start_y) / zoom;
+                if dx.abs() < 2.0 && dy.abs() < 2.0 && !drag.undo_pushed {
+                    return EventResult::Consume;
+                }
+                if !drag.undo_pushed {
+                    let snap = header_project.get_untracked();
+                    header_undo.borrow_mut().push(snap);
+                    drag.undo_pushed = true;
+                }
+                let new_x = (drag.origin_x + dx).round().clamp(-100_000.0, 100_000.0);
+                let new_y = (drag.origin_y + dy).round().clamp(-100_000.0, 100_000.0);
+                let ab_i = drag.artboard_idx;
+                let sc_i = drag.screen_idx;
+                header_project.update(|proj| {
+                    proj.materialize_artboards(sc_i);
+                    if let Some(a) = proj.artboards.get_mut(ab_i) {
+                        a.position = Some([new_x, new_y]);
+                    }
+                });
+                EventResult::Consume
+            })
+            .on_pointer_up(move |_| {
+                if header_move_up.borrow_mut().take().is_some() {
+                    EventResult::Consume
+                } else {
+                    EventResult::Propagate
+                }
+            });
+
+        let border_color = if is_active && multi {
+            SELECTION_COLOR.with_alpha(0.75)
+        } else {
+            Color::hex(0x808080).with_alpha(0.2)
+        };
+        let border_width = if is_active && multi { 1.5 } else { 1.0 };
+
+        let artboard_key = if is_active {
+            "artboard".to_string()
+        } else {
+            format!("artboard-{ab_idx}")
+        };
+
+        let artboard_frame = View::new()
+            .key(artboard_key)
+            .style(
+                Style::new()
+                    .width(ab.width)
+                    .height(ab.height)
+                    .background(artboard_bg)
+                    .corner_radius(Radius::Px(if ab.show_bezel { 24.0 } else { 12.0 }))
+                    .border(border_width, border_color)
+                    .overflow(Overflow::Hidden)
+                    .column()
+                    .gap(Space::Px(0.0)),
+            )
+            .child(content);
+
+        let mut layers = Vec::with_capacity(6);
+        if ab.show_bezel {
+            let bezel_pad = 10.0;
+            let mut bezel_children = Vec::new();
+            if ab.width < 520.0 && ab.height > ab.width {
+                // Subtle phone dynamic-island pill along top edge of bezel
+                bezel_children.push(
+                    View::new().style(
+                        Style::new()
+                            .absolute()
+                            .left((ab.width + bezel_pad * 2.0 - 76.0) / 2.0)
+                            .top(16.0)
+                            .width(76.0)
+                            .height(14.0)
+                            .corner_radius(Radius::Px(7.0))
+                            .background(Color::hex(0x111317).with_alpha(0.85))
+                            .pointer_events_none(),
+                    ),
+                );
+            }
+            layers.push(
+                View::new()
+                    .key(format!("artboard-bezel-{ab_idx}"))
+                    .style(
+                        Style::new()
+                            .absolute()
+                            .left(-bezel_pad)
+                            .top(-bezel_pad)
+                            .width(ab.width + bezel_pad * 2.0)
+                            .height(ab.height + bezel_pad * 2.0)
+                            .corner_radius(Radius::Px(32.0))
+                            .background(Color::hex(0x1B1D22))
+                            .border(2.0, Color::hex(0x3A3F4B))
+                            .pointer_events_none(),
+                    )
+                    .children(bezel_children),
+            );
+        }
+
+        layers.push(artboard_frame);
+        layers.push(header);
+        layers.push(self.build_artboard_resize_handle(
+            screen_idx,
+            ab_idx,
+            ab.width,
+            ab.height,
+            ArtboardResizeKind::Right,
+        ));
+        layers.push(self.build_artboard_resize_handle(
+            screen_idx,
+            ab_idx,
+            ab.width,
+            ab.height,
+            ArtboardResizeKind::Bottom,
+        ));
+        layers.push(self.build_artboard_resize_handle(
+            screen_idx,
+            ab_idx,
+            ab.width,
+            ab.height,
+            ArtboardResizeKind::Corner,
+        ));
+
+        let mut unit_style = Style::new().width(ab.width).height(ab.height);
+        if multi || pos_x.abs() > f32::EPSILON || pos_y.abs() > f32::EPSILON {
+            unit_style = unit_style.absolute().left(pos_x).top(pos_y);
+        }
+        View::new()
+            .key(format!("artboard-unit-{ab_idx}"))
+            .style(unit_style)
+            .children(layers)
+    }
+
+    /// Builds a draggable edge or corner resize handle for an artboard (§1.10).
+    /// Snaps within 8px to device presets and project breakpoint thresholds.
+    #[inline(never)]
+    fn build_artboard_resize_handle(
+        &self,
+        screen_idx: usize,
+        ab_idx: usize,
+        ab_w: f32,
+        ab_h: f32,
+        kind: ArtboardResizeKind,
+    ) -> View {
+        let (key, style) = match kind {
+            ArtboardResizeKind::Right => (
+                format!("artboard-resize-r-{ab_idx}"),
+                Style::new()
+                    .absolute()
+                    .left(ab_w - 2.0)
+                    .top(0.0)
+                    .width(8.0)
+                    .height(ab_h)
+                    .cursor(CursorStyle::EwResize)
+                    .z_index(12.0),
+            ),
+            ArtboardResizeKind::Bottom => (
+                format!("artboard-resize-b-{ab_idx}"),
+                Style::new()
+                    .absolute()
+                    .left(0.0)
+                    .top(ab_h - 2.0)
+                    .width(ab_w)
+                    .height(8.0)
+                    .cursor(CursorStyle::NsResize)
+                    .z_index(12.0),
+            ),
+            ArtboardResizeKind::Corner => (
+                format!("artboard-resize-br-{ab_idx}"),
+                Style::new()
+                    .absolute()
+                    .left(ab_w - 4.0)
+                    .top(ab_h - 4.0)
+                    .width(12.0)
+                    .height(12.0)
+                    .corner_radius(Radius::Px(3.0))
+                    .cursor(CursorStyle::NwseResize)
+                    .z_index(13.0),
+            ),
+        };
+
+        let drag_down = Rc::clone(&self.artboard_resize);
+        let drag_move = Rc::clone(&self.artboard_resize);
+        let drag_up = Rc::clone(&self.artboard_resize);
+        let project_move = self.project.clone();
+        let zoom_move = self.zoom.clone();
+        let undo_move = Rc::clone(&self.undo);
+        let active_ab_down = self.active_artboard.clone();
+        let snap_move = self.snap_guide_label.clone();
+        let snap_up = self.snap_guide_label.clone();
+
+        View::new()
+            .key(key)
+            .style(style)
+            .hover_style(StyleOverride::new().background(SELECTION_COLOR.with_alpha(0.28)))
+            .on_pointer_down(move |e| {
+                active_ab_down.set(ab_idx);
+                *drag_down.borrow_mut() = Some(ArtboardResizeDrag {
+                    kind,
+                    artboard_idx: ab_idx,
+                    screen_idx,
+                    start_x: e.x,
+                    start_y: e.y,
+                    start_w: ab_w,
+                    start_h: ab_h,
+                    undo_pushed: false,
+                });
+                EventResult::ConsumeAndCapture
+            })
+            .on_pointer_move(move |e| {
+                let mut guard = drag_move.borrow_mut();
+                let Some(ref mut drag) = *guard else {
+                    return EventResult::Propagate;
+                };
+                let zoom = zoom_move.get_untracked().max(0.1);
+                let dx = (e.x - drag.start_x) / zoom;
+                let dy = (e.y - drag.start_y) / zoom;
+                if dx.abs() < 0.5 && dy.abs() < 0.5 && !drag.undo_pushed {
+                    return EventResult::Consume;
+                }
+                if !drag.undo_pushed {
+                    let snapshot = project_move.get_untracked();
+                    undo_move.borrow_mut().push(snapshot);
+                    drag.undo_pushed = true;
+                }
+                const SNAP_THRESHOLD: f32 = 8.0;
+                const MIN_DRAG_DIM: f32 = 160.0;
+                let max_dim = crate::validation::SCREEN_SIZE.max;
+
+                let (raw_w, raw_h) = match drag.kind {
+                    ArtboardResizeKind::Right => (
+                        (drag.start_w + dx).clamp(MIN_DRAG_DIM, max_dim),
+                        drag.start_h,
+                    ),
+                    ArtboardResizeKind::Bottom => (
+                        drag.start_w,
+                        (drag.start_h + dy).clamp(MIN_DRAG_DIM, max_dim),
+                    ),
+                    ArtboardResizeKind::Corner => (
+                        (drag.start_w + dx).clamp(MIN_DRAG_DIM, max_dim),
+                        (drag.start_h + dy).clamp(MIN_DRAG_DIM, max_dim),
+                    ),
+                };
+
+                let (new_w, new_h, guide_text) = {
+                    let proj = project_move.get_untracked();
+                    let (sw, w_snap) = if matches!(
+                        drag.kind,
+                        ArtboardResizeKind::Right | ArtboardResizeKind::Corner
+                    ) {
+                        proj.snap_artboard_width(raw_w, SNAP_THRESHOLD)
+                    } else {
+                        (raw_w, None)
+                    };
+                    let (sh, h_snap) = if matches!(
+                        drag.kind,
+                        ArtboardResizeKind::Bottom | ArtboardResizeKind::Corner
+                    ) {
+                        proj.snap_artboard_height(raw_h, SNAP_THRESHOLD)
+                    } else {
+                        (raw_h, None)
+                    };
+                    let sw = sw.clamp(MIN_DRAG_DIM, max_dim);
+                    let sh = sh.clamp(MIN_DRAG_DIM, max_dim);
+                    let cls = proj.breakpoints.classify(sw);
+                    let snap_part = w_snap.or(h_snap);
+                    let text = match snap_part {
+                        Some(lbl) => format!(
+                            "{} \u{00D7} {} \u{00B7} {} \u{00B7} Snap: {lbl}",
+                            sw.round() as i32,
+                            sh.round() as i32,
+                            cls.label()
+                        ),
+                        None => format!(
+                            "{} \u{00D7} {} \u{00B7} {}",
+                            sw.round() as i32,
+                            sh.round() as i32,
+                            cls.label()
+                        ),
+                    };
+                    (sw, sh, text)
+                };
+
+                snap_move.set(Some(guide_text));
+                let ab_i = drag.artboard_idx;
+                let sc_i = drag.screen_idx;
+                project_move.update(|proj| {
+                    if proj.artboards.is_empty() {
+                        if let Some(s) = proj.screens.get_mut(sc_i) {
+                            s.width = new_w;
+                            s.height = new_h;
+                        }
+                    } else {
+                        if let Some(a) = proj.artboards.get_mut(ab_i) {
+                            a.width = new_w;
+                            a.height = new_h;
+                        }
+                        if ab_i == 0
+                            && let Some(s) = proj.screens.get_mut(sc_i)
+                        {
+                            s.width = new_w;
+                            s.height = new_h;
+                        }
+                    }
+                });
+                EventResult::Consume
+            })
+            .on_pointer_up(move |_| {
+                snap_up.set(None);
+                if drag_up.borrow_mut().take().is_some() {
+                    EventResult::Consume
+                } else {
+                    EventResult::Propagate
+                }
+            })
     }
 
     /// Composites an overlay screen's editable content over a dimmed, read-only
@@ -1400,7 +2155,17 @@ impl CanvasState {
         #[cfg(feature = "profiler")]
         let tree_start = Instant::now();
 
-        let content = self.render_root(root, app_theme);
+        let content = self.render_subtree_for_artboard(
+            root,
+            app_theme,
+            true,
+            self.project
+                .get_untracked()
+                .breakpoints
+                .classify(screen_width),
+            0,
+            true,
+        );
 
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("canvas:render_tree", tree_start.elapsed());
@@ -1423,15 +2188,26 @@ impl CanvasState {
         artboard_bg: Color,
         pasteboard: Color,
     ) -> View {
+        let artboard = build_artboard(content, screen_width, screen_height, artboard_bg);
+        self.compose_viewport_units(vec![artboard], screen_width, screen_height, pasteboard)
+    }
+
+    #[inline(never)]
+    fn compose_viewport_units(
+        &self,
+        units: Vec<View>,
+        bounds_width: f32,
+        bounds_height: f32,
+        pasteboard: Color,
+    ) -> View {
         let zoom = self.zoom.get();
         let pan_x = self.pan_x.get();
         let pan_y = self.pan_y.get();
 
-        // Compose: artboard, marquee, zoom transform, scroll/pan, context menu
+        // Compose: artboard(s), marquee, zoom transform, scroll/pan, context menu
         #[cfg(feature = "profiler")]
         let compose_start = Instant::now();
 
-        let artboard = build_artboard(content, screen_width, screen_height, artboard_bg);
         let marquee_overlay = self.build_marquee_overlay();
 
         // Canvas surface (panned + zoomed)
@@ -1442,7 +2218,7 @@ impl CanvasState {
         let space_held = self.space_held.get();
         let pan_tool = self.tool_mode.get() == ToolMode::Pan;
         let panning = space_held || pan_tool;
-        let surface = build_canvas_surface(artboard, pan_x, pan_y, zoom, panning);
+        let surface = build_canvas_surface_units(units, pan_x, pan_y, zoom, panning);
         let ctx_registration = self.build_context_menu_registration();
 
         // Canvas viewport (clips to bounds, handles pan/zoom + marquee events)
@@ -1457,6 +2233,9 @@ impl CanvasState {
         let mut vp_children = vec![surface, marquee_overlay];
         if let Some(switcher) = self.build_state_switcher_bar() {
             vp_children.push(switcher);
+        }
+        if let Some(guide) = self.build_snap_guide_overlay() {
+            vp_children.push(guide);
         }
         if let Some(drop_overlay) = self.build_file_drop_overlay() {
             vp_children.push(drop_overlay);
@@ -1474,12 +2253,52 @@ impl CanvasState {
                     .cursor(viewport_cursor),
             )
             .children(vp_children);
-        let composed = self.attach_viewport_handlers(composed, screen_width, screen_height);
+        let composed = self.attach_viewport_handlers(composed, bounds_width, bounds_height);
 
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("canvas:compose", compose_start.elapsed());
 
         composed
+    }
+
+    /// Floating pill shown at bottom-center while drag-resizing an artboard (§1.10).
+    #[inline(never)]
+    fn build_snap_guide_overlay(&self) -> Option<View> {
+        let text = self.snap_guide_label.get()?;
+        let theme = ThemeContext::current_theme();
+        let tc = theme.colors();
+        Some(
+            View::new()
+                .key("canvas-snap-guide")
+                .style(
+                    Style::new()
+                        .absolute()
+                        .left(0.0)
+                        .bottom(16.0)
+                        .width_percent(100.0)
+                        .row()
+                        .justify(JustifyContent::Center)
+                        .pointer_events_none()
+                        .z_index(115.0),
+                )
+                .child(
+                    View::new()
+                        .style(
+                            Style::new()
+                                .background(tc.surface_elevated)
+                                .border(1.0, tc.primary)
+                                .corner_radius(Radius::Md)
+                                .padding_vh(Space::Px(5.0), Space::Px(12.0)),
+                        )
+                        .child(
+                            label(text)
+                                .typography(theme.text_style(TextTier::Caption))
+                                .color(tc.text)
+                                .weight(FontWeight::SemiBold)
+                                .build(),
+                        ),
+                ),
+        )
     }
 
     /// Floating translucent banner shown over the canvas while the user drags
@@ -2134,21 +2953,22 @@ impl CanvasState {
         );
     }
 
-    /// Zoom to fit: fits the active screen artboard inside the viewport (capped
-    /// at the user's configured default zoom, 100% by default) and centers it.
+    /// Zoom to fit: fits all artboards for the active screen inside the viewport
+    /// (capped at the user's configured default zoom, 100% by default) and centers them.
     pub fn zoom_to_fit(&self) {
         let default_zoom = self.default_zoom.get_untracked().clamp(MIN_ZOOM, MAX_ZOOM);
         let [vw, vh] = self.viewport_size.get_untracked();
         if vw > 0.0 && vh > 0.0 {
             let proj = self.project.get_untracked();
             let idx = self.active_screen.get_untracked();
-            let target_zoom = if let Some(screen) = proj.screens.get(idx)
-                && screen.width > 0.0
-                && screen.height > 0.0
-            {
+            let artboards = proj.effective_artboards(idx);
+            let layout = compute_artboard_layout(&artboards, proj.artboard_gap);
+            let total_w = layout.bounds.width;
+            let total_h = layout.bounds.height;
+            let target_zoom = if total_w > 0.0 && total_h > 0.0 {
                 let pad = 64.0;
-                let fit_w = (vw - pad).max(1.0) / screen.width;
-                let fit_h = (vh - pad).max(1.0) / screen.height;
+                let fit_w = (vw - pad).max(1.0) / total_w;
+                let fit_h = (vh - pad).max(1.0) / total_h;
                 fit_w.min(fit_h).min(default_zoom).clamp(MIN_ZOOM, MAX_ZOOM)
             } else {
                 default_zoom
@@ -2616,15 +3436,26 @@ impl CanvasState {
     /// Renders the design tree root iteratively (post-order) so stack depth
     /// stays O(1) regardless of tree nesting up to `validation::MAX_TREE_DEPTH`.
     fn render_root(&self, node: &WidgetNode, app_theme: &dyn Theme) -> View {
-        self.render_subtree(node, app_theme, true)
+        let class = self.active_size_class();
+        self.render_subtree_for_artboard(node, app_theme, true, class, 0, true)
     }
 
     fn render_node(&self, node: &WidgetNode, app_theme: &dyn Theme) -> View {
-        self.render_subtree(node, app_theme, false)
+        let class = self.active_size_class();
+        self.render_subtree_for_artboard(node, app_theme, false, class, 0, true)
     }
 
-    /// Iterative post-order render of `root` and its descendants.
-    fn render_subtree(&self, root: &WidgetNode, app_theme: &dyn Theme, root_is_root: bool) -> View {
+    /// Iterative post-order render of `root` and its descendants resolved at `size_class`
+    /// for artboard `artboard_idx` (§1.10).
+    fn render_subtree_for_artboard(
+        &self,
+        root: &WidgetNode,
+        app_theme: &dyn Theme,
+        root_is_root: bool,
+        size_class: ResponsiveSizeClass,
+        artboard_idx: usize,
+        is_active_artboard: bool,
+    ) -> View {
         let project_snapshot = self.project.get_untracked();
         let _ = self.assets_revision.get();
         let preview_dark =
@@ -2641,6 +3472,7 @@ impl CanvasState {
             theme: app_theme,
             materials: &project_snapshot.materials,
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
+            size_class,
             error_preview: Some(&error_preview_nodes),
             assets: &self.assets,
             #[cfg(not(target_arch = "wasm32"))]
@@ -2654,7 +3486,7 @@ impl CanvasState {
             child_views: Vec<View>,
         }
 
-        if root.hidden {
+        if root.is_hidden_at(size_class) {
             return hidden_node_view();
         }
         let effective_root = root.resolve_active(&active_states);
@@ -2671,7 +3503,7 @@ impl CanvasState {
                 #[cfg(feature = "profiler")]
                 RENDER_NODE_COUNT.set(RENDER_NODE_COUNT.get() + 1);
 
-                if current.node.hidden {
+                if current.node.is_hidden_at(size_class) {
                     let view = hidden_node_view();
                     if let Some(mut parent) = parents.pop() {
                         parent.child_views.push(view);
@@ -2685,7 +3517,7 @@ impl CanvasState {
             if current.next_child < current.node.children.len() {
                 let raw_child = &current.node.children[current.next_child];
                 current.next_child += 1;
-                if raw_child.hidden {
+                if raw_child.is_hidden_at(size_class) {
                     current.child_views.push(hidden_node_view());
                     continue;
                 }
@@ -2703,7 +3535,14 @@ impl CanvasState {
             if current.node.repeater.is_some() {
                 append_repeater_previews(current.node, &mut current.child_views, &ctx);
             }
-            let view = self.node_view(current.node, current.child_views, &ctx, current.is_root);
+            let view = self.node_view_for_artboard(
+                current.node,
+                current.child_views,
+                &ctx,
+                current.is_root,
+                artboard_idx,
+                is_active_artboard,
+            );
             if let Some(mut parent) = parents.pop() {
                 parent.child_views.push(view);
                 current = parent;
@@ -2726,6 +3565,7 @@ impl CanvasState {
             theme: app_theme,
             materials: &project_snapshot.materials,
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
+            size_class: self.active_size_class(),
             error_preview: None,
             assets: &self.assets,
             #[cfg(not(target_arch = "wasm32"))]
@@ -2749,15 +3589,24 @@ impl CanvasState {
     /// calls so the wrapper's stack frame is never live while `render_widget`
     /// runs.
     #[inline(never)]
-    fn node_view(
+    fn node_view_for_artboard(
         &self,
         node: &WidgetNode,
         child_views: Vec<View>,
         ctx: &RenderContext<'_>,
         is_root: bool,
+        artboard_idx: usize,
+        is_active_artboard: bool,
     ) -> View {
         let widget_view = build_node_widget(node, child_views, ctx, is_root);
-        self.wrap_node_view(node, widget_view, is_root)
+        self.wrap_node_view_for_artboard(
+            node,
+            widget_view,
+            ctx.size_class,
+            is_root,
+            artboard_idx,
+            is_active_artboard,
+        )
     }
 
     /// Synchronizes the canvas selection overlay with the current laid-out bounds
@@ -2880,18 +3729,28 @@ impl CanvasState {
     }
 
     #[inline(never)]
-    fn wrap_node_view(&self, node: &WidgetNode, widget_view: View, is_root: bool) -> View {
+    fn wrap_node_view_for_artboard(
+        &self,
+        node: &WidgetNode,
+        widget_view: View,
+        size_class: ResponsiveSizeClass,
+        is_root: bool,
+        artboard_idx: usize,
+        is_active_artboard: bool,
+    ) -> View {
         let id = node.id.0.clone();
-        let is_container = node.widget.is_container();
+        let eff_widget = node.effective_widget(size_class);
+        let eff_style = node.effective_style(size_class);
+        let is_container = eff_widget.is_container();
         let is_locked = node.locked;
 
-        let mut wrapper_style = wrapper_layout_style(&node.widget, &node.style, is_root);
+        let mut wrapper_style = wrapper_layout_style(&eff_widget, &eff_style, is_root);
         // Keep an unsized `Widget::Image` wrapper matched to the image's own
         // intrinsic width so a default `Stretch` `VStack` does not pull the
         // selection box wider than the image.
-        if let Widget::Image { source, .. } = &node.widget
-            && node.style.width.is_none()
-            && !node.style.flex_grow.is_some_and(|g| g > 0.0)
+        if let Widget::Image { source, .. } = eff_widget.as_ref()
+            && eff_style.width.is_none()
+            && !eff_style.flex_grow.is_some_and(|g| g > 0.0)
         {
             #[cfg(not(target_arch = "wasm32"))]
             let status = {
@@ -2900,20 +3759,28 @@ impl CanvasState {
             };
             #[cfg(target_arch = "wasm32")]
             let status = self.assets.borrow_mut().load_image(source);
-            let sizing = crate::assets::ImageBoxSizing::for_canvas_node(&node.style, &status);
+            let sizing = crate::assets::ImageBoxSizing::for_canvas_node(&eff_style, &status);
             if matches!(sizing.width, Dimension::Px(_)) {
                 wrapper_style.width = sizing.width;
             }
         }
 
+        let node_key = if is_active_artboard {
+            canvas_node_key(&id)
+        } else {
+            format!("canvas-ab-{artboard_idx}-node-{id}")
+        };
+
         let mut wrapper = View::new()
-            .key(canvas_node_key(&id))
+            .key(node_key)
             .style(wrapper_style)
             .child(widget_view)
             .on_pointer_down({
                 let selection = self.selection.clone();
+                let active_artboard = self.active_artboard.clone();
                 let id = id.clone();
                 move |event| {
+                    active_artboard.set(artboard_idx);
                     selection.update(|s| {
                         if event.modifiers.shift {
                             if s.contains(&id) {
@@ -2932,9 +3799,9 @@ impl CanvasState {
 
         if is_container {
             wrapper = self.attach_drop_zone(wrapper, id.clone());
-        } else if crate::assets::widget_accepts_icon_slot(&node.widget) {
+        } else if crate::assets::widget_accepts_icon_slot(&eff_widget) {
             wrapper = self.attach_icon_slot_drop_zone(wrapper, id.clone());
-        } else if matches!(node.widget, Widget::Image { .. }) {
+        } else if matches!(eff_widget.as_ref(), Widget::Image { .. }) {
             wrapper = self.attach_image_drop_zone(wrapper, id.clone());
         }
 
@@ -3288,7 +4155,13 @@ fn build_artboard(
 }
 
 #[inline(never)]
-fn build_canvas_surface(artboard: View, pan_x: f32, pan_y: f32, zoom: f32, panning: bool) -> View {
+fn build_canvas_surface_units(
+    units: Vec<View>,
+    pan_x: f32,
+    pan_y: f32,
+    zoom: f32,
+    panning: bool,
+) -> View {
     let mut surface_style = Style::new()
         .absolute()
         .left(pan_x)
@@ -3300,7 +4173,7 @@ fn build_canvas_surface(artboard: View, pan_x: f32, pan_y: f32, zoom: f32, panni
     View::new()
         .key("canvas-surface")
         .style(surface_style)
-        .child(artboard)
+        .children(units)
 }
 
 /// Shared project context needed while rendering canvas widgets.
@@ -3308,6 +4181,7 @@ struct RenderContext<'a> {
     theme: &'a dyn Theme,
     materials: &'a BTreeMap<String, MaterialDef>,
     scheme: ColorScheme,
+    size_class: ResponsiveSizeClass,
     error_preview: Option<&'a HashSet<String>>,
     assets: &'a RefCell<crate::assets::AssetStore>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -3337,19 +4211,23 @@ pub(crate) fn render_screen_with_theme(
 ) -> View {
     let bg = theme.colors().background;
     let assets = RefCell::new(crate::assets::AssetStore::new());
+    let screen = project
+        .screens
+        .get(screen_idx)
+        .or_else(|| project.screens.first());
+    let size_class = screen
+        .map(|s| project.breakpoints.classify(s.width))
+        .unwrap_or(ResponsiveSizeClass::Regular);
     let ctx = RenderContext {
         theme,
         materials: &project.materials,
         scheme,
+        size_class,
         error_preview: None,
         assets: &assets,
         #[cfg(not(target_arch = "wasm32"))]
         project_dir: None,
     };
-    let screen = project
-        .screens
-        .get(screen_idx)
-        .or_else(|| project.screens.first());
     let content = match screen {
         Some(s) => render_preview_subtree(&s.root, &ctx),
         None => View::new(),
@@ -3393,12 +4271,14 @@ fn build_node_widget(
 
     // Render the widget visual (pointer-events disabled), themed with the app theme.
     // Empty containers get a placeholder instead of the invisible zero-sized widget.
-    let mut widget_view = if node.widget.is_container() && node.children.is_empty() {
-        build_empty_container_placeholder(node.widget.type_name(), ctx.theme)
+    let eff_widget = node.effective_widget(ctx.size_class);
+    let eff_style = node.effective_style(ctx.size_class);
+    let mut widget_view = if eff_widget.is_container() && node.children.is_empty() {
+        build_empty_container_placeholder(eff_widget.type_name(), ctx.theme)
     } else {
         render_widget_with_validation(
-            &node.widget,
-            &node.style,
+            &eff_widget,
+            &eff_style,
             child_views,
             ctx,
             preview_validation,
@@ -3408,8 +4288,8 @@ fn build_node_widget(
     // Containers stretch to fill their wrapper's height when the wrapper is
     // height-constrained (root artboard, explicit height, or vertical grow).
     if is_root
-        || node.style.height.is_some()
-        || (node.style.flex_grow.is_some() && node.widget.is_container())
+        || eff_style.height.is_some()
+        || (eff_style.flex_grow.is_some() && eff_widget.is_container())
     {
         widget_view = widget_view.with_style(|mut s| {
             s.flex_grow = 1.0;
@@ -3430,7 +4310,7 @@ fn append_repeater_previews(node: &WidgetNode, views: &mut Vec<View>, ctx: &Rend
 
     for i in 1..repeater.sample_count {
         for child in &node.children {
-            if child.hidden {
+            if child.is_hidden_at(ctx.size_class) {
                 continue;
             }
             views.push(preview_copy_view(child, i, ctx));
@@ -3477,7 +4357,7 @@ fn render_preview_subtree(root: &WidgetNode, ctx: &RenderContext<'_>) -> View {
     let mut parents: Vec<Frame<'_>> = Vec::new();
 
     loop {
-        if current.next_child == 0 && current.node.hidden {
+        if current.next_child == 0 && current.node.is_hidden_at(ctx.size_class) {
             let view = hidden_node_view();
             if let Some(mut parent) = parents.pop() {
                 parent.child_views.push(view);
@@ -3512,12 +4392,18 @@ fn render_preview_subtree(root: &WidgetNode, ctx: &RenderContext<'_>) -> View {
 #[inline(never)]
 fn build_preview_node(node: &WidgetNode, child_views: Vec<View>, ctx: &RenderContext<'_>) -> View {
     let widget_view = build_node_widget(node, child_views, ctx, false);
-    wrap_preview_node(node, widget_view)
+    wrap_preview_node(node, widget_view, ctx.size_class)
 }
 
 #[inline(never)]
-fn wrap_preview_node(node: &WidgetNode, widget_view: View) -> View {
-    let mut style = wrapper_layout_style(&node.widget, &node.style, false);
+fn wrap_preview_node(
+    node: &WidgetNode,
+    widget_view: View,
+    size_class: ResponsiveSizeClass,
+) -> View {
+    let eff_widget = node.effective_widget(size_class);
+    let eff_style = node.effective_style(size_class);
+    let mut style = wrapper_layout_style(&eff_widget, &eff_style, false);
     style.inert = true;
     View::new().style(style).child(widget_view)
 }
@@ -4911,6 +5797,7 @@ mod tests {
             theme: &theme,
             materials: &mats,
             scheme: ColorScheme::Light,
+            size_class: ResponsiveSizeClass::Regular,
             error_preview: None,
             assets: &assets,
             #[cfg(not(target_arch = "wasm32"))]
@@ -4938,6 +5825,7 @@ mod tests {
             theme: &theme,
             materials: &mats,
             scheme: ColorScheme::Light,
+            size_class: ResponsiveSizeClass::Regular,
             error_preview: None,
             assets: &assets,
             #[cfg(not(target_arch = "wasm32"))]
@@ -6872,5 +7760,86 @@ mod tests {
         assert!((inner_bounds.height - 50.0).abs() < 0.5, "{inner_bounds:?}");
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn multi_artboard_renders_each_size_class_independently() {
+        let mut proj = Project::new("MultiArtboard");
+        proj.artboards = vec![
+            Artboard::new("Desktop", 880.0, 620.0),
+            Artboard::new("Mobile", 390.0, 844.0),
+        ];
+
+        // Row on Regular/Expanded, Column on Compact, with a sidebar hidden on Compact.
+        let mut sidebar = WidgetNode::new(Widget::Panel { glass: None });
+        sidebar.style.width = Some(Dimension::Px(200.0));
+        sidebar.style.height = Some(Dimension::Px(100.0));
+        sidebar.edit_responsive_override(ResponsiveSizeClass::Compact, |ov| {
+            ov.hidden = Some(true);
+        });
+        let sidebar_id = sidebar.id.0.clone();
+
+        let mut card = WidgetNode::new(Widget::Panel { glass: None });
+        card.style.width = Some(Dimension::Px(120.0));
+        card.style.height = Some(Dimension::Px(60.0));
+        let card_id = card.id.0.clone();
+
+        let mut row = WidgetNode::new(Widget::HStack { gap: Some(12.0) })
+            .with_child(sidebar)
+            .with_child(card);
+        row.edit_responsive_override(ResponsiveSizeClass::Compact, |ov| {
+            ov.direction = Some(crate::description::StackDirection::Vertical);
+        });
+        proj.screens[0].root = row;
+
+        let project = Signal::new(proj);
+        let active_screen = Signal::new(0);
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let toasts = ToastHost::new();
+        let canvas = CanvasState::new(project, active_screen, undo, toasts);
+
+        // Active artboard = 0 (Desktop, Regular): sidebar is visible, row is horizontal.
+        let mut tree = ViewTree::new(canvas.build_active()).expect("multi-artboard tree");
+        tree.compute_layout(1600.0, 1000.0)
+            .expect("multi-artboard layout");
+
+        let desktop_ab = tree.find_view_by_key("artboard").expect("active artboard");
+        let mobile_ab = tree
+            .find_view_by_key("artboard-1")
+            .expect("second artboard");
+        let db = tree.get_bounds(desktop_ab).expect("desktop bounds");
+        let mb = tree.get_bounds(mobile_ab).expect("mobile bounds");
+        assert!((db.width - 880.0).abs() < 1.0, "{db:?}");
+        assert!((mb.width - 390.0).abs() < 1.0, "{mb:?}");
+        assert!(
+            mb.x >= db.x + db.width + 60.0,
+            "mobile artboard should sit to the right of desktop with gap: desktop={db:?} mobile={mb:?}"
+        );
+
+        // Sidebar is rendered on Desktop (active artboard 0) with width 200
+        let sb_desktop = tree
+            .find_view_by_key(&canvas_node_key(&sidebar_id))
+            .expect("sidebar on desktop");
+        let sb_bounds = tree.get_bounds(sb_desktop).expect("sidebar bounds");
+        assert!((sb_bounds.width - 200.0).abs() < 1.0, "{sb_bounds:?}");
+
+        // Sidebar is hidden on Mobile (inactive artboard 1): no wrapper key for it on artboard 1
+        assert!(
+            tree.find_view_by_key(&format!("canvas-ab-1-node-{sidebar_id}"))
+                .is_none(),
+            "Compact-hidden sidebar must not render on Mobile artboard"
+        );
+        // Card still renders on Mobile artboard
+        assert!(
+            tree.find_view_by_key(&format!("canvas-ab-1-node-{card_id}"))
+                .is_some(),
+            "Card should render on Mobile artboard"
+        );
+
+        // Flip orientation swaps active artboard dimensions
+        canvas.flip_active_artboard_orientation();
+        let (_, ab_after, _) = canvas.active_artboard_info().expect("active ab");
+        assert!((ab_after.width - 620.0).abs() < 0.5);
+        assert!((ab_after.height - 880.0).abs() < 0.5);
     }
 }

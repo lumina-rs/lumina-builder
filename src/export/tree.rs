@@ -29,14 +29,14 @@ use crate::assets::IconRegistry;
 use crate::assets::{is_svg_bytes, is_svg_source};
 use crate::description::{
     BadgeVariant, ButtonVariant, ColorValue, Dimension, Edges, FontWeight, ImageFit, MaterialDef,
-    MaterialRef, NodeStyle, TableColumnDef, TextTier, TooltipPlacement, ValidationRule,
-    ValidationTrigger, ValidationType, Widget, WidgetNode,
+    MaterialRef, NodeStyle, ResponsiveSizeClass, TableColumnDef, TextTier, TooltipPlacement,
+    ValidationRule, ValidationTrigger, ValidationType, Widget, WidgetNode,
 };
 use crate::materials::emit_material_expr;
 
 use super::ExportError;
 use super::codegen::{LoweredEvent, OverlayPlan, TransitionPlan, escape_str, lower_event};
-use super::expr::Expr;
+use super::expr::{BlockStmt, Expr};
 use super::idents::{Deduper, field_ident};
 
 /// One field of the generated `UiState`: the home for a stateful widget's
@@ -369,7 +369,20 @@ impl<'a> Lowerer<'a> {
             needs_theme: false,
             uses_state: false,
         };
-        let view = self.node(&screen.root, overlays, &mut ctx)?;
+        let view = if screen.root.is_hidden_everywhere() {
+            Expr::call0("View::new")
+        } else {
+            let body = self.node(&screen.root, overlays, &mut ctx)?;
+            if let Some(cond) = visibility_condition(&screen.root) {
+                Expr::IfElse {
+                    cond,
+                    then_branch: Box::new(body),
+                    else_branch: Box::new(Expr::call0("View::new")),
+                }
+            } else {
+                body
+            }
+        };
         Ok(LoweredTree {
             view,
             uses_state: ctx.uses_state || self.fields.len() > before,
@@ -428,13 +441,177 @@ impl<'a> Lowerer<'a> {
         overlays: &OverlayPlan,
         ctx: &mut NodeContext,
     ) -> Result<Expr, ExportError> {
-        let children: Vec<Expr> = node
+        let visible_children: Vec<&WidgetNode> = node
             .children
             .iter()
-            .filter(|c| !c.hidden)
-            .map(|c| self.node(c, overlays, ctx))
-            .collect::<Result<_, _>>()?;
+            .filter(|c| !c.is_hidden_everywhere())
+            .collect();
+        let any_child_resp_vis = visible_children
+            .iter()
+            .any(|c| c.visibility_varies_responsively());
+        let has_resp_layout = node.supports_direction_override()
+            && node.responsive.values().any(|ov| ov.has_layout_override());
+        let has_resp_builder = responsive_touches_widget_builder(node);
 
+        // Fast path: no responsive child visibility, layout, or builder-level overrides.
+        // Produces byte-identical output for projects without responsive overrides.
+        if !any_child_resp_vis && !has_resp_layout && !has_resp_builder {
+            let children: Vec<Expr> = visible_children
+                .into_iter()
+                .map(|c| self.node(c, overlays, ctx))
+                .collect::<Result<_, _>>()?;
+
+            let mut wired = WiredEvents::new(
+                node,
+                ctx.screen,
+                self.idents,
+                self.is_adaptive,
+                self.transitions,
+                overlays,
+            )?;
+            if wired.uses_state() {
+                ctx.uses_state = true;
+            }
+            let expr = self.widget(node, children, &mut wired, ctx)?;
+            wired.finish()?;
+
+            let style_stmts = self.responsive_style_stmts(node);
+            let expr = match style_closure(&style_stmts) {
+                Some(closure) => expr.method("with_style", vec![closure]),
+                None => expr,
+            };
+
+            let expr = match self.tier_binding(&node.style, node) {
+                Some(stmt) => {
+                    ctx.needs_theme = true;
+                    Expr::Block {
+                        stmts: vec![stmt],
+                        tail: Box::new(expr),
+                    }
+                }
+                None => expr,
+            };
+
+            return Ok(wrap_tooltip(node, expr));
+        }
+
+        // Responsive path (§1.10): hoist children into local bindings when needed so
+        // child subtrees are never duplicated across breakpoint arms.
+        let mut prelude: Vec<BlockStmt> = Vec::new();
+        let mut hoisted_children = false;
+
+        let children_vec: Vec<Expr> = if any_child_resp_vis {
+            hoisted_children = true;
+            prelude.push(BlockStmt::Raw("let mut children = Vec::new();".to_string()));
+            for child in visible_children {
+                let lowered = self.node(child, overlays, ctx)?;
+                let push_stmt = BlockStmt::Expr(Expr::call("children.push", vec![lowered]));
+                if let Some(cond) = visibility_condition(child) {
+                    prelude.push(BlockStmt::If {
+                        cond,
+                        body: vec![push_stmt],
+                    });
+                } else {
+                    prelude.push(push_stmt);
+                }
+            }
+            Vec::new()
+        } else {
+            visible_children
+                .into_iter()
+                .map(|c| self.node(c, overlays, ctx))
+                .collect::<Result<_, _>>()?
+        };
+
+        let widget_expr = if has_resp_layout {
+            self.lower_responsive_layout_widget(
+                node,
+                children_vec,
+                hoisted_children,
+                &mut prelude,
+                overlays,
+                ctx,
+            )?
+        } else if has_resp_builder {
+            self.lower_responsive_builder_widget(
+                node,
+                children_vec,
+                hoisted_children,
+                &mut prelude,
+                overlays,
+                ctx,
+            )?
+        } else {
+            // Only child visibility varied; container widget itself uses `children` binding.
+            self.lower_container_with_hoisted_children(node, overlays, ctx)?
+        };
+
+        let style_stmts = self.responsive_style_stmts(node);
+        let style_cl = style_closure(&style_stmts);
+
+        let expr = if prelude.is_empty() {
+            let e = match style_cl {
+                Some(closure) => {
+                    if matches!(
+                        widget_expr,
+                        Expr::Match { .. }
+                            | Expr::Block { .. }
+                            | Expr::StmtsBlock { .. }
+                            | Expr::IfElse { .. }
+                    ) {
+                        Expr::StmtsBlock {
+                            stmts: vec![BlockStmt::Let {
+                                name: "view".to_string(),
+                                value: widget_expr,
+                            }],
+                            tail: Box::new(Expr::atom("view").method("with_style", vec![closure])),
+                        }
+                    } else {
+                        widget_expr.method("with_style", vec![closure])
+                    }
+                }
+                None => widget_expr,
+            };
+            if !has_resp_builder && let Some(stmt) = self.tier_binding(&node.style, node) {
+                ctx.needs_theme = true;
+                Expr::Block {
+                    stmts: vec![stmt],
+                    tail: Box::new(e),
+                }
+            } else {
+                e
+            }
+        } else {
+            if !has_resp_builder && let Some(stmt) = self.tier_binding(&node.style, node) {
+                ctx.needs_theme = true;
+                prelude.insert(0, BlockStmt::Raw(stmt));
+            }
+            let tail = match style_cl {
+                Some(closure) => {
+                    prelude.push(BlockStmt::Let {
+                        name: "view".to_string(),
+                        value: widget_expr,
+                    });
+                    Expr::atom("view").method("with_style", vec![closure])
+                }
+                None => widget_expr,
+            };
+            Expr::StmtsBlock {
+                stmts: prelude,
+                tail: Box::new(tail),
+            }
+        };
+
+        Ok(wrap_tooltip(node, expr))
+    }
+
+    /// Lowers a container whose children were already built into `let mut children`.
+    fn lower_container_with_hoisted_children(
+        &mut self,
+        node: &WidgetNode,
+        overlays: &OverlayPlan,
+        ctx: &mut NodeContext,
+    ) -> Result<Expr, ExportError> {
         let mut wired = WiredEvents::new(
             node,
             ctx.screen,
@@ -446,42 +623,282 @@ impl<'a> Lowerer<'a> {
         if wired.uses_state() {
             ctx.uses_state = true;
         }
-        let expr = self.widget(node, children, &mut wired, ctx)?;
+        let expr = match &node.widget {
+            Widget::VStack { gap } => self.stack_arg("vstack", *gap, Expr::atom("children")),
+            Widget::HStack { gap } => self.stack_arg("hstack", *gap, Expr::atom("children")),
+            Widget::ZStack => Expr::call("zstack", vec![Expr::atom("children")]).method0("build"),
+            Widget::ScrollView => {
+                let field = self.claim(
+                    node,
+                    ctx,
+                    "Signal<ScrollState>",
+                    "Signal::new(ScrollState::new())",
+                );
+                Expr::call(
+                    "scroll_view",
+                    vec![Expr::call("vstack", vec![Expr::atom("children")]).method0("build")],
+                )
+                .method("scroll", vec![Expr::atom(format!("&{field}"))])
+                .method0("build")
+            }
+            Widget::Panel { glass } => {
+                let mut e = Expr::call0("panel");
+                if let Some(mat_expr) = node
+                    .style
+                    .material
+                    .as_ref()
+                    .and_then(|r| self.material_expr(r))
+                {
+                    e = e.method("material", vec![Expr::atom(mat_expr)]);
+                } else if let Some(blur) = glass {
+                    e = e.method("glass", vec![num(*blur)]);
+                }
+                e.method("build", vec![Expr::atom("children")])
+            }
+            Widget::SplitView { ratio, vertical } => {
+                let mut e = Expr::call(
+                    "split_view",
+                    vec![
+                        Expr::atom("children.first().cloned().unwrap_or_else(View::new)"),
+                        Expr::atom("children.get(1).cloned().unwrap_or_else(View::new)"),
+                    ],
+                );
+                if *vertical {
+                    e = e.method0("vertical");
+                }
+                e.method("initial_ratio", vec![num(*ratio)])
+                    .method0("build")
+            }
+            _ => self.widget(node, Vec::new(), &mut wired, ctx)?,
+        };
+        wired.finish()?;
+        Ok(expr)
+    }
+
+    /// Lowers `VStack` / `HStack` / `SplitView` / `Divider` when responsive
+    /// layout overrides (`direction`, `gap`, `split_ratio`) are present (§1.10).
+    fn lower_responsive_layout_widget(
+        &mut self,
+        node: &WidgetNode,
+        children: Vec<Expr>,
+        hoisted_children: bool,
+        prelude: &mut Vec<BlockStmt>,
+        overlays: &OverlayPlan,
+        ctx: &mut NodeContext,
+    ) -> Result<Expr, ExportError> {
+        let wired = WiredEvents::new(
+            node,
+            ctx.screen,
+            self.idents,
+            self.is_adaptive,
+            self.transitions,
+            overlays,
+        )?;
+        if wired.uses_state() {
+            ctx.uses_state = true;
+        }
         wired.finish()?;
 
-        let expr = match style_closure(&self.style_stmts(&node.style, node)) {
-            Some(closure) => expr.method("with_style", vec![closure]),
-            None => expr,
-        };
+        match &node.widget {
+            Widget::VStack { .. } | Widget::HStack { .. } => {
+                if !hoisted_children {
+                    prelude.push(BlockStmt::Let {
+                        name: "children".to_string(),
+                        value: Expr::Vector(children),
+                    });
+                }
+                let build_arm = |class: ResponsiveSizeClass| -> Expr {
+                    let eff = node.effective_widget(class);
+                    match eff.as_ref() {
+                        Widget::HStack { gap } => {
+                            self.stack_arg("hstack", *gap, Expr::atom("children"))
+                        }
+                        Widget::VStack { gap } => {
+                            self.stack_arg("vstack", *gap, Expr::atom("children"))
+                        }
+                        _ => self.stack_arg("vstack", None, Expr::atom("children")),
+                    }
+                };
+                Ok(responsive_match_expr(build_arm))
+            }
+            Widget::SplitView { .. } => {
+                if hoisted_children {
+                    prelude.push(BlockStmt::Raw(
+                        "let mut panes = children.into_iter();".to_string(),
+                    ));
+                    prelude.push(BlockStmt::Raw(
+                        "let first = panes.next().unwrap_or_else(View::new);".to_string(),
+                    ));
+                    prelude.push(BlockStmt::Raw(
+                        "let second = panes.next().unwrap_or_else(View::new);".to_string(),
+                    ));
+                } else {
+                    let (first, second) = split_panes(children);
+                    prelude.push(BlockStmt::Let {
+                        name: "first".to_string(),
+                        value: first,
+                    });
+                    prelude.push(BlockStmt::Let {
+                        name: "second".to_string(),
+                        value: second,
+                    });
+                }
+                let build_arm = |class: ResponsiveSizeClass| -> Expr {
+                    let eff = node.effective_widget(class);
+                    let (ratio, vertical) = match eff.as_ref() {
+                        Widget::SplitView { ratio, vertical } => (*ratio, *vertical),
+                        _ => (0.5, false),
+                    };
+                    let mut e = Expr::call(
+                        "split_view",
+                        vec![Expr::atom("first"), Expr::atom("second")],
+                    );
+                    if vertical {
+                        e = e.method0("vertical");
+                    }
+                    e.method("initial_ratio", vec![num(ratio)]).method0("build")
+                };
+                Ok(responsive_match_expr(build_arm))
+            }
+            Widget::Divider {
+                thickness, color, ..
+            } => {
+                let thickness = *thickness;
+                let color = color.clone();
+                let build_arm = |class: ResponsiveSizeClass| -> Expr {
+                    let eff = node.effective_widget(class);
+                    let vertical = matches!(eff.as_ref(), Widget::Divider { vertical: true, .. });
+                    let mut e = if vertical {
+                        Expr::call0("Divider::vertical")
+                    } else {
+                        Expr::call0("divider")
+                    };
+                    if let Some(t) = thickness {
+                        e = e.method("thickness", vec![num(t)]);
+                    }
+                    if let Some(c) = hex_color(color.as_ref()) {
+                        e = e.method("color", vec![c]);
+                    }
+                    e.method0("build")
+                };
+                Ok(responsive_match_expr(build_arm))
+            }
+            _ => unreachable!("only stack/split/divider support layout overrides"),
+        }
+    }
 
-        let expr = match self.tier_binding(&node.style, node) {
-            Some(stmt) => {
+    /// Lowers a widget whose responsive overrides touch builder-level style
+    /// properties (`Label` typography/color, control `font_size`/`disabled`,
+    /// or `Panel::material`) (§1.10).
+    fn lower_responsive_builder_widget(
+        &mut self,
+        node: &WidgetNode,
+        children: Vec<Expr>,
+        hoisted_children: bool,
+        prelude: &mut Vec<BlockStmt>,
+        overlays: &OverlayPlan,
+        ctx: &mut NodeContext,
+    ) -> Result<Expr, ExportError> {
+        if matches!(node.widget, Widget::Panel { .. }) {
+            if !hoisted_children {
+                prelude.push(BlockStmt::Let {
+                    name: "children".to_string(),
+                    value: Expr::Vector(children),
+                });
+            }
+            let glass = match node.widget {
+                Widget::Panel { glass } => glass,
+                _ => None,
+            };
+            let build_arm = |class: ResponsiveSizeClass| -> Expr {
+                let eff_style = node.effective_style(class);
+                let mut e = Expr::call0("panel");
+                if let Some(mat_expr) = eff_style
+                    .material
+                    .as_ref()
+                    .and_then(|r| self.material_expr(r))
+                {
+                    e = e.method("material", vec![Expr::atom(mat_expr)]);
+                } else if let Some(blur) = glass {
+                    e = e.method("glass", vec![num(blur)]);
+                }
+                e.method("build", vec![Expr::atom("children")])
+            };
+            return Ok(responsive_match_expr(build_arm));
+        }
+
+        // Non-container leaf widget (Label, Button, etc.): lower per size class
+        // with its merged style and group identical arms.
+        let mut arms_by_class: Vec<(ResponsiveSizeClass, Expr)> = Vec::with_capacity(3);
+        for class in ResponsiveSizeClass::ALL {
+            let mut variant = node.clone();
+            variant.style = node.effective_style(class).into_owned();
+            let mut wired = WiredEvents::new(
+                &variant,
+                ctx.screen,
+                self.idents,
+                self.is_adaptive,
+                self.transitions,
+                overlays,
+            )?;
+            if wired.uses_state() {
+                ctx.uses_state = true;
+            }
+            let mut e = self.widget(&variant, Vec::new(), &mut wired, ctx)?;
+            wired.finish()?;
+            if let Some(stmt) = self.tier_binding(&variant.style, &variant) {
                 ctx.needs_theme = true;
-                Expr::Block {
+                e = Expr::Block {
                     stmts: vec![stmt],
-                    tail: Box::new(expr),
+                    tail: Box::new(e),
+                };
+            }
+            arms_by_class.push((class, e));
+        }
+        Ok(fold_responsive_arms(arms_by_class))
+    }
+
+    /// Combines base `NodeStyle` statements with any per-size-class `NodeStyle`
+    /// overrides inside a `match width_class()` statement (§1.10).
+    fn responsive_style_stmts(&self, node: &WidgetNode) -> Vec<String> {
+        let mut stmts = self.style_stmts(&node.style, node);
+        let mut class_blocks: Vec<(ResponsiveSizeClass, Vec<String>)> = Vec::new();
+        for class in ResponsiveSizeClass::ALL {
+            if let Some(ov) = node.responsive_override(class)
+                && !ov.style.is_empty()
+            {
+                let ov_stmts = self.style_stmts(&ov.style, node);
+                if !ov_stmts.is_empty() {
+                    class_blocks.push((class, ov_stmts));
                 }
             }
-            None => expr,
-        };
+        }
+        if class_blocks.is_empty() {
+            return stmts;
+        }
+        let mut match_src = String::from("match width_class() {\n");
+        for (class, arm_stmts) in &class_blocks {
+            match_src.push_str(&format!("    {} => {{\n", class.rust_variant()));
+            for s in arm_stmts {
+                match_src.push_str(&format!("        {s}\n"));
+            }
+            match_src.push_str("    }\n");
+        }
+        if class_blocks.len() < ResponsiveSizeClass::ALL.len() {
+            match_src.push_str("    _ => {}\n");
+        }
+        match_src.push('}');
+        stmts.push(match_src);
+        stmts
+    }
 
-        Ok(
-            if let Some(cfg) = node.tooltip.as_ref().filter(|t| t.is_active()) {
-                let mut tt = Expr::call("Tooltip::new", vec![string(&cfg.text)]);
-                if let Some(sc) = cfg.shortcut.as_deref().filter(|s| !s.is_empty()) {
-                    tt = tt.method("shortcut", vec![string(sc)]);
-                }
-                if cfg.placement != TooltipPlacement::Above {
-                    tt = tt.method(
-                        "placement",
-                        vec![Expr::atom(cfg.placement.alignment_expr())],
-                    );
-                }
-                tt.method("trigger", vec![expr]).method0("build")
-            } else {
-                expr
-            },
-        )
+    /// Emits `vstack(arg).gap(..).build()` or `hstack(arg).gap(..).build()`.
+    fn stack_arg(&self, name: &str, gap: Option<f32>, children_arg: Expr) -> Expr {
+        let mut e = Expr::call(name, vec![children_arg]);
+        if let Some(g) = gap {
+            e = e.method("gap", vec![Expr::atom(self.space(g))]);
+        }
+        e.method0("build")
     }
 
     /// Lowers a widget to its builder chain, consuming the events it can carry.
@@ -1632,6 +2049,148 @@ fn split_panes(children: Vec<Expr>) -> (Expr, Expr) {
 /// wraps its children in.
 fn stack_of(name: &str, children: Vec<Expr>) -> Expr {
     Expr::call(name, vec![Expr::Vector(children)]).method0("build")
+}
+
+/// Wraps `expr` in a `Tooltip::new(...)` chain when `node.tooltip` is active.
+fn wrap_tooltip(node: &WidgetNode, expr: Expr) -> Expr {
+    if let Some(cfg) = node.tooltip.as_ref().filter(|t| t.is_active()) {
+        let mut tt = Expr::call("Tooltip::new", vec![string(&cfg.text)]);
+        if let Some(sc) = cfg.shortcut.as_deref().filter(|s| !s.is_empty()) {
+            tt = tt.method("shortcut", vec![string(sc)]);
+        }
+        if cfg.placement != TooltipPlacement::Above {
+            tt = tt.method(
+                "placement",
+                vec![Expr::atom(cfg.placement.alignment_expr())],
+            );
+        }
+        tt.method("trigger", vec![expr]).method0("build")
+    } else {
+        expr
+    }
+}
+
+/// Returns a Rust boolean condition under which `node` is visible when its
+/// visibility varies across `Compact` / `Regular` / `Expanded` (§1.10).
+fn visibility_condition(node: &WidgetNode) -> Option<String> {
+    let vis: Vec<ResponsiveSizeClass> = ResponsiveSizeClass::ALL
+        .into_iter()
+        .filter(|&c| !node.is_hidden_at(c))
+        .collect();
+    match vis.as_slice() {
+        [] | [_, _, _] => None,
+        [only] => Some(format!("width_class() == {}", only.rust_variant())),
+        [a, b] => {
+            let hidden = ResponsiveSizeClass::ALL
+                .into_iter()
+                .find(|c| *c != *a && *c != *b)?;
+            Some(format!("width_class() != {}", hidden.rust_variant()))
+        }
+        _ => None,
+    }
+}
+
+/// Returns `true` when any responsive override on `node` touches style fields
+/// consumed directly by the widget builder (rather than `.with_style(...)`).
+fn responsive_touches_widget_builder(node: &WidgetNode) -> bool {
+    node.responsive.values().any(|ov| {
+        let s = &ov.style;
+        let text_builder = matches!(
+            node.widget,
+            Widget::Label { .. }
+                | Widget::Button { .. }
+                | Widget::Checkbox { .. }
+                | Widget::Toggle { .. }
+                | Widget::Badge { .. }
+                | Widget::Chip { .. }
+                | Widget::TextInput { .. }
+                | Widget::TextArea { .. }
+                | Widget::NumberInput { .. }
+                | Widget::Select { .. }
+                | Widget::RadioGroup { .. }
+        );
+        (text_builder
+            && (s.text_tier.is_some() || s.font_size.is_some() || s.font_weight.is_some()))
+            || (matches!(node.widget, Widget::Label { .. }) && s.text_color.is_some())
+            || (takes_disabled(&node.widget) && s.disabled.is_some())
+            || (matches!(node.widget, Widget::Panel { .. }) && s.material.is_some())
+    })
+}
+
+/// Evaluates `build_arm` for all three size classes and folds identical arms into
+/// the most concise `match width_class()` expression (§1.10).
+fn responsive_match_expr(mut build_arm: impl FnMut(ResponsiveSizeClass) -> Expr) -> Expr {
+    let arms = vec![
+        (
+            ResponsiveSizeClass::Compact,
+            build_arm(ResponsiveSizeClass::Compact),
+        ),
+        (
+            ResponsiveSizeClass::Regular,
+            build_arm(ResponsiveSizeClass::Regular),
+        ),
+        (
+            ResponsiveSizeClass::Expanded,
+            build_arm(ResponsiveSizeClass::Expanded),
+        ),
+    ];
+    fold_responsive_arms(arms)
+}
+
+/// Collapses three `(SizeClass, Expr)` pairs into a single expression when all
+/// match, a 2-arm `match` with `_ =>` when two match, or a 3-arm `match`.
+fn fold_responsive_arms(mut arms: Vec<(ResponsiveSizeClass, Expr)>) -> Expr {
+    if arms.len() != 3 {
+        return Expr::Match {
+            scrutinee: "width_class()".to_string(),
+            arms: arms
+                .into_iter()
+                .map(|(c, e)| (c.rust_variant().to_string(), e))
+                .collect(),
+        };
+    }
+    let (c_cls, c_expr) = arms.remove(0);
+    let (r_cls, r_expr) = arms.remove(0);
+    let (e_cls, e_expr) = arms.remove(0);
+
+    if c_expr == r_expr && r_expr == e_expr {
+        return r_expr;
+    }
+    if r_expr == e_expr {
+        return Expr::Match {
+            scrutinee: "width_class()".to_string(),
+            arms: vec![
+                (c_cls.rust_variant().to_string(), c_expr),
+                ("_".to_string(), r_expr),
+            ],
+        };
+    }
+    if c_expr == r_expr {
+        return Expr::Match {
+            scrutinee: "width_class()".to_string(),
+            arms: vec![
+                (e_cls.rust_variant().to_string(), e_expr),
+                ("_".to_string(), r_expr),
+            ],
+        };
+    }
+    if c_expr == e_expr {
+        return Expr::Match {
+            scrutinee: "width_class()".to_string(),
+            arms: vec![
+                (r_cls.rust_variant().to_string(), r_expr),
+                ("_".to_string(), c_expr),
+            ],
+        };
+    }
+    Expr::Match {
+        scrutinee: "width_class()".to_string(),
+        arms: vec![
+            (c_cls.rust_variant().to_string(), c_expr),
+            (r_cls.rust_variant().to_string(), r_expr),
+            (e_cls.rust_variant().to_string(), e_expr),
+        ],
+    }
 }
 
 /// The closure `with_style` takes, or `None` when the node overrides nothing.

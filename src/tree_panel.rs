@@ -27,7 +27,7 @@ use lumina_ui::widgets::{
 use lumina_ui::{Radius, ScrollController};
 
 use crate::canvas::CanvasState;
-use crate::description::{Widget, WidgetNode};
+use crate::description::{ResponsiveSizeClass, Widget, WidgetNode};
 use crate::icons::TreeIcons;
 use crate::shortcuts;
 
@@ -60,6 +60,8 @@ struct NodeData {
     repeater_count: Option<usize>,
     /// Compact state indicator for stateful nodes: active state name or state count (§1.16).
     state_badge: Option<String>,
+    /// Compact responsive override badge (e.g. `C`, `C/E`, `Hidden@C`, §1.10).
+    responsive_badge: Option<String>,
 }
 
 // =============================================================================
@@ -234,10 +236,21 @@ impl TreePanelState {
         };
 
         let active_states = self.canvas.active_states.get();
+        let active_ab_idx = self.canvas.active_artboard.get();
+        let abs = proj.effective_artboards(idx);
+        let active_size_class = abs
+            .get(active_ab_idx.min(abs.len().saturating_sub(1)))
+            .map(|a| proj.breakpoints.classify(a.width))
+            .unwrap_or(ResponsiveSizeClass::Regular);
 
         // Convert WidgetNode tree → TreeNode<NodeData> tree (resolving active states).
         let mut id_map: HashMap<u64, String> = HashMap::new();
-        let tree_nodes = vec![convert_node(&screen.root, &active_states, &mut id_map)];
+        let tree_nodes = vec![convert_node(
+            &screen.root,
+            &active_states,
+            active_size_class,
+            &mut id_map,
+        )];
 
         // Auto-expand the root node on first render.
         let effective_root = screen.root.resolve_active(&active_states);
@@ -331,7 +344,10 @@ impl TreePanelState {
                 .typography(small)
                 .color(color)
                 .build();
-            if data.repeater_count.is_some() || data.state_badge.is_some() {
+            if data.repeater_count.is_some()
+                || data.state_badge.is_some()
+                || data.responsive_badge.is_some()
+            {
                 let badge_bg = if is_selected {
                     Color::WHITE.with_alpha(0.18)
                 } else {
@@ -364,6 +380,9 @@ impl TreePanelState {
                 let mut row_items = vec![name_view];
                 if let Some(ref st_label) = data.state_badge {
                     row_items.push(make_badge(st_label.clone()));
+                }
+                if let Some(ref resp_label) = data.responsive_badge {
+                    row_items.push(make_badge(resp_label.clone()));
                 }
                 if let Some(count) = data.repeater_count {
                     row_items.push(make_badge(format!("\u{00D7}{count}")));
@@ -735,11 +754,32 @@ fn hash_id(s: &str) -> u64 {
     hasher.finish()
 }
 
+fn format_responsive_badge(node: &WidgetNode) -> Option<String> {
+    if !node.has_responsive_overrides() {
+        return None;
+    }
+    let tags: Vec<&str> = ResponsiveSizeClass::ALL
+        .iter()
+        .filter(|&&c| node.has_override_for(c))
+        .map(|c| match c {
+            ResponsiveSizeClass::Compact => "C",
+            ResponsiveSizeClass::Regular => "R",
+            ResponsiveSizeClass::Expanded => "E",
+        })
+        .collect();
+    if tags.is_empty() {
+        None
+    } else {
+        Some(tags.join("/"))
+    }
+}
+
 /// Recursively converts a `WidgetNode` tree to a `TreeNode<NodeData>` tree,
 /// resolving active node states so the Layers panel stays in lockstep with the canvas.
 fn convert_node(
     raw_node: &WidgetNode,
     active_states: &BTreeMap<String, String>,
+    active_size_class: ResponsiveSizeClass,
     id_map: &mut HashMap<u64, String>,
 ) -> TreeNode<NodeData> {
     let active_state_name = active_states
@@ -761,16 +801,17 @@ fn convert_node(
         node_id: node.id.0.clone(),
         display_name: node.display_name().to_string(),
         type_name: node.widget.type_name(),
-        hidden: node.hidden,
+        hidden: node.is_hidden_at(active_size_class),
         locked: node.locked,
         repeater_count: node.repeater.as_ref().map(|r| r.sample_count),
         state_badge,
+        responsive_badge: format_responsive_badge(node),
     };
 
     let children: Vec<TreeNode<NodeData>> = node
         .children
         .iter()
-        .map(|child| convert_node(child, active_states, id_map))
+        .map(|child| convert_node(child, active_states, active_size_class, id_map))
         .collect();
 
     if children.is_empty() {
@@ -919,7 +960,12 @@ mod tests {
 
         let mut id_map = HashMap::new();
         let active_states = BTreeMap::new();
-        let tree = convert_node(&root, &active_states, &mut id_map);
+        let tree = convert_node(
+            &root,
+            &active_states,
+            ResponsiveSizeClass::Regular,
+            &mut id_map,
+        );
 
         assert_eq!(tree.children.len(), 2);
         assert_eq!(id_map.len(), 3);

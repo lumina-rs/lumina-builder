@@ -1856,6 +1856,16 @@ fn main_rs(project: &Project, shortcuts: &[ResolvedShortcut]) -> String {
     out.push_str("    let state = AppState::new();\n");
     let _ = writeln!(out, "    lumina_ui::app(\"{title}\")");
     let _ = writeln!(out, "        .size({width}, {height})");
+    if let Some([mw, mh]) = project.min_window_size {
+        let min_w = mw.max(200.0).round() as u32;
+        let min_h = mh.max(200.0).round() as u32;
+        let _ = writeln!(out, "        .min_size({min_w}, {min_h})");
+    }
+    if !project.breakpoints.is_default() {
+        let compact = fmt_bp_f32(project.breakpoints.compact);
+        let expanded = fmt_bp_f32(project.breakpoints.expanded);
+        let _ = writeln!(out, "        .breakpoints({compact}, {expanded})");
+    }
     out.push_str("        .global_shortcut(Shortcut::key_only(Key::Escape), \"Back\", {\n");
     out.push_str("            let nav = state.nav.clone();\n");
     out.push_str("            move || {\n");
@@ -1934,6 +1944,12 @@ fn window_size(project: &Project) -> (u32, u32) {
         Some(s) => (dim(s.width), dim(s.height)),
         None => (dim(0.0), dim(0.0)),
     }
+}
+
+/// Formats a breakpoint threshold as a Rust `f32` literal (e.g. `600.0`, `1024.0`).
+fn fmt_bp_f32(v: f32) -> String {
+    let s = format!("{v}");
+    if s.contains('.') { s } else { format!("{s}.0") }
 }
 
 // =============================================================================

@@ -467,61 +467,53 @@ fn build_for_distribution(project: &BuilderProject, platform: Platform) -> Resul
 - Phase 1.5 (Export) must be complete — and "complete" means writing a crate to disk (`Cargo.toml`, `src/`, `index.html`), which `export::generate` does not do yet: it returns source strings and nothing persists them. That writer is slice A of [`build-and-distribute.md`](build-and-distribute.md)
 - cargo-ship Phase 8 (Library API) provides the `ShipPipeline` interface, and it is real — but four properties the builder needs are not: streamed subprocess output, cancellation, a binary name distinct from the display name, and optional icons. Phase 4.3 (Linux config mapping) is a prerequisite for a usable `.deb`, and Phase 5 (web) does not exist. See [`build-and-distribute.md`](build-and-distribute.md) §3
 
-### 1.10 Artboards & Device Framing
+### 1.10 Artboards & Device Framing ✅
 
 Design within realistic device constraints. The canvas is infinite, but real UIs ship at specific dimensions — artboards make layout decisions visible at the sizes that matter.
 
 #### Artboard Concept
 
-- An artboard is a fixed-size rectangle on the canvas representing a target viewport
-- The design's root widget tree is laid out within the artboard bounds — flex, min/max constraints, and overflow all resolve against the artboard dimensions, not the canvas
-- Artboard has a visible frame: device name label above, subtle border, optional device bezel chrome
-- Canvas background outside the artboard is a neutral checkerboard or configurable color (ties into §1.7 canvas background preference)
+- [x] Fixed-size artboard frame on the canvas representing a target viewport (`width × height` in logical points)
+- [x] Root widget tree lays out within artboard bounds — flex, min/max constraints, and overflow resolve against artboard dimensions
+- [x] Visible artboard frame with header (artboard name, dimensions, active `SizeClass` pill), subtle border, and optional device bezel chrome (`show_bezel`)
+- [x] Configurable canvas pasteboard background outside the artboard (§1.7)
 
 #### Device Presets
 
-Built-in presets for common targets, organized by category:
-
-- **Phone**: iPhone 16 (393×852), iPhone 16 Pro Max (440×956), Pixel 9 (412×924), Galaxy S25 (360×780)
-- **Tablet**: iPad (820×1180), iPad Pro 13″ (1032×1376), Pixel Tablet (800×1280)
-- **Desktop**: MacBook Air 13″ (1470×956), 1920×1080, 2560×1440, 1366×768
-- **Custom**: user-entered width × height with optional name, saved per-project
-
-Presets store logical points, not physical pixels — consistent with how Lumina's layout engine works.
+- [x] Quick size buttons (**Desktop** `880×620`, **Wide** `1280×800`, **Mobile** `390×844`) plus categorized device presets (`DEVICE_PRESETS`):
+  - **Phone**: Mobile (`390×844`), iPhone 16 (`393×852`), iPhone 16 Pro Max (`440×956`), Pixel 9 (`412×924`), Galaxy S25 (`360×780`)
+  - **Tablet**: Pixel Tablet (`800×1280`), iPad (`820×1180`), iPad Pro 13″ (`1032×1376`)
+  - **Desktop**: Desktop (`880×620`), Wide (`1280×800`), 1366×768, MacBook Air 13″ (`1470×956`), 1920×1080, 2560×1440
+  - **Custom**: user-entered name + dimensions persisted per project (`Project::custom_presets`)
 
 #### Orientation & Resize
 
-- `toggle` to flip between portrait and landscape (swaps width ↔ height)
-- Drag artboard edges to resize freeform — snaps to nearest preset if within 8px
-- Current dimensions shown in the status bar alongside zoom %
-- Keyboard shortcut to cycle through presets (configurable in §1.7)
+- [x] Orientation flip (`Portrait ↔ Landscape`, swaps width ↔ height) in Inspector, View menu, Preview HUD, and `Cmd+Shift+R`
+- [x] Drag artboard right/bottom edges and bottom-right corner on canvas to resize freeform — snaps within 8px to device presets and project breakpoint thresholds with a live snap-guide pill
+- [x] Current artboard dimensions and active `SizeClass` shown in the status bar alongside zoom % (clickable to cycle presets)
+- [x] Keyboard shortcut to cycle through presets (`Shift+R`)
 
 #### Multiple Artboards
 
-- A project can have multiple artboards on the same canvas (e.g., phone + tablet side by side)
-- Each artboard renders the same design tree at its own dimensions — one source of truth, multiple viewports
-- Artboards are named and listed in a `select` dropdown in the toolbar or status bar
-- "Add artboard" from preset picker or by duplicating an existing one
-- Canvas auto-arranges artboards in a row with configurable gap, or free-position with drag
+- [x] Projects support multiple named artboards side by side (`Project::artboards`) rendering the active screen simultaneously at each artboard's own dimensions and `SizeClass`
+- [x] Artboards manager in Inspector: list/focus artboards, add from presets (`+ Mobile`, `+ Tablet`, `+ Wide`), duplicate, remove, configure horizontal `artboard_gap`, or drag artboard headers to free-position with one-click Auto-Arrange
 
 #### Responsive Breakpoints
 
-- Define breakpoints on the design tree: "below 600px wide, stack vertically instead of horizontally"
-- Breakpoints are stored in the description format as conditional layout overrides
-- Each artboard resolves its own breakpoint set based on its width — designer sees the effect immediately
-- Export generates responsive layout code (match on window width for Rust target, media queries for web target — see `VISION.md`)
+- [x] Project-level `ProjectBreakpoints` (`compact` / `expanded` thresholds, default `600 / 1024` logical px) aligned with `lumina_ui::SizeClass` (`Compact`, `Regular`, `Expanded`)
+- [x] Per-node sparse `ResponsiveOverride` (`WidgetNode::responsive`) covering visibility (`hidden`), layout axis (`VStack` ↔ `HStack`, `SplitView`/`Divider` orientation), `gap`, `split_ratio`, and all 23 `NodeStyle` fields, with a segmented `All | Compact | Regular | Expanded` scope bar in the Inspector and override badges in the Layers tree
+- [x] Each canvas artboard and Live Preview viewport resolves its own `SizeClass` live (Preview HUD includes quick viewport preset buttons and orientation flip)
+- [x] Rust export emits `.breakpoints(compact, expanded)` (when non-default), `.min_size(w, h)` (when configured), and rustfmt-clean `width_class()` / `SizeClass` expressions without duplicating child subtrees
 
 #### Inspector Integration
 
-- Artboard settings editable in the inspector when no widget is selected (or via View menu)
-- Fields: `select` for preset, `number_input` for width/height, `toggle` for orientation, `text_input` for name
-- "Fit artboard to content" button: shrink-wraps the artboard to the design tree's natural size
+- [x] Artboard settings, multi-artboard manager, and project breakpoints editable in the Inspector when no widget is selected (plus View menu actions)
+- [x] **Fit Content** button shrink-wraps/expands the active artboard height to match laid-out content
 
 #### Interactions with Other Phases
 
-- **§1.8 Design Linting**: touch target validation (44×44pt) activates when artboard category is phone/tablet; desktop artboards use the 24×24px threshold
-- **§1.5 Export**: artboard dimensions inform the generated window size / min_size in the exported app scaffold
-- **Multi-Target Export** (see `VISION.md`): artboard presets map naturally to export target selection — a SwiftUI export uses the iPhone artboard's constraints
+- **§1.5 Export**: Start screen dimensions emit `.size(w, h)`, optional `Project::min_window_size` emits `.min_size(w, h)`, and custom `Project::breakpoints` emit `.breakpoints(compact, expanded)`
+- **§1.8 Design Linting**: touch target validation (44×44pt) activates when artboard category is phone/tablet; desktop artboards use the 24×24px threshold *(deferred to §1.8)*
 
 ### 1.11 Live Preview
 

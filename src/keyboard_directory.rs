@@ -121,6 +121,14 @@ fn shortcut_categories() -> Vec<ShortcutCategory> {
                 entry(shortcuts::increase_ui_size(), "Increase UI size"),
                 entry(shortcuts::decrease_ui_size(), "Decrease UI size"),
                 entry(shortcuts::cycle_theme(), "Cycle theme"),
+                entry(
+                    shortcuts::cycle_artboard_preset(),
+                    "Cycle artboard size preset",
+                ),
+                entry(
+                    shortcuts::flip_artboard_orientation(),
+                    "Flip artboard orientation",
+                ),
             ],
         },
         ShortcutCategory {

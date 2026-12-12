@@ -1471,9 +1471,14 @@ impl Workspace {
                 mv.open_for_ref(mat_ref, screen_idx, node_id);
             }
         })
+        .with_active_artboard(canvas.active_artboard.clone())
         .with_fit_canvas({
             let canvas = canvas.clone();
             move || canvas.zoom_to_fit()
+        })
+        .with_fit_content({
+            let canvas = canvas.clone();
+            move || canvas.fit_active_artboard_to_content()
         });
         let tree_panel = TreePanelState::new(canvas.clone());
         let app_theme_idx = Signal::new(Some(project.get_untracked().app_theme.index()));
@@ -3170,6 +3175,30 @@ impl Workspace {
                         .disabled(not_screens || !has_selection)
                         .action(move || c_sel.zoom_to_selection())
                         .into(),
+                    menu_separator(),
+                    menu_item("Cycle Artboard Size Preset")
+                        .shortcut(shortcuts::cycle_artboard_preset())
+                        .disabled(not_screens)
+                        .action({
+                            let c = self.canvas.clone();
+                            move || c.cycle_preset()
+                        })
+                        .into(),
+                    menu_item("Flip Artboard Orientation")
+                        .shortcut(shortcuts::flip_artboard_orientation())
+                        .disabled(not_screens)
+                        .action({
+                            let c = self.canvas.clone();
+                            move || c.flip_active_artboard_orientation()
+                        })
+                        .into(),
+                    menu_item("Fit Artboard to Content")
+                        .disabled(not_screens)
+                        .action({
+                            let c = self.canvas.clone();
+                            move || c.fit_active_artboard_to_content()
+                        })
+                        .into(),
                 ]
             }),
             menu_bar_item("Help", {
@@ -4162,6 +4191,51 @@ impl Workspace {
                 .label("Open Theme workspace to configure app appearance")
                 .on_click(move || ws_theme.switch_mode(WorkspaceMode::Theme))
         };
+        let active_screen_idx = self.active_screen.get();
+        let artboards = proj.effective_artboards(active_screen_idx);
+        let active_ab_idx = self
+            .canvas
+            .active_artboard
+            .get()
+            .min(artboards.len().saturating_sub(1));
+        if let Some(ab) = artboards.get(active_ab_idx) {
+            let cls = proj.breakpoints.classify(ab.width);
+            let ab_text = if artboards.len() > 1 {
+                format!(
+                    "{} \u{00B7} {}\u{00D7}{} \u{00B7} {} ({}/{})",
+                    ab.name,
+                    ab.width.round() as i32,
+                    ab.height.round() as i32,
+                    cls.label(),
+                    active_ab_idx + 1,
+                    artboards.len()
+                )
+            } else {
+                format!(
+                    "{}\u{00D7}{} \u{00B7} {}",
+                    ab.width.round() as i32,
+                    ab.height.round() as i32,
+                    cls.label()
+                )
+            };
+            let ab_readout = label(ab_text)
+                .typography(small)
+                .color(tc.text_secondary)
+                .build()
+                .with_style(|s| {
+                    s.padding_vh(Space::Px(1.0), Space::Px(5.0))
+                        .corner_radius(Radius::Px(3.0))
+                        .cursor(CursorStyle::Pointer)
+                })
+                .hover_style(StyleOverride::new().background(tc.hover_overlay))
+                .role(Role::Button)
+                .label("Artboard dimensions and size class — click to cycle size preset")
+                .on_click({
+                    let canvas = self.canvas.clone();
+                    move || canvas.cycle_preset()
+                });
+            right_items.push(ab_readout);
+        }
         right_items.push(appearance_pill);
         right_items.push(theme_select);
         right_items.push(zoom_readout);

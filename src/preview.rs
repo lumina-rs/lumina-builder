@@ -29,7 +29,8 @@ use crate::canvas::{apply_node_style, resolve_project_theme_for_pole, resolved_t
 use crate::description::{
     BadgeVariant, ButtonVariant, ConfirmationGuard, DrawerEdgeKind, EventAction,
     FontWeight as DescFontWeight, GuardVariant, NavMode, NavTransitionKind, NodeStyle, Project,
-    ScreenPresentation, TextTier as DescTextTier, ValidationRule, Widget, WidgetNode,
+    QUICK_SCREEN_PRESETS, ResponsiveSizeClass, ScreenPresentation, TextTier as DescTextTier,
+    ValidationRule, Widget, WidgetNode,
 };
 
 const HUD_H: f32 = 44.0;
@@ -638,9 +639,10 @@ impl PreviewState {
             .weight(FontWeight::SemiBold)
             .build(),
             label(format!(
-                "{}\u{00D7}{} \u{00B7} Default: {}",
+                "{}\u{00D7}{} \u{00B7} {} \u{00B7} Default: {}",
                 artboard_w.round() as i32,
                 artboard_h.round() as i32,
+                proj.breakpoints.classify(artboard_w).label(),
                 proj.default_transition.short_label(),
             ))
             .typography(studio.text_style(TextTier::Caption))
@@ -648,6 +650,47 @@ impl PreviewState {
             .build(),
             spacer().into(),
         ];
+
+        // Live responsive viewport preset buttons + orientation flip (§1.10)
+        {
+            let mut vp_btns: Vec<View> = QUICK_SCREEN_PRESETS
+                .iter()
+                .map(|preset| {
+                    let pw = preset.width;
+                    let ph = preset.height;
+                    let active = (artboard_w - pw).abs() < 1.0 && (artboard_h - ph).abs() < 1.0;
+                    let vp_sig = self.viewport_size.clone();
+                    widgets::button(preset.name)
+                        .key(format!("preview-vp-{}", preset.name.to_ascii_lowercase()))
+                        .variant(if active {
+                            UiButtonVariant::Secondary
+                        } else {
+                            UiButtonVariant::Ghost
+                        })
+                        .size(ControlSize::Small)
+                        .build()
+                        .on_click(move || vp_sig.set((pw, ph)))
+                })
+                .collect();
+            let vp_flip = self.viewport_size.clone();
+            vp_btns.push(
+                widgets::button("\u{21C4}")
+                    .key("preview-vp-flip")
+                    .variant(UiButtonVariant::Ghost)
+                    .size(ControlSize::Small)
+                    .build()
+                    .on_click(move || {
+                        let (w, h) = vp_flip.get_untracked();
+                        vp_flip.set((h, w));
+                    }),
+            );
+            hud_items.push(
+                hstack(vp_btns)
+                    .gap(Space::Px(2.0))
+                    .align(AlignItems::Center)
+                    .build(),
+            );
+        }
 
         let active_node_states = self.node_states.get();
         let current_has_validation = proj
@@ -1405,8 +1448,11 @@ impl PreviewState {
             return (true, 0);
         };
         let active_states = self.node_states.get_untracked();
+        let size_class = proj
+            .breakpoints
+            .classify(self.viewport_size.get_untracked().0);
         let mut errors = 0usize;
-        self.validate_subtree(&screen.root, &active_states, &mut errors);
+        self.validate_subtree(&screen.root, &active_states, size_class, &mut errors);
         (errors == 0, errors)
     }
 
@@ -1414,13 +1460,14 @@ impl PreviewState {
         &self,
         raw_node: &WidgetNode,
         active_states: &BTreeMap<String, String>,
+        size_class: ResponsiveSizeClass,
         errors: &mut usize,
     ) {
-        if raw_node.hidden {
+        if raw_node.is_hidden_at(size_class) {
             return;
         }
         let node = raw_node.resolve_active(active_states);
-        if node.hidden {
+        if node.is_hidden_at(size_class) {
             return;
         }
         if node.has_validation() {
@@ -1435,7 +1482,7 @@ impl PreviewState {
             }
         }
         for child in &node.children {
-            self.validate_subtree(child, active_states, errors);
+            self.validate_subtree(child, active_states, size_class, errors);
         }
     }
 
@@ -1487,12 +1534,13 @@ impl PreviewState {
         theme: &dyn Theme,
         scheme: ColorScheme,
     ) -> View {
-        if raw_node.hidden {
+        let size_class = proj.breakpoints.classify(self.viewport_size.get().0);
+        if raw_node.is_hidden_at(size_class) {
             return View::new();
         }
         let active_states = self.node_states.get();
         let node = raw_node.resolve_active(&active_states);
-        if node.hidden {
+        if node.is_hidden_at(size_class) {
             return View::new();
         }
 
@@ -1501,7 +1549,7 @@ impl PreviewState {
             let mut out = Vec::with_capacity(node.children.len() * count);
             for _ in 0..count {
                 for child in &node.children {
-                    if !child.hidden {
+                    if !child.is_hidden_at(size_class) {
                         out.push(self.render_interactive_node(child, false, proj, theme, scheme));
                     }
                 }
@@ -1510,26 +1558,35 @@ impl PreviewState {
         } else {
             node.children
                 .iter()
-                .filter(|c| !c.hidden)
+                .filter(|c| !c.is_hidden_at(size_class))
                 .map(|c| self.render_interactive_node(c, false, proj, theme, scheme))
                 .collect()
         };
 
-        let resolved_material = node
-            .style
+        let eff_widget = node.effective_widget(size_class);
+        let eff_style = node.effective_style(size_class);
+
+        let resolved_material = eff_style
             .material
             .as_ref()
             .and_then(|r| r.resolve(&proj.materials, scheme));
 
-        let view = self.render_widget(node, children, theme, resolved_material.as_ref());
+        let view = self.render_widget(
+            node,
+            &eff_widget,
+            &eff_style,
+            children,
+            theme,
+            resolved_material.as_ref(),
+        );
 
-        let apply_material = if matches!(node.widget, Widget::Panel { .. }) {
+        let apply_material = if matches!(eff_widget.as_ref(), Widget::Panel { .. }) {
             None
         } else {
             resolved_material
         };
-        let view = apply_node_style(view, &node.style, apply_material);
-        let view = apply_outer_layout_style(view, &node.widget, &node.style, is_root);
+        let view = apply_node_style(view, &eff_style, apply_material);
+        let view = apply_outer_layout_style(view, &eff_widget, &eff_style, is_root);
         if let Some(cfg) = node.tooltip.as_ref().filter(|t| t.is_active()) {
             let mut tt = Tooltip::new(&cfg.text)
                 .key(format!("preview-tooltip-{}", node.id.0))
@@ -1548,15 +1605,16 @@ impl PreviewState {
     fn render_widget(
         &self,
         node: &WidgetNode,
+        widget: &Widget,
+        style: &NodeStyle,
         children: Vec<View>,
         theme: &dyn Theme,
         material: Option<&lumina::Material>,
     ) -> View {
         let id = &node.id.0;
-        let style = &node.style;
         let tc = theme.colors();
 
-        match &node.widget {
+        match widget {
             // ── Layout ──────────────────────────────────────────────────
             Widget::VStack { gap } => {
                 let mut s = vstack(children);
@@ -3082,5 +3140,70 @@ mod tests {
         preview.set_node_state(&card_id, Some("error"));
         preview.restart();
         assert!(preview.node_states.get_untracked().is_empty());
+    }
+
+    #[test]
+    fn preview_viewport_switcher_resolves_responsive_overrides_live() {
+        let mut proj = Project::new("PreviewResponsive");
+        proj.screens[0].width = 880.0;
+        proj.screens[0].height = 620.0;
+
+        let mut sidebar = WidgetNode::new(Widget::Button {
+            text: "Sidebar".into(),
+            variant: ButtonVariant::Secondary,
+            icon: None,
+        });
+        sidebar.edit_responsive_override(ResponsiveSizeClass::Compact, |ov| {
+            ov.hidden = Some(true);
+        });
+        let main_btn = WidgetNode::new(Widget::Button {
+            text: "Content".into(),
+            variant: ButtonVariant::Primary,
+            icon: None,
+        });
+        proj.screens[0].root = WidgetNode::new(Widget::HStack { gap: Some(12.0) })
+            .with_child(sidebar)
+            .with_child(main_btn);
+
+        let preview = PreviewState::new(Signal::new(proj));
+        preview.open_at(Some(0));
+
+        // Starts at Desktop (880x620 -> Regular): Sidebar is rendered and HUD has preset buttons.
+        let mut tree = ViewTree::new(preview.build()).expect("preview desktop tree");
+        tree.compute_layout(1280.0, 900.0).expect("desktop layout");
+        assert!(tree.find_view_by_key("preview-vp-mobile").is_some());
+        assert!(tree.find_view_by_key("preview-vp-flip").is_some());
+        let mut saw_sidebar = false;
+        tree.for_each_view(|v| {
+            if v.a11y().label.as_deref() == Some("Sidebar") {
+                saw_sidebar = true;
+            }
+        });
+        assert!(saw_sidebar, "Sidebar should be visible at Desktop width");
+
+        // Switch viewport to Mobile (390x844 -> Compact): Sidebar disappears.
+        preview.viewport_size.set((390.0, 844.0));
+        let mut mobile_tree = ViewTree::new(preview.build()).expect("preview mobile tree");
+        mobile_tree
+            .compute_layout(1280.0, 1000.0)
+            .expect("mobile layout");
+        let mut saw_sidebar_mobile = false;
+        let mut saw_content_mobile = false;
+        mobile_tree.for_each_view(|v| {
+            if v.a11y().label.as_deref() == Some("Sidebar") {
+                saw_sidebar_mobile = true;
+            }
+            if v.a11y().label.as_deref() == Some("Content") {
+                saw_content_mobile = true;
+            }
+        });
+        assert!(
+            !saw_sidebar_mobile,
+            "Compact-hidden Sidebar must disappear at Mobile viewport"
+        );
+        assert!(
+            saw_content_mobile,
+            "Content should remain visible on Mobile"
+        );
     }
 }

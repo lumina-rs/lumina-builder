@@ -148,6 +148,14 @@ pub fn cycle_theme() -> Shortcut {
     Shortcut::new(Modifier::Shift, Key::D)
 }
 
+pub fn cycle_artboard_preset() -> Shortcut {
+    Shortcut::new(Modifier::Shift, Key::R)
+}
+
+pub fn flip_artboard_orientation() -> Shortcut {
+    primary_shift(Key::R)
+}
+
 // ── Alignment ───────────────────────────────────────────────────────────
 
 pub fn align_left() -> Shortcut {

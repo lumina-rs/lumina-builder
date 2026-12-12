@@ -28,14 +28,16 @@ use lumina_ui::{PresentExt, Radius, ScrollController, ScrollState, Tooltip};
 
 use crate::canvas::resolve_project_theme;
 use crate::description::{
-    AlignItems, BadgeVariant, ButtonVariant, ColorValue, ConfirmationGuard, DEFAULT_DRAWER_SIZE,
-    Dimension, DrawerEdgeKind, Edges, EventAction, FontWeight as DescFontWeight, GuardVariant,
-    ImageFit, JustifyContent, KeyboardShortcut, MaterialDef, MaterialPreset, MaterialRef, NavMode,
-    NavTransitionKind, NodeStyle, Project, RepeaterBinding, Screen, ScreenPresentation,
-    SheetDetent, TableColumnDef, TextTier as DescTextTier, ToastActionConfig, ToastReaction,
-    ToastVariant, TooltipConfig, TooltipPlacement, ValidationRule, ValidationTrigger,
-    ValidationType, Widget, WidgetNode, default_toast_duration, is_destructive_event_name,
-    state_variant_name, validate_state_name,
+    AlignItems, Artboard, BadgeVariant, ButtonVariant, ColorValue, ConfirmationGuard, CustomPreset,
+    DEFAULT_ARTBOARD_GAP, DEFAULT_DRAWER_SIZE, DEVICE_PRESETS, DeviceCategory, Dimension,
+    DrawerEdgeKind, Edges, EventAction, FontWeight as DescFontWeight, GuardVariant, ImageFit,
+    JustifyContent, KeyboardShortcut, MaterialDef, MaterialPreset, MaterialRef, NavMode,
+    NavTransitionKind, NodeStyle, Project, ProjectBreakpoints, QUICK_SCREEN_PRESETS,
+    RepeaterBinding, ResponsiveSizeClass, Screen, ScreenPresentation, SheetDetent, StackDirection,
+    TableColumnDef, TextTier as DescTextTier, ToastActionConfig, ToastReaction, ToastVariant,
+    TooltipConfig, TooltipPlacement, ValidationRule, ValidationTrigger, ValidationType, Widget,
+    WidgetNode, default_toast_duration, is_destructive_event_name, state_variant_name,
+    validate_state_name,
 };
 use crate::edit;
 use crate::materials::unique_material_name;
@@ -179,6 +181,8 @@ pub struct InspectorState {
     sec_events: Signal<bool>,
     sec_states: Signal<bool>,
     sec_artboard: Signal<bool>,
+    sec_artboards: Signal<bool>,
+    sec_breakpoints: Signal<bool>,
     sec_presentation: Signal<bool>,
     sec_navigation: Signal<bool>,
     sec_toast_reactions: Signal<bool>,
@@ -218,6 +222,12 @@ pub struct InspectorState {
     on_open_icon_browser: Option<Rc<dyn Fn()>>,
     /// Optional callback that fits and centers the canvas viewport on the active screen.
     on_fit_canvas: Option<Rc<dyn Fn()>>,
+    /// Optional callback that fits the active artboard height to its natural content (§1.10).
+    on_fit_content: Option<Rc<dyn Fn()>>,
+    /// Active artboard index (shared with `CanvasState::active_artboard`, §1.10).
+    pub active_artboard: Signal<usize>,
+    /// Active responsive override editing scope (`None` = Base / All sizes, `Some(c)` = override for `c`, §1.10).
+    pub active_breakpoint_scope: Signal<Option<ResponsiveSizeClass>>,
 }
 
 impl InspectorState {
@@ -243,6 +253,8 @@ impl InspectorState {
             sec_events: Signal::new(true),
             sec_states: Signal::new(false),
             sec_artboard: Signal::new(true),
+            sec_artboards: Signal::new(false),
+            sec_breakpoints: Signal::new(false),
             sec_presentation: Signal::new(true),
             sec_navigation: Signal::new(true),
             sec_toast_reactions: Signal::new(false),
@@ -268,6 +280,9 @@ impl InspectorState {
             project_file: None,
             on_open_icon_browser: None,
             on_fit_canvas: None,
+            on_fit_content: None,
+            active_artboard: Signal::new(0),
+            active_breakpoint_scope: Signal::new(None),
         }
     }
 
@@ -293,6 +308,18 @@ impl InspectorState {
     /// Connects the Inspector's screen size presets to fit and center the canvas.
     pub fn with_fit_canvas(mut self, f: impl Fn() + 'static) -> Self {
         self.on_fit_canvas = Some(Rc::new(f));
+        self
+    }
+
+    /// Connects the Inspector's "Fit to Content" action to measure and resize the active artboard (§1.10).
+    pub fn with_fit_content(mut self, f: impl Fn() + 'static) -> Self {
+        self.on_fit_content = Some(Rc::new(f));
+        self
+    }
+
+    /// Shares the active artboard index signal with the canvas (§1.10).
+    pub fn with_active_artboard(mut self, active_artboard: Signal<usize>) -> Self {
+        self.active_artboard = active_artboard;
         self
     }
 
@@ -580,6 +607,7 @@ impl InspectorState {
         };
         let doc = &screen.root;
         let _ = self.assets_revision.get();
+        let scope = self.active_breakpoint_scope.get();
         let edits = DocRef {
             project: self.project.clone(),
             active_screen: self.active_screen.clone(),
@@ -589,11 +617,13 @@ impl InspectorState {
             assets_revision: self.assets_revision.clone(),
             project_file: self.project_file.clone(),
             on_open_icon_browser: self.on_open_icon_browser.clone(),
+            style_scope: scope,
         };
 
         // No widget selected — inspect the active Screen (name, dimensions, presets, start flag).
         if sel.is_empty() {
-            let screen_key = format!("__screen_{idx}__");
+            let ab_idx = self.active_artboard.get();
+            let screen_key = format!("__screen_{idx}_ab_{ab_idx}__");
             {
                 let mut cache = self.cache.borrow_mut();
                 let changed = cache.node_id.as_deref() != Some(screen_key.as_str());
@@ -610,6 +640,8 @@ impl InspectorState {
                 screen,
                 &proj,
                 &self.sec_artboard,
+                &self.sec_artboards,
+                &self.sec_breakpoints,
                 &self.sec_presentation,
                 &self.sec_navigation,
                 &self.sec_toast_reactions,
@@ -684,14 +716,35 @@ impl InspectorState {
             header
         };
 
+        let scope_tag = match scope {
+            None => "all",
+            Some(ResponsiveSizeClass::Compact) => "compact",
+            Some(ResponsiveSizeClass::Regular) => "regular",
+            Some(ResponsiveSizeClass::Expanded) => "expanded",
+        };
+        let cache_key = format!("{id}::{scope_tag}");
+        let inspected_style: NodeStyle = match scope {
+            None => node.style.clone(),
+            Some(class) => node
+                .responsive_override(class)
+                .map(|ov| ov.style.clone())
+                .unwrap_or_default(),
+        };
+
         {
             let mut cache = self.cache.borrow_mut();
-            let node_changed = cache.node_id.as_deref() != Some(id);
-            cache.ensure_for(id);
-            if node_changed {
+            let node_changed = cache.node_id.as_deref() != Some(cache_key.as_str());
+            let prev_base_id = cache
+                .node_id
+                .as_deref()
+                .and_then(|k| k.split("::").next())
+                .map(str::to_string);
+            let same_node_scope_switch = prev_base_id.as_deref() == Some(id.as_str());
+            cache.ensure_for(&cache_key);
+            if node_changed && !same_node_scope_switch {
                 self.scroll.scroll_signal().set(ScrollState::new());
                 self.expanded_style_sections
-                    .set_quiet(initial_expanded_style_sections(&node.style));
+                    .set_quiet(initial_expanded_style_sections(&inspected_style));
                 self.sec_tooltip.set_quiet(node.has_tooltip());
                 self.sec_validation.set_quiet(node.has_validation());
                 self.sec_states.set_quiet(states_owner.has_states());
@@ -699,6 +752,11 @@ impl InspectorState {
                 self.new_state_error.set_quiet(None);
                 self.renaming_state.set_quiet(None);
                 self.rename_state_error.set_quiet(None);
+            } else if node_changed {
+                let extra = initial_expanded_style_sections(&inspected_style);
+                if !extra.is_empty() {
+                    self.expanded_style_sections.update(|set| set.extend(extra));
+                }
             }
         }
 
@@ -893,6 +951,26 @@ impl InspectorState {
             sections.extend(primary_groups);
         }
 
+        // Responsive overrides scope bar + per-size-class layout/visibility controls (§1.10)
+        sections.push(divider().build());
+        let active_ab_class = {
+            let abs = proj.effective_artboards(idx);
+            let ab_i = self.active_artboard.get().min(abs.len().saturating_sub(1));
+            abs.get(ab_i)
+                .map(|a| proj.breakpoints.classify(a.width))
+                .unwrap_or(ResponsiveSizeClass::Regular)
+        };
+        sections.extend(build_responsive_scope_controls(
+            &edits,
+            &self.cache,
+            node,
+            &proj.breakpoints,
+            scope,
+            active_ab_class,
+            &self.active_breakpoint_scope,
+            &*theme,
+        ));
+
         // Style overrides section (collapsible, context-aware subsections)
         #[cfg(feature = "profiler")]
         let style_start = Instant::now();
@@ -905,17 +983,24 @@ impl InspectorState {
             idx,
             &proj,
             &node.widget,
-            &node.style,
+            &inspected_style,
             &expanded,
             &self.expanded_style_sections,
             self.on_edit_material.as_ref(),
             &*theme,
         );
-        sections.push(divider().build());
+        let style_heading = match scope {
+            None => "STYLE OVERRIDES".to_string(),
+            Some(c) => format!("{} STYLE OVERRIDES", c.label().to_ascii_uppercase()),
+        };
         sections.push(
-            label("STYLE OVERRIDES")
+            label(style_heading)
                 .typography(small)
-                .color(tc.text_secondary)
+                .color(if scope.is_some() {
+                    tc.primary
+                } else {
+                    tc.text_secondary
+                })
                 .build()
                 .with_style(|s| s.padding_left(Space::Xs))
                 .role(Role::Heading { level: 3 }),
@@ -1016,13 +1101,6 @@ fn build_panel(header: View, items: Vec<View>, scroll: &ScrollController) -> Vie
 // Screen Inspector (shown when no widget is selected)
 // =============================================================================
 
-/// Screen size presets offered in the empty-selection Screen inspector.
-const SCREEN_PRESETS: &[(&str, f32, f32)] = &[
-    ("Desktop", 880.0, 620.0),
-    ("Wide", 1280.0, 800.0),
-    ("Mobile", 390.0, 844.0),
-];
-
 #[allow(clippy::too_many_arguments)]
 fn build_screen_inspector(
     inspector: &InspectorState,
@@ -1032,6 +1110,8 @@ fn build_screen_inspector(
     screen: &Screen,
     proj: &Project,
     sec_artboard: &Signal<bool>,
+    sec_artboards: &Signal<bool>,
+    sec_breakpoints: &Signal<bool>,
     sec_presentation: &Signal<bool>,
     sec_navigation: &Signal<bool>,
     sec_toast_reactions: &Signal<bool>,
@@ -1042,6 +1122,18 @@ fn build_screen_inspector(
     let tc = theme.colors();
     let body = theme.text_style(TextTier::Body);
     let small = theme.text_style(TextTier::Caption);
+
+    let effective_abs = proj.effective_artboards(screen_idx);
+    let multi_artboard = !proj.artboards.is_empty();
+    let active_ab_idx = inspector
+        .active_artboard
+        .get()
+        .min(effective_abs.len().saturating_sub(1));
+    let active_ab = effective_abs
+        .get(active_ab_idx)
+        .cloned()
+        .unwrap_or_else(|| Artboard::new(&screen.name, screen.width, screen.height));
+    let active_class = proj.breakpoints.classify(active_ab.width);
 
     // Header row: "Screen" + optional Start badge
     let mut header_children = vec![
@@ -1094,7 +1186,7 @@ fn build_screen_inspector(
     let title_row = hstack(header_children)
         .gap(Space::Sm)
         .build()
-        .with_style(|s| s.align(AlignItems::Center));
+        .with_style(|s| s.align(LuminaAlignItems::Center));
 
     // Screen Name (commits on Enter or blur so navigation references update atomically)
     let name_state = cache
@@ -1144,13 +1236,48 @@ fn build_screen_inspector(
     .gap(Space::Xs)
     .build();
 
-    // Side-by-side Width & Height inputs
+    // Active SizeClass badge row inside Artboard section
+    let class_color = match active_class {
+        ResponsiveSizeClass::Compact => tc.warning,
+        ResponsiveSizeClass::Regular => tc.primary,
+        ResponsiveSizeClass::Expanded => tc.secondary,
+    };
+    let size_class_row = hstack(vec![
+        label("Size Class")
+            .typography(small)
+            .color(tc.text_secondary)
+            .build(),
+        spacer().into(),
+        View::new()
+            .style(
+                Style::new()
+                    .padding_vh(Space::Px(1.0), Space::Px(6.0))
+                    .corner_radius(Radius::Px(4.0))
+                    .background(class_color.with_alpha(0.16)),
+            )
+            .child(
+                label(format!(
+                    "{} ({})",
+                    active_class.label(),
+                    proj.breakpoints.range_label(active_class)
+                ))
+                .font_size((small.size - 1.0).max(9.0))
+                .color(class_color)
+                .weight(FontWeight::SemiBold)
+                .build(),
+            ),
+    ])
+    .align(LuminaAlignItems::Center)
+    .build()
+    .with_style(|s| s.width_percent(100.0));
+
+    // Side-by-side Width & Height inputs (targets active artboard; mirrors artboard 0 / single mode onto screen)
     let w_num = cache
         .borrow_mut()
-        .number_state("__screen_width__", screen.width);
+        .number_state("__screen_width__", active_ab.width);
     let h_num = cache
         .borrow_mut()
-        .number_state("__screen_height__", screen.height);
+        .number_state("__screen_height__", active_ab.height);
 
     let width_col = vstack(vec![
         label("Width")
@@ -1164,8 +1291,19 @@ fn build_screen_inspector(
                 let doc = doc.clone();
                 move |val: f32| {
                     doc.update_project(move |proj| {
-                        if let Some(s) = proj.screens.get_mut(screen_idx) {
-                            s.width = val;
+                        if proj.artboards.is_empty() {
+                            if let Some(s) = proj.screens.get_mut(screen_idx) {
+                                s.width = val;
+                            }
+                        } else {
+                            if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
+                                a.width = val;
+                            }
+                            if active_ab_idx == 0
+                                && let Some(s) = proj.screens.get_mut(screen_idx)
+                            {
+                                s.width = val;
+                            }
                         }
                     });
                 }
@@ -1189,8 +1327,19 @@ fn build_screen_inspector(
                 let doc = doc.clone();
                 move |val: f32| {
                     doc.update_project(move |proj| {
-                        if let Some(s) = proj.screens.get_mut(screen_idx) {
-                            s.height = val;
+                        if proj.artboards.is_empty() {
+                            if let Some(s) = proj.screens.get_mut(screen_idx) {
+                                s.height = val;
+                            }
+                        } else {
+                            if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
+                                a.height = val;
+                            }
+                            if active_ab_idx == 0
+                                && let Some(s) = proj.screens.get_mut(screen_idx)
+                            {
+                                s.height = val;
+                            }
                         }
                     });
                 }
@@ -1207,11 +1356,14 @@ fn build_screen_inspector(
         .build()
         .with_style(|s| s.width_percent(100.0));
 
-    // Size presets
-    let preset_buttons: Vec<View> = SCREEN_PRESETS
+    // Quick Size presets (Desktop / Wide / Mobile)
+    let preset_buttons: Vec<View> = QUICK_SCREEN_PRESETS
         .iter()
-        .map(|&(preset_name, pw, ph)| {
-            let active = (screen.width - pw).abs() < 1.0 && (screen.height - ph).abs() < 1.0;
+        .map(|preset| {
+            let pw = preset.width;
+            let ph = preset.height;
+            let preset_name = preset.name;
+            let active = (active_ab.width - pw).abs() < 1.0 && (active_ab.height - ph).abs() < 1.0;
             let variant = if active {
                 widgets::ButtonVariant::Secondary
             } else {
@@ -1226,16 +1378,37 @@ fn build_screen_inspector(
                     move |_| {
                         let needs_resize = {
                             let proj = doc.project.get_untracked();
-                            proj.screens.get(screen_idx).is_some_and(|s| {
-                                (s.width - pw).abs() > f32::EPSILON
-                                    || (s.height - ph).abs() > f32::EPSILON
-                            })
+                            if proj.artboards.is_empty() {
+                                proj.screens.get(screen_idx).is_some_and(|s| {
+                                    (s.width - pw).abs() > f32::EPSILON
+                                        || (s.height - ph).abs() > f32::EPSILON
+                                })
+                            } else {
+                                proj.artboards.get(active_ab_idx).is_some_and(|a| {
+                                    (a.width - pw).abs() > f32::EPSILON
+                                        || (a.height - ph).abs() > f32::EPSILON
+                                })
+                            }
                         };
                         if needs_resize {
                             doc.update_project(move |proj| {
-                                if let Some(s) = proj.screens.get_mut(screen_idx) {
-                                    s.width = pw;
-                                    s.height = ph;
+                                if proj.artboards.is_empty() {
+                                    if let Some(s) = proj.screens.get_mut(screen_idx) {
+                                        s.width = pw;
+                                        s.height = ph;
+                                    }
+                                } else {
+                                    if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
+                                        a.width = pw;
+                                        a.height = ph;
+                                        a.name = preset_name.to_string();
+                                    }
+                                    if active_ab_idx == 0
+                                        && let Some(s) = proj.screens.get_mut(screen_idx)
+                                    {
+                                        s.width = pw;
+                                        s.height = ph;
+                                    }
                                 }
                             });
                         }
@@ -1247,6 +1420,237 @@ fn build_screen_inspector(
                 })
         })
         .collect();
+
+    // Categorized Device Preset picker (Phone / Tablet / Desktop + Custom presets)
+    let mut device_opts: Vec<SelectOption> = Vec::new();
+    let mut matched_idx: usize = 0;
+    device_opts.push(select_option("Custom dimensions"));
+    for category in DeviceCategory::BUILTIN {
+        for preset in DEVICE_PRESETS.iter().filter(|p| p.category == category) {
+            let opt_idx = device_opts.len();
+            if (active_ab.width - preset.width).abs() < 1.0
+                && (active_ab.height - preset.height).abs() < 1.0
+            {
+                matched_idx = opt_idx;
+            }
+            let lbl = format!(
+                "{}: {} ({}\u{00D7}{})",
+                category.label(),
+                preset.name,
+                preset.width as i32,
+                preset.height as i32
+            );
+            let pw = preset.width;
+            let ph = preset.height;
+            let pname = preset.name;
+            let is_phone = preset.category == DeviceCategory::Phone;
+            let doc_c = doc.clone();
+            let on_fit = inspector.on_fit_canvas.clone();
+            device_opts.push(select_option(lbl).on_select(move || {
+                doc_c.update_project(move |proj| {
+                    if proj.artboards.is_empty() {
+                        if let Some(s) = proj.screens.get_mut(screen_idx) {
+                            s.width = pw;
+                            s.height = ph;
+                        }
+                    } else {
+                        if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
+                            a.width = pw;
+                            a.height = ph;
+                            a.name = pname.to_string();
+                            a.show_bezel = is_phone;
+                        }
+                        if active_ab_idx == 0
+                            && let Some(s) = proj.screens.get_mut(screen_idx)
+                        {
+                            s.width = pw;
+                            s.height = ph;
+                        }
+                    }
+                });
+                if let Some(fit) = &on_fit {
+                    fit();
+                }
+            }));
+        }
+    }
+    for cp in &proj.custom_presets {
+        let opt_idx = device_opts.len();
+        if (active_ab.width - cp.width).abs() < 1.0 && (active_ab.height - cp.height).abs() < 1.0 {
+            matched_idx = opt_idx;
+        }
+        let lbl = format!(
+            "Custom: {} ({}\u{00D7}{})",
+            cp.name, cp.width as i32, cp.height as i32
+        );
+        let pw = cp.width;
+        let ph = cp.height;
+        let pname = cp.name.clone();
+        let doc_c = doc.clone();
+        let on_fit = inspector.on_fit_canvas.clone();
+        device_opts.push(select_option(lbl).on_select(move || {
+            let pname = pname.clone();
+            doc_c.update_project(move |proj| {
+                if proj.artboards.is_empty() {
+                    if let Some(s) = proj.screens.get_mut(screen_idx) {
+                        s.width = pw;
+                        s.height = ph;
+                    }
+                } else {
+                    if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
+                        a.width = pw;
+                        a.height = ph;
+                        a.name = pname;
+                    }
+                    if active_ab_idx == 0
+                        && let Some(s) = proj.screens.get_mut(screen_idx)
+                    {
+                        s.width = pw;
+                        s.height = ph;
+                    }
+                }
+            });
+            if let Some(fit) = &on_fit {
+                fit();
+            }
+        }));
+    }
+    let dev_sig = cache
+        .borrow_mut()
+        .enum_signal("__device_preset_select__", matched_idx);
+    let dev_open = cache
+        .borrow_mut()
+        .bool_signal("__device_preset_open__", false);
+    let device_picker = vstack(vec![
+        label("Device Preset")
+            .typography(small)
+            .color(tc.text_secondary)
+            .build(),
+        select_items(&device_opts, &dev_sig, &dev_open)
+            .theme(theme)
+            .build()
+            .with_style(|s| s.width_percent(100.0)),
+    ])
+    .gap(Space::Xs)
+    .build();
+
+    // Orientation flip & Fit to Content action row
+    let orient_label = if active_ab.is_landscape() {
+        "Portrait"
+    } else {
+        "Landscape"
+    };
+    let mut artboard_actions = vec![
+        widgets::button(format!("Flip \u{21C4} {orient_label}"))
+            .key("inspector-flip-orientation")
+            .variant(widgets::ButtonVariant::Secondary)
+            .size(ControlSize::Small)
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+            .on_click_event({
+                let doc = doc.clone();
+                let on_fit = inspector.on_fit_canvas.clone();
+                move |_| {
+                    doc.update_project(move |proj| {
+                        if proj.artboards.is_empty() {
+                            if let Some(s) = proj.screens.get_mut(screen_idx) {
+                                std::mem::swap(&mut s.width, &mut s.height);
+                            }
+                        } else {
+                            if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
+                                a.flip_orientation();
+                            }
+                            if active_ab_idx == 0
+                                && let Some(s) = proj.screens.get_mut(screen_idx)
+                            {
+                                std::mem::swap(&mut s.width, &mut s.height);
+                            }
+                        }
+                    });
+                    if let Some(fit) = &on_fit {
+                        fit();
+                    }
+                    EventResult::Consume
+                }
+            }),
+    ];
+    if let Some(on_fit_content) = inspector.on_fit_content.clone() {
+        artboard_actions.push(
+            widgets::button("Fit Content")
+                .key("inspector-fit-content")
+                .variant(widgets::ButtonVariant::Ghost)
+                .size(ControlSize::Small)
+                .build()
+                .on_click_event(move |_| {
+                    on_fit_content();
+                    EventResult::Consume
+                }),
+        );
+    }
+    let actions_row = hstack(artboard_actions)
+        .gap(Space::Xs)
+        .build()
+        .with_style(|s| s.width_percent(100.0));
+
+    // Device bezel chrome toggle
+    let show_bezel = active_ab.show_bezel;
+    let bezel_toggle = widgets::checkbox(show_bezel, "Device bezel frame")
+        .build()
+        .on_click_event({
+            let doc = doc.clone();
+            move |_| {
+                let next = !show_bezel;
+                doc.update_project(move |proj| {
+                    proj.materialize_artboards(screen_idx);
+                    if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
+                        a.show_bezel = next;
+                    }
+                });
+                EventResult::Consume
+            }
+        });
+
+    // Save current dimensions as a project custom preset
+    let cp_name_state = cache.borrow_mut().text_state("__custom_preset_name__", "");
+    let save_custom_row = hstack(vec![
+        text_input(&cp_name_state)
+            .placeholder("Save preset name\u{2026}")
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+        widgets::button("Save")
+            .variant(widgets::ButtonVariant::Ghost)
+            .size(ControlSize::Small)
+            .build()
+            .on_click_event({
+                let doc = doc.clone();
+                let cp_state = cp_name_state.clone();
+                let cw = active_ab.width;
+                let ch = active_ab.height;
+                move |_| {
+                    let trimmed = cp_state.get_untracked().trim().to_string();
+                    let name = if trimmed.is_empty() {
+                        format!("{}\u{00D7}{}", cw.round() as i32, ch.round() as i32)
+                    } else {
+                        trimmed
+                    };
+                    cp_state.set("");
+                    doc.update_project(move |proj| {
+                        proj.custom_presets.retain(|p| p.name != name);
+                        proj.custom_presets.push(CustomPreset {
+                            name,
+                            width: cw,
+                            height: ch,
+                        });
+                    });
+                    EventResult::Consume
+                }
+            }),
+    ])
+    .gap(Space::Xs)
+    .align(LuminaAlignItems::Center)
+    .build()
+    .with_style(|s| s.width_percent(100.0));
+
     let mut presets_children = vec![
         label("Presets")
             .typography(small)
@@ -1256,12 +1660,18 @@ fn build_screen_inspector(
             .gap(Space::Xs)
             .build()
             .with_style(|s| s.width_percent(100.0)),
+        device_picker,
+        actions_row,
+        bezel_toggle,
+        save_custom_row,
     ];
     let target_w = screen.width;
     let target_h = screen.height;
-    let other_screens_differ = proj.screens.iter().enumerate().any(|(i, s)| {
-        i != screen_idx && ((s.width - target_w).abs() >= 1.0 || (s.height - target_h).abs() >= 1.0)
-    });
+    let other_screens_differ = !multi_artboard
+        && proj.screens.iter().enumerate().any(|(i, s)| {
+            i != screen_idx
+                && ((s.width - target_w).abs() >= 1.0 || (s.height - target_h).abs() >= 1.0)
+        });
     if other_screens_differ {
         presets_children.push(
             widgets::button("Apply size to all screens")
@@ -1305,6 +1715,35 @@ fn build_screen_inspector(
                 EventResult::Consume
             }
         });
+
+    // Multi-Artboards manager section (§1.10)
+    let artboards_items = build_artboards_manager_section(
+        inspector,
+        doc,
+        cache,
+        screen_idx,
+        proj,
+        &effective_abs,
+        active_ab_idx,
+        theme,
+    );
+    let artboards_title = if effective_abs.len() > 1 {
+        format!("Artboards ({})", effective_abs.len())
+    } else {
+        "Artboards".to_string()
+    };
+
+    // Project Responsive Breakpoints + Min Window Size section (§1.10)
+    let breakpoints_items = build_breakpoints_section(doc, cache, proj, theme);
+    let breakpoints_title = if proj.breakpoints.is_default() {
+        "Breakpoints".to_string()
+    } else {
+        format!(
+            "Breakpoints ({}/{})",
+            proj.breakpoints.compact.round() as i32,
+            proj.breakpoints.expanded.round() as i32
+        )
+    };
 
     let presentation_items =
         build_presentation_section(doc, cache, screen_idx, screen, proj, theme);
@@ -1393,7 +1832,14 @@ fn build_screen_inspector(
         section_disclosure(
             "Artboard",
             sec_artboard,
-            vec![dims_row, presets_block, start_toggle],
+            vec![size_class_row, dims_row, presets_block, start_toggle],
+            theme,
+        ),
+        section_disclosure(&artboards_title, sec_artboards, artboards_items, theme),
+        section_disclosure(
+            &breakpoints_title,
+            sec_breakpoints,
+            breakpoints_items,
             theme,
         ),
         section_disclosure("Presentation", sec_presentation, presentation_items, theme),
@@ -1414,6 +1860,737 @@ fn build_screen_inspector(
         divider().build(),
         hint,
     ]
+}
+
+/// Multi-artboard management section: list side-by-side artboards, focus, add from presets,
+/// duplicate, remove, configure gap, and reset auto-arrangement (§1.10).
+#[allow(clippy::too_many_arguments)]
+fn build_artboards_manager_section(
+    inspector: &InspectorState,
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    screen_idx: usize,
+    proj: &Project,
+    effective_abs: &[Artboard],
+    active_ab_idx: usize,
+    theme: &dyn lumina_ui::theme::Theme,
+) -> Vec<View> {
+    let tc = theme.colors();
+    let small = theme.text_style(TextTier::Caption);
+    let mut items: Vec<View> = Vec::new();
+
+    for (i, ab) in effective_abs.iter().enumerate() {
+        let is_active = i == active_ab_idx;
+        let cls = proj.breakpoints.classify(ab.width);
+        let row_bg = if is_active {
+            tc.primary.with_alpha(0.14)
+        } else {
+            Color::TRANSPARENT
+        };
+        let active_sig = inspector.active_artboard.clone();
+        let mut row_children = vec![
+            label(format!(
+                "{} \u{00B7} {}\u{00D7}{} \u{00B7} {}",
+                ab.name,
+                ab.width.round() as i32,
+                ab.height.round() as i32,
+                cls.label()
+            ))
+            .typography(small)
+            .color(if is_active { tc.primary } else { tc.text })
+            .weight(if is_active {
+                FontWeight::SemiBold
+            } else {
+                FontWeight::Normal
+            })
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+            widgets::button("Dup")
+                .variant(widgets::ButtonVariant::Ghost)
+                .size(ControlSize::Small)
+                .build()
+                .on_click_event({
+                    let doc = doc.clone();
+                    let active_sig = inspector.active_artboard.clone();
+                    let on_fit = inspector.on_fit_canvas.clone();
+                    move |_| {
+                        doc.update_project(move |proj| {
+                            proj.materialize_artboards(screen_idx);
+                            if let Some(src) = proj.artboards.get(i).cloned() {
+                                let mut copy = Artboard::new(
+                                    format!("{} Copy", src.name),
+                                    src.width,
+                                    src.height,
+                                );
+                                copy.show_bezel = src.show_bezel;
+                                proj.artboards.push(copy);
+                            }
+                        });
+                        let new_len = doc.project.get_untracked().artboards.len();
+                        active_sig.set(new_len.saturating_sub(1));
+                        if let Some(fit) = &on_fit {
+                            fit();
+                        }
+                        EventResult::Consume
+                    }
+                }),
+        ];
+        if effective_abs.len() > 1 {
+            row_children.push(
+                close_icon_btn(format!("Remove artboard {}", ab.name), theme).on_click_event({
+                    let doc = doc.clone();
+                    let active_sig = inspector.active_artboard.clone();
+                    let on_fit = inspector.on_fit_canvas.clone();
+                    move |_| {
+                        doc.update_project(move |proj| {
+                            if i < proj.artboards.len() && proj.artboards.len() > 1 {
+                                proj.artboards.remove(i);
+                                if proj.artboards.len() == 1
+                                    && let Some(only) = proj.artboards.first()
+                                    && let Some(s) = proj.screens.get_mut(screen_idx)
+                                {
+                                    s.width = only.width;
+                                    s.height = only.height;
+                                }
+                            }
+                        });
+                        let remaining = doc
+                            .project
+                            .get_untracked()
+                            .effective_artboards(screen_idx)
+                            .len();
+                        if active_sig.get_untracked() >= remaining {
+                            active_sig.set(remaining.saturating_sub(1));
+                        }
+                        if let Some(fit) = &on_fit {
+                            fit();
+                        }
+                        EventResult::Consume
+                    }
+                }),
+            );
+        }
+
+        items.push(
+            hstack(row_children)
+                .gap(Space::Xs)
+                .align(LuminaAlignItems::Center)
+                .build()
+                .with_style(|s| {
+                    s.width_percent(100.0)
+                        .padding_vh(Space::Px(3.0), Space::Px(6.0))
+                        .corner_radius(Radius::Px(4.0))
+                        .background(row_bg)
+                        .cursor(CursorStyle::Pointer)
+                })
+                .on_click_event(move |_| {
+                    active_sig.set(i);
+                    EventResult::Consume
+                }),
+        );
+    }
+
+    // Quick "+ Add Artboard" buttons for side-by-side responsive comparison
+    let add_presets: &[(&str, f32, f32, bool)] = &[
+        ("+ Mobile", 390.0, 844.0, true),
+        ("+ Tablet", 820.0, 1180.0, false),
+        ("+ Wide", 1280.0, 800.0, false),
+    ];
+    let add_buttons: Vec<View> = add_presets
+        .iter()
+        .map(|&(btn_lbl, pw, ph, bezel)| {
+            let ab_name = btn_lbl.trim_start_matches("+ ").to_string();
+            widgets::button(btn_lbl)
+                .key(format!(
+                    "inspector-add-artboard-{}",
+                    ab_name.to_ascii_lowercase()
+                ))
+                .variant(widgets::ButtonVariant::Secondary)
+                .size(ControlSize::Small)
+                .build()
+                .on_click_event({
+                    let doc = doc.clone();
+                    let active_sig = inspector.active_artboard.clone();
+                    let on_fit = inspector.on_fit_canvas.clone();
+                    move |_| {
+                        let name = ab_name.clone();
+                        doc.update_project(move |proj| {
+                            proj.materialize_artboards(screen_idx);
+                            let mut ab = Artboard::new(name, pw, ph);
+                            ab.show_bezel = bezel;
+                            proj.artboards.push(ab);
+                        });
+                        let new_len = doc.project.get_untracked().artboards.len();
+                        active_sig.set(new_len.saturating_sub(1));
+                        if let Some(fit) = &on_fit {
+                            fit();
+                        }
+                        EventResult::Consume
+                    }
+                })
+        })
+        .collect();
+    items.push(
+        hstack(add_buttons)
+            .gap(Space::Xs)
+            .build()
+            .with_style(|s| s.width_percent(100.0)),
+    );
+
+    if effective_abs.len() > 1 {
+        let gap_num = cache
+            .borrow_mut()
+            .number_state("__artboard_gap__", proj.artboard_gap);
+        let any_manual_pos = proj.artboards.iter().any(|a| a.position.is_some());
+        let mut layout_row = vec![
+            label("Gap")
+                .typography(small)
+                .color(tc.text_secondary)
+                .build(),
+            widgets::number_input(&gap_num)
+                .range(0.0, 500.0)
+                .step(8.0)
+                .on_change({
+                    let doc = doc.clone();
+                    move |val: f32| {
+                        doc.update_project(move |p| {
+                            p.artboard_gap = val.clamp(0.0, 500.0);
+                        });
+                    }
+                })
+                .build()
+                .with_style(|s| s.width(72.0)),
+            spacer().into(),
+        ];
+        if any_manual_pos {
+            layout_row.push(
+                widgets::button("Auto-Arrange")
+                    .variant(widgets::ButtonVariant::Ghost)
+                    .size(ControlSize::Small)
+                    .build()
+                    .on_click_event({
+                        let doc = doc.clone();
+                        let on_fit = inspector.on_fit_canvas.clone();
+                        move |_| {
+                            doc.update_project(|p| {
+                                for a in &mut p.artboards {
+                                    a.position = None;
+                                }
+                                if p.artboard_gap < 0.0 {
+                                    p.artboard_gap = DEFAULT_ARTBOARD_GAP;
+                                }
+                            });
+                            if let Some(fit) = &on_fit {
+                                fit();
+                            }
+                            EventResult::Consume
+                        }
+                    }),
+            );
+        }
+        items.push(
+            hstack(layout_row)
+                .gap(Space::Xs)
+                .align(LuminaAlignItems::Center)
+                .build()
+                .with_style(|s| s.width_percent(100.0)),
+        );
+    }
+
+    items
+}
+
+/// Project-level responsive breakpoints (`compact`, `expanded`) and optional
+/// exported minimum window size section (§1.10).
+fn build_breakpoints_section(
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    proj: &Project,
+    theme: &dyn lumina_ui::theme::Theme,
+) -> Vec<View> {
+    let tc = theme.colors();
+    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
+
+    let bp = proj.breakpoints;
+    let compact_num = cache
+        .borrow_mut()
+        .number_state("__bp_compact__", bp.compact);
+    let expanded_num = cache
+        .borrow_mut()
+        .number_state("__bp_expanded__", bp.expanded);
+
+    let compact_col = vstack(vec![
+        label("Compact <")
+            .typography(body)
+            .color(tc.text_secondary)
+            .build(),
+        widgets::number_input(&compact_num)
+            .range(100.0, (bp.expanded - 1.0).max(100.0))
+            .step(10.0)
+            .on_change({
+                let doc = doc.clone();
+                move |val: f32| {
+                    doc.update_project(move |p| {
+                        let clamped = val.clamp(100.0, (p.breakpoints.expanded - 1.0).max(100.0));
+                        p.breakpoints.compact = clamped;
+                    });
+                }
+            })
+            .build()
+            .with_style(|s| s.width_percent(100.0)),
+    ])
+    .gap(Space::Xs)
+    .build()
+    .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+
+    let expanded_col = vstack(vec![
+        label("Expanded \u{2265}")
+            .typography(body)
+            .color(tc.text_secondary)
+            .build(),
+        widgets::number_input(&expanded_num)
+            .range(bp.compact + 1.0, SCREEN_SIZE.max)
+            .step(10.0)
+            .on_change({
+                let doc = doc.clone();
+                move |val: f32| {
+                    doc.update_project(move |p| {
+                        let clamped = val.clamp(p.breakpoints.compact + 1.0, SCREEN_SIZE.max);
+                        p.breakpoints.expanded = clamped;
+                    });
+                }
+            })
+            .build()
+            .with_style(|s| s.width_percent(100.0)),
+    ])
+    .gap(Space::Xs)
+    .build()
+    .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+
+    let mut items = vec![
+        hstack(vec![compact_col, expanded_col])
+            .gap(Space::Sm)
+            .build()
+            .with_style(|s| s.width_percent(100.0)),
+        label(format!(
+            "Compact {} \u{00B7} Regular {} \u{00B7} Expanded {}",
+            bp.range_label(ResponsiveSizeClass::Compact),
+            bp.range_label(ResponsiveSizeClass::Regular),
+            bp.range_label(ResponsiveSizeClass::Expanded),
+        ))
+        .typography(small)
+        .color(tc.text_secondary)
+        .build(),
+    ];
+
+    if !bp.is_default() {
+        items.push(
+            widgets::button("Reset to Defaults (600 / 1024)")
+                .variant(widgets::ButtonVariant::Ghost)
+                .size(ControlSize::Small)
+                .build()
+                .on_click_event({
+                    let doc = doc.clone();
+                    move |_| {
+                        doc.update_project(|p| {
+                            p.breakpoints = ProjectBreakpoints::default();
+                        });
+                        EventResult::Consume
+                    }
+                }),
+        );
+    }
+
+    // Optional exported minimum window size (.min_size(w, h))
+    let has_min = proj.min_window_size.is_some();
+    items.push(
+        widgets::checkbox(has_min, "Export min window size")
+            .build()
+            .on_click_event({
+                let doc = doc.clone();
+                move |_| {
+                    doc.update_project(move |p| {
+                        if has_min {
+                            p.min_window_size = None;
+                        } else {
+                            p.min_window_size = Some([320.0, 480.0]);
+                        }
+                    });
+                    EventResult::Consume
+                }
+            }),
+    );
+    if let Some([mw, mh]) = proj.min_window_size {
+        let mw_num = cache.borrow_mut().number_state("__min_win_w__", mw);
+        let mh_num = cache.borrow_mut().number_state("__min_win_h__", mh);
+        let mw_col = vstack(vec![
+            label("Min W")
+                .typography(small)
+                .color(tc.text_secondary)
+                .build(),
+            widgets::number_input(&mw_num)
+                .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
+                .step(10.0)
+                .on_change({
+                    let doc = doc.clone();
+                    move |val: f32| {
+                        doc.update_project(move |p| {
+                            if let Some([_, h]) = p.min_window_size {
+                                p.min_window_size = Some([val, h]);
+                            }
+                        });
+                    }
+                })
+                .build()
+                .with_style(|s| s.width_percent(100.0)),
+        ])
+        .gap(Space::Xs)
+        .build()
+        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+        let mh_col = vstack(vec![
+            label("Min H")
+                .typography(small)
+                .color(tc.text_secondary)
+                .build(),
+            widgets::number_input(&mh_num)
+                .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
+                .step(10.0)
+                .on_change({
+                    let doc = doc.clone();
+                    move |val: f32| {
+                        doc.update_project(move |p| {
+                            if let Some([w, _]) = p.min_window_size {
+                                p.min_window_size = Some([w, val]);
+                            }
+                        });
+                    }
+                })
+                .build()
+                .with_style(|s| s.width_percent(100.0)),
+        ])
+        .gap(Space::Xs)
+        .build()
+        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+        items.push(
+            hstack(vec![mw_col, mh_col])
+                .gap(Space::Sm)
+                .build()
+                .with_style(|s| s.width_percent(100.0)),
+        );
+    }
+
+    items
+}
+
+/// Widget-level responsive breakpoint scope selector (`All` | `Compact` | `Regular` | `Expanded`)
+/// plus per-size-class layout & visibility override controls (§1.10).
+#[allow(clippy::too_many_arguments)]
+fn build_responsive_scope_controls(
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    node: &WidgetNode,
+    breakpoints: &ProjectBreakpoints,
+    active_scope: Option<ResponsiveSizeClass>,
+    active_artboard_class: ResponsiveSizeClass,
+    scope_sig: &Signal<Option<ResponsiveSizeClass>>,
+    theme: &dyn lumina_ui::theme::Theme,
+) -> Vec<View> {
+    let tc = theme.colors();
+    let small = theme.text_style(TextTier::Caption);
+    let node_id = node.id.0.clone();
+
+    let scope_options: &[(Option<ResponsiveSizeClass>, &str)] = &[
+        (None, "All"),
+        (Some(ResponsiveSizeClass::Compact), "Compact"),
+        (Some(ResponsiveSizeClass::Regular), "Regular"),
+        (Some(ResponsiveSizeClass::Expanded), "Expanded"),
+    ];
+
+    let pills: Vec<View> = scope_options
+        .iter()
+        .map(|&(opt, lbl)| {
+            let selected = active_scope == opt;
+            let has_ov = opt.is_some_and(|c| node.has_override_for(c));
+            let text = if has_ov {
+                format!("{lbl} \u{2022}")
+            } else {
+                lbl.to_string()
+            };
+            let variant = if selected {
+                widgets::ButtonVariant::Secondary
+            } else {
+                widgets::ButtonVariant::Ghost
+            };
+            let sig = scope_sig.clone();
+            widgets::button(text)
+                .key(format!("inspector-bp-scope-{}", lbl.to_ascii_lowercase()))
+                .variant(variant)
+                .size(ControlSize::Small)
+                .build()
+                .on_click_event(move |_| {
+                    sig.set(opt);
+                    EventResult::Consume
+                })
+        })
+        .collect();
+
+    let mut out = vec![
+        hstack(vec![
+            label("RESPONSIVE BREAKPOINT")
+                .typography(small)
+                .color(tc.text_secondary)
+                .build(),
+            spacer().into(),
+            label(format!("Canvas: {}", active_artboard_class.label()))
+                .typography(small)
+                .color(tc.text_secondary)
+                .build(),
+        ])
+        .align(LuminaAlignItems::Center)
+        .build()
+        .with_style(|s| s.width_percent(100.0).padding_left(Space::Xs)),
+        hstack(pills)
+            .gap(Space::Px(3.0))
+            .build()
+            .with_style(|s| s.width_percent(100.0)),
+    ];
+
+    let Some(class) = active_scope else {
+        return out;
+    };
+
+    let ov = node.responsive_override(class);
+    let has_ov = ov.is_some();
+
+    let mut banner_children = vec![
+        label(format!(
+            "{} ({})",
+            class.label(),
+            breakpoints.range_label(class)
+        ))
+        .typography(small)
+        .color(tc.primary)
+        .weight(FontWeight::SemiBold)
+        .build(),
+        spacer().into(),
+    ];
+    if has_ov {
+        let doc_c = doc.clone();
+        let id = node_id.clone();
+        banner_children.push(
+            widgets::button("Clear")
+                .key("inspector-bp-clear-override")
+                .variant(widgets::ButtonVariant::Ghost)
+                .size(ControlSize::Small)
+                .build()
+                .on_click_event(move |_| {
+                    doc_c.update_node(&id, move |n| n.clear_responsive_override(class));
+                    EventResult::Consume
+                }),
+        );
+    }
+    out.push(
+        hstack(banner_children)
+            .gap(Space::Xs)
+            .align(LuminaAlignItems::Center)
+            .build()
+            .with_style(|s| {
+                s.width_percent(100.0)
+                    .padding_vh(Space::Px(4.0), Space::Px(8.0))
+                    .corner_radius(Radius::Px(4.0))
+                    .background(tc.primary.with_alpha(0.10))
+            }),
+    );
+
+    // Visibility override at `class`: Inherit / Show / Hide
+    let vis_ov = ov.and_then(|o| o.hidden);
+    let vis_btns: Vec<View> = [
+        (None, "Inherit"),
+        (Some(false), "Show"),
+        (Some(true), "Hide"),
+    ]
+    .into_iter()
+    .map(|(val, lbl)| {
+        let doc_c = doc.clone();
+        let id = node_id.clone();
+        widgets::button(lbl)
+            .key(format!("inspector-bp-vis-{}", lbl.to_ascii_lowercase()))
+            .variant(if vis_ov == val {
+                widgets::ButtonVariant::Secondary
+            } else {
+                widgets::ButtonVariant::Ghost
+            })
+            .size(ControlSize::Small)
+            .build()
+            .on_click_event(move |_| {
+                doc_c.update_node(&id, move |n| {
+                    n.edit_responsive_override(class, |o| o.hidden = val);
+                });
+                EventResult::Consume
+            })
+    })
+    .collect();
+    out.push(
+        hstack(vec![
+            label("Visibility")
+                .typography(small)
+                .color(tc.text_secondary)
+                .build(),
+            spacer().into(),
+            hstack(vis_btns).gap(Space::Px(2.0)).build(),
+        ])
+        .gap(Space::Xs)
+        .align(LuminaAlignItems::Center)
+        .build()
+        .with_style(|s| s.width_percent(100.0)),
+    );
+
+    // Layout axis override (VStack ↔ HStack, SplitView / Divider orientation)
+    if node.supports_direction_override() {
+        let dir_ov = ov.and_then(|o| o.direction);
+        let dir_btns: Vec<View> = [
+            (None, "Inherit"),
+            (Some(StackDirection::Vertical), "Vertical"),
+            (Some(StackDirection::Horizontal), "Horizontal"),
+        ]
+        .into_iter()
+        .map(|(val, lbl)| {
+            let doc_c = doc.clone();
+            let id = node_id.clone();
+            widgets::button(lbl)
+                .key(format!("inspector-bp-dir-{}", lbl.to_ascii_lowercase()))
+                .variant(if dir_ov == val {
+                    widgets::ButtonVariant::Secondary
+                } else {
+                    widgets::ButtonVariant::Ghost
+                })
+                .size(ControlSize::Small)
+                .build()
+                .on_click_event(move |_| {
+                    doc_c.update_node(&id, move |n| {
+                        n.edit_responsive_override(class, |o| o.direction = val);
+                    });
+                    EventResult::Consume
+                })
+        })
+        .collect();
+        out.push(
+            hstack(vec![
+                label("Direction")
+                    .typography(small)
+                    .color(tc.text_secondary)
+                    .build(),
+                spacer().into(),
+                hstack(dir_btns).gap(Space::Px(2.0)).build(),
+            ])
+            .gap(Space::Xs)
+            .align(LuminaAlignItems::Center)
+            .build()
+            .with_style(|s| s.width_percent(100.0)),
+        );
+    }
+
+    // Stack gap override (VStack / HStack)
+    if node.supports_gap_override() {
+        let gap_ov = ov.and_then(|o| o.gap);
+        let eff_gap = node.effective_gap(class).unwrap_or(8.0);
+        let gap_num = cache.borrow_mut().number_state("__bp_gap__", eff_gap);
+        let mut gap_row = vec![
+            label("Gap")
+                .typography(small)
+                .color(tc.text_secondary)
+                .build(),
+            spacer().into(),
+            widgets::number_input(&gap_num)
+                .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
+                .step(2.0)
+                .on_change({
+                    let doc_c = doc.clone();
+                    let id = node_id.clone();
+                    move |val: f32| {
+                        doc_c.update_node(&id, move |n| {
+                            n.edit_responsive_override(class, |o| o.gap = Some(val.max(0.0)));
+                        });
+                    }
+                })
+                .build()
+                .with_style(|s| s.width(76.0)),
+        ];
+        if gap_ov.is_some() {
+            let doc_c = doc.clone();
+            let id = node_id.clone();
+            gap_row.push(
+                close_icon_btn("Clear responsive gap", theme).on_click_event(move |_| {
+                    doc_c.update_node(&id, move |n| {
+                        n.edit_responsive_override(class, |o| o.gap = None);
+                    });
+                    EventResult::Consume
+                }),
+            );
+        }
+        out.push(
+            hstack(gap_row)
+                .gap(Space::Xs)
+                .align(LuminaAlignItems::Center)
+                .build()
+                .with_style(|s| s.width_percent(100.0)),
+        );
+    }
+
+    // SplitView ratio override
+    if node.supports_split_ratio_override() {
+        let ratio_ov = ov.and_then(|o| o.split_ratio);
+        let eff_ratio = node.effective_split_ratio(class).unwrap_or(0.5);
+        let ratio_num = cache
+            .borrow_mut()
+            .number_state("__bp_split_ratio__", eff_ratio);
+        let mut ratio_row = vec![
+            label("Split Ratio")
+                .typography(small)
+                .color(tc.text_secondary)
+                .build(),
+            spacer().into(),
+            widgets::number_input(&ratio_num)
+                .range(0.05, 0.95)
+                .step(0.05)
+                .precision(2)
+                .on_change({
+                    let doc_c = doc.clone();
+                    let id = node_id.clone();
+                    move |val: f32| {
+                        doc_c.update_node(&id, move |n| {
+                            n.edit_responsive_override(class, |o| {
+                                o.split_ratio = Some(val.clamp(0.05, 0.95));
+                            });
+                        });
+                    }
+                })
+                .build()
+                .with_style(|s| s.width(76.0)),
+        ];
+        if ratio_ov.is_some() {
+            let doc_c = doc.clone();
+            let id = node_id.clone();
+            ratio_row.push(
+                close_icon_btn("Clear responsive split ratio", theme).on_click_event(move |_| {
+                    doc_c.update_node(&id, move |n| {
+                        n.edit_responsive_override(class, |o| o.split_ratio = None);
+                    });
+                    EventResult::Consume
+                }),
+            );
+        }
+        out.push(
+            hstack(ratio_row)
+                .gap(Space::Xs)
+                .align(LuminaAlignItems::Center)
+                .build()
+                .with_style(|s| s.width_percent(100.0)),
+        );
+    }
+
+    out
 }
 
 /// Builds the Presentation section controls for the Screen Inspector (§1.14).
@@ -3433,6 +4610,8 @@ struct DocRef {
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     project_file: Option<Rc<RefCell<crate::project_file::ProjectFile>>>,
     on_open_icon_browser: Option<Rc<dyn Fn()>>,
+    /// Active breakpoint editing scope for style editors (`None` = Base / All sizes, §1.10).
+    style_scope: Option<ResponsiveSizeClass>,
 }
 
 impl DocRef {
@@ -3457,6 +4636,16 @@ impl DocRef {
             {
                 f(node);
             }
+        });
+    }
+
+    /// Edits the active style target of widget `id`: base `node.style` when
+    /// `style_scope` is `None`, or `node.responsive[class].style` when scoped (§1.10).
+    fn update_style(&self, id: &str, f: impl FnOnce(&mut NodeStyle) + 'static) {
+        let scope = self.style_scope;
+        self.update_node(id, move |node| match scope {
+            None => f(&mut node.style),
+            Some(class) => node.edit_responsive_override(class, |ov| f(&mut ov.style)),
         });
     }
 
@@ -4466,8 +5655,8 @@ fn slider_row(
                 let doc = doc.clone();
                 let id = node_id.to_string();
                 move |_| {
-                    doc.update_node(&id, move |node| {
-                        updater(&mut node.style, None);
+                    doc.update_style(&id, move |style| {
+                        updater(style, None);
                     });
                     EventResult::Consume
                 }
@@ -4487,8 +5676,8 @@ fn slider_row(
             let doc = doc.clone();
             let id = node_id.to_string();
             move |val: f32| {
-                doc.update_node(&id, move |node| {
-                    updater(&mut node.style, Some(val));
+                doc.update_style(&id, move |style| {
+                    updater(style, Some(val));
                 });
             }
         })
@@ -4508,8 +5697,8 @@ fn slider_row(
             let id = node_id.to_string();
             move |val: f32| {
                 let val = val.clamp(bounds.min, bounds.max);
-                doc.update_node(&id, move |node| {
-                    updater(&mut node.style, Some(val));
+                doc.update_style(&id, move |style| {
+                    updater(style, Some(val));
                 });
             }
         })
@@ -4580,7 +5769,7 @@ fn dimension_editor(
                     };
                     let dim = dim_fn(v);
                     let id = id.clone();
-                    doc.update_node(&id, move |node| updater(&mut node.style, dim));
+                    doc.update_style(&id, move |style| updater(style, dim));
                 }
             })
         };
@@ -4591,7 +5780,7 @@ fn dimension_editor(
             let id = node_id.to_string();
             move || {
                 let id = id.clone();
-                doc.update_node(&id, move |node| updater(&mut node.style, None));
+                doc.update_style(&id, move |style| updater(style, None));
             }
         }),
         select_option("Auto").on_select({
@@ -4599,8 +5788,8 @@ fn dimension_editor(
             let id = node_id.to_string();
             move || {
                 let id = id.clone();
-                doc.update_node(&id, move |node| {
-                    updater(&mut node.style, Some(Dimension::Auto));
+                doc.update_style(&id, move |style| {
+                    updater(style, Some(Dimension::Auto));
                 });
             }
         }),
@@ -4630,7 +5819,7 @@ fn dimension_editor(
                         3 => Some(Dimension::Percent(val)),
                         _ => return,
                     };
-                    doc.update_node(&id, move |node| updater(&mut node.style, dim));
+                    doc.update_style(&id, move |style| updater(style, dim));
                 }
             })
             .build()
@@ -4710,9 +5899,9 @@ fn edges_editor(
                             .map(|s| s.get_untracked())
                             .unwrap_or(0.0);
                         drop(c);
-                        doc.update_node(&id, move |node| {
+                        doc.update_style(&id, move |style| {
                             updater(
-                                &mut node.style,
+                                style,
                                 Some(Edges::Individual {
                                     top: t,
                                     right: r,
@@ -4765,9 +5954,9 @@ fn edges_editor(
                         .get(&format!("__edges_{label_t}_0__"))
                         .map(|s| s.get_untracked())
                         .unwrap_or(0.0);
-                    doc.update_node(&id, move |node| {
+                    doc.update_style(&id, move |style| {
                         updater(
-                            &mut node.style,
+                            style,
                             if v.abs() < 0.001 {
                                 None
                             } else {
@@ -4792,9 +5981,9 @@ fn edges_editor(
                 let doc = doc.clone();
                 let id = node_id.to_string();
                 move |val: f32| {
-                    doc.update_node(&id, move |node| {
+                    doc.update_style(&id, move |style| {
                         updater(
-                            &mut node.style,
+                            style,
                             if val.abs() < 0.001 {
                                 None
                             } else {
@@ -4815,9 +6004,9 @@ fn edges_editor(
                 let id = node_id.to_string();
                 let v = top;
                 move |_| {
-                    doc.update_node(&id, move |node| {
+                    doc.update_style(&id, move |style| {
                         updater(
-                            &mut node.style,
+                            style,
                             Some(Edges::Individual {
                                 top: v,
                                 right: v,
@@ -4869,8 +6058,8 @@ fn color_editor(
             let id = node_id.to_string();
             move |color: Color| {
                 let cv = ColorValue::from_color(color);
-                doc.update_node(&id, move |node| {
-                    updater(&mut node.style, Some(cv.clone()));
+                doc.update_style(&id, move |style| {
+                    updater(style, Some(cv.clone()));
                 });
             }
         })
@@ -4895,7 +6084,7 @@ fn color_editor(
                 let doc = doc.clone();
                 let id = node_id.to_string();
                 move |_| {
-                    doc.update_node(&id, move |node| updater(&mut node.style, None));
+                    doc.update_style(&id, move |style| updater(style, None));
                     EventResult::Consume
                 }
             });
@@ -5105,7 +6294,7 @@ fn make_enum_options<T: Copy + 'static>(
         let id = node_id.to_string();
         move || {
             let id = id.clone();
-            doc.update_node(&id, move |node| updater(&mut node.style, None));
+            doc.update_style(&id, move |style| updater(style, None));
         }
     })];
     for &(name, value) in variants {
@@ -5114,7 +6303,7 @@ fn make_enum_options<T: Copy + 'static>(
             let id = node_id.to_string();
             move || {
                 let id = id.clone();
-                doc.update_node(&id, move |node| updater(&mut node.style, Some(value)));
+                doc.update_style(&id, move |style| updater(style, Some(value)));
             }
         }));
     }
@@ -5152,7 +6341,7 @@ fn material_picker_row(
         let id = node_id.to_string();
         move || {
             let id = id.clone();
-            doc.update_node(&id, |n| n.style.material = None);
+            doc.update_style(&id, |s| s.material = None);
         }
     }));
 
@@ -5169,8 +6358,8 @@ fn material_picker_row(
             move || {
                 let id = id.clone();
                 let mat_name = mat_name.clone();
-                doc.update_node(&id, move |n| {
-                    n.style.material = Some(MaterialRef::Named(mat_name));
+                doc.update_style(&id, move |s| {
+                    s.material = Some(MaterialRef::Named(mat_name));
                 });
             }
         }));
@@ -5187,8 +6376,8 @@ fn material_picker_row(
             let id = node_id.to_string();
             move || {
                 let id = id.clone();
-                doc.update_node(&id, move |n| {
-                    n.style.material = Some(MaterialRef::Preset(preset));
+                doc.update_style(&id, move |s| {
+                    s.material = Some(MaterialRef::Preset(preset));
                 });
             }
         }));
@@ -5258,8 +6447,8 @@ fn material_picker_row(
                                     config: cfg.clone(),
                                     base_preset,
                                 };
-                                doc.update_node(&id, move |n| {
-                                    n.style.material = Some(MaterialRef::Inline(Box::new(def)));
+                                doc.update_style(&id, move |s| {
+                                    s.material = Some(MaterialRef::Inline(Box::new(def)));
                                 });
                             }),
                     );
@@ -5473,8 +6662,8 @@ fn build_style_editors(
                     let doc = doc.clone();
                     let id = node_id.to_string();
                     move |_| {
-                        doc.update_node(&id, move |node| {
-                            node.style.corner_radius = if is_full_radius {
+                        doc.update_style(&id, move |s| {
+                            s.corner_radius = if is_full_radius {
                                 None
                             } else {
                                 Some(full_radius)
@@ -5608,8 +6797,8 @@ fn build_style_editors(
                             let doc = doc.clone();
                             let id = node_id.to_string();
                             move |val: f32| {
-                                doc.update_node(&id, move |node| {
-                                    node.style.font_size = if (val - tier_size).abs() < 0.001 {
+                                doc.update_style(&id, move |s| {
+                                    s.font_size = if (val - tier_size).abs() < 0.001 {
                                         None
                                     } else {
                                         Some(val)
@@ -5738,8 +6927,8 @@ fn build_style_editors(
                         let id = node_id.to_string();
                         let new_val = !disabled_val;
                         move |_| {
-                            doc.update_node(&id, move |node| {
-                                node.style.disabled = if new_val { Some(true) } else { None };
+                            doc.update_style(&id, move |s| {
+                                s.disabled = if new_val { Some(true) } else { None };
                             });
                             EventResult::Consume
                         }
@@ -9051,6 +10240,7 @@ mod tests {
                 assets_revision: Signal::new(0),
                 project_file: None,
                 on_open_icon_browser: None,
+                style_scope: None,
             }
         }
 
@@ -10243,5 +11433,63 @@ mod tests {
             None
         );
         assert_eq!(validate(&inspecting.project.get_untracked()), Ok(()));
+    }
+
+    #[test]
+    fn inspector_breakpoint_scope_edits_responsive_overrides_without_touching_base() {
+        let inspecting = Inspecting::new(Widget::HStack { gap: Some(16.0) });
+
+        // Prime the inspector cache for this node, then switch breakpoint scope to Compact
+        // and expand Visual so the Full corner radius button is visible.
+        let _ = inspecting.inspector.build();
+        inspecting
+            .inspector
+            .active_breakpoint_scope
+            .set(Some(ResponsiveSizeClass::Compact));
+        inspecting.inspector.expanded_style_sections.update(|s| {
+            s.insert("Visual");
+        });
+
+        let click_key = |key: &str| {
+            let root = View::new()
+                .style(Style::new().width(320.0).height(4000.0))
+                .child(inspecting.inspector.build());
+            let mut tree = ViewTree::new(root).expect("inspector view");
+            tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+                .expect("layout");
+            let vid = tree.find_view_by_key(key).expect(key);
+            let b = tree.get_bounds(vid).expect("bounds");
+            let cx = b.x + b.width * 0.5;
+            let cy = b.y + b.height * 0.5;
+            let mut ctx = InteractionContext::new();
+            let click = PointerEvent::new(cx, cy);
+            tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+            tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+        };
+
+        click_key("inspector-bp-dir-vertical");
+        click_key("inspector-bp-vis-hide");
+        click_key("style-corner-radius-full");
+
+        let proj = inspecting.project.get_untracked();
+        let node = &proj.screens[0].root.children[0];
+        // Base properties remain completely untouched
+        assert_eq!(node.widget, Widget::HStack { gap: Some(16.0) });
+        assert!(!node.hidden);
+        assert_eq!(node.style.corner_radius, None);
+
+        // Compact override holds all three edits
+        let ov = node
+            .responsive_override(ResponsiveSizeClass::Compact)
+            .expect("compact override");
+        assert_eq!(ov.direction, Some(StackDirection::Vertical));
+        assert_eq!(ov.hidden, Some(true));
+        assert!(ov.style.corner_radius.is_some());
+
+        // Clear removes the entire Compact override cleanly
+        click_key("inspector-bp-clear-override");
+        let proj_after = inspecting.project.get_untracked();
+        let node_after = &proj_after.screens[0].root.children[0];
+        assert!(!node_after.has_responsive_overrides());
     }
 }

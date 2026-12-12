@@ -31,6 +31,19 @@ const CALL_WIDTH: usize = 60;
 /// One indentation step.
 const STEP: usize = 4;
 
+/// A statement inside [`Expr::StmtsBlock`] (§1.10 responsive codegen).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum BlockStmt {
+    /// Pre-formatted statement text (may span lines).
+    Raw(String),
+    /// `let <name> = <value>;`.
+    Let { name: String, value: Expr },
+    /// `<expr>;`.
+    Expr(Expr),
+    /// `if <cond> { <body...> }`.
+    If { cond: String, body: Vec<BlockStmt> },
+}
+
 /// A Rust expression in the shapes the widget emitter produces.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Expr {
@@ -48,6 +61,17 @@ pub(super) enum Expr {
     /// `{ stmt; stmt; tail }` — the capture block an event closure needs.
     /// Always printed across lines, which is what makes it block-like.
     Block { stmts: Vec<String>, tail: Box<Expr> },
+    /// `{ stmt; ... tail }` with structured statements (lets, ifs, pushes).
+    StmtsBlock {
+        stmts: Vec<BlockStmt>,
+        tail: Box<Expr>,
+    },
+    /// `if cond { then_branch } else { else_branch }`.
+    IfElse {
+        cond: String,
+        then_branch: Box<Expr>,
+        else_branch: Box<Expr>,
+    },
     /// `move |args| body`.
     Closure { params: String, body: Box<Expr> },
     /// `match scrutinee { Pattern => body, ... }` — emitted for stateful nodes (§1.16).
@@ -124,7 +148,10 @@ impl Expr {
                 }
                 Some(out)
             }
-            Expr::Block { .. } | Expr::Match { .. } => None,
+            Expr::Block { .. }
+            | Expr::StmtsBlock { .. }
+            | Expr::IfElse { .. }
+            | Expr::Match { .. } => None,
             Expr::Closure { params, body } => Some(format!("{params} {}", body.flat()?)),
         }
     }
@@ -134,7 +161,12 @@ impl Expr {
     /// willing to leave hanging off the opening line.
     fn overflows(&self) -> bool {
         match self {
-            Expr::Block { .. } | Expr::Match { .. } | Expr::Vector(_) | Expr::Slice(_) => true,
+            Expr::Block { .. }
+            | Expr::StmtsBlock { .. }
+            | Expr::IfElse { .. }
+            | Expr::Match { .. }
+            | Expr::Vector(_)
+            | Expr::Slice(_) => true,
             // A closure body can always be wrapped in braces, so a closure can
             // always hang off the line that opens it.
             Expr::Closure { .. } => true,
@@ -173,6 +205,33 @@ impl Expr {
                 out.push('}');
                 out
             }
+            Expr::StmtsBlock { stmts, tail } => {
+                let body_indent = indent + STEP;
+                let mut out = String::from("{\n");
+                for stmt in stmts {
+                    render_block_stmt(stmt, body_indent, &mut out);
+                }
+                out.push_str(&pad(body_indent));
+                out.push_str(&tail.render(body_indent));
+                out.push('\n');
+                out.push_str(&pad(indent));
+                out.push('}');
+                out
+            }
+            Expr::IfElse {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                let body_indent = indent + STEP;
+                let body_pad = pad(body_indent);
+                let p = pad(indent);
+                format!(
+                    "if {cond} {{\n{body_pad}{}\n{p}}} else {{\n{body_pad}{}\n{p}}}",
+                    then_branch.render(body_indent),
+                    else_branch.render(body_indent),
+                )
+            }
             Expr::Closure { body, .. } if matches!(**body, Expr::Block { .. }) => {
                 self.render_overflowed(indent)
             }
@@ -185,7 +244,13 @@ impl Expr {
                 let arm_pad = pad(arm_indent);
                 let mut out = format!("match {scrutinee} {{\n");
                 for (pat, body) in arms {
-                    if matches!(body, Expr::Block { .. } | Expr::Match { .. }) {
+                    if matches!(
+                        body,
+                        Expr::Block { .. }
+                            | Expr::StmtsBlock { .. }
+                            | Expr::IfElse { .. }
+                            | Expr::Match { .. }
+                    ) {
                         out.push_str(&arm_pad);
                         out.push_str(pat);
                         out.push_str(" => ");
@@ -239,6 +304,51 @@ impl Expr {
             Expr::Vector(items) => broken_args("vec!", "[", "]", items, indent),
             Expr::Slice(items) => broken_args("&", "[", "]", items, indent),
             other => other.render(indent),
+        }
+    }
+}
+
+fn render_block_stmt(stmt: &BlockStmt, indent: usize, out: &mut String) {
+    let p = pad(indent);
+    match stmt {
+        BlockStmt::Raw(text) => {
+            for line in text.lines() {
+                out.push_str(&p);
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        BlockStmt::Let { name, value } => {
+            let prefix = format!("let {name} = ");
+            if let Some(flat) = value.flat()
+                && indent + prefix.len() + flat.len() < MAX_WIDTH
+            {
+                out.push_str(&p);
+                out.push_str(&prefix);
+                out.push_str(&flat);
+                out.push_str(";\n");
+            } else {
+                out.push_str(&p);
+                out.push_str(&prefix);
+                out.push_str(&value.render_overflowed(indent));
+                out.push_str(";\n");
+            }
+        }
+        BlockStmt::Expr(expr) => {
+            out.push_str(&p);
+            out.push_str(&expr.render(indent));
+            out.push_str(";\n");
+        }
+        BlockStmt::If { cond, body } => {
+            out.push_str(&p);
+            out.push_str("if ");
+            out.push_str(cond);
+            out.push_str(" {\n");
+            for inner in body {
+                render_block_stmt(inner, indent + STEP, out);
+            }
+            out.push_str(&p);
+            out.push_str("}\n");
         }
     }
 }
@@ -323,7 +433,12 @@ fn overflow_last(
         prefix.push_str(", ");
     }
     let body = last.render_overflowed(indent);
-    (hangs(&body) && fits_opening(indent, &prefix, &body, CALL_WIDTH))
+    let budget = if rest.is_empty() && body.contains('\n') {
+        MAX_WIDTH
+    } else {
+        CALL_WIDTH
+    };
+    (hangs(&body) && fits_opening(indent, &prefix, &body, budget))
         .then(|| format!("{prefix}{body}{close}"))
 }
 

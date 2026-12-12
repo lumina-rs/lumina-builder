@@ -1500,6 +1500,54 @@ impl NodeStyle {
         *self == Self::default()
     }
 
+    /// Returns a copy of `self` with every `Some(...)` field from `override_style`
+    /// layered on top.
+    pub fn merged_with(&self, override_style: &NodeStyle) -> NodeStyle {
+        NodeStyle {
+            width: override_style.width.or(self.width),
+            height: override_style.height.or(self.height),
+            min_width: override_style.min_width.or(self.min_width),
+            min_height: override_style.min_height.or(self.min_height),
+            max_width: override_style.max_width.or(self.max_width),
+            max_height: override_style.max_height.or(self.max_height),
+            padding: override_style
+                .padding
+                .clone()
+                .or_else(|| self.padding.clone()),
+            margin: override_style
+                .margin
+                .clone()
+                .or_else(|| self.margin.clone()),
+            flex_grow: override_style.flex_grow.or(self.flex_grow),
+            flex_shrink: override_style.flex_shrink.or(self.flex_shrink),
+            background: override_style
+                .background
+                .clone()
+                .or_else(|| self.background.clone()),
+            corner_radius: override_style.corner_radius.or(self.corner_radius),
+            border_width: override_style.border_width.or(self.border_width),
+            border_color: override_style
+                .border_color
+                .clone()
+                .or_else(|| self.border_color.clone()),
+            opacity: override_style.opacity.or(self.opacity),
+            material: override_style
+                .material
+                .clone()
+                .or_else(|| self.material.clone()),
+            text_tier: override_style.text_tier.or(self.text_tier),
+            font_size: override_style.font_size.or(self.font_size),
+            text_color: override_style
+                .text_color
+                .clone()
+                .or_else(|| self.text_color.clone()),
+            font_weight: override_style.font_weight.or(self.font_weight),
+            align_items: override_style.align_items.or(self.align_items),
+            justify_content: override_style.justify_content.or(self.justify_content),
+            disabled: override_style.disabled.or(self.disabled),
+        }
+    }
+
     // Dimension setters — used by the inspector's dimension editor loop.
     pub fn set_width(&mut self, v: Option<Dimension>) {
         self.width = v;
@@ -2491,6 +2539,403 @@ pub struct WidgetNode {
     /// implicit `Default` state.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub states: BTreeMap<String, WidgetNode>,
+
+    /// Per-size-class sparse responsive overrides (`Compact` / `Regular` /
+    /// `Expanded`, §1.10). Layered on top of this node's base properties.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub responsive: BTreeMap<ResponsiveSizeClass, ResponsiveOverride>,
+}
+
+// =============================================================================
+// Responsive Breakpoints, Overrides & Artboards (§1.10)
+// =============================================================================
+
+/// Horizontal viewport size class aligned with `lumina_ui::SizeClass` (§1.10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ResponsiveSizeClass {
+    /// Narrow viewport (phone portrait, narrow window). Below `compact` px.
+    Compact,
+    /// Medium viewport (tablet, half-screen, standard desktop). `compact..expanded`.
+    Regular,
+    /// Wide viewport (full desktop). At or above `expanded` px.
+    Expanded,
+}
+
+impl ResponsiveSizeClass {
+    /// All three size classes in ascending width order.
+    pub const ALL: [Self; 3] = [Self::Compact, Self::Regular, Self::Expanded];
+
+    /// Human-readable label shown in the Inspector, Canvas, and Preview.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Compact => "Compact",
+            Self::Regular => "Regular",
+            Self::Expanded => "Expanded",
+        }
+    }
+
+    /// Short compact badge label for narrow pills and layers badges.
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Compact => "Compact",
+            Self::Regular => "Regular",
+            Self::Expanded => "Expanded",
+        }
+    }
+
+    /// Rust `lumina_ui::SizeClass` variant path emitted by codegen.
+    pub fn rust_variant(self) -> &'static str {
+        match self {
+            Self::Compact => "SizeClass::Compact",
+            Self::Regular => "SizeClass::Regular",
+            Self::Expanded => "SizeClass::Expanded",
+        }
+    }
+
+    /// Converts to `lumina_ui::SizeClass`.
+    pub fn to_lumina_size_class(self) -> lumina_ui::SizeClass {
+        match self {
+            Self::Compact => lumina_ui::SizeClass::Compact,
+            Self::Regular => lumina_ui::SizeClass::Regular,
+            Self::Expanded => lumina_ui::SizeClass::Expanded,
+        }
+    }
+}
+
+/// Project-level responsive breakpoint thresholds in logical pixels (§1.10).
+///
+/// Mirrors `lumina_ui::Breakpoints` (`compact: 600.0`, `expanded: 1024.0`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ProjectBreakpoints {
+    /// Width strictly below which layout is [`ResponsiveSizeClass::Compact`].
+    #[serde(default = "default_compact_breakpoint")]
+    pub compact: f32,
+    /// Width at or above which layout is [`ResponsiveSizeClass::Expanded`].
+    #[serde(default = "default_expanded_breakpoint")]
+    pub expanded: f32,
+}
+
+fn default_compact_breakpoint() -> f32 {
+    ProjectBreakpoints::DEFAULT_COMPACT
+}
+
+fn default_expanded_breakpoint() -> f32 {
+    ProjectBreakpoints::DEFAULT_EXPANDED
+}
+
+impl Default for ProjectBreakpoints {
+    fn default() -> Self {
+        Self {
+            compact: Self::DEFAULT_COMPACT,
+            expanded: Self::DEFAULT_EXPANDED,
+        }
+    }
+}
+
+impl ProjectBreakpoints {
+    /// Default `Compact` upper threshold (matches `lumina_ui::Breakpoints::default()`).
+    pub const DEFAULT_COMPACT: f32 = 600.0;
+    /// Default `Expanded` lower threshold (matches `lumina_ui::Breakpoints::default()`).
+    pub const DEFAULT_EXPANDED: f32 = 1024.0;
+
+    /// Returns `true` when thresholds equal `lumina-ui`'s built-in defaults (600 / 1024).
+    pub fn is_default(&self) -> bool {
+        (self.compact - Self::DEFAULT_COMPACT).abs() <= f32::EPSILON
+            && (self.expanded - Self::DEFAULT_EXPANDED).abs() <= f32::EPSILON
+    }
+
+    /// Classifies a logical viewport width into its [`ResponsiveSizeClass`].
+    pub fn classify(&self, width: f32) -> ResponsiveSizeClass {
+        if width < self.compact {
+            ResponsiveSizeClass::Compact
+        } else if width >= self.expanded {
+            ResponsiveSizeClass::Expanded
+        } else {
+            ResponsiveSizeClass::Regular
+        }
+    }
+
+    /// Human-readable pixel range label for `class` (e.g. `"< 600px"`).
+    pub fn range_label(&self, class: ResponsiveSizeClass) -> String {
+        let c = self.compact.round() as i32;
+        let e = self.expanded.round() as i32;
+        match class {
+            ResponsiveSizeClass::Compact => format!("< {c}px"),
+            ResponsiveSizeClass::Regular => format!("{c}\u{2013}{}px", e.saturating_sub(1)),
+            ResponsiveSizeClass::Expanded => format!("\u{2265} {e}px"),
+        }
+    }
+}
+
+/// Stack / container orientation override for responsive layouts (§1.10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StackDirection {
+    Vertical,
+    Horizontal,
+}
+
+impl StackDirection {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Vertical => "Vertical",
+            Self::Horizontal => "Horizontal",
+        }
+    }
+}
+
+/// Sparse per-size-class overrides applied on top of a [`WidgetNode`]'s base properties (§1.10).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ResponsiveOverride {
+    /// Override visibility at this size class (`Some(true)` hides, `Some(false)` forces visible).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
+    /// Override layout axis (`VStack` ↔ `HStack`, or `vertical` on `SplitView` / `Divider`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<StackDirection>,
+    /// Override stack gap (`VStack` / `HStack`) in logical pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap: Option<f32>,
+    /// Override `SplitView` split ratio (0.0–1.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_ratio: Option<f32>,
+    /// Sparse `NodeStyle` fields overriding the base style at this size class.
+    #[serde(default, skip_serializing_if = "NodeStyle::is_empty")]
+    pub style: NodeStyle,
+}
+
+impl ResponsiveOverride {
+    /// Returns `true` when no field in this override is set.
+    pub fn is_empty(&self) -> bool {
+        self.hidden.is_none()
+            && self.direction.is_none()
+            && self.gap.is_none()
+            && self.split_ratio.is_none()
+            && self.style.is_empty()
+    }
+
+    /// Returns `true` when any structural layout property (`direction`, `gap`, `split_ratio`) is overridden.
+    pub fn has_layout_override(&self) -> bool {
+        self.direction.is_some() || self.gap.is_some() || self.split_ratio.is_some()
+    }
+}
+
+/// Category for built-in and custom device artboard presets (§1.10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DeviceCategory {
+    Phone,
+    Tablet,
+    Desktop,
+    Custom,
+}
+
+impl DeviceCategory {
+    pub const BUILTIN: [Self; 3] = [Self::Phone, Self::Tablet, Self::Desktop];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Phone => "Phone",
+            Self::Tablet => "Tablet",
+            Self::Desktop => "Desktop",
+            Self::Custom => "Custom",
+        }
+    }
+}
+
+/// A built-in device viewport preset in logical points (§1.10).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DevicePreset {
+    pub name: &'static str,
+    pub category: DeviceCategory,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// The three quick-access artboard size presets shown directly in the Inspector.
+pub const QUICK_SCREEN_PRESETS: &[DevicePreset] = &[
+    DevicePreset {
+        name: "Desktop",
+        category: DeviceCategory::Desktop,
+        width: 880.0,
+        height: 620.0,
+    },
+    DevicePreset {
+        name: "Wide",
+        category: DeviceCategory::Desktop,
+        width: 1280.0,
+        height: 800.0,
+    },
+    DevicePreset {
+        name: "Mobile",
+        category: DeviceCategory::Phone,
+        width: 390.0,
+        height: 844.0,
+    },
+];
+
+/// Full catalog of built-in device presets organized by category (§1.10).
+pub const DEVICE_PRESETS: &[DevicePreset] = &[
+    // Phone
+    DevicePreset {
+        name: "Mobile",
+        category: DeviceCategory::Phone,
+        width: 390.0,
+        height: 844.0,
+    },
+    DevicePreset {
+        name: "iPhone 16",
+        category: DeviceCategory::Phone,
+        width: 393.0,
+        height: 852.0,
+    },
+    DevicePreset {
+        name: "iPhone 16 Pro Max",
+        category: DeviceCategory::Phone,
+        width: 440.0,
+        height: 956.0,
+    },
+    DevicePreset {
+        name: "Pixel 9",
+        category: DeviceCategory::Phone,
+        width: 412.0,
+        height: 924.0,
+    },
+    DevicePreset {
+        name: "Galaxy S25",
+        category: DeviceCategory::Phone,
+        width: 360.0,
+        height: 780.0,
+    },
+    // Tablet
+    DevicePreset {
+        name: "Pixel Tablet",
+        category: DeviceCategory::Tablet,
+        width: 800.0,
+        height: 1280.0,
+    },
+    DevicePreset {
+        name: "iPad",
+        category: DeviceCategory::Tablet,
+        width: 820.0,
+        height: 1180.0,
+    },
+    DevicePreset {
+        name: "iPad Pro 13\"",
+        category: DeviceCategory::Tablet,
+        width: 1032.0,
+        height: 1376.0,
+    },
+    // Desktop
+    DevicePreset {
+        name: "Desktop",
+        category: DeviceCategory::Desktop,
+        width: 880.0,
+        height: 620.0,
+    },
+    DevicePreset {
+        name: "Wide",
+        category: DeviceCategory::Desktop,
+        width: 1280.0,
+        height: 800.0,
+    },
+    DevicePreset {
+        name: "1366\u{00D7}768",
+        category: DeviceCategory::Desktop,
+        width: 1366.0,
+        height: 768.0,
+    },
+    DevicePreset {
+        name: "MacBook Air 13\"",
+        category: DeviceCategory::Desktop,
+        width: 1470.0,
+        height: 956.0,
+    },
+    DevicePreset {
+        name: "1920\u{00D7}1080",
+        category: DeviceCategory::Desktop,
+        width: 1920.0,
+        height: 1080.0,
+    },
+    DevicePreset {
+        name: "2560\u{00D7}1440",
+        category: DeviceCategory::Desktop,
+        width: 2560.0,
+        height: 1440.0,
+    },
+];
+
+/// User-defined custom device preset persisted per project (§1.10).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CustomPreset {
+    pub name: String,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// A named viewport artboard rendered on the Design canvas (§1.10).
+///
+/// Multiple artboards render the same active screen simultaneously at different
+/// dimensions, each resolving its own [`ResponsiveSizeClass`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Artboard {
+    /// Stable unique identifier for this artboard.
+    pub id: String,
+    /// Display name shown above the artboard frame (e.g. `"iPhone 16"`, `"Desktop"`).
+    pub name: String,
+    /// Viewport width in logical points.
+    pub width: f32,
+    /// Viewport height in logical points.
+    pub height: f32,
+    /// Optional subtle device bezel chrome around the artboard frame.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub show_bezel: bool,
+    /// Optional manually dragged `[x, y]` world position on the canvas.
+    /// `None` uses horizontal row auto-arrangement with `Project::artboard_gap`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<[f32; 2]>,
+}
+
+impl Artboard {
+    /// Creates a new artboard with a fresh unique ID.
+    pub fn new(name: impl Into<String>, width: f32, height: f32) -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.into(),
+            width,
+            height,
+            show_bezel: false,
+            position: None,
+        }
+    }
+
+    /// Creates an artboard from a built-in [`DevicePreset`].
+    pub fn from_preset(preset: &DevicePreset) -> Self {
+        let mut ab = Self::new(preset.name, preset.width, preset.height);
+        ab.show_bezel = preset.category == DeviceCategory::Phone;
+        ab
+    }
+
+    /// Swaps width and height (portrait ↔ landscape).
+    pub fn flip_orientation(&mut self) {
+        std::mem::swap(&mut self.width, &mut self.height);
+    }
+
+    /// Returns `true` when width exceeds height.
+    pub fn is_landscape(&self) -> bool {
+        self.width > self.height
+    }
+}
+
+/// Default horizontal gap between side-by-side artboards on the canvas (logical px).
+pub const DEFAULT_ARTBOARD_GAP: f32 = 64.0;
+
+fn default_artboard_gap() -> f32 {
+    DEFAULT_ARTBOARD_GAP
+}
+
+fn is_default_artboard_gap(v: &f32) -> bool {
+    (*v - DEFAULT_ARTBOARD_GAP).abs() <= f32::EPSILON
 }
 
 /// Rust strict and reserved keywords (2024 edition) disallowed as node state names.
@@ -2577,6 +3022,7 @@ impl WidgetNode {
             events: BTreeMap::new(),
             children: Vec::new(),
             states: BTreeMap::new(),
+            responsive: BTreeMap::new(),
         }
     }
 
@@ -2721,6 +3167,237 @@ impl WidgetNode {
         !self.states.is_empty()
     }
 
+    /// Returns `true` when this node defines at least one non-empty responsive override (§1.10).
+    pub fn has_responsive_overrides(&self) -> bool {
+        self.responsive.values().any(|ov| !ov.is_empty())
+    }
+
+    /// Returns `true` when this node has a non-empty responsive override for `class`.
+    pub fn has_override_for(&self, class: ResponsiveSizeClass) -> bool {
+        self.responsive.get(&class).is_some_and(|ov| !ov.is_empty())
+    }
+
+    /// Returns the responsive override for `class` if present and non-empty.
+    pub fn responsive_override(&self, class: ResponsiveSizeClass) -> Option<&ResponsiveOverride> {
+        self.responsive.get(&class).filter(|ov| !ov.is_empty())
+    }
+
+    /// Mutates the responsive override for `class`, inserting a default entry if
+    /// absent and pruning it automatically if the closure leaves it empty.
+    pub fn edit_responsive_override(
+        &mut self,
+        class: ResponsiveSizeClass,
+        f: impl FnOnce(&mut ResponsiveOverride),
+    ) {
+        let entry = self.responsive.entry(class).or_default();
+        f(entry);
+        if entry.is_empty() {
+            self.responsive.remove(&class);
+        }
+    }
+
+    /// Removes all responsive overrides for `class`.
+    pub fn clear_responsive_override(&mut self, class: ResponsiveSizeClass) {
+        self.responsive.remove(&class);
+    }
+
+    /// Builder helper to attach a responsive override for `class`.
+    pub fn with_responsive(mut self, class: ResponsiveSizeClass, ov: ResponsiveOverride) -> Self {
+        if !ov.is_empty() {
+            self.responsive.insert(class, ov);
+        }
+        self
+    }
+
+    /// Returns whether this node is hidden at `class`.
+    pub fn is_hidden_at(&self, class: ResponsiveSizeClass) -> bool {
+        self.responsive
+            .get(&class)
+            .and_then(|ov| ov.hidden)
+            .unwrap_or(self.hidden)
+    }
+
+    /// Returns `true` when visibility differs across at least two size classes.
+    pub fn visibility_varies_responsively(&self) -> bool {
+        let c = self.is_hidden_at(ResponsiveSizeClass::Compact);
+        let r = self.is_hidden_at(ResponsiveSizeClass::Regular);
+        let e = self.is_hidden_at(ResponsiveSizeClass::Expanded);
+        !(c == r && r == e)
+    }
+
+    /// Returns `true` when this node is hidden at all three size classes.
+    pub fn is_hidden_everywhere(&self) -> bool {
+        ResponsiveSizeClass::ALL
+            .iter()
+            .all(|&c| self.is_hidden_at(c))
+    }
+
+    /// Returns whether this node's widget supports a responsive axis override
+    /// (`VStack`, `HStack`, `SplitView`, or `Divider`).
+    pub fn supports_direction_override(&self) -> bool {
+        matches!(
+            self.widget,
+            Widget::VStack { .. }
+                | Widget::HStack { .. }
+                | Widget::SplitView { .. }
+                | Widget::Divider { .. }
+        )
+    }
+
+    /// Returns whether this node's widget supports a responsive gap override (`VStack`, `HStack`).
+    pub fn supports_gap_override(&self) -> bool {
+        matches!(self.widget, Widget::VStack { .. } | Widget::HStack { .. })
+    }
+
+    /// Returns whether this node's widget supports a responsive split ratio override (`SplitView`).
+    pub fn supports_split_ratio_override(&self) -> bool {
+        matches!(self.widget, Widget::SplitView { .. })
+    }
+
+    /// Base orientation of this widget when applicable.
+    pub fn base_direction(&self) -> Option<StackDirection> {
+        match self.widget {
+            Widget::VStack { .. } => Some(StackDirection::Vertical),
+            Widget::HStack { .. } => Some(StackDirection::Horizontal),
+            Widget::SplitView { vertical, .. } | Widget::Divider { vertical, .. } => {
+                Some(if vertical {
+                    StackDirection::Vertical
+                } else {
+                    StackDirection::Horizontal
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Effective orientation at `class` when applicable.
+    pub fn effective_direction(&self, class: ResponsiveSizeClass) -> Option<StackDirection> {
+        let base = self.base_direction()?;
+        Some(
+            self.responsive
+                .get(&class)
+                .and_then(|ov| ov.direction)
+                .unwrap_or(base),
+        )
+    }
+
+    /// Effective stack gap at `class` for `VStack` / `HStack`.
+    pub fn effective_gap(&self, class: ResponsiveSizeClass) -> Option<f32> {
+        let base = match self.widget {
+            Widget::VStack { gap } | Widget::HStack { gap } => gap,
+            _ => return None,
+        };
+        self.responsive.get(&class).and_then(|ov| ov.gap).or(base)
+    }
+
+    /// Effective split ratio at `class` for `SplitView`.
+    pub fn effective_split_ratio(&self, class: ResponsiveSizeClass) -> Option<f32> {
+        let base = match self.widget {
+            Widget::SplitView { ratio, .. } => ratio,
+            _ => return None,
+        };
+        Some(
+            self.responsive
+                .get(&class)
+                .and_then(|ov| ov.split_ratio)
+                .unwrap_or(base),
+        )
+    }
+
+    /// Effective [`NodeStyle`] at `class`, borrowing when no style override applies.
+    pub fn effective_style(&self, class: ResponsiveSizeClass) -> std::borrow::Cow<'_, NodeStyle> {
+        match self.responsive.get(&class) {
+            Some(ov) if !ov.style.is_empty() => {
+                std::borrow::Cow::Owned(self.style.merged_with(&ov.style))
+            }
+            _ => std::borrow::Cow::Borrowed(&self.style),
+        }
+    }
+
+    /// Effective [`Widget`] at `class`, borrowing when no layout override applies.
+    pub fn effective_widget(&self, class: ResponsiveSizeClass) -> std::borrow::Cow<'_, Widget> {
+        let Some(ov) = self.responsive.get(&class) else {
+            return std::borrow::Cow::Borrowed(&self.widget);
+        };
+        if !ov.has_layout_override() {
+            return std::borrow::Cow::Borrowed(&self.widget);
+        }
+        match &self.widget {
+            Widget::VStack { gap } => {
+                let eff_gap = ov.gap.or(*gap);
+                match ov.direction {
+                    Some(StackDirection::Horizontal) => {
+                        std::borrow::Cow::Owned(Widget::HStack { gap: eff_gap })
+                    }
+                    _ if ov.gap.is_some() => {
+                        std::borrow::Cow::Owned(Widget::VStack { gap: eff_gap })
+                    }
+                    _ => std::borrow::Cow::Borrowed(&self.widget),
+                }
+            }
+            Widget::HStack { gap } => {
+                let eff_gap = ov.gap.or(*gap);
+                match ov.direction {
+                    Some(StackDirection::Vertical) => {
+                        std::borrow::Cow::Owned(Widget::VStack { gap: eff_gap })
+                    }
+                    _ if ov.gap.is_some() => {
+                        std::borrow::Cow::Owned(Widget::HStack { gap: eff_gap })
+                    }
+                    _ => std::borrow::Cow::Borrowed(&self.widget),
+                }
+            }
+            Widget::SplitView { ratio, vertical } => {
+                let eff_ratio = ov.split_ratio.unwrap_or(*ratio);
+                let eff_vertical = match ov.direction {
+                    Some(StackDirection::Vertical) => true,
+                    Some(StackDirection::Horizontal) => false,
+                    None => *vertical,
+                };
+                std::borrow::Cow::Owned(Widget::SplitView {
+                    ratio: eff_ratio,
+                    vertical: eff_vertical,
+                })
+            }
+            Widget::Divider {
+                vertical,
+                thickness,
+                color,
+            } => {
+                let eff_vertical = match ov.direction {
+                    Some(StackDirection::Vertical) => true,
+                    Some(StackDirection::Horizontal) => false,
+                    None => *vertical,
+                };
+                if eff_vertical == *vertical {
+                    std::borrow::Cow::Borrowed(&self.widget)
+                } else {
+                    std::borrow::Cow::Owned(Widget::Divider {
+                        vertical: eff_vertical,
+                        thickness: *thickness,
+                        color: color.clone(),
+                    })
+                }
+            }
+            _ => std::borrow::Cow::Borrowed(&self.widget),
+        }
+    }
+
+    /// Returns `true` if this node or any descendant (including state variants)
+    /// carries at least one responsive override.
+    pub fn subtree_has_responsive_overrides(&self) -> bool {
+        if self.has_responsive_overrides() {
+            return true;
+        }
+        self.children
+            .iter()
+            .any(WidgetNode::subtree_has_responsive_overrides)
+            || self
+                .states
+                .values()
+                .any(WidgetNode::subtree_has_responsive_overrides)
+    }
+
     /// Resolves the active subtree for this node given `active_states` (mapping
     /// `owner_node_id -> state_name`). Returns `self` when the default state is active.
     pub fn resolve_active<'a>(
@@ -2753,6 +3430,7 @@ impl WidgetNode {
             || self.validation != other.validation
             || self.validation_trigger != other.validation_trigger
             || self.events != other.events
+            || self.responsive != other.responsive
             || self.children.len() != other.children.len()
         {
             return false;
@@ -3452,6 +4130,31 @@ pub struct Project {
     /// project directory when under it or absolute otherwise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub icon_dirs: Vec<String>,
+
+    /// Project-level responsive breakpoint thresholds (§1.10).
+    /// Defaults to `lumina-ui`'s 600 / 1024 logical px (`Compact` / `Regular` / `Expanded`).
+    #[serde(default, skip_serializing_if = "ProjectBreakpoints::is_default")]
+    pub breakpoints: ProjectBreakpoints,
+
+    /// Named canvas artboards rendered side-by-side for the active screen (§1.10).
+    /// Empty means single-artboard mode driven by each screen's own `width`/`height`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artboards: Vec<Artboard>,
+
+    /// Horizontal gap between auto-arranged artboards on the canvas (logical px, §1.10).
+    #[serde(
+        default = "default_artboard_gap",
+        skip_serializing_if = "is_default_artboard_gap"
+    )]
+    pub artboard_gap: f32,
+
+    /// Project-saved custom device presets (§1.10).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_presets: Vec<CustomPreset>,
+
+    /// Optional minimum window size `[width, height]` emitted via `.min_size(w, h)` on export (§1.10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_window_size: Option<[f32; 2]>,
 }
 
 /// Persisted Build & Distribute configuration stored on a `.lumina` project file.
@@ -3622,6 +4325,142 @@ impl Project {
             confirmation_guards: BTreeMap::new(),
             keyboard_shortcuts: Vec::new(),
             icon_dirs: Vec::new(),
+            breakpoints: ProjectBreakpoints::default(),
+            artboards: Vec::new(),
+            artboard_gap: DEFAULT_ARTBOARD_GAP,
+            custom_presets: Vec::new(),
+            min_window_size: None,
+        }
+    }
+
+    /// Returns `true` when any screen (or state variant) contains responsive overrides (§1.10).
+    pub fn has_responsive_overrides(&self) -> bool {
+        self.screens
+            .iter()
+            .any(|s| s.root.subtree_has_responsive_overrides())
+    }
+
+    /// Matches `(width, height)` against built-in [`DEVICE_PRESETS`] and `custom_presets`
+    /// (including rotated landscape orientation), returning the matching preset label.
+    pub fn match_preset_name(&self, width: f32, height: f32) -> Option<String> {
+        let eq = |a: f32, b: f32| (a - b).abs() < 1.0;
+        for preset in DEVICE_PRESETS {
+            if eq(width, preset.width) && eq(height, preset.height) {
+                return Some(preset.name.to_string());
+            }
+        }
+        for cp in &self.custom_presets {
+            if eq(width, cp.width) && eq(height, cp.height) {
+                return Some(cp.name.clone());
+            }
+        }
+        for preset in DEVICE_PRESETS {
+            if eq(width, preset.height)
+                && eq(height, preset.width)
+                && !eq(preset.width, preset.height)
+            {
+                return Some(format!("{} (Landscape)", preset.name));
+            }
+        }
+        for cp in &self.custom_presets {
+            if eq(width, cp.height) && eq(height, cp.width) && !eq(cp.width, cp.height) {
+                return Some(format!("{} (Landscape)", cp.name));
+            }
+        }
+        None
+    }
+
+    /// Returns the effective list of artboards to display on the canvas for `screen_idx`.
+    /// When `self.artboards` is empty, synthesizes a single primary artboard from the
+    /// screen's `width` and `height`.
+    pub fn effective_artboards(&self, screen_idx: usize) -> Vec<Artboard> {
+        if !self.artboards.is_empty() {
+            return self.artboards.clone();
+        }
+        let Some(screen) = self.screens.get(screen_idx) else {
+            return Vec::new();
+        };
+        let name = self
+            .match_preset_name(screen.width, screen.height)
+            .unwrap_or_else(|| screen.name.clone());
+        vec![Artboard {
+            id: "primary".to_string(),
+            name,
+            width: screen.width,
+            height: screen.height,
+            show_bezel: false,
+            position: None,
+        }]
+    }
+
+    /// Ensures `self.artboards` contains at least the primary artboard seeded from
+    /// `screen_idx`, before adding/duplicating/mutating multi-artboard entries.
+    pub fn materialize_artboards(&mut self, screen_idx: usize) {
+        if !self.artboards.is_empty() {
+            return;
+        }
+        if let Some(screen) = self.screens.get(screen_idx) {
+            let name = self
+                .match_preset_name(screen.width, screen.height)
+                .unwrap_or_else(|| screen.name.clone());
+            self.artboards
+                .push(Artboard::new(name, screen.width, screen.height));
+        }
+    }
+
+    /// Snaps a dragged artboard width to the nearest preset or breakpoint threshold
+    /// within `threshold` logical pixels, returning `(snapped_width, snap_label)`.
+    pub fn snap_artboard_width(&self, raw_w: f32, threshold: f32) -> (f32, Option<String>) {
+        let mut best: Option<(f32, f32, String)> = None;
+        let mut consider = |target: f32, label: String| {
+            let dist = (raw_w - target).abs();
+            if dist <= threshold && best.as_ref().is_none_or(|b| dist < b.0) {
+                best = Some((dist, target, label));
+            }
+        };
+        consider(
+            self.breakpoints.compact,
+            format!("Compact ({}px)", self.breakpoints.compact.round() as i32),
+        );
+        consider(
+            self.breakpoints.expanded,
+            format!("Expanded ({}px)", self.breakpoints.expanded.round() as i32),
+        );
+        for p in DEVICE_PRESETS {
+            consider(p.width, p.name.to_string());
+            consider(p.height, format!("{} (Landscape)", p.name));
+        }
+        for cp in &self.custom_presets {
+            consider(cp.width, cp.name.clone());
+            consider(cp.height, format!("{} (Landscape)", cp.name));
+        }
+        match best {
+            Some((_, w, lbl)) => (w, Some(lbl)),
+            None => (raw_w.round(), None),
+        }
+    }
+
+    /// Snaps a dragged artboard height to the nearest preset height within `threshold`
+    /// logical pixels, returning `(snapped_height, snap_label)`.
+    pub fn snap_artboard_height(&self, raw_h: f32, threshold: f32) -> (f32, Option<String>) {
+        let mut best: Option<(f32, f32, String)> = None;
+        let mut consider = |target: f32, label: String| {
+            let dist = (raw_h - target).abs();
+            if dist <= threshold && best.as_ref().is_none_or(|b| dist < b.0) {
+                best = Some((dist, target, label));
+            }
+        };
+        for p in DEVICE_PRESETS {
+            consider(p.height, p.name.to_string());
+            consider(p.width, format!("{} (Landscape)", p.name));
+        }
+        for cp in &self.custom_presets {
+            consider(cp.height, cp.name.clone());
+            consider(cp.width, format!("{} (Landscape)", cp.name));
+        }
+        match best {
+            Some((_, h, lbl)) => (h, Some(lbl)),
+            None => (raw_h.round(), None),
         }
     }
 
@@ -4994,6 +5833,11 @@ mod tests {
             confirmation_guards: BTreeMap::new(),
             keyboard_shortcuts: Vec::new(),
             icon_dirs: Vec::new(),
+            breakpoints: ProjectBreakpoints::default(),
+            artboards: Vec::new(),
+            artboard_gap: DEFAULT_ARTBOARD_GAP,
+            custom_presets: Vec::new(),
+            min_window_size: None,
         };
         // "Only" has is_start=false, but it's the first screen
         assert_eq!(project.start_screen().unwrap().name, "Only");
@@ -6004,5 +6848,106 @@ mod tests {
         for id in cloned_root.all_ids() {
             assert!(!orig_ids.contains(&id), "cloned ID {id} collided");
         }
+    }
+
+    #[test]
+    fn responsive_breakpoints_overrides_and_artboards_roundtrip() {
+        let bp = ProjectBreakpoints::default();
+        assert!(bp.is_default());
+        assert_eq!(bp.classify(390.0), ResponsiveSizeClass::Compact);
+        assert_eq!(bp.classify(599.9), ResponsiveSizeClass::Compact);
+        assert_eq!(bp.classify(600.0), ResponsiveSizeClass::Regular);
+        assert_eq!(bp.classify(880.0), ResponsiveSizeClass::Regular);
+        assert_eq!(bp.classify(1023.9), ResponsiveSizeClass::Regular);
+        assert_eq!(bp.classify(1024.0), ResponsiveSizeClass::Expanded);
+        assert_eq!(bp.classify(1280.0), ResponsiveSizeClass::Expanded);
+
+        // Default project omits all §1.10 keys for clean JSON
+        let clean = Project::new("Clean");
+        let clean_json = serde_json::to_string(&clean).unwrap();
+        assert!(!clean_json.contains("breakpoints"));
+        assert!(!clean_json.contains("artboards"));
+        assert!(!clean_json.contains("responsive"));
+
+        // Sparse responsive overrides resolve cleanly and prune when cleared
+        let mut row = WidgetNode::new(Widget::HStack { gap: Some(16.0) });
+        row.style.padding = Some(Edges::Uniform(24.0));
+        row.edit_responsive_override(ResponsiveSizeClass::Compact, |ov| {
+            ov.direction = Some(StackDirection::Vertical);
+            ov.gap = Some(8.0);
+            ov.style.padding = Some(Edges::Uniform(12.0));
+        });
+        assert!(row.has_responsive_overrides());
+        assert!(row.has_override_for(ResponsiveSizeClass::Compact));
+        assert!(!row.has_override_for(ResponsiveSizeClass::Expanded));
+        assert_eq!(
+            row.effective_widget(ResponsiveSizeClass::Compact).as_ref(),
+            &Widget::VStack { gap: Some(8.0) }
+        );
+        assert_eq!(
+            row.effective_widget(ResponsiveSizeClass::Regular).as_ref(),
+            &Widget::HStack { gap: Some(16.0) }
+        );
+        assert_eq!(
+            row.effective_style(ResponsiveSizeClass::Compact).padding,
+            Some(Edges::Uniform(12.0))
+        );
+        assert_eq!(
+            row.effective_style(ResponsiveSizeClass::Regular).padding,
+            Some(Edges::Uniform(24.0))
+        );
+
+        // Visibility varies responsively
+        let mut sidebar = WidgetNode::new(Widget::Label { text: "Nav".into() });
+        sidebar.edit_responsive_override(ResponsiveSizeClass::Compact, |ov| {
+            ov.hidden = Some(true);
+        });
+        assert!(sidebar.is_hidden_at(ResponsiveSizeClass::Compact));
+        assert!(!sidebar.is_hidden_at(ResponsiveSizeClass::Regular));
+        assert!(sidebar.visibility_varies_responsively());
+        assert!(!sidebar.is_hidden_everywhere());
+
+        // Pruning empty overrides keeps the map empty
+        sidebar.edit_responsive_override(ResponsiveSizeClass::Compact, |ov| {
+            ov.hidden = None;
+        });
+        assert!(!sidebar.has_responsive_overrides());
+
+        // Multi-artboards, custom presets, custom breakpoints, min window size round-trip
+        let mut proj = Project::new("ResponsiveApp");
+        proj.breakpoints = ProjectBreakpoints {
+            compact: 540.0,
+            expanded: 1120.0,
+        };
+        proj.min_window_size = Some([320.0, 480.0]);
+        proj.custom_presets.push(CustomPreset {
+            name: "Kiosk".into(),
+            width: 1080.0,
+            height: 1920.0,
+        });
+        proj.materialize_artboards(0);
+        proj.artboards
+            .push(Artboard::new("iPhone 16", 393.0, 852.0));
+        proj.screens[0].root.children.push(row);
+
+        let encoded = serde_json::to_string(&proj).unwrap();
+        let decoded: Project = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, proj);
+
+        // Preset matching + snapping to breakpoint & preset within 8px
+        assert_eq!(
+            proj.match_preset_name(852.0, 393.0).as_deref(),
+            Some("iPhone 16 (Landscape)")
+        );
+        assert_eq!(
+            proj.match_preset_name(1080.0, 1920.0).as_deref(),
+            Some("Kiosk")
+        );
+        let (snapped_bp, bp_lbl) = proj.snap_artboard_width(545.0, 8.0);
+        assert_eq!(snapped_bp, 540.0);
+        assert!(bp_lbl.unwrap().contains("Compact"));
+        let (snapped_dev, dev_lbl) = proj.snap_artboard_width(396.0, 8.0);
+        assert_eq!(snapped_dev, 393.0);
+        assert_eq!(dev_lbl.as_deref(), Some("iPhone 16"));
     }
 }

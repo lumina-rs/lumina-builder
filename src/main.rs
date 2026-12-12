@@ -313,6 +313,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 save_preferences(&appearance, &shared_settings);
             }
         })
+        .shortcut(
+            shortcuts::cycle_artboard_preset(),
+            "Cycle artboard size preset",
+            {
+                let canvas = ws.canvas.clone();
+                let mode = ws.mode.clone();
+                move || {
+                    if mode.get_untracked() == materials_view::WorkspaceMode::Screens {
+                        canvas.cycle_preset();
+                    }
+                }
+            },
+        )
+        .shortcut(
+            shortcuts::flip_artboard_orientation(),
+            "Flip artboard orientation",
+            {
+                let canvas = ws.canvas.clone();
+                let mode = ws.mode.clone();
+                move || {
+                    if mode.get_untracked() == materials_view::WorkspaceMode::Screens {
+                        canvas.flip_active_artboard_orientation();
+                    }
+                }
+            },
+        )
         .shortcut(shortcuts::increase_ui_size(), "Increase UI size", {
             let appearance = appearance.clone();
             let shared_settings = shared_settings.clone();

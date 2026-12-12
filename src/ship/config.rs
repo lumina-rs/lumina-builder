@@ -262,6 +262,7 @@ pub fn build_ship_config(
             universal_binary: project.ship.universal_binary,
             formats,
         },
+        build: Default::default(),
         icons: IconConfig::default(),
         macos,
         windows,
