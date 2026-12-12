@@ -1216,13 +1216,36 @@ fn emit_gradient_call(grad: &MaterialGradient) -> String {
     )
 }
 
-fn emit_border_calls(border: &MaterialBorder, out: &mut Vec<String>) {
+/// Returns `true` when `border` has identical width and color on all four edges
+/// (or has zero width on every edge).
+pub(crate) fn border_is_uniform(border: &MaterialBorder) -> bool {
+    if border.is_empty() {
+        return true;
+    }
     let uniform_w = border
         .widths
         .iter()
         .all(|&w| (w - border.widths[0]).abs() < 1e-4);
     let uniform_c = border.colors.iter().all(|&c| c == border.colors[0]);
-    if uniform_w && uniform_c {
+    uniform_w && uniform_c
+}
+
+/// Returns the index (`0=top, 1=right, 2=bottom, 3=left`) of the widest edge in
+/// `border`, breaking ties in clockwise order.
+pub(crate) fn prominent_border_edge(border: &MaterialBorder) -> usize {
+    let mut best_idx = 0;
+    let mut best_w = border.widths[0];
+    for (i, &w) in border.widths.iter().enumerate().skip(1) {
+        if w > best_w {
+            best_w = w;
+            best_idx = i;
+        }
+    }
+    best_idx
+}
+
+fn emit_border_calls(border: &MaterialBorder, out: &mut Vec<String>) {
+    if border_is_uniform(border) {
         out.push(format!(
             ".border({}, {})",
             fmt_f32(border.widths[0]),

@@ -28,10 +28,10 @@ use lumina_ui::{PresentExt, Radius, ScrollController, ScrollState, Tooltip};
 
 use crate::canvas::resolve_project_theme;
 use crate::description::{
-    AlignItems, Artboard, BadgeVariant, ButtonVariant, ColorValue, ConfirmationGuard, CustomPreset,
-    DEFAULT_ARTBOARD_GAP, DEFAULT_DRAWER_SIZE, DEVICE_PRESETS, DeviceCategory, Dimension,
-    DrawerEdgeKind, Edges, EventAction, FontWeight as DescFontWeight, GuardVariant, ImageFit,
-    JustifyContent, KeyboardShortcut, MaterialDef, MaterialPreset, MaterialRef, NavMode,
+    AlignItems, Artboard, BadgeVariant, BorderColors, ButtonVariant, ColorValue, ConfirmationGuard,
+    CustomPreset, DEFAULT_ARTBOARD_GAP, DEFAULT_DRAWER_SIZE, DEVICE_PRESETS, DeviceCategory,
+    Dimension, DrawerEdgeKind, Edges, EventAction, FontWeight as DescFontWeight, GuardVariant,
+    ImageFit, JustifyContent, KeyboardShortcut, MaterialDef, MaterialPreset, MaterialRef, NavMode,
     NavTransitionKind, NodeStyle, Project, ProjectBreakpoints, QUICK_SCREEN_PRESETS,
     RepeaterBinding, ResponsiveSizeClass, Screen, ScreenPresentation, SheetDetent, StackDirection,
     TableColumnDef, TextTier as DescTextTier, ToastActionConfig, ToastReaction, ToastVariant,
@@ -6672,6 +6672,250 @@ fn color_editor(
     vstack(vec![lbl, row]).gap(Space::Xs).build()
 }
 
+/// Border editor — uniform (`All`) or per-edge (`Top`, `Right`, `Bottom`, `Left`)
+/// widths and colors, matching the Materials workspace border controls.
+fn border_editor(
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    node_id: &str,
+    style: &NodeStyle,
+    theme: &dyn lumina_ui::theme::Theme,
+) -> View {
+    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
+    let tc = theme.colors();
+
+    let is_per_edge = matches!(style.border_width, Some(Edges::Individual { .. }))
+        || matches!(style.border_color, Some(BorderColors::Individual { .. }));
+
+    let make_pill = |label_text: &str, key: &str, active: bool, to_per_edge: bool| {
+        let variant = if active {
+            UiButtonVariant::Secondary
+        } else {
+            UiButtonVariant::Ghost
+        };
+        let doc_c = doc.clone();
+        let id = node_id.to_string();
+        widgets::button(label_text)
+            .key(key)
+            .variant(variant)
+            .size(ControlSize::Small)
+            .theme(theme)
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+            .on_click_event(move |_| {
+                doc_c.update_style(&id, move |s| {
+                    if to_per_edge {
+                        if !matches!(s.border_width, Some(Edges::Individual { .. })) {
+                            let v = s.border_width.as_ref().map_or(0.0, Edges::prominent_value);
+                            s.border_width = Some(Edges::Individual {
+                                top: v,
+                                right: v,
+                                bottom: v,
+                                left: v,
+                            });
+                        }
+                    } else {
+                        let idx = s.border_width.as_ref().map_or(0, Edges::prominent_index);
+                        let w = s.border_width.as_ref().map_or(0.0, Edges::prominent_value);
+                        s.border_width = if w > 0.0 {
+                            Some(Edges::Uniform(w))
+                        } else {
+                            None
+                        };
+                        let col = s
+                            .border_color
+                            .as_ref()
+                            .and_then(|bc| bc.edge(idx).or_else(|| bc.first_color()).cloned());
+                        s.border_color = col.map(BorderColors::Uniform);
+                    }
+                });
+                EventResult::Consume
+            })
+    };
+
+    let mode_bar = View::new()
+        .key("style-border-mode-bar")
+        .style(
+            Style::new()
+                .row()
+                .gap(Space::Px(2.0))
+                .padding(Space::Px(2.0))
+                .corner_radius(Radius::Md)
+                .background(tc.surface)
+                .border(1.0, tc.border.with_alpha(0.5)),
+        )
+        .children([
+            make_pill("All", "style-border-mode-all", !is_per_edge, false),
+            make_pill("Per Edge", "style-border-mode-per-edge", is_per_edge, true),
+        ]);
+
+    let mut header_children: Vec<View> = vec![
+        label("Border")
+            .typography(body)
+            .color(tc.text_secondary)
+            .build(),
+        spacer().into(),
+        mode_bar,
+    ];
+
+    if is_per_edge && (style.border_width.is_some() || style.border_color.is_some()) {
+        let doc_c = doc.clone();
+        let id = node_id.to_string();
+        header_children.push(
+            widgets::button("Clear")
+                .key("style-border-clear")
+                .variant(UiButtonVariant::Ghost)
+                .size(ControlSize::Small)
+                .theme(theme)
+                .build()
+                .on_click_event(move |_| {
+                    doc_c.update_style(&id, |s| {
+                        s.border_width = None;
+                        s.border_color = None;
+                    });
+                    EventResult::Consume
+                }),
+        );
+    }
+
+    let header = hstack(header_children)
+        .gap(Space::Xs)
+        .align(LuminaAlignItems::Center)
+        .build()
+        .with_style(|s| s.width_percent(100.0));
+
+    let mut rows = vec![header];
+
+    if is_per_edge {
+        let widths = style
+            .border_width
+            .as_ref()
+            .map_or([0.0; 4], Edges::to_array);
+        const EDGES: [(&str, &str); 4] = [
+            ("Top", "top"),
+            ("Right", "right"),
+            ("Bottom", "bottom"),
+            ("Left", "left"),
+        ];
+        for (i, (edge_label, side_slug)) in EDGES.into_iter().enumerate() {
+            let num_state = cache
+                .borrow_mut()
+                .number_state(&format!("__style_border_w_{i}__"), widths[i]);
+            let ni = widgets::number_input(&num_state)
+                .key(format!("style-border-{side_slug}-w"))
+                .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
+                .step(0.5)
+                .precision(1)
+                .on_change({
+                    let doc = doc.clone();
+                    let id = node_id.to_string();
+                    move |val: f32| {
+                        let clamped = val.clamp(NON_NEGATIVE.min, NON_NEGATIVE.max);
+                        doc.update_style(&id, move |s| {
+                            let mut arr = s.border_width.as_ref().map_or([0.0; 4], Edges::to_array);
+                            arr[i] = clamped;
+                            s.border_width = Some(Edges::Individual {
+                                top: arr[0],
+                                right: arr[1],
+                                bottom: arr[2],
+                                left: arr[3],
+                            });
+                        });
+                    }
+                })
+                .build()
+                .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+
+            let edge_color = style
+                .border_color
+                .as_ref()
+                .and_then(|bc| bc.edge(i))
+                .and_then(ColorValue::to_color)
+                .unwrap_or(tc.border);
+            let sw_key = format!("__style_border_c_{i}__");
+            let sw_state = cache.borrow_mut().swatch_state(&sw_key, edge_color);
+            let sw = widgets::color_swatch(&sw_state)
+                .key(format!("style-border-{side_slug}-color"))
+                .label(format!("{edge_label} Border Color"))
+                .on_change({
+                    let doc = doc.clone();
+                    let id = node_id.to_string();
+                    move |color: Color| {
+                        let cv = ColorValue::from_color(color);
+                        doc.update_style(&id, move |s| {
+                            s.border_color = BorderColors::with_edge(
+                                s.border_color.as_ref(),
+                                i,
+                                Some(cv.clone()),
+                            );
+                            let mut arr = s.border_width.as_ref().map_or([0.0; 4], Edges::to_array);
+                            if arr[i] <= 0.0 {
+                                arr[i] = 1.0;
+                            }
+                            s.border_width = Some(Edges::Individual {
+                                top: arr[0],
+                                right: arr[1],
+                                bottom: arr[2],
+                                left: arr[3],
+                            });
+                        });
+                    }
+                })
+                .build();
+
+            let edge_lbl = label(edge_label)
+                .typography(small)
+                .color(tc.text_secondary)
+                .build()
+                .with_style(|s| s.width(46.0).flex_shrink(0.0));
+
+            rows.push(
+                hstack(vec![edge_lbl, ni, sw])
+                    .gap(Space::Xs)
+                    .align(LuminaAlignItems::Center)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0)),
+            );
+        }
+    } else {
+        let uniform_w = style.border_width.as_ref().map(Edges::prominent_value);
+        let uniform_c = style
+            .border_color
+            .as_ref()
+            .and_then(BorderColors::first_color)
+            .cloned();
+        rows.push(slider_row(
+            doc,
+            cache,
+            node_id,
+            "Border Width",
+            "__style_border_width__",
+            "style-border-width",
+            uniform_w,
+            0.0,
+            (0.0, 10.0),
+            NON_NEGATIVE,
+            1,
+            None,
+            theme,
+            |s, v| s.border_width = v.map(Edges::Uniform),
+        ));
+        rows.push(color_editor(
+            doc,
+            cache,
+            node_id,
+            "Border Color",
+            &uniform_c,
+            tc.border,
+            theme,
+            |s, v| s.border_color = v.map(BorderColors::Uniform),
+        ));
+    }
+
+    vstack(rows).gap(Space::Xs).build()
+}
+
 /// Select editor for NodeStyle enums — each option carries its own on_select action.
 fn style_select_editor(
     cache: &Rc<RefCell<EditorCache>>,
@@ -7278,22 +7522,6 @@ fn build_style_editors(
                     theme,
                     |s, v| s.corner_radius = v,
                 ),
-                slider_row(
-                    doc,
-                    cache,
-                    node_id,
-                    "Border Width",
-                    "__style_border_width__",
-                    "style-border-width",
-                    style.border_width,
-                    0.0,
-                    (0.0, 10.0),
-                    NON_NEGATIVE,
-                    1,
-                    None,
-                    theme,
-                    |s, v| s.border_width = v,
-                ),
                 color_editor(
                     doc,
                     cache,
@@ -7304,16 +7532,7 @@ fn build_style_editors(
                     theme,
                     |s, v| s.background = v,
                 ),
-                color_editor(
-                    doc,
-                    cache,
-                    node_id,
-                    "Border Color",
-                    &style.border_color,
-                    tc.border,
-                    theme,
-                    |s, v| s.border_color = v,
-                ),
+                border_editor(doc, cache, node_id, style, theme),
                 material_picker_row(
                     doc,
                     cache,
@@ -12157,7 +12376,7 @@ mod tests {
         let style = inspecting.project.get_untracked().screens[0].root.children[0]
             .style
             .clone();
-        assert_eq!(style.border_width, Some(24.0));
+        assert_eq!(style.border_width, Some(Edges::Uniform(24.0)));
         assert_eq!(style.flex_grow, Some(12.0));
 
         // Clicking the Full button sets Radius::Full (9999.0) and exports Radius::Full.
@@ -12306,5 +12525,107 @@ mod tests {
         let proj_after = inspecting.project.get_untracked();
         let node_after = &proj_after.screens[0].root.children[0];
         assert!(!node_after.has_responsive_overrides());
+    }
+
+    #[test]
+    fn inspector_per_edge_border_editor_toggles_and_updates_individual_edges() {
+        let inspecting = Inspecting::new(Widget::Panel { glass: None });
+        inspecting.project.update(|p| {
+            let s = &mut p.screens[0].root.children[0].style;
+            s.border_width = Some(Edges::Uniform(1.0));
+            s.border_color = Some(BorderColors::Uniform(ColorValue::hex("#3B82F6")));
+        });
+        let _ = inspecting.inspector.build();
+        inspecting.inspector.expanded_style_sections.update(|s| {
+            s.insert("Visual");
+        });
+
+        let click_key = |key: &str| {
+            let root = View::new()
+                .style(Style::new().width(320.0).height(4000.0))
+                .child(inspecting.inspector.build());
+            let mut tree = ViewTree::new(root).expect("inspector view");
+            tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+                .expect("layout");
+            let vid = tree.find_view_by_key(key).expect(key);
+            let b = tree.get_bounds(vid).expect("bounds");
+            let mut ctx = InteractionContext::new();
+            let click = PointerEvent::new(b.x + b.width * 0.5, b.y + b.height * 0.5);
+            tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+            tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+        };
+
+        // Switch to Per Edge mode — uniform 1px becomes Individual { 1, 1, 1, 1 }.
+        click_key("style-border-mode-per-edge");
+        assert_eq!(
+            inspecting.project.get_untracked().screens[0].root.children[0]
+                .style
+                .border_width,
+            Some(Edges::Individual {
+                top: 1.0,
+                right: 1.0,
+                bottom: 1.0,
+                left: 1.0,
+            })
+        );
+
+        // Edit Left border width to 5px via the Left number input.
+        {
+            let root = View::new()
+                .style(Style::new().width(320.0).height(4000.0))
+                .child(inspecting.inspector.build());
+            let mut tree = ViewTree::new(root).expect("inspector view");
+            tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+                .expect("layout");
+            let left_id = tree
+                .find_view_by_key("style-border-left-w")
+                .expect("left border number input");
+            let lb = tree.get_bounds(left_id).expect("bounds");
+            let mut field = None;
+            tree.for_each_view(|v| {
+                if v.a11y().role == Role::TextField
+                    && let Some(b) = tree.get_bounds(v.id())
+                    && b.x >= lb.x - 1.0
+                    && b.x + b.width <= lb.x + lb.width + 1.0
+                    && b.y >= lb.y - 1.0
+                    && b.y + b.height <= lb.y + lb.height + 1.0
+                {
+                    field = Some(b);
+                }
+            });
+            let fb = field.expect("left border text field");
+            let mut ctx = InteractionContext::new();
+            let click = PointerEvent::new(fb.x + fb.width * 0.5, fb.y + fb.height * 0.5);
+            tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+            tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+            tree.handle_ime_event(
+                &ctx,
+                ImeEvent::ReplaceRange {
+                    range: (0, usize::MAX),
+                    text: "5".to_string(),
+                },
+            );
+        }
+
+        assert_eq!(
+            inspecting.project.get_untracked().screens[0].root.children[0]
+                .style
+                .border_width,
+            Some(Edges::Individual {
+                top: 1.0,
+                right: 1.0,
+                bottom: 1.0,
+                left: 5.0,
+            })
+        );
+
+        // Switching back to All collapses to the prominent edge (5px).
+        click_key("style-border-mode-all");
+        assert_eq!(
+            inspecting.project.get_untracked().screens[0].root.children[0]
+                .style
+                .border_width,
+            Some(Edges::Uniform(5.0))
+        );
     }
 }

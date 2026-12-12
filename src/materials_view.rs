@@ -48,7 +48,8 @@ use crate::description::{
 };
 use crate::edit;
 use crate::materials::{
-    delete_material, emit_copy_rust_snippet, material_usages, rename_material, unique_material_name,
+    border_is_uniform, delete_material, emit_copy_rust_snippet, material_usages,
+    prominent_border_edge, rename_material, unique_material_name,
 };
 use crate::undo::UndoStack;
 use crate::validation::{
@@ -269,6 +270,7 @@ struct MaterialControlSignals {
     bevel_intensity: NumberInputState,
     bevel_spread: NumberInputState,
     border_width: NumberInputState,
+    border_widths: [NumberInputState; 4],
     // Shape & Shadow
     corner_smoothing: NumberInputState,
     shadow_blur: NumberInputState,
@@ -282,6 +284,7 @@ struct MaterialControlSignals {
     swatch_glass_fill: ColorSwatchState,
     swatch_bevel: ColorSwatchState,
     swatch_border: ColorSwatchState,
+    swatch_border_edges: [ColorSwatchState; 4],
     swatch_shadow: ColorSwatchState,
     swatch_inset_shadow: ColorSwatchState,
     // Dropdowns
@@ -333,6 +336,7 @@ impl MaterialControlSignals {
             bevel_intensity: NumberInputState::new(0.0),
             bevel_spread: NumberInputState::new(16.0),
             border_width: NumberInputState::new(0.0),
+            border_widths: std::array::from_fn(|_| NumberInputState::new(0.0)),
             corner_smoothing: NumberInputState::new(0.0),
             shadow_blur: NumberInputState::new(16.0),
             shadow_offset_y: NumberInputState::new(8.0),
@@ -344,6 +348,9 @@ impl MaterialControlSignals {
             swatch_glass_fill: ColorSwatchState::new(Color::TRANSPARENT),
             swatch_bevel: ColorSwatchState::new(Color::BLACK),
             swatch_border: ColorSwatchState::new(Color::WHITE.with_alpha(0.2)),
+            swatch_border_edges: std::array::from_fn(|_| {
+                ColorSwatchState::new(Color::WHITE.with_alpha(0.2))
+            }),
             swatch_shadow: ColorSwatchState::new(Color::BLACK.with_alpha(0.25)),
             swatch_inset_shadow: ColorSwatchState::new(Color::BLACK.with_alpha(0.65)),
             fill_kind_idx: Signal::new(Some(0)),
@@ -436,21 +443,28 @@ impl MaterialControlSignals {
         sync_num(&self.bevel_spread, cfg.bevel_spread);
         self.swatch_bevel.seed(cfg.bevel_color);
 
+        let default_border_color = Color::WHITE.with_alpha(0.2);
         let (bw, bc) =
             cfg.border
                 .filter(|b| !b.is_empty())
-                .map_or((0.0, Color::WHITE.with_alpha(0.2)), |b| {
-                    // Pick the most prominent edge width/color when per-edge borders are used.
-                    let idx = b
-                        .widths
-                        .iter()
-                        .enumerate()
-                        .max_by(|(_, a), (_, b)| a.total_cmp(b))
-                        .map_or(0, |(i, _)| i);
+                .map_or((0.0, default_border_color), |b| {
+                    let idx = prominent_border_edge(&b);
                     (b.widths[idx], b.colors[idx])
                 });
         sync_num(&self.border_width, bw);
         self.swatch_border.seed(bc);
+        for i in 0..4 {
+            let edge_w = cfg.border.map_or(0.0, |b| b.widths[i]);
+            let edge_c = cfg.border.map_or(bc, |b| {
+                if b.widths[i] > 0.0 || b.colors[i].a > 0.0 {
+                    b.colors[i]
+                } else {
+                    bc
+                }
+            });
+            sync_num(&self.border_widths[i], edge_w);
+            self.swatch_border_edges[i].seed(edge_c);
+        }
 
         sync_num(&self.corner_smoothing, cfg.corner_smoothing);
 
@@ -532,6 +546,10 @@ pub struct MaterialsViewState {
     sec_bevel_border: Signal<bool>,
     sec_shape_shadows: Signal<bool>,
 
+    // Border editor mode (`false` = uniform All, `true` = Per Edge).
+    border_per_edge: Signal<bool>,
+    last_synced_selection: Rc<RefCell<Option<MaterialSelection>>>,
+
     // Right-pane persistent controls
     controls: MaterialControlSignals,
 }
@@ -584,6 +602,8 @@ impl MaterialsViewState {
             sec_lighting: Signal::new(true),
             sec_bevel_border: Signal::new(false),
             sec_shape_shadows: Signal::new(false),
+            border_per_edge: Signal::new(false),
+            last_synced_selection: Rc::new(RefCell::new(None)),
             controls: MaterialControlSignals::new(),
         }
     }
@@ -883,6 +903,7 @@ impl MaterialsViewState {
         let project = self.project.get();
         let (title, cfg, preset_opt, is_named) = self.resolve_active(&project);
         self.controls.sync_from(&cfg);
+        self.sync_border_mode(&cfg);
 
         let left_pane = self.build_left_pane(&project);
         let center_stage = self.build_stage(&project, &title, &cfg, preset_opt);
@@ -2335,7 +2356,55 @@ impl MaterialsViewState {
     }
 
     fn build_bevel_border_controls(&self) -> View {
-        vstack([
+        let theme = ThemeContext::current_theme();
+        let tc = theme.colors();
+        let caption = theme.text_style(TextTier::Caption);
+        let per_edge = self.border_per_edge.get();
+
+        let mode_pill = |label_text: &str, key: &str, active: bool, to_per_edge: bool| {
+            let variant = if active {
+                ButtonVariant::Secondary
+            } else {
+                ButtonVariant::Ghost
+            };
+            let st = self.clone();
+            widgets::button(label_text)
+                .key(key)
+                .variant(variant)
+                .size(ControlSize::Small)
+                .build()
+                .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+                .on_click(move || st.set_border_mode(to_per_edge))
+        };
+
+        let all_btn = mode_pill("All", "mat-border-mode-all", !per_edge, false);
+        let per_edge_btn = mode_pill("Per Edge", "mat-border-mode-per-edge", per_edge, true);
+        let mode_bar = View::new()
+            .key("mat-border-mode-bar")
+            .style(
+                Style::new()
+                    .row()
+                    .gap(Space::Px(2.0))
+                    .padding(Space::Px(2.0))
+                    .corner_radius(Radius::Md)
+                    .background(tc.surface)
+                    .border(1.0, tc.border.with_alpha(0.5)),
+            )
+            .children([all_btn, per_edge_btn]);
+
+        let border_header = hstack([
+            label("Border")
+                .typography(caption)
+                .color(tc.text_secondary)
+                .build()
+                .with_style(|s| s.flex_grow(1.0)),
+            mode_bar,
+        ])
+        .gap(Space::Sm)
+        .align(AlignItems::Center)
+        .build();
+
+        let mut rows = vec![
             slider_num_row(
                 "Bevel Intensity",
                 "mat-bevel-int",
@@ -2364,7 +2433,58 @@ impl MaterialsViewState {
                 let st = self.clone();
                 move |color| st.mutate_active(|c| c.bevel_color = color)
             }),
-            slider_num_row(
+            divider().build(),
+            border_header,
+        ];
+
+        if per_edge {
+            const EDGES: [(&str, &str, &str); 4] = [
+                ("Top", "mat-border-top", "mat-border-top-color"),
+                ("Right", "mat-border-right", "mat-border-right-color"),
+                ("Bottom", "mat-border-bottom", "mat-border-bottom-color"),
+                ("Left", "mat-border-left", "mat-border-left-color"),
+            ];
+            for (idx, (edge_name, slider_key, swatch_key)) in EDGES.into_iter().enumerate() {
+                let width_state = &self.controls.border_widths[idx];
+                let swatch_state = &self.controls.swatch_border_edges[idx];
+                rows.push(border_edge_row(
+                    edge_name,
+                    slider_key,
+                    swatch_key,
+                    width_state,
+                    swatch_state,
+                    {
+                        let st = self.clone();
+                        let sw = swatch_state.clone();
+                        move |w| {
+                            let fallback_color = sw.color();
+                            st.mutate_active(|c| {
+                                let mut b = c.border.unwrap_or_default();
+                                if w > 0.0 && b.widths[idx] <= 0.0 && b.colors[idx].a <= 0.0 {
+                                    b.colors[idx] = fallback_color;
+                                }
+                                b.widths[idx] = w;
+                                c.border = if b.is_empty() { None } else { Some(b) };
+                            });
+                        }
+                    },
+                    {
+                        let st = self.clone();
+                        move |color| {
+                            st.mutate_active(|c| {
+                                let mut b = c.border.unwrap_or_default();
+                                if b.widths[idx] <= 0.0 {
+                                    b.widths[idx] = 1.0;
+                                }
+                                b.colors[idx] = color;
+                                c.border = Some(b);
+                            });
+                        }
+                    },
+                ));
+            }
+        } else {
+            rows.push(slider_num_row(
                 "Border Width",
                 "mat-border-w",
                 &self.controls.border_width,
@@ -2378,27 +2498,76 @@ impl MaterialsViewState {
                             if w <= 0.0 {
                                 c.border = None;
                             } else {
-                                let col = c
-                                    .border
-                                    .map_or(Color::WHITE.with_alpha(0.2), |b| b.colors[0]);
+                                let col = c.border.map_or(Color::WHITE.with_alpha(0.2), |b| {
+                                    b.colors[prominent_border_edge(&b)]
+                                });
                                 c.border = Some(MaterialBorder::uniform(w, col));
                             }
                         });
                     }
                 },
-            ),
-            swatch_row("Border Color", &self.controls.swatch_border, {
+            ));
+            rows.push(swatch_row("Border Color", &self.controls.swatch_border, {
                 let st = self.clone();
                 move |color| {
                     st.mutate_active(|c| {
-                        let w = c.border.map_or(1.0, |b| b.widths[0].max(0.5));
+                        let w = c
+                            .border
+                            .map_or(1.0, |b| b.widths[prominent_border_edge(&b)].max(0.5));
                         c.border = Some(MaterialBorder::uniform(w, color));
                     });
                 }
-            }),
-        ])
-        .gap(Space::Sm)
-        .build()
+            }));
+        }
+
+        vstack(rows).gap(Space::Sm).build()
+    }
+
+    fn sync_border_mode(&self, cfg: &MaterialConfig) {
+        let current_sel = self.selected.get_untracked();
+        let is_non_uniform = cfg
+            .border
+            .is_some_and(|b| !b.is_empty() && !border_is_uniform(&b));
+        let selection_changed = {
+            let mut last = self.last_synced_selection.borrow_mut();
+            if last.as_ref() != Some(&current_sel) {
+                *last = Some(current_sel);
+                true
+            } else {
+                false
+            }
+        };
+        if selection_changed {
+            if self.border_per_edge.get_untracked() != is_non_uniform {
+                self.border_per_edge.set(is_non_uniform);
+            }
+        } else if is_non_uniform && !self.border_per_edge.get_untracked() {
+            self.border_per_edge.set(true);
+        }
+    }
+
+    fn set_border_mode(&self, per_edge: bool) {
+        if per_edge {
+            self.border_per_edge.set(true);
+            return;
+        }
+        // Switching back to All: collapse any non-uniform border to uniform.
+        let project = self.project.get_untracked();
+        let (_, cfg, _, _) = self.resolve_active(&project);
+        let is_non_uniform = cfg
+            .border
+            .is_some_and(|b| !b.is_empty() && !border_is_uniform(&b));
+        self.border_per_edge.set(false);
+        if is_non_uniform {
+            self.mutate_active(|c| {
+                if let Some(b) = c.border.filter(|b| !b.is_empty()) {
+                    let idx = prominent_border_edge(&b);
+                    c.border = Some(MaterialBorder::uniform(b.widths[idx], b.colors[idx]));
+                } else {
+                    c.border = None;
+                }
+            });
+        }
     }
 
     fn build_shape_shadow_controls(&self, has_outer_shadow: bool, has_inset_shadow: bool) -> View {
@@ -2903,9 +3072,7 @@ fn material_mini_swatch(cfg: &MaterialConfig, fallback_border: Color) -> View {
 
     if let Some(b) = cfg.border.filter(|b| !b.is_empty()) {
         // Highlight prominent accent edges (like AccentCallout's left bar) on the swatch.
-        let uniform = b.widths.iter().all(|&w| (w - b.widths[0]).abs() < 1e-4)
-            && b.colors.iter().all(|&c| c == b.colors[0]);
-        if uniform {
+        if border_is_uniform(&b) {
             let c = if b.colors[0].a > 0.18 {
                 b.colors[0]
             } else {
@@ -3014,6 +3181,66 @@ fn slider_num_row(
             .build(),
         hstack([s, ni])
             .gap(Space::Sm)
+            .align(AlignItems::Center)
+            .build(),
+    ])
+    .gap(Space::Px(2.0))
+    .build()
+}
+
+fn border_edge_row(
+    edge_name: &str,
+    slider_key: &str,
+    swatch_key: &str,
+    width_state: &NumberInputState,
+    swatch_state: &ColorSwatchState,
+    on_width: impl Fn(f32) + 'static,
+    on_color: impl Fn(Color) + 'static,
+) -> View {
+    let theme = ThemeContext::current_theme();
+    let tc = theme.colors();
+    let caption = theme.text_style(TextTier::Caption);
+    let on_width = Rc::new(on_width);
+    let sig = width_state.signal();
+
+    let s = slider(&sig)
+        .key(slider_key)
+        .range(0.0, 8.0)
+        .on_change({
+            let cb = Rc::clone(&on_width);
+            let st = width_state.clone();
+            move |v| {
+                st.set(v);
+                cb(v);
+            }
+        })
+        .build()
+        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+
+    let ni = number_input(width_state)
+        .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
+        .step(0.5)
+        .precision(1)
+        .on_change({
+            let cb = Rc::clone(&on_width);
+            move |v| cb(v.clamp(NON_NEGATIVE.min, NON_NEGATIVE.max))
+        })
+        .build()
+        .with_style(|s| s.width(84.0).flex_shrink(0.0));
+
+    let sw = color_swatch(swatch_state)
+        .key(swatch_key)
+        .label(format!("{edge_name} Border Color"))
+        .on_change(on_color)
+        .build();
+
+    vstack([
+        label(edge_name)
+            .typography(caption)
+            .color(tc.text_secondary)
+            .build(),
+        hstack([s, ni, sw])
+            .gap(Space::Xs)
             .align(AlignItems::Center)
             .build(),
     ])
@@ -3599,6 +3826,123 @@ mod tests {
             blur,
             Some(80.0),
             "blur radius above 50px slider track must not be clamped"
+        );
+    }
+
+    #[test]
+    fn per_edge_border_controls_reflect_and_edit_asymmetric_materials() {
+        let st = test_state();
+        st.sec_bevel_border.set(true);
+        st.selected
+            .set(MaterialSelection::Preset(MaterialPreset::AccentCallout));
+
+        let build_tree = |st: &MaterialsViewState| {
+            let root = View::new()
+                .style(Style::new().size(1280.0, 2400.0).column())
+                .child(st.build());
+            let mut tree = lumina::ViewTree::new(root).expect("view tree");
+            tree.compute_layout(1280.0, 2400.0).expect("layout");
+            tree
+        };
+
+        // Accent Callout automatically enters Per-Edge mode with exact widths synced.
+        let tree = build_tree(&st);
+        assert!(
+            st.border_per_edge.get_untracked(),
+            "asymmetric preset must auto-enable Per Edge mode"
+        );
+        assert_eq!(st.controls.border_widths[0].get_untracked(), 1.0);
+        assert_eq!(st.controls.border_widths[1].get_untracked(), 1.0);
+        assert_eq!(st.controls.border_widths[2].get_untracked(), 1.0);
+        assert_eq!(st.controls.border_widths[3].get_untracked(), 5.0);
+        assert!(tree.find_view_by_key("mat-border-left").is_some());
+        assert!(tree.find_view_by_key("mat-border-w").is_none());
+
+        // Typing into the Left edge number input auto-forks Accent Callout and
+        // updates ONLY the left edge while preserving top/right/bottom.
+        let left_slider = tree
+            .find_view_by_key("mat-border-left")
+            .expect("left border slider");
+        let sb = tree.get_bounds(left_slider).expect("slider bounds");
+        let mut field = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::TextField
+                && let Some(b) = tree.get_bounds(v.id())
+                && (b.y + b.height * 0.5 - (sb.y + sb.height * 0.5)).abs() < 12.0
+                && b.x > sb.x
+            {
+                field = Some(b);
+            }
+        });
+        let fb = field.expect("left border number input");
+        let mut tree = tree;
+        let mut ctx = lumina::InteractionContext::new();
+        let press = lumina::PointerEvent::new(fb.x + fb.width * 0.5, fb.y + fb.height * 0.5);
+        tree.handle_pointer_event(&mut ctx, press, lumina::PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, press, lumina::PointerEventKind::Up);
+        tree.handle_ime_event(
+            &ctx,
+            lumina::ImeEvent::ReplaceRange {
+                range: (0, usize::MAX),
+                text: "6".to_string(),
+            },
+        );
+
+        let proj = st.project.get_untracked();
+        let forked = proj
+            .materials
+            .get("Accent Callout")
+            .expect("editing preset must auto-fork");
+        let b = forked.config.border.expect("border present");
+        assert_eq!(b.widths, [1.0, 1.0, 1.0, 6.0]);
+
+        let snippet = emit_copy_rust_snippet(
+            "Accent Callout",
+            &forked.config,
+            None,
+            lumina::ColorScheme::Light,
+        );
+        assert!(snippet.contains(".border_left(6.0,"), "{snippet}");
+        assert!(snippet.contains(".border_top(1.0,"), "{snippet}");
+
+        // Switching back to All collapses to uniform using the prominent edge (6.0).
+        st.set_border_mode(false);
+        let proj_uniform = st.project.get_untracked();
+        let collapsed = proj_uniform
+            .materials
+            .get("Accent Callout")
+            .unwrap()
+            .config
+            .border
+            .expect("collapsed border");
+        assert!(border_is_uniform(&collapsed));
+        assert_eq!(collapsed.widths, [6.0; 4]);
+
+        // Switching to a uniform preset resets mode to All without forking.
+        let count_before = st.project.get_untracked().materials.len();
+        st.selected
+            .set(MaterialSelection::Preset(MaterialPreset::ElevatedCard));
+        let tree_uniform = build_tree(&st);
+        assert!(!st.border_per_edge.get_untracked());
+        assert!(tree_uniform.find_view_by_key("mat-border-w").is_some());
+        st.set_border_mode(true);
+        assert_eq!(
+            st.project.get_untracked().materials.len(),
+            count_before,
+            "toggling Per Edge on a read-only preset must not fork until edited"
+        );
+
+        // Single-edge preset (ProgressiveFrost) seeds a non-transparent swatch
+        // for zero-width edges so raising Left produces a visible border.
+        st.selected
+            .set(MaterialSelection::Preset(MaterialPreset::ProgressiveFrost));
+        let _ = build_tree(&st);
+        assert!(st.border_per_edge.get_untracked());
+        assert_eq!(st.controls.border_widths[0].get_untracked(), 1.0);
+        assert_eq!(st.controls.border_widths[3].get_untracked(), 0.0);
+        assert!(
+            st.controls.swatch_border_edges[3].color().a > 0.0,
+            "zero-width edge swatch must seed a visible fallback color"
         );
     }
 }

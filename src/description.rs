@@ -1757,6 +1757,125 @@ impl Edges {
             } => [*top, *right, *bottom, *left],
         }
     }
+
+    /// Returns the widest edge value (useful when collapsing per-edge borders to uniform).
+    pub fn prominent_value(&self) -> f32 {
+        match self {
+            Edges::Uniform(v) => *v,
+            Edges::Individual {
+                top,
+                right,
+                bottom,
+                left,
+            } => [*top, *right, *bottom, *left]
+                .into_iter()
+                .fold(0.0_f32, f32::max),
+        }
+    }
+
+    /// Returns the index (`0=top, 1=right, 2=bottom, 3=left`) of the widest edge.
+    pub fn prominent_index(&self) -> usize {
+        let arr = self.to_array();
+        let mut best_idx = 0;
+        let mut best = arr[0];
+        for (i, &v) in arr.iter().enumerate().skip(1) {
+            if v > best {
+                best = v;
+                best_idx = i;
+            }
+        }
+        best_idx
+    }
+}
+
+/// Border color override — either uniform across all four edges or per-side.
+///
+/// Serializes identically to [`ColorValue`] when uniform (`"#RRGGBB"`), so
+/// existing project files deserialize without migration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum BorderColors {
+    /// Same color on all four edges.
+    Uniform(ColorValue),
+    /// Individual colors per edge (`None` falls back to the default border color).
+    Individual {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        top: Option<ColorValue>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        right: Option<ColorValue>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bottom: Option<ColorValue>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        left: Option<ColorValue>,
+    },
+}
+
+impl From<ColorValue> for BorderColors {
+    fn from(value: ColorValue) -> Self {
+        Self::Uniform(value)
+    }
+}
+
+impl BorderColors {
+    /// Returns `[top, right, bottom, left]`.
+    pub fn to_array(&self) -> [Option<&ColorValue>; 4] {
+        match self {
+            Self::Uniform(c) => [Some(c), Some(c), Some(c), Some(c)],
+            Self::Individual {
+                top,
+                right,
+                bottom,
+                left,
+            } => [top.as_ref(), right.as_ref(), bottom.as_ref(), left.as_ref()],
+        }
+    }
+
+    /// Returns the color for a single edge (`0=top, 1=right, 2=bottom, 3=left`).
+    pub fn edge(&self, idx: usize) -> Option<&ColorValue> {
+        self.to_array().get(idx).copied().flatten()
+    }
+
+    /// Returns the first set color in clockwise order.
+    pub fn first_color(&self) -> Option<&ColorValue> {
+        self.to_array().into_iter().flatten().next()
+    }
+
+    /// Returns a copy with `idx` (`0=top, 1=right, 2=bottom, 3=left`) updated,
+    /// switching to `Individual` form.
+    pub fn with_edge(
+        existing: Option<&Self>,
+        idx: usize,
+        color: Option<ColorValue>,
+    ) -> Option<Self> {
+        let mut slots: [Option<ColorValue>; 4] = match existing {
+            Some(Self::Uniform(c)) => [
+                Some(c.clone()),
+                Some(c.clone()),
+                Some(c.clone()),
+                Some(c.clone()),
+            ],
+            Some(Self::Individual {
+                top,
+                right,
+                bottom,
+                left,
+            }) => [top.clone(), right.clone(), bottom.clone(), left.clone()],
+            None => [None, None, None, None],
+        };
+        if let Some(slot) = slots.get_mut(idx) {
+            *slot = color;
+        }
+        if slots.iter().all(Option::is_none) {
+            return None;
+        }
+        let [top, right, bottom, left] = slots;
+        Some(Self::Individual {
+            top,
+            right,
+            bottom,
+            left,
+        })
+    }
 }
 
 // =============================================================================
@@ -1801,9 +1920,9 @@ pub struct NodeStyle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub corner_radius: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub border_width: Option<f32>,
+    pub border_width: Option<Edges>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub border_color: Option<ColorValue>,
+    pub border_color: Option<BorderColors>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opacity: Option<f32>,
     /// Composable optical material reference (named project material, built-in
@@ -1865,7 +1984,10 @@ impl NodeStyle {
                 .clone()
                 .or_else(|| self.background.clone()),
             corner_radius: override_style.corner_radius.or(self.corner_radius),
-            border_width: override_style.border_width.or(self.border_width),
+            border_width: override_style
+                .border_width
+                .clone()
+                .or_else(|| self.border_width.clone()),
             border_color: override_style
                 .border_color
                 .clone()
@@ -7408,5 +7530,39 @@ mod tests {
         let json = serde_json::to_string(&root).unwrap();
         let back: WidgetNode = serde_json::from_str(&json).unwrap();
         assert_eq!(back, root);
+    }
+
+    #[test]
+    fn node_style_borders_preserve_legacy_uniform_json_and_roundtrip_per_edge() {
+        // Legacy project JSON with bare scalar border_width and bare string border_color.
+        let legacy_json = r##"{"border_width":1.0,"border_color":"#D0D0D8"}"##;
+        let legacy: NodeStyle = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(legacy.border_width, Some(Edges::Uniform(1.0)));
+        assert_eq!(
+            legacy.border_color,
+            Some(BorderColors::Uniform(ColorValue::hex("#D0D0D8")))
+        );
+        // Re-serializing uniform borders keeps the exact legacy compact format.
+        assert_eq!(serde_json::to_string(&legacy).unwrap(), legacy_json);
+
+        // Per-edge widths and colors round-trip cleanly.
+        let per_edge = NodeStyle {
+            border_width: Some(Edges::Individual {
+                top: 1.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: 5.0,
+            }),
+            border_color: Some(BorderColors::Individual {
+                top: Some(ColorValue::hex("#D0D0D8")),
+                right: None,
+                bottom: None,
+                left: Some(ColorValue::hex("#3B82F6")),
+            }),
+            ..NodeStyle::default()
+        };
+        let encoded = serde_json::to_string(&per_edge).unwrap();
+        let decoded: NodeStyle = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, per_edge);
     }
 }

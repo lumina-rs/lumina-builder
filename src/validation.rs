@@ -21,7 +21,7 @@ use lumina::{Color, Dimension, MaterialConfig};
 
 use crate::canvas::MAX_ZOOM;
 use crate::description::{
-    ColorValue, Edges, EventAction, MaterialRef, NodeStyle, Project, RepeaterBinding,
+    BorderColors, ColorValue, Edges, EventAction, MaterialRef, NodeStyle, Project, RepeaterBinding,
     SCHEMA_VERSION, Screen, ScreenPresentation, SheetDetent, ValidationRule, ValidationType,
     Widget, WidgetNode, state_variant_name, validate_state_name,
 };
@@ -546,9 +546,9 @@ impl Checker<'_> {
         }
     }
 
-    fn edges(&mut self, field: &str, value: Option<&Edges>) {
+    fn edges(&mut self, field: &str, value: Option<&Edges>, bounds: Bounds) {
         match value {
-            Some(Edges::Uniform(all)) => self.number(field, *all, NUMBER),
+            Some(Edges::Uniform(all)) => self.number(field, *all, bounds),
             Some(Edges::Individual {
                 top,
                 right,
@@ -561,7 +561,29 @@ impl Checker<'_> {
                     ("bottom", bottom),
                     ("left", left),
                 ] {
-                    self.number(&format!("{field}.{side}"), *value, NUMBER);
+                    self.number(&format!("{field}.{side}"), *value, bounds);
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn border_colors(&mut self, field: &str, value: Option<&BorderColors>) {
+        match value {
+            Some(BorderColors::Uniform(c)) => self.color(field, Some(c)),
+            Some(BorderColors::Individual {
+                top,
+                right,
+                bottom,
+                left,
+            }) => {
+                for (side, color) in [
+                    ("top", top),
+                    ("right", right),
+                    ("bottom", bottom),
+                    ("left", left),
+                ] {
+                    self.color(&format!("{field}.{side}"), color.as_ref());
                 }
             }
             None => {}
@@ -639,14 +661,14 @@ impl Checker<'_> {
         self.dimension("min_height", style.min_height);
         self.dimension("max_width", style.max_width);
         self.dimension("max_height", style.max_height);
-        self.edges("padding", style.padding.as_ref());
-        self.edges("margin", style.margin.as_ref());
+        self.edges("padding", style.padding.as_ref(), NUMBER);
+        self.edges("margin", style.margin.as_ref(), NUMBER);
         self.optional("flex_grow", style.flex_grow, NON_NEGATIVE);
         self.optional("flex_shrink", style.flex_shrink, NON_NEGATIVE);
         self.color("background", style.background.as_ref());
         self.optional("corner_radius", style.corner_radius, NON_NEGATIVE);
-        self.optional("border_width", style.border_width, NON_NEGATIVE);
-        self.color("border_color", style.border_color.as_ref());
+        self.edges("border_width", style.border_width.as_ref(), NON_NEGATIVE);
+        self.border_colors("border_color", style.border_color.as_ref());
         self.optional("opacity", style.opacity, UNIT);
         if let Some(MaterialRef::Inline(def)) = &style.material {
             self.material_config("material", &def.config);
@@ -1125,12 +1147,28 @@ mod tests {
             r#"{"flex_grow":-1}"#,
             r#"{"corner_radius":-4}"#,
             r#"{"border_width":1e39}"#,
+            r#"{"border_width":{"top":0,"right":0,"bottom":0,"left":-2}}"#,
+            r#"{"border_width":{"top":1e39,"right":0,"bottom":0,"left":0}}"#,
+            r##"{"border_color":{"left":"#nothex"}}"##,
             r#"{"width":{"px":1e39}}"#,
             r#"{"padding":{"top":0,"right":0,"bottom":1e39,"left":0}}"#,
             r#"{"margin":-1e39}"#,
         ] {
             assert!(validate(&project_with_style(style)).is_err(), "{style}");
         }
+        // Valid uniform and per-edge borders pass validation.
+        assert_eq!(
+            validate(&project_with_style(
+                r##"{"border_width":1,"border_color":"#D0D0D8"}"##
+            )),
+            Ok(())
+        );
+        assert_eq!(
+            validate(&project_with_style(
+                r##"{"border_width":{"top":1,"right":0,"bottom":0,"left":5},"border_color":{"top":"#334455","left":"#3B82F6"}}"##
+            )),
+            Ok(())
+        );
         // Negative margins are how elements overlap.
         assert_eq!(validate(&project_with_style(r#"{"margin":-8}"#)), Ok(()));
     }

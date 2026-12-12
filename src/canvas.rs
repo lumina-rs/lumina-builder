@@ -5383,12 +5383,14 @@ pub(crate) fn apply_node_style(
     // Pre-resolve color values outside the closure (ColorValue isn't Copy).
     let opacity = style.opacity;
     let corner_radius = style.corner_radius;
-    let border_width = style.border_width;
-    let border_color = style
-        .border_color
-        .as_ref()
-        .and_then(|c| c.to_color())
-        .unwrap_or(Color::hex(0x888888));
+    let border_widths = style.border_width.as_ref().map(|e| e.to_array());
+    let default_border = Color::hex(0x888888);
+    let border_colors: [Color; 4] = match &style.border_color {
+        Some(bc) => bc
+            .to_array()
+            .map(|c| c.and_then(|v| v.to_color()).unwrap_or(default_border)),
+        None => [default_border; 4],
+    };
     let background = style.background.as_ref().and_then(|c| c.to_color());
     let text_color = style.text_color.as_ref().and_then(|c| c.to_color());
 
@@ -5418,21 +5420,64 @@ pub(crate) fn apply_node_style(
         if let Some(r) = corner_radius {
             s = s.corner_radius(Radius::Px(r));
         }
+        let apply_mat_border = |mut mat: lumina::Material, widths: [f32; 4]| {
+            let uniform = widths.iter().all(|&w| (w - widths[0]).abs() < 1e-4)
+                && border_colors.iter().all(|&c| c == border_colors[0]);
+            if uniform {
+                return mat.border(widths[0], border_colors[0]);
+            }
+            if widths.iter().any(|&w| w <= 0.0) {
+                mat = mat.border(0.0, Color::TRANSPARENT);
+            }
+            if widths[0] > 0.0 {
+                mat = mat.border_top(widths[0], border_colors[0]);
+            }
+            if widths[1] > 0.0 {
+                mat = mat.border_right(widths[1], border_colors[1]);
+            }
+            if widths[2] > 0.0 {
+                mat = mat.border_bottom(widths[2], border_colors[2]);
+            }
+            if widths[3] > 0.0 {
+                mat = mat.border_left(widths[3], border_colors[3]);
+            }
+            mat
+        };
         if let Some(mut mat) = material {
             // `Style::with_material` suppresses style-synthesized borders, so
             // compose any explicit `border_width` directly onto the material.
-            if let Some(bw) = border_width {
-                mat = mat.border(bw, border_color);
+            if let Some(widths) = border_widths {
+                mat = apply_mat_border(mat, widths);
             }
             if mat.quad().backdrop_blur_enabled != 0 && background.is_none() {
                 s.background = Color::TRANSPARENT;
             }
             s = s.with_material(mat);
-        } else if let Some(bw) = border_width {
+        } else if let Some(widths) = border_widths {
             if let Some(existing) = s.inline_material.take() {
-                s = s.with_material(existing.border(bw, border_color));
+                s = s.with_material(apply_mat_border(*existing, widths));
             } else {
-                s = s.border(bw, border_color);
+                let uniform = widths.iter().all(|&w| (w - widths[0]).abs() < 1e-4)
+                    && border_colors.iter().all(|&c| c == border_colors[0]);
+                if uniform {
+                    s = s.border(widths[0], border_colors[0]);
+                } else {
+                    if widths.iter().any(|&w| w <= 0.0) {
+                        s = s.border(0.0, Color::TRANSPARENT);
+                    }
+                    if widths[0] > 0.0 {
+                        s = s.border_top(widths[0], border_colors[0]);
+                    }
+                    if widths[1] > 0.0 {
+                        s = s.border_right(widths[1], border_colors[1]);
+                    }
+                    if widths[2] > 0.0 {
+                        s = s.border_bottom(widths[2], border_colors[2]);
+                    }
+                    if widths[3] > 0.0 {
+                        s = s.border_left(widths[3], border_colors[3]);
+                    }
+                }
             }
         }
         if let Some(bg) = background {
@@ -8143,5 +8188,45 @@ mod tests {
             (pill_center - text_center).abs() < 0.5,
             "×N label must be centered inside pill: pill={badge_bounds:?}, text={text_bounds:?}"
         );
+    }
+
+    #[test]
+    fn apply_node_style_supports_per_edge_borders_on_style_and_material() {
+        use crate::description::{BorderColors, ColorValue, Edges};
+
+        let left_only = NodeStyle {
+            border_width: Some(Edges::Individual {
+                top: 0.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: 5.0,
+            }),
+            border_color: Some(BorderColors::Individual {
+                top: None,
+                right: None,
+                bottom: None,
+                left: Some(ColorValue::hex("#3B82F6")),
+            }),
+            ..NodeStyle::default()
+        };
+
+        // On a view that starts with a 1px theme border, left-only clears T/R/B.
+        let base = View::new()
+            .key("per-edge-style")
+            .style(Style::new().border(1.0, Color::WHITE));
+        let styled = apply_node_style(base, &left_only, None);
+        let tree = ViewTree::new(styled).expect("styled tree");
+        let vid = tree.find_view_by_key("per-edge-style").expect("view");
+        let st = tree.get_style(vid).expect("style");
+        assert_eq!(st.border_widths(), [0.0, 0.0, 0.0, 5.0]);
+        assert_eq!(st.border_edges()[3], Some((5.0, Color::hex(0x3B82F6))));
+
+        // On a material that starts with a 1px uniform border, left-only clears T/R/B too.
+        let mat = lumina::Material::new().border(1.0, Color::WHITE);
+        let styled_mat = apply_node_style(View::new().key("per-edge-mat"), &left_only, Some(mat));
+        let mat_tree = ViewTree::new(styled_mat).expect("mat tree");
+        let mvid = mat_tree.find_view_by_key("per-edge-mat").expect("view");
+        let mst = mat_tree.get_style(mvid).expect("style");
+        assert_eq!(mst.border_widths(), [0.0, 0.0, 0.0, 5.0]);
     }
 }

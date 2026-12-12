@@ -760,8 +760,8 @@ mod tests {
             flex_shrink: Some(0.0),
             background: Some(ColorValue::hex("#F5F5F7")),
             corner_radius: Some(10.0),
-            border_width: Some(1.0),
-            border_color: Some(ColorValue::hex("#D0D0D8")),
+            border_width: Some(Edges::Uniform(1.0)),
+            border_color: Some(ColorValue::hex("#D0D0D8").into()),
             opacity: Some(0.95),
             align_items: Some(AlignItems::Center),
             justify_content: Some(JustifyContent::SpaceBetween),
@@ -791,8 +791,8 @@ mod tests {
                 }),
             ],
         );
-        row.style.border_width = Some(1.0);
-        row.style.border_color = Some(ColorValue::token("surface-border"));
+        row.style.border_width = Some(Edges::Uniform(1.0));
+        row.style.border_color = Some(ColorValue::token("surface-border").into());
 
         // A container marked disabled has no disabled state of its own, so it
         // dims and goes inert.

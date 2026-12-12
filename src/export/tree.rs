@@ -2007,20 +2007,69 @@ impl<'a> Lowerer<'a> {
                 .and_then(|r| self.material_expr(r).map(|expr| (r, expr)))
         };
 
+        let resolve_border_colors = || -> [String; 4] {
+            match &style.border_color {
+                Some(bc) => bc.to_array().map(|c| {
+                    hex_color_source(c).unwrap_or_else(|| DEFAULT_BORDER_COLOR.to_string())
+                }),
+                None => std::array::from_fn(|_| DEFAULT_BORDER_COLOR.to_string()),
+            }
+        };
+
         if let Some((mat_ref, mut mat_expr)) = non_panel_mat {
-            if let Some(width) = style.border_width {
-                let color = hex_color_source(style.border_color.as_ref())
-                    .unwrap_or_else(|| DEFAULT_BORDER_COLOR.to_string());
-                mat_expr.push_str(&format!(".border({}, {color})", float(width)));
+            if let Some(edges) = &style.border_width {
+                let widths = edges.to_array();
+                let colors = resolve_border_colors();
+                let uniform = widths.iter().all(|&w| (w - widths[0]).abs() < 1e-4)
+                    && colors.iter().all(|c| c == &colors[0]);
+                if uniform {
+                    mat_expr.push_str(&format!(".border({}, {})", float(widths[0]), colors[0]));
+                } else {
+                    if widths.iter().any(|&w| w <= 0.0) {
+                        mat_expr.push_str(".border(0.0, Color::TRANSPARENT)");
+                    }
+                    for (method, w, c) in [
+                        ("border_top", widths[0], &colors[0]),
+                        ("border_right", widths[1], &colors[1]),
+                        ("border_bottom", widths[2], &colors[2]),
+                        ("border_left", widths[3], &colors[3]),
+                    ] {
+                        if w > 0.0 {
+                            mat_expr.push_str(&format!(".{method}({}, {c})", float(w)));
+                        }
+                    }
+                }
             }
             if self.material_has_backdrop(mat_ref) && style.background.is_none() {
                 out.push("s = s.background(Color::TRANSPARENT);".to_string());
             }
             out.push(format!("s = s.with_material({mat_expr});"));
-        } else if let Some(width) = style.border_width {
-            let color = hex_color_source(style.border_color.as_ref())
-                .unwrap_or_else(|| DEFAULT_BORDER_COLOR.to_string());
-            out.push(format!("s = s.border({}, {color});", float(width)));
+        } else if let Some(edges) = &style.border_width {
+            let widths = edges.to_array();
+            let colors = resolve_border_colors();
+            let uniform = widths.iter().all(|&w| (w - widths[0]).abs() < 1e-4)
+                && colors.iter().all(|c| c == &colors[0]);
+            if uniform {
+                out.push(format!(
+                    "s = s.border({}, {});",
+                    float(widths[0]),
+                    colors[0]
+                ));
+            } else {
+                if widths.iter().any(|&w| w <= 0.0) {
+                    out.push("s = s.border(0.0, Color::TRANSPARENT);".to_string());
+                }
+                for (method, w, c) in [
+                    ("border_top", widths[0], &colors[0]),
+                    ("border_right", widths[1], &colors[1]),
+                    ("border_bottom", widths[2], &colors[2]),
+                    ("border_left", widths[3], &colors[3]),
+                ] {
+                    if w > 0.0 {
+                        out.push(format!("s = s.{method}({}, {c});", float(w)));
+                    }
+                }
+            }
         }
         if let Some(color) = hex_color_source(style.background.as_ref()) {
             out.push(format!("s = s.background({color});"));
@@ -3055,13 +3104,66 @@ mod tests {
     fn a_colour_token_leaves_the_theme_in_charge() {
         let mut node = WidgetNode::new(Widget::VStack { gap: None });
         node.style.background = Some(ColorValue::token("surface"));
-        node.style.border_width = Some(1.0);
+        node.style.border_width = Some(Edges::Uniform(1.0));
         let (body, _) = lower(vec![node]);
         assert!(!body.contains("background"), "{body}");
         // The border still draws, in the fallback the canvas uses.
         assert!(
             body.contains("s = s.border(1.0, Color::hex(0x888888));"),
             "{body}"
+        );
+    }
+
+    #[test]
+    fn per_edge_borders_export_cleanly_on_style_and_material() {
+        use crate::description::{BorderColors, MaterialPreset, MaterialRef};
+
+        let mut left_only = WidgetNode::new(Widget::VStack { gap: None });
+        left_only.style.border_width = Some(Edges::Individual {
+            top: 0.0,
+            right: 0.0,
+            bottom: 0.0,
+            left: 5.0,
+        });
+        left_only.style.border_color = Some(BorderColors::Individual {
+            top: None,
+            right: None,
+            bottom: None,
+            left: Some(ColorValue::hex("#3B82F6")),
+        });
+        let (body, _) = lower(vec![left_only]);
+        assert!(
+            body.contains("s = s.border(0.0, Color::TRANSPARENT);"),
+            "{body}"
+        );
+        assert!(
+            body.contains("s = s.border_left(5.0, Color::hex(0x3B82F6));"),
+            "{body}"
+        );
+        assert!(!body.contains("border_top"), "{body}");
+
+        let mut four_edge = WidgetNode::new(Widget::VStack { gap: None });
+        four_edge.style.material = Some(MaterialRef::Preset(MaterialPreset::ElevatedCard));
+        four_edge.style.border_width = Some(Edges::Individual {
+            top: 1.0,
+            right: 1.0,
+            bottom: 1.0,
+            left: 5.0,
+        });
+        four_edge.style.border_color = Some(BorderColors::Individual {
+            top: Some(ColorValue::hex("#D0D0D8")),
+            right: Some(ColorValue::hex("#D0D0D8")),
+            bottom: Some(ColorValue::hex("#D0D0D8")),
+            left: Some(ColorValue::hex("#3B82F6")),
+        });
+        let (body_mat, _) = lower(vec![four_edge]);
+        assert!(
+            body_mat.contains(".border_top(1.0, Color::hex(0xD0D0D8))"),
+            "{body_mat}"
+        );
+        assert!(
+            body_mat.contains(".border_left(5.0, Color::hex(0x3B82F6))"),
+            "{body_mat}"
         );
     }
 
