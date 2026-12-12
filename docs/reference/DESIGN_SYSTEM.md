@@ -112,7 +112,7 @@ Never use amber for decoration, illustrations, or large background areas. Its po
 
 Inter is already bundled with Lumina via the `default-fonts` feature. It was designed for computer interfaces and is highly legible at small sizes — exactly what a dense builder UI needs.
 
-Monospace (`code` tier) is intended for code previews and code-semantic property values (currently rendered with the bundled UI font until a monospace face is bundled).
+Monospace (`code` tier) is used for code previews (Export dialog) and build logs (Distribute workspace), requesting `"monospace"` so cosmic-text resolves the platform's monospace face.
 
 ### Type Scale
 
@@ -130,8 +130,8 @@ Builder UIs are dense. The type scale is compact, using pixel-snapped sizes for 
 ### Type Rules
 
 - All text is `text-primary` or `text-secondary`. Never use raw gray values.
-- Labels next to inputs use `body` at `text-secondary`. The input value itself is `body` at `text-primary`.
-- Panel headers use `heading-sm` at `text-primary`, uppercase tracking +0.5px.
+- Stacked field labels in dense inspectors use `caption` at `text-secondary` above `ControlSize::Small` controls (`Space::Xs` = 4px gap). Inline labels beside controls use `body` at `text-secondary`. Input values use `text-primary`.
+- Panel headers use `heading-sm` at `text-primary`; uppercase sub-group headings (e.g. `STYLE & LAYOUT`, `PROJECT`) use `caption` SemiBold.
 - No text larger than 18px anywhere in the builder chrome. The canvas content can be any size — that's the user's design.
 
 ---
@@ -160,9 +160,9 @@ Builder UIs are dense. The type scale is compact, using pixel-snapped sizes for 
 The builder is denser than a consumer app but less dense than a code editor. Specific guidelines:
 
 - **Tree view items**: 28px row height, `space-2` indent per level
-- **Inspector rows**: 32px row height (label + input side by side)
-- **Palette items**: 36px row height (icon + label + drag handle)
-- **Toolbar buttons**: 32px square, `space-2` gap
+- **Inspector fields**: `ControlSize::Small` controls (`text_input`, `number_input`, `select`, `button`, `segmented_control`), `toggle` for instant on/off switches; `space-1` (4px) label→control, `space-2` (8px) between sibling fields, `space-3` (12px) panel horizontal padding
+- **Palette items**: compact full-row hover targets with 14px widget icons and full-row tooltips
+- **Toolbar buttons**: 32px square, `space-2` gap; alignment/distribution buttons appear contextually when the selection is alignable
 - **Panel dividers**: 1px border, 0px margin (panels sit flush against dividers)
 
 ---
@@ -184,11 +184,11 @@ The builder is denser than a consumer app but less dense than a code editor. Spe
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-- **Left Sidebar**: Collapsible, left edge; hosts **Screens**, **Layers** (`TreeView` with horizontal overflow), and the searchable **Palette** (widget categories with sticky header and search bar).
-- **Canvas**: Flexible center, fills remaining space. Has its own background color distinct from chrome (configurable in Preferences).
-- **Inspector**: Collapsible, right edge. Scrollable sections for properties, interactive events, style overrides, and collection editors.
-- **Menu Bar & Toolbar**: Full width across the top. File/Edit/View/Help menus plus quick project and canvas actions.
-- **Status bar**: Full width, 24px height. Selection info, target app theme selector (`Select::in_status_bar()`), and zoom level.
+- **Left Sidebar**: Resizable (`180–360px`, default 18%), left edge; hosts **Screens**, a 1px divider, **Layers** (`TreeView` with horizontal overflow), and the tabbed **Widgets | Icons | Assets** browser at the bottom (no duplicate subheadings under the tabs).
+- **Canvas**: Flexible center, fills remaining space. Has its own background color distinct from chrome (configurable in Preferences) and an optional **Keyboard Navigation Focus Overlay** (`Tab` stop badges, reading-order backtrack warnings, and bottom-center step HUD).
+- **Inspector**: Resizable (`220–380px`), right edge. Scrollable sections — **Properties** and **Style & Layout** first, progressive disclosure for **Repeater** / **Events** / **States**; Screen Inspector cleanly separates Screen properties (`Artboard`, `Presentation`) from **PROJECT** settings.
+- **Menu Bar & Toolbar**: Full width across the top. File/Edit/View/Help menus plus the 5 workspace mode pills (`Screens`, `Flow`, `Theme`, `Materials`, `Distribute`), tool/zoom controls, contextual alignment controls, Focus Overlay toggle, Guide popover, and Preview.
+- **Status bar**: Full width, 24px height. Dirty-file indicator, selection count, screen name / active build status, contrast warnings, artboard size-class readout, appearance pole toggle, target app theme selector (`Select::in_status_bar()`), and zoom level — all with hover states and tooltips.
 
 Panel dividers are draggable for resize.
 
@@ -274,10 +274,10 @@ Icons never carry meaning alone — always paired with a label or tooltip.
 
 | State | Background | Text | Border |
 |-------|-----------|------|--------|
-| Default | transparent | `text-secondary` | `border` |
+| Default | `surface-2` | `text-primary` | `border` |
 | Hover | `surface-3` | `text-primary` | `border` |
 | Pressed | `surface-2` | `text-primary` | `border` |
-| Disabled | transparent | `text-tertiary` | `border` at 40% opacity |
+| Disabled | `surface-2` at 40% opacity | `text-tertiary` | `border` at 40% opacity |
 
 #### Ghost (toolbar buttons, inline actions)
 
@@ -303,8 +303,8 @@ Icons never carry meaning alone — always paired with a label or tooltip.
 | Tree view item (hover) | `surface-3` background, full row |
 | Tree view item (selected) | `accent-subtle` background, full row, `text-primary` text |
 | Sidebar item (active) | `accent-subtle` background, `accent` left edge indicator (2px) |
-| Canvas widget (selected) | Blue selection ring (`SELECTION_COLOR`, distinct from Studio amber chrome and warm user designs) with resize handles |
-| Canvas widget (hover, not selected) | Subtle blue hover outline |
+| Canvas widget (selected) | Blue selection ring (`SELECTION_COLOR`, distinct from Studio amber chrome and warm user designs) |
+| Canvas widget (hover, not selected) | Subtle blue hover outline (`SELECTION_COLOR` at 45% opacity) |
 
 ---
 
