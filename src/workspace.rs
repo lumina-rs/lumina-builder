@@ -10,7 +10,8 @@ use std::rc::Rc;
 use web_time::Instant;
 
 use lumina::{
-    CursorStyle, DragData, EventResult, Key, KeyEvent, Role, Signal, Style, StyleOverride, View,
+    BackdropConfig, Color, CursorStyle, DragData, EventResult, Key, KeyEvent, Material, Role,
+    Signal, Style, StyleOverride, View,
 };
 use lumina_ui::{Radius, ScrollController};
 
@@ -32,9 +33,12 @@ use lumina_ui::widgets::{
 
 use crate::canvas::{AlignAction, CanvasState, ToolMode};
 use crate::description::{
-    AlignItems, AppTheme, BadgeVariant, ButtonVariant, Dimension, Edges, EventAction, FontWeight,
-    NavMode, NavTransitionKind, NodeStyle, Project, RepeaterBinding, Screen,
-    TextTier as DescTextTier, Widget, WidgetNode,
+    AlignItems, AppTheme, AppearanceMode, BadgeVariant, ButtonVariant, ConfirmationGuard,
+    Dimension, Edges, EventAction, FontWeight, GuardVariant, JustifyContent, KeyboardShortcut,
+    NavMode, NavTransitionKind, NodeStyle, Project, RepeaterBinding, ResponsiveOverride,
+    ResponsiveSizeClass, Screen, ScreenPresentation, ShortcutModifier, StackDirection,
+    TextTier as DescTextTier, ToastReaction, ToastVariant as DescToastVariant, TooltipConfig,
+    TooltipPlacement, ValidationRule, ValidationTrigger, ValidationType, Widget, WidgetNode,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::description::{ProjectCustomTheme, ThemeFileFormat};
@@ -43,6 +47,7 @@ use crate::flow_view::{FlowActions, FlowViewState};
 use crate::icons::ToolbarIcons;
 use crate::inspector::InspectorState;
 use crate::keyboard_directory::KeyboardDirectoryState;
+use crate::materials::{MaterialDef, MaterialPreset, MaterialRef};
 use crate::materials_view::{MaterialsViewState, WorkspaceMode};
 use crate::palette::PaletteState;
 use crate::preferences_dialog::PreferencesState;
@@ -90,14 +95,96 @@ fn unique_screen_name(project: &Project, base: &str) -> String {
 const SAMPLE_SCREEN_WIDTH: f32 = 880.0;
 const SAMPLE_SCREEN_HEIGHT: f32 = 620.0;
 
-/// Creates a sample project — a realistic three-screen desktop task manager
-/// (`Dashboard`, `Tasks`, `Settings`) showcasing multi-screen navigation,
-/// event handlers, semantic typography, responsive flex layout, and repeaters.
+/// Creates the built-in flagship Taskflow sample project — a responsive
+/// multi-screen task manager (`Dashboard`, `Tasks`, `Settings`, plus the
+/// `New Task` modal overlay) showcasing adaptive theming, materials,
+/// responsive breakpoints, named widget states, repeaters, tooltips,
+/// validation, toast reactions, confirmation guards, and keyboard shortcuts.
 pub fn sample_project() -> Project {
     let mut project = Project::new("Taskflow");
-    project.metadata.description = "Sample multi-screen task manager for Lumina Builder.".into();
-    project.app_theme = AppTheme::Obsidian;
-    project.appearance_mode = crate::description::AppearanceMode::Single;
+    project.metadata.description =
+        "Responsive multi-screen task manager showcasing Lumina Builder features.".into();
+    project.appearance_mode = AppearanceMode::Adaptive;
+    project.app_theme = AppTheme::Frosted;
+    project.dark_app_theme = Some(AppTheme::Obsidian);
+
+    // Reusable scheme-neutral frosted surface referenced by Taskflow panels.
+    let surface_glass = Material::new()
+        .backdrop_blur(BackdropConfig::default().blur_radius(18.0).vibrancy(1.15))
+        .border(1.0, Color::srgba(0.50, 0.56, 0.68, 0.22));
+    project.materials.insert(
+        "Surface Glass".into(),
+        MaterialDef {
+            config: surface_glass.to_config(),
+            base_preset: Some(MaterialPreset::GlassClear),
+        },
+    );
+
+    // Project-level toast reactions.
+    project.toast_reactions.insert(
+        "create_task".into(),
+        ToastReaction {
+            text: "Task added to Sprint 14".into(),
+            variant: DescToastVariant::Success,
+            duration_secs: 3.5,
+            action: None,
+        },
+    );
+    project.toast_reactions.insert(
+        "toggle_task".into(),
+        ToastReaction {
+            text: "Task status updated".into(),
+            variant: DescToastVariant::Info,
+            duration_secs: 2.5,
+            action: None,
+        },
+    );
+    project.toast_reactions.insert(
+        "save_settings".into(),
+        ToastReaction {
+            text: "Settings saved".into(),
+            variant: DescToastVariant::Success,
+            duration_secs: 3.5,
+            action: None,
+        },
+    );
+    project.toast_reactions.insert(
+        "reset_preferences".into(),
+        ToastReaction {
+            text: "Preferences reset to defaults".into(),
+            variant: DescToastVariant::Warning,
+            duration_secs: 4.0,
+            action: None,
+        },
+    );
+
+    // Destructive confirmation guard for resetting preferences.
+    project.confirmation_guards.insert(
+        "reset_preferences".into(),
+        ConfirmationGuard {
+            title: "Reset Preferences?".into(),
+            message:
+                "Restore all Taskflow preferences and notification settings to their defaults."
+                    .into(),
+            variant: GuardVariant::Confirm,
+            confirm_label: Some("Reset".into()),
+            cancel_label: Some("Cancel".into()),
+            destructive: true,
+            cancel_event: None,
+        },
+    );
+
+    // App-level keyboard shortcuts.
+    project.keyboard_shortcuts.push(KeyboardShortcut::new(
+        "n",
+        vec![ShortcutModifier::Cmd],
+        "create_task",
+    ));
+    project.keyboard_shortcuts.push(KeyboardShortcut::new(
+        "s",
+        vec![ShortcutModifier::Cmd],
+        "save_settings",
+    ));
 
     project.screens[0].name = "Dashboard".into();
     project.screens[0].is_start = true;
@@ -116,6 +203,20 @@ pub fn sample_project() -> Project {
     settings.height = SAMPLE_SCREEN_HEIGHT;
     settings.root = settings_screen();
     project.screens.push(settings);
+
+    let mut new_task = Screen::new_overlay(
+        "New Task",
+        ScreenPresentation::Modal {
+            max_width: None,
+            max_height: None,
+        },
+    );
+    new_task.width = SAMPLE_SCREEN_WIDTH;
+    new_task.height = SAMPLE_SCREEN_HEIGHT;
+    new_task.dismiss_on_backdrop = Some(true);
+    new_task.preview_underneath = Some("Dashboard".into());
+    new_task.root = new_task_overlay_screen();
+    project.screens.push(new_task);
 
     project
 }
@@ -138,6 +239,122 @@ fn with_nav(mut node: WidgetNode, event: &str, screen: &str, mode: NavMode) -> W
     node
 }
 
+fn with_overlay(mut node: WidgetNode, event: &str, screen: &str) -> WidgetNode {
+    node.events
+        .insert(event.to_string(), EventAction::present_overlay(screen));
+    node
+}
+
+fn with_dismiss(mut node: WidgetNode, event: &str) -> WidgetNode {
+    node.events
+        .insert(event.to_string(), EventAction::dismiss_overlay());
+    node
+}
+
+fn compact_hidden() -> ResponsiveOverride {
+    ResponsiveOverride {
+        hidden: Some(true),
+        ..Default::default()
+    }
+}
+
+fn compact_visible() -> ResponsiveOverride {
+    ResponsiveOverride {
+        hidden: Some(false),
+        ..Default::default()
+    }
+}
+
+fn compact_full_width() -> ResponsiveOverride {
+    ResponsiveOverride {
+        style: NodeStyle {
+            width: Some(Dimension::Percent(100.0)),
+            flex_grow: Some(0.0),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+fn kpi_card(name: &str, caption: &str, metric: &str, progress: f32) -> WidgetNode {
+    WidgetNode::new(Widget::Panel { glass: None })
+        .with_name(name)
+        .with_style(NodeStyle {
+            flex_grow: Some(1.0),
+            min_width: Some(Dimension::Px(0.0)),
+            padding: Some(Edges::Uniform(14.0)),
+            material: Some(MaterialRef::Preset(MaterialPreset::ElevatedCard)),
+            ..Default::default()
+        })
+        .with_responsive(ResponsiveSizeClass::Compact, compact_full_width())
+        .with_child(
+            WidgetNode::new(Widget::VStack { gap: Some(6.0) })
+                .with_style(NodeStyle {
+                    width: Some(Dimension::Percent(100.0)),
+                    ..Default::default()
+                })
+                .with_child(
+                    WidgetNode::new(Widget::Label {
+                        text: caption.into(),
+                    })
+                    .with_style(NodeStyle {
+                        text_tier: Some(DescTextTier::Caption),
+                        opacity: Some(0.68),
+                        ..Default::default()
+                    }),
+                )
+                .with_child(
+                    WidgetNode::new(Widget::Label {
+                        text: metric.into(),
+                    })
+                    .with_style(NodeStyle {
+                        text_tier: Some(DescTextTier::Title),
+                        font_weight: Some(FontWeight::Bold),
+                        ..Default::default()
+                    }),
+                )
+                .with_child(WidgetNode::new(Widget::ProgressBar {
+                    value: progress,
+                    label: None,
+                })),
+        )
+}
+
+fn dashboard_task_row(
+    title: &str,
+    checked: bool,
+    status: &str,
+    status_variant: BadgeVariant,
+    tag: &str,
+) -> WidgetNode {
+    WidgetNode::new(Widget::HStack { gap: Some(10.0) })
+        .with_name(title)
+        .with_style(NodeStyle {
+            width: Some(Dimension::Percent(100.0)),
+            align_items: Some(AlignItems::Center),
+            ..Default::default()
+        })
+        .with_child(
+            WidgetNode::new(Widget::Checkbox {
+                label: title.into(),
+                checked,
+            })
+            .with_event("on_change", "toggle_task"),
+        )
+        .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
+        .with_child(WidgetNode::new(Widget::Badge {
+            text: status.into(),
+            variant: status_variant,
+        }))
+        .with_child(
+            WidgetNode::new(Widget::Chip {
+                text: tag.into(),
+                selected: false,
+            })
+            .with_responsive(ResponsiveSizeClass::Compact, compact_hidden()),
+        )
+}
+
 fn dashboard_screen() -> WidgetNode {
     WidgetNode::new(Widget::VStack { gap: Some(16.0) })
         .with_name("Dashboard")
@@ -147,6 +364,17 @@ fn dashboard_screen() -> WidgetNode {
             padding: Some(Edges::Uniform(24.0)),
             ..Default::default()
         })
+        .with_responsive(
+            ResponsiveSizeClass::Compact,
+            ResponsiveOverride {
+                gap: Some(12.0),
+                style: NodeStyle {
+                    padding: Some(Edges::Uniform(16.0)),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
         // ── Header ──────────────────────────────────────────────
         .with_child(
             WidgetNode::new(Widget::HStack { gap: Some(10.0) })
@@ -179,316 +407,175 @@ fn dashboard_screen() -> WidgetNode {
                         text_tier: Some(DescTextTier::Caption),
                         opacity: Some(0.68),
                         ..Default::default()
-                    }),
+                    })
+                    .with_responsive(ResponsiveSizeClass::Compact, compact_hidden()),
                 )
                 .with_child(
                     WidgetNode::new(Widget::Button {
                         text: "Settings".into(),
                         variant: ButtonVariant::Secondary,
-                        icon: None,
+                        icon: Some("lucide:settings".into()),
                     })
-                    .with_navigation("on_click", "Settings"),
+                    .with_navigation("on_click", "Settings")
+                    .with_tooltip(TooltipConfig {
+                        text: "Open workspace settings".into(),
+                        shortcut: None,
+                        placement: TooltipPlacement::Below,
+                    }),
                 ),
         )
-        // ── KPI Stats Row ───────────────────────────────────────
+        // ── Scrollable Body (Stats + Recent Tasks) ──────────────
         .with_child(
-            WidgetNode::new(Widget::HStack { gap: Some(12.0) })
-                .with_name("Stats")
+            WidgetNode::new(Widget::ScrollView)
+                .with_name("Dashboard Scroll")
                 .with_style(NodeStyle {
                     width: Some(Dimension::Percent(100.0)),
+                    flex_grow: Some(1.0),
+                    min_height: Some(Dimension::Px(0.0)),
                     ..Default::default()
                 })
                 .with_child(
-                    WidgetNode::new(Widget::Panel { glass: None })
-                        .with_name("Completed")
-                        .with_style(NodeStyle {
-                            flex_grow: Some(1.0),
-                            min_width: Some(Dimension::Px(0.0)),
-                            padding: Some(Edges::Uniform(14.0)),
-                            ..Default::default()
-                        })
-                        .with_child(
-                            WidgetNode::new(Widget::VStack { gap: Some(6.0) })
-                                .with_style(NodeStyle {
-                                    width: Some(Dimension::Percent(100.0)),
-                                    ..Default::default()
-                                })
-                                .with_child(
-                                    WidgetNode::new(Widget::Label {
-                                        text: "Tasks Completed".into(),
-                                    })
-                                    .with_style(NodeStyle {
-                                        text_tier: Some(DescTextTier::Caption),
-                                        opacity: Some(0.68),
-                                        ..Default::default()
-                                    }),
-                                )
-                                .with_child(
-                                    WidgetNode::new(Widget::Label {
-                                        text: "12 / 18".into(),
-                                    })
-                                    .with_style(NodeStyle {
-                                        text_tier: Some(DescTextTier::Title),
-                                        font_weight: Some(FontWeight::Bold),
-                                        ..Default::default()
-                                    }),
-                                )
-                                .with_child(WidgetNode::new(Widget::ProgressBar {
-                                    value: 0.67,
-                                    label: None,
-                                })),
-                        ),
-                )
-                .with_child(
-                    WidgetNode::new(Widget::Panel { glass: None })
-                        .with_name("Sprint Progress")
-                        .with_style(NodeStyle {
-                            flex_grow: Some(1.0),
-                            min_width: Some(Dimension::Px(0.0)),
-                            padding: Some(Edges::Uniform(14.0)),
-                            ..Default::default()
-                        })
-                        .with_child(
-                            WidgetNode::new(Widget::VStack { gap: Some(6.0) })
-                                .with_style(NodeStyle {
-                                    width: Some(Dimension::Percent(100.0)),
-                                    ..Default::default()
-                                })
-                                .with_child(
-                                    WidgetNode::new(Widget::Label {
-                                        text: "Sprint Progress".into(),
-                                    })
-                                    .with_style(NodeStyle {
-                                        text_tier: Some(DescTextTier::Caption),
-                                        opacity: Some(0.68),
-                                        ..Default::default()
-                                    }),
-                                )
-                                .with_child(
-                                    WidgetNode::new(Widget::Label { text: "73%".into() })
-                                        .with_style(NodeStyle {
-                                            text_tier: Some(DescTextTier::Title),
-                                            font_weight: Some(FontWeight::Bold),
-                                            ..Default::default()
-                                        }),
-                                )
-                                .with_child(WidgetNode::new(Widget::ProgressBar {
-                                    value: 0.73,
-                                    label: None,
-                                })),
-                        ),
-                )
-                .with_child(
-                    WidgetNode::new(Widget::Panel { glass: None })
-                        .with_name("Milestones")
-                        .with_style(NodeStyle {
-                            flex_grow: Some(1.0),
-                            min_width: Some(Dimension::Px(0.0)),
-                            padding: Some(Edges::Uniform(14.0)),
-                            ..Default::default()
-                        })
-                        .with_child(
-                            WidgetNode::new(Widget::VStack { gap: Some(6.0) })
-                                .with_style(NodeStyle {
-                                    width: Some(Dimension::Percent(100.0)),
-                                    ..Default::default()
-                                })
-                                .with_child(
-                                    WidgetNode::new(Widget::Label {
-                                        text: "On Track".into(),
-                                    })
-                                    .with_style(NodeStyle {
-                                        text_tier: Some(DescTextTier::Caption),
-                                        opacity: Some(0.68),
-                                        ..Default::default()
-                                    }),
-                                )
-                                .with_child(
-                                    WidgetNode::new(Widget::Label {
-                                        text: "5 / 6".into(),
-                                    })
-                                    .with_style(NodeStyle {
-                                        text_tier: Some(DescTextTier::Title),
-                                        font_weight: Some(FontWeight::Bold),
-                                        ..Default::default()
-                                    }),
-                                )
-                                .with_child(WidgetNode::new(Widget::ProgressBar {
-                                    value: 0.83,
-                                    label: None,
-                                })),
-                        ),
-                ),
-        )
-        // ── Divider ─────────────────────────────────────────────
-        .with_child(WidgetNode::new(Widget::Divider {
-            vertical: false,
-            thickness: None,
-            color: None,
-        }))
-        // ── Recent Tasks ────────────────────────────────────────
-        .with_child(
-            WidgetNode::new(Widget::VStack { gap: Some(10.0) })
-                .with_name("Recent Tasks")
-                .with_style(NodeStyle {
-                    width: Some(Dimension::Percent(100.0)),
-                    ..Default::default()
-                })
-                .with_child(
-                    WidgetNode::new(Widget::HStack { gap: Some(8.0) })
-                        .with_name("Recent Tasks Header")
+                    WidgetNode::new(Widget::VStack { gap: Some(16.0) })
+                        .with_name("Dashboard Body")
                         .with_style(NodeStyle {
                             width: Some(Dimension::Percent(100.0)),
-                            align_items: Some(AlignItems::Center),
                             ..Default::default()
                         })
-                        .with_child(
-                            WidgetNode::new(Widget::Label {
-                                text: "Recent Tasks".into(),
-                            })
-                            .with_style(NodeStyle {
-                                text_tier: Some(DescTextTier::Subheading),
-                                font_weight: Some(FontWeight::Bold),
+                        .with_responsive(
+                            ResponsiveSizeClass::Compact,
+                            ResponsiveOverride {
+                                gap: Some(12.0),
                                 ..Default::default()
-                            }),
+                            },
                         )
-                        .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
+                        // ── KPI Stats Row ───────────────────────
                         .with_child(
-                            WidgetNode::new(Widget::Button {
-                                text: "View All".into(),
-                                variant: ButtonVariant::Ghost,
-                                icon: None,
-                            })
-                            .with_navigation("on_click", "Tasks"),
-                        ),
-                )
-                .with_child(
-                    WidgetNode::new(Widget::Panel { glass: None })
-                        .with_name("Task List")
-                        .with_style(NodeStyle {
-                            width: Some(Dimension::Percent(100.0)),
-                            padding: Some(Edges::Uniform(14.0)),
-                            ..Default::default()
-                        })
+                            WidgetNode::new(Widget::HStack { gap: Some(12.0) })
+                                .with_name("Stats")
+                                .with_style(NodeStyle {
+                                    width: Some(Dimension::Percent(100.0)),
+                                    ..Default::default()
+                                })
+                                .with_responsive(
+                                    ResponsiveSizeClass::Compact,
+                                    ResponsiveOverride {
+                                        direction: Some(StackDirection::Vertical),
+                                        gap: Some(8.0),
+                                        style: NodeStyle {
+                                            align_items: Some(AlignItems::Stretch),
+                                            ..Default::default()
+                                        },
+                                        ..Default::default()
+                                    },
+                                )
+                                .with_child(kpi_card(
+                                    "Completed",
+                                    "Tasks Completed",
+                                    "12 / 18",
+                                    0.67,
+                                ))
+                                .with_child(kpi_card(
+                                    "Sprint Progress",
+                                    "Sprint Progress",
+                                    "73%",
+                                    0.73,
+                                ))
+                                .with_child(kpi_card("Milestones", "On Track", "5 / 6", 0.83)),
+                        )
+                        // ── Divider ─────────────────────────────
+                        .with_child(WidgetNode::new(Widget::Divider {
+                            vertical: false,
+                            thickness: None,
+                            color: None,
+                        }))
+                        // ── Recent Tasks ────────────────────────
                         .with_child(
                             WidgetNode::new(Widget::VStack { gap: Some(10.0) })
+                                .with_name("Recent Tasks")
                                 .with_style(NodeStyle {
                                     width: Some(Dimension::Percent(100.0)),
                                     ..Default::default()
                                 })
                                 .with_child(
-                                    WidgetNode::new(Widget::HStack { gap: Some(10.0) })
-                                        .with_name("Design system tokens")
+                                    WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+                                        .with_name("Recent Tasks Header")
                                         .with_style(NodeStyle {
                                             width: Some(Dimension::Percent(100.0)),
                                             align_items: Some(AlignItems::Center),
                                             ..Default::default()
                                         })
                                         .with_child(
-                                            WidgetNode::new(Widget::Checkbox {
-                                                label: "Design system tokens".into(),
-                                                checked: false,
+                                            WidgetNode::new(Widget::Label {
+                                                text: "Recent Tasks".into(),
                                             })
-                                            .with_event("on_change", "toggle_task"),
+                                            .with_style(NodeStyle {
+                                                text_tier: Some(DescTextTier::Subheading),
+                                                font_weight: Some(FontWeight::Bold),
+                                                ..Default::default()
+                                            }),
                                         )
                                         .with_child(WidgetNode::new(Widget::Spacer {
                                             min_size: None,
                                         }))
-                                        .with_child(WidgetNode::new(Widget::Badge {
-                                            text: "In Progress".into(),
-                                            variant: BadgeVariant::Warning,
-                                        }))
-                                        .with_child(WidgetNode::new(Widget::Chip {
-                                            text: "Design".into(),
-                                            selected: false,
-                                        })),
+                                        .with_child(
+                                            WidgetNode::new(Widget::Button {
+                                                text: "View All".into(),
+                                                variant: ButtonVariant::Ghost,
+                                                icon: Some("lucide:arrow-right".into()),
+                                            })
+                                            .with_navigation("on_click", "Tasks"),
+                                        ),
                                 )
                                 .with_child(
-                                    WidgetNode::new(Widget::HStack { gap: Some(10.0) })
-                                        .with_name("API authentication flow")
+                                    WidgetNode::new(Widget::Panel { glass: None })
+                                        .with_name("Task List")
                                         .with_style(NodeStyle {
                                             width: Some(Dimension::Percent(100.0)),
-                                            align_items: Some(AlignItems::Center),
+                                            padding: Some(Edges::Uniform(14.0)),
+                                            material: Some(MaterialRef::Named(
+                                                "Surface Glass".into(),
+                                            )),
                                             ..Default::default()
                                         })
                                         .with_child(
-                                            WidgetNode::new(Widget::Checkbox {
-                                                label: "API authentication flow".into(),
-                                                checked: true,
-                                            })
-                                            .with_event("on_change", "toggle_task"),
-                                        )
-                                        .with_child(WidgetNode::new(Widget::Spacer {
-                                            min_size: None,
-                                        }))
-                                        .with_child(WidgetNode::new(Widget::Badge {
-                                            text: "Done".into(),
-                                            variant: BadgeVariant::Success,
-                                        }))
-                                        .with_child(WidgetNode::new(Widget::Chip {
-                                            text: "Backend".into(),
-                                            selected: false,
-                                        })),
-                                )
-                                .with_child(
-                                    WidgetNode::new(Widget::HStack { gap: Some(10.0) })
-                                        .with_name("Dashboard analytics")
-                                        .with_style(NodeStyle {
-                                            width: Some(Dimension::Percent(100.0)),
-                                            align_items: Some(AlignItems::Center),
-                                            ..Default::default()
-                                        })
-                                        .with_child(
-                                            WidgetNode::new(Widget::Checkbox {
-                                                label: "Dashboard analytics".into(),
-                                                checked: false,
-                                            })
-                                            .with_event("on_change", "toggle_task"),
-                                        )
-                                        .with_child(WidgetNode::new(Widget::Spacer {
-                                            min_size: None,
-                                        }))
-                                        .with_child(WidgetNode::new(Widget::Badge {
-                                            text: "Review".into(),
-                                            variant: BadgeVariant::Default,
-                                        }))
-                                        .with_child(WidgetNode::new(Widget::Chip {
-                                            text: "Frontend".into(),
-                                            selected: false,
-                                        })),
-                                )
-                                .with_child(
-                                    WidgetNode::new(Widget::HStack { gap: Some(10.0) })
-                                        .with_name("Database migration")
-                                        .with_style(NodeStyle {
-                                            width: Some(Dimension::Percent(100.0)),
-                                            align_items: Some(AlignItems::Center),
-                                            ..Default::default()
-                                        })
-                                        .with_child(
-                                            WidgetNode::new(Widget::Checkbox {
-                                                label: "Database migration".into(),
-                                                checked: false,
-                                            })
-                                            .with_event("on_change", "toggle_task"),
-                                        )
-                                        .with_child(WidgetNode::new(Widget::Spacer {
-                                            min_size: None,
-                                        }))
-                                        .with_child(WidgetNode::new(Widget::Badge {
-                                            text: "Blocked".into(),
-                                            variant: BadgeVariant::Error,
-                                        }))
-                                        .with_child(WidgetNode::new(Widget::Chip {
-                                            text: "Infra".into(),
-                                            selected: false,
-                                        })),
+                                            WidgetNode::new(Widget::VStack { gap: Some(10.0) })
+                                                .with_style(NodeStyle {
+                                                    width: Some(Dimension::Percent(100.0)),
+                                                    ..Default::default()
+                                                })
+                                                .with_child(dashboard_task_row(
+                                                    "Design system tokens",
+                                                    false,
+                                                    "In Progress",
+                                                    BadgeVariant::Warning,
+                                                    "Design",
+                                                ))
+                                                .with_child(dashboard_task_row(
+                                                    "API authentication flow",
+                                                    true,
+                                                    "Done",
+                                                    BadgeVariant::Success,
+                                                    "Backend",
+                                                ))
+                                                .with_child(dashboard_task_row(
+                                                    "Dashboard analytics",
+                                                    false,
+                                                    "Review",
+                                                    BadgeVariant::Default,
+                                                    "Frontend",
+                                                ))
+                                                .with_child(dashboard_task_row(
+                                                    "Database migration",
+                                                    false,
+                                                    "Blocked",
+                                                    BadgeVariant::Error,
+                                                    "Infra",
+                                                )),
+                                        ),
                                 ),
                         ),
                 ),
         )
-        // ── Spacer pushes action bar to the bottom ──────────────
-        .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
         // ── Action bar ──────────────────────────────────────────
         .with_child(
             WidgetNode::new(Widget::HStack { gap: Some(10.0) })
@@ -499,12 +586,20 @@ fn dashboard_screen() -> WidgetNode {
                     ..Default::default()
                 })
                 .with_child(
-                    WidgetNode::new(Widget::Button {
-                        text: "+ New Task".into(),
-                        variant: ButtonVariant::Primary,
-                        icon: None,
-                    })
-                    .with_event("on_click", "create_task"),
+                    with_overlay(
+                        WidgetNode::new(Widget::Button {
+                            text: "New Task".into(),
+                            variant: ButtonVariant::Primary,
+                            icon: Some("lucide:plus".into()),
+                        }),
+                        "on_click",
+                        "New Task",
+                    )
+                    .with_tooltip(TooltipConfig {
+                        text: "Create a new task".into(),
+                        shortcut: Some("⌘N".into()),
+                        placement: TooltipPlacement::Above,
+                    }),
                 )
                 .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
                 .with_child(
@@ -520,6 +615,59 @@ fn dashboard_screen() -> WidgetNode {
         )
 }
 
+fn tasks_empty_state() -> WidgetNode {
+    WidgetNode::new(Widget::Panel { glass: None })
+        .with_name("Task List")
+        .with_style(NodeStyle {
+            width: Some(Dimension::Percent(100.0)),
+            flex_grow: Some(1.0),
+            min_height: Some(Dimension::Px(0.0)),
+            padding: Some(Edges::Uniform(24.0)),
+            material: Some(MaterialRef::Named("Surface Glass".into())),
+            ..Default::default()
+        })
+        .with_child(
+            WidgetNode::new(Widget::VStack { gap: Some(10.0) })
+                .with_name("Empty State")
+                .with_style(NodeStyle {
+                    width: Some(Dimension::Percent(100.0)),
+                    height: Some(Dimension::Percent(100.0)),
+                    justify_content: Some(JustifyContent::Center),
+                    align_items: Some(AlignItems::Center),
+                    ..Default::default()
+                })
+                .with_child(
+                    WidgetNode::new(Widget::Label {
+                        text: "No tasks match your filter".into(),
+                    })
+                    .with_style(NodeStyle {
+                        text_tier: Some(DescTextTier::Subheading),
+                        font_weight: Some(FontWeight::Bold),
+                        ..Default::default()
+                    }),
+                )
+                .with_child(
+                    WidgetNode::new(Widget::Label {
+                        text: "Adjust your search or create a new task to get started.".into(),
+                    })
+                    .with_style(NodeStyle {
+                        text_tier: Some(DescTextTier::Caption),
+                        opacity: Some(0.68),
+                        ..Default::default()
+                    }),
+                )
+                .with_child(with_overlay(
+                    WidgetNode::new(Widget::Button {
+                        text: "New Task".into(),
+                        variant: ButtonVariant::Primary,
+                        icon: Some("lucide:plus".into()),
+                    }),
+                    "on_click",
+                    "New Task",
+                )),
+        )
+}
+
 fn tasks_screen() -> WidgetNode {
     WidgetNode::new(Widget::VStack { gap: Some(14.0) })
         .with_name("Tasks")
@@ -529,6 +677,17 @@ fn tasks_screen() -> WidgetNode {
             padding: Some(Edges::Uniform(24.0)),
             ..Default::default()
         })
+        .with_responsive(
+            ResponsiveSizeClass::Compact,
+            ResponsiveOverride {
+                gap: Some(10.0),
+                style: NodeStyle {
+                    padding: Some(Edges::Uniform(16.0)),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
         // ── Header ──────────────────────────────────────────────
         .with_child(
             WidgetNode::new(Widget::HStack { gap: Some(10.0) })
@@ -538,33 +697,73 @@ fn tasks_screen() -> WidgetNode {
                     align_items: Some(AlignItems::Center),
                     ..Default::default()
                 })
-                .with_child(with_nav(
-                    WidgetNode::new(Widget::Button {
-                        text: "← Dashboard".into(),
-                        variant: ButtonVariant::Ghost,
-                        icon: None,
+                .with_responsive(
+                    ResponsiveSizeClass::Compact,
+                    ResponsiveOverride {
+                        gap: Some(8.0),
+                        ..Default::default()
+                    },
+                )
+                .with_child(
+                    with_nav(
+                        WidgetNode::new(Widget::IconButton {
+                            icon: "lucide:arrow-left".into(),
+                            label: "Back to Dashboard".into(),
+                            size: Some(18.0),
+                        })
+                        .with_name("Back"),
+                        "on_click",
+                        "Dashboard",
+                        NavMode::Reset,
+                    )
+                    .with_tooltip(TooltipConfig {
+                        text: "Back to Dashboard".into(),
+                        shortcut: None,
+                        placement: TooltipPlacement::Below,
                     }),
-                    "on_click",
-                    "Dashboard",
-                    NavMode::Reset,
-                ))
-                .with_child(with_nav(
-                    WidgetNode::new(Widget::Breadcrumb {
-                        segments: vec!["Dashboard".into(), "All Tasks".into()],
-                        separator: None,
-                    }),
-                    "on_navigate",
-                    "Dashboard",
-                    NavMode::Reset,
-                ))
+                )
+                .with_child(
+                    with_nav(
+                        WidgetNode::new(Widget::Breadcrumb {
+                            segments: vec!["Dashboard".into(), "All Tasks".into()],
+                            separator: None,
+                        })
+                        .with_name("Breadcrumb"),
+                        "on_navigate",
+                        "Dashboard",
+                        NavMode::Reset,
+                    )
+                    .with_responsive(ResponsiveSizeClass::Compact, compact_hidden()),
+                )
+                .with_child(
+                    WidgetNode::new(Widget::Label {
+                        text: "Tasks".into(),
+                    })
+                    .with_name("Compact Title")
+                    .with_hidden(true)
+                    .with_style(NodeStyle {
+                        text_tier: Some(DescTextTier::Title),
+                        font_weight: Some(FontWeight::Bold),
+                        ..Default::default()
+                    })
+                    .with_responsive(ResponsiveSizeClass::Compact, compact_visible()),
+                )
                 .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
                 .with_child(
-                    WidgetNode::new(Widget::Button {
-                        text: "+ New Task".into(),
-                        variant: ButtonVariant::Primary,
-                        icon: None,
-                    })
-                    .with_event("on_click", "create_task"),
+                    with_overlay(
+                        WidgetNode::new(Widget::Button {
+                            text: "New Task".into(),
+                            variant: ButtonVariant::Primary,
+                            icon: Some("lucide:plus".into()),
+                        }),
+                        "on_click",
+                        "New Task",
+                    )
+                    .with_tooltip(TooltipConfig {
+                        text: "Create a new task".into(),
+                        shortcut: Some("⌘N".into()),
+                        placement: TooltipPlacement::Below,
+                    }),
                 ),
         )
         // ── Filter bar ──────────────────────────────────────────
@@ -576,6 +775,18 @@ fn tasks_screen() -> WidgetNode {
                     align_items: Some(AlignItems::Center),
                     ..Default::default()
                 })
+                .with_responsive(
+                    ResponsiveSizeClass::Compact,
+                    ResponsiveOverride {
+                        direction: Some(StackDirection::Vertical),
+                        gap: Some(8.0),
+                        style: NodeStyle {
+                            align_items: Some(AlignItems::Stretch),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                )
                 .with_child(
                     WidgetNode::new(Widget::TextInput {
                         placeholder: "Filter tasks...".into(),
@@ -586,39 +797,74 @@ fn tasks_screen() -> WidgetNode {
                         min_width: Some(Dimension::Px(0.0)),
                         ..Default::default()
                     })
+                    .with_responsive(ResponsiveSizeClass::Compact, compact_full_width())
                     .with_event("on_change", "filter_tasks"),
                 )
                 .with_child(
-                    WidgetNode::new(Widget::Chip {
-                        text: "All".into(),
-                        selected: true,
-                    })
-                    .with_event("on_click", "filter_all"),
-                )
-                .with_child(
-                    WidgetNode::new(Widget::Chip {
-                        text: "Active".into(),
-                        selected: false,
-                    })
-                    .with_event("on_click", "filter_active"),
-                )
-                .with_child(
-                    WidgetNode::new(Widget::Chip {
-                        text: "Blocked".into(),
-                        selected: false,
-                    })
-                    .with_event("on_click", "filter_blocked"),
-                )
-                .with_child(
-                    WidgetNode::new(Widget::Select {
-                        options: vec!["Due Date".into(), "Priority".into(), "Status".into()],
-                        selected: Some(0),
-                        placeholder: "Sort by".into(),
-                    })
-                    .with_event("on_change", "sort_tasks"),
+                    WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+                        .with_name("Filter Controls")
+                        .with_style(NodeStyle {
+                            align_items: Some(AlignItems::Center),
+                            ..Default::default()
+                        })
+                        .with_responsive(
+                            ResponsiveSizeClass::Compact,
+                            ResponsiveOverride {
+                                direction: Some(StackDirection::Vertical),
+                                gap: Some(8.0),
+                                style: NodeStyle {
+                                    width: Some(Dimension::Percent(100.0)),
+                                    align_items: Some(AlignItems::Stretch),
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            },
+                        )
+                        .with_child(
+                            WidgetNode::new(Widget::HStack { gap: Some(6.0) })
+                                .with_name("Filter Chips")
+                                .with_style(NodeStyle {
+                                    align_items: Some(AlignItems::Center),
+                                    ..Default::default()
+                                })
+                                .with_child(
+                                    WidgetNode::new(Widget::Chip {
+                                        text: "All".into(),
+                                        selected: true,
+                                    })
+                                    .with_event("on_click", "filter_all"),
+                                )
+                                .with_child(
+                                    WidgetNode::new(Widget::Chip {
+                                        text: "Active".into(),
+                                        selected: false,
+                                    })
+                                    .with_event("on_click", "filter_active"),
+                                )
+                                .with_child(
+                                    WidgetNode::new(Widget::Chip {
+                                        text: "Blocked".into(),
+                                        selected: false,
+                                    })
+                                    .with_event("on_click", "filter_blocked"),
+                                ),
+                        )
+                        .with_child(
+                            WidgetNode::new(Widget::Select {
+                                options: vec![
+                                    "Due Date".into(),
+                                    "Priority".into(),
+                                    "Status".into(),
+                                ],
+                                selected: Some(0),
+                                placeholder: "Sort by".into(),
+                            })
+                            .with_responsive(ResponsiveSizeClass::Compact, compact_full_width())
+                            .with_event("on_change", "sort_tasks"),
+                        ),
                 ),
         )
-        // ── Scrollable repeater task list ───────────────────────
+        // ── Scrollable repeater task list (with Empty state) ────
         .with_child(
             WidgetNode::new(Widget::Panel { glass: None })
                 .with_name("Task List")
@@ -627,8 +873,10 @@ fn tasks_screen() -> WidgetNode {
                     flex_grow: Some(1.0),
                     min_height: Some(Dimension::Px(0.0)),
                     padding: Some(Edges::Uniform(14.0)),
+                    material: Some(MaterialRef::Named("Surface Glass".into())),
                     ..Default::default()
                 })
+                .with_state("Empty", tasks_empty_state())
                 .with_child(
                     WidgetNode::new(Widget::ScrollView)
                         .with_style(NodeStyle {
@@ -700,6 +948,18 @@ fn tasks_screen() -> WidgetNode {
                                             align_items: Some(AlignItems::Center),
                                             ..Default::default()
                                         })
+                                        .with_responsive(
+                                            ResponsiveSizeClass::Compact,
+                                            ResponsiveOverride {
+                                                direction: Some(StackDirection::Vertical),
+                                                gap: Some(6.0),
+                                                style: NodeStyle {
+                                                    align_items: Some(AlignItems::Start),
+                                                    ..Default::default()
+                                                },
+                                                ..Default::default()
+                                            },
+                                        )
                                         .with_child(
                                             WidgetNode::new(Widget::Checkbox {
                                                 label: "Finalize design tokens".into(),
@@ -709,33 +969,49 @@ fn tasks_screen() -> WidgetNode {
                                             .with_binding("checked", "task.done")
                                             .with_event("on_change", "toggle_task"),
                                         )
-                                        .with_child(WidgetNode::new(Widget::Spacer {
-                                            min_size: None,
-                                        }))
                                         .with_child(
-                                            WidgetNode::new(Widget::Label {
-                                                text: "Alex Chen".into(),
-                                            })
-                                            .with_binding("text", "task.assignee")
-                                            .with_style(NodeStyle {
-                                                text_tier: Some(DescTextTier::Caption),
-                                                opacity: Some(0.68),
-                                                ..Default::default()
-                                            }),
+                                            WidgetNode::new(Widget::Spacer { min_size: None })
+                                                .with_responsive(
+                                                    ResponsiveSizeClass::Compact,
+                                                    compact_hidden(),
+                                                ),
                                         )
                                         .with_child(
-                                            WidgetNode::new(Widget::Badge {
-                                                text: "In Progress".into(),
-                                                variant: BadgeVariant::Warning,
-                                            })
-                                            .with_binding("text", "task.status"),
-                                        )
-                                        .with_child(
-                                            WidgetNode::new(Widget::Chip {
-                                                text: "Design".into(),
-                                                selected: false,
-                                            })
-                                            .with_binding("text", "task.tag"),
+                                            WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+                                                .with_name("Task Metadata")
+                                                .with_style(NodeStyle {
+                                                    align_items: Some(AlignItems::Center),
+                                                    ..Default::default()
+                                                })
+                                                .with_child(
+                                                    WidgetNode::new(Widget::Label {
+                                                        text: "Alex Chen".into(),
+                                                    })
+                                                    .with_binding("text", "task.assignee")
+                                                    .with_style(NodeStyle {
+                                                        text_tier: Some(DescTextTier::Caption),
+                                                        opacity: Some(0.68),
+                                                        ..Default::default()
+                                                    })
+                                                    .with_responsive(
+                                                        ResponsiveSizeClass::Compact,
+                                                        compact_hidden(),
+                                                    ),
+                                                )
+                                                .with_child(
+                                                    WidgetNode::new(Widget::Badge {
+                                                        text: "In Progress".into(),
+                                                        variant: BadgeVariant::Warning,
+                                                    })
+                                                    .with_binding("text", "task.status"),
+                                                )
+                                                .with_child(
+                                                    WidgetNode::new(Widget::Chip {
+                                                        text: "Design".into(),
+                                                        selected: false,
+                                                    })
+                                                    .with_binding("text", "task.tag"),
+                                                ),
                                         ),
                                 ),
                         ),
@@ -752,7 +1028,7 @@ fn tasks_screen() -> WidgetNode {
                 })
                 .with_child(
                     WidgetNode::new(Widget::Label {
-                        text: "5 tasks · Repeater bound to state.tasks".into(),
+                        text: "5 tasks · Sprint 14".into(),
                     })
                     .with_style(NodeStyle {
                         text_tier: Some(DescTextTier::Caption),
@@ -765,7 +1041,7 @@ fn tasks_screen() -> WidgetNode {
                     WidgetNode::new(Widget::Button {
                         text: "Settings".into(),
                         variant: ButtonVariant::Secondary,
-                        icon: None,
+                        icon: Some("lucide:settings".into()),
                     })
                     .with_navigation("on_click", "Settings"),
                 ),
@@ -781,6 +1057,17 @@ fn settings_screen() -> WidgetNode {
             padding: Some(Edges::Uniform(24.0)),
             ..Default::default()
         })
+        .with_responsive(
+            ResponsiveSizeClass::Compact,
+            ResponsiveOverride {
+                gap: Some(12.0),
+                style: NodeStyle {
+                    padding: Some(Edges::Uniform(16.0)),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
         // ── Header ──────────────────────────────────────────────
         .with_child(
             WidgetNode::new(Widget::HStack { gap: Some(10.0) })
@@ -790,16 +1077,24 @@ fn settings_screen() -> WidgetNode {
                     align_items: Some(AlignItems::Center),
                     ..Default::default()
                 })
-                .with_child(with_nav(
-                    WidgetNode::new(Widget::Button {
-                        text: "← Dashboard".into(),
-                        variant: ButtonVariant::Ghost,
-                        icon: None,
+                .with_child(
+                    with_nav(
+                        WidgetNode::new(Widget::IconButton {
+                            icon: "lucide:arrow-left".into(),
+                            label: "Back to Dashboard".into(),
+                            size: Some(18.0),
+                        })
+                        .with_name("Back"),
+                        "on_click",
+                        "Dashboard",
+                        NavMode::Reset,
+                    )
+                    .with_tooltip(TooltipConfig {
+                        text: "Back to Dashboard".into(),
+                        shortcut: None,
+                        placement: TooltipPlacement::Below,
                     }),
-                    "on_click",
-                    "Dashboard",
-                    NavMode::Reset,
-                ))
+                )
                 .with_child(
                     WidgetNode::new(Widget::Label {
                         text: "Settings".into(),
@@ -811,291 +1106,344 @@ fn settings_screen() -> WidgetNode {
                     }),
                 )
                 .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
-                .with_child(WidgetNode::new(Widget::Badge {
-                    text: "Synced".into(),
-                    variant: BadgeVariant::Success,
-                })),
+                .with_child(
+                    WidgetNode::new(Widget::Badge {
+                        text: "Synced".into(),
+                        variant: BadgeVariant::Success,
+                    })
+                    .with_tooltip(TooltipConfig {
+                        text: "All workspace settings are synced".into(),
+                        shortcut: None,
+                        placement: TooltipPlacement::Below,
+                    }),
+                ),
         )
-        // ── Two-column form layout ──────────────────────────────
+        // ── Scrollable two-column form layout ───────────────────
         .with_child(
-            WidgetNode::new(Widget::HStack { gap: Some(16.0) })
-                .with_name("Settings Columns")
+            WidgetNode::new(Widget::ScrollView)
+                .with_name("Settings Scroll")
                 .with_style(NodeStyle {
                     width: Some(Dimension::Percent(100.0)),
                     flex_grow: Some(1.0),
-                    align_items: Some(AlignItems::Stretch),
+                    min_height: Some(Dimension::Px(0.0)),
                     ..Default::default()
                 })
-                // ── Left column: Profile ────────────────────────
                 .with_child(
-                    WidgetNode::new(Widget::Panel { glass: None })
-                        .with_name("Profile")
+                    WidgetNode::new(Widget::HStack { gap: Some(16.0) })
+                        .with_name("Settings Columns")
                         .with_style(NodeStyle {
-                            flex_grow: Some(1.0),
-                            min_width: Some(Dimension::Px(0.0)),
-                            padding: Some(Edges::Uniform(16.0)),
+                            width: Some(Dimension::Percent(100.0)),
+                            align_items: Some(AlignItems::Stretch),
                             ..Default::default()
                         })
+                        .with_responsive(
+                            ResponsiveSizeClass::Compact,
+                            ResponsiveOverride {
+                                direction: Some(StackDirection::Vertical),
+                                gap: Some(12.0),
+                                style: NodeStyle {
+                                    align_items: Some(AlignItems::Stretch),
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            },
+                        )
+                        // ── Left column: Profile ────────────────
                         .with_child(
-                            WidgetNode::new(Widget::VStack { gap: Some(10.0) })
+                            WidgetNode::new(Widget::Panel { glass: None })
+                                .with_name("Profile")
                                 .with_style(NodeStyle {
-                                    width: Some(Dimension::Percent(100.0)),
+                                    flex_grow: Some(1.0),
+                                    min_width: Some(Dimension::Px(0.0)),
+                                    padding: Some(Edges::Uniform(16.0)),
                                     ..Default::default()
                                 })
+                                .with_responsive(ResponsiveSizeClass::Compact, compact_full_width())
                                 .with_child(
-                                    WidgetNode::new(Widget::Label {
-                                        text: "Profile".into(),
-                                    })
-                                    .with_style(NodeStyle {
-                                        text_tier: Some(DescTextTier::Subheading),
-                                        font_weight: Some(FontWeight::Bold),
-                                        ..Default::default()
-                                    }),
-                                )
-                                .with_child(
-                                    WidgetNode::new(Widget::VStack { gap: Some(4.0) })
-                                        .with_name("Display Name Field")
+                                    WidgetNode::new(Widget::VStack { gap: Some(10.0) })
                                         .with_style(NodeStyle {
                                             width: Some(Dimension::Percent(100.0)),
                                             ..Default::default()
                                         })
                                         .with_child(
                                             WidgetNode::new(Widget::Label {
-                                                text: "Display Name".into(),
+                                                text: "Profile".into(),
                                             })
                                             .with_style(NodeStyle {
-                                                text_tier: Some(DescTextTier::Caption),
-                                                opacity: Some(0.68),
+                                                text_tier: Some(DescTextTier::Subheading),
+                                                font_weight: Some(FontWeight::Bold),
                                                 ..Default::default()
                                             }),
                                         )
                                         .with_child(
-                                            WidgetNode::new(Widget::TextInput {
-                                                placeholder: "Your name".into(),
-                                                value: "Alex Chen".into(),
-                                            })
-                                            .with_style(NodeStyle {
-                                                width: Some(Dimension::Percent(100.0)),
-                                                ..Default::default()
-                                            })
-                                            .with_event("on_change", "update_display_name"),
-                                        ),
-                                )
-                                .with_child(
-                                    WidgetNode::new(Widget::VStack { gap: Some(4.0) })
-                                        .with_name("Email Field")
-                                        .with_style(NodeStyle {
-                                            width: Some(Dimension::Percent(100.0)),
-                                            ..Default::default()
-                                        })
-                                        .with_child(
-                                            WidgetNode::new(Widget::Label {
-                                                text: "Email".into(),
-                                            })
-                                            .with_style(NodeStyle {
-                                                text_tier: Some(DescTextTier::Caption),
-                                                opacity: Some(0.68),
-                                                ..Default::default()
-                                            }),
-                                        )
-                                        .with_child(
-                                            WidgetNode::new(Widget::TextInput {
-                                                placeholder: "you@company.com".into(),
-                                                value: "alex@taskflow.io".into(),
-                                            })
-                                            .with_style(NodeStyle {
-                                                width: Some(Dimension::Percent(100.0)),
-                                                ..Default::default()
-                                            })
-                                            .with_event("on_change", "update_email"),
-                                        ),
-                                )
-                                .with_child(
-                                    WidgetNode::new(Widget::VStack { gap: Some(4.0) })
-                                        .with_name("Bio Field")
-                                        .with_style(NodeStyle {
-                                            width: Some(Dimension::Percent(100.0)),
-                                            ..Default::default()
-                                        })
-                                        .with_child(
-                                            WidgetNode::new(Widget::Label { text: "Bio".into() })
+                                            WidgetNode::new(Widget::VStack { gap: Some(4.0) })
+                                                .with_name("Display Name Field")
                                                 .with_style(NodeStyle {
-                                                    text_tier: Some(DescTextTier::Caption),
-                                                    opacity: Some(0.68),
+                                                    width: Some(Dimension::Percent(100.0)),
                                                     ..Default::default()
-                                                }),
+                                                })
+                                                .with_child(
+                                                    WidgetNode::new(Widget::Label {
+                                                        text: "Display Name".into(),
+                                                    })
+                                                    .with_style(NodeStyle {
+                                                        text_tier: Some(DescTextTier::Caption),
+                                                        opacity: Some(0.68),
+                                                        ..Default::default()
+                                                    }),
+                                                )
+                                                .with_child(
+                                                    WidgetNode::new(Widget::TextInput {
+                                                        placeholder: "Your name".into(),
+                                                        value: "Alex Chen".into(),
+                                                    })
+                                                    .with_style(NodeStyle {
+                                                        width: Some(Dimension::Percent(100.0)),
+                                                        ..Default::default()
+                                                    })
+                                                    .with_validation(vec![ValidationRule::new(
+                                                        ValidationType::Required,
+                                                        "Display name is required",
+                                                    )])
+                                                    .with_validation_trigger(
+                                                        ValidationTrigger::OnBlur,
+                                                    )
+                                                    .with_event("on_change", "update_display_name"),
+                                                ),
                                         )
                                         .with_child(
-                                            WidgetNode::new(Widget::TextArea {
-                                                placeholder: "Tell your team what you focus on..."
-                                                    .into(),
-                                                value: String::new(),
-                                                rows: Some(3),
-                                            })
-                                            .with_style(NodeStyle {
-                                                width: Some(Dimension::Percent(100.0)),
-                                                ..Default::default()
-                                            })
-                                            .with_event("on_change", "update_bio"),
-                                        ),
-                                )
-                                .with_child(
-                                    WidgetNode::new(Widget::VStack { gap: Some(4.0) })
-                                        .with_name("Role Field")
-                                        .with_style(NodeStyle {
-                                            width: Some(Dimension::Percent(100.0)),
-                                            ..Default::default()
-                                        })
-                                        .with_child(
-                                            WidgetNode::new(Widget::Label {
-                                                text: "Role".into(),
-                                            })
-                                            .with_style(NodeStyle {
-                                                text_tier: Some(DescTextTier::Caption),
-                                                opacity: Some(0.68),
-                                                ..Default::default()
-                                            }),
+                                            WidgetNode::new(Widget::VStack { gap: Some(4.0) })
+                                                .with_name("Email Field")
+                                                .with_style(NodeStyle {
+                                                    width: Some(Dimension::Percent(100.0)),
+                                                    ..Default::default()
+                                                })
+                                                .with_child(
+                                                    WidgetNode::new(Widget::Label {
+                                                        text: "Email".into(),
+                                                    })
+                                                    .with_style(NodeStyle {
+                                                        text_tier: Some(DescTextTier::Caption),
+                                                        opacity: Some(0.68),
+                                                        ..Default::default()
+                                                    }),
+                                                )
+                                                .with_child(
+                                                    WidgetNode::new(Widget::TextInput {
+                                                        placeholder: "you@company.com".into(),
+                                                        value: "alex@taskflow.io".into(),
+                                                    })
+                                                    .with_style(NodeStyle {
+                                                        width: Some(Dimension::Percent(100.0)),
+                                                        ..Default::default()
+                                                    })
+                                                    .with_validation(vec![
+                                                        ValidationRule::new(
+                                                            ValidationType::Required,
+                                                            "Email address is required",
+                                                        ),
+                                                        ValidationRule::new(
+                                                            ValidationType::Email,
+                                                            "Enter a valid email address",
+                                                        ),
+                                                    ])
+                                                    .with_validation_trigger(
+                                                        ValidationTrigger::OnBlur,
+                                                    )
+                                                    .with_event("on_change", "update_email"),
+                                                ),
                                         )
                                         .with_child(
-                                            WidgetNode::new(Widget::Select {
-                                                options: vec![
-                                                    "Admin".into(),
-                                                    "Editor".into(),
-                                                    "Viewer".into(),
-                                                ],
-                                                selected: Some(0),
-                                                placeholder: "Select role...".into(),
-                                            })
-                                            .with_style(NodeStyle {
-                                                width: Some(Dimension::Percent(100.0)),
-                                                ..Default::default()
-                                            })
-                                            .with_event("on_change", "update_role"),
+                                            WidgetNode::new(Widget::VStack { gap: Some(4.0) })
+                                                .with_name("Bio Field")
+                                                .with_style(NodeStyle {
+                                                    width: Some(Dimension::Percent(100.0)),
+                                                    ..Default::default()
+                                                })
+                                                .with_child(
+                                                    WidgetNode::new(Widget::Label {
+                                                        text: "Bio".into(),
+                                                    })
+                                                    .with_style(NodeStyle {
+                                                        text_tier: Some(DescTextTier::Caption),
+                                                        opacity: Some(0.68),
+                                                        ..Default::default()
+                                                    }),
+                                                )
+                                                .with_child(
+                                                    WidgetNode::new(Widget::TextArea {
+                                                        placeholder:
+                                                            "Tell your team what you focus on..."
+                                                                .into(),
+                                                        value: String::new(),
+                                                        rows: Some(3),
+                                                    })
+                                                    .with_style(NodeStyle {
+                                                        width: Some(Dimension::Percent(100.0)),
+                                                        ..Default::default()
+                                                    })
+                                                    .with_event("on_change", "update_bio"),
+                                                ),
+                                        )
+                                        .with_child(
+                                            WidgetNode::new(Widget::VStack { gap: Some(4.0) })
+                                                .with_name("Role Field")
+                                                .with_style(NodeStyle {
+                                                    width: Some(Dimension::Percent(100.0)),
+                                                    ..Default::default()
+                                                })
+                                                .with_child(
+                                                    WidgetNode::new(Widget::Label {
+                                                        text: "Role".into(),
+                                                    })
+                                                    .with_style(NodeStyle {
+                                                        text_tier: Some(DescTextTier::Caption),
+                                                        opacity: Some(0.68),
+                                                        ..Default::default()
+                                                    }),
+                                                )
+                                                .with_child(
+                                                    WidgetNode::new(Widget::Select {
+                                                        options: vec![
+                                                            "Admin".into(),
+                                                            "Editor".into(),
+                                                            "Viewer".into(),
+                                                        ],
+                                                        selected: Some(0),
+                                                        placeholder: "Select role...".into(),
+                                                    })
+                                                    .with_style(NodeStyle {
+                                                        width: Some(Dimension::Percent(100.0)),
+                                                        ..Default::default()
+                                                    })
+                                                    .with_event("on_change", "update_role"),
+                                                ),
                                         ),
                                 ),
-                        ),
-                )
-                // ── Right column: Preferences & Notifications ───
-                .with_child(
-                    WidgetNode::new(Widget::Panel { glass: None })
-                        .with_name("Preferences")
-                        .with_style(NodeStyle {
-                            flex_grow: Some(1.0),
-                            min_width: Some(Dimension::Px(0.0)),
-                            padding: Some(Edges::Uniform(16.0)),
-                            ..Default::default()
-                        })
+                        )
+                        // ── Right column: Preferences & Notifications ───
                         .with_child(
-                            WidgetNode::new(Widget::VStack { gap: Some(12.0) })
+                            WidgetNode::new(Widget::Panel { glass: None })
+                                .with_name("Preferences")
                                 .with_style(NodeStyle {
-                                    width: Some(Dimension::Percent(100.0)),
+                                    flex_grow: Some(1.0),
+                                    min_width: Some(Dimension::Px(0.0)),
+                                    padding: Some(Edges::Uniform(16.0)),
                                     ..Default::default()
                                 })
+                                .with_responsive(ResponsiveSizeClass::Compact, compact_full_width())
                                 .with_child(
-                                    WidgetNode::new(Widget::Label {
-                                        text: "Preferences".into(),
-                                    })
-                                    .with_style(NodeStyle {
-                                        text_tier: Some(DescTextTier::Subheading),
-                                        font_weight: Some(FontWeight::Bold),
-                                        ..Default::default()
-                                    }),
-                                )
-                                .with_child(
-                                    WidgetNode::new(Widget::VStack { gap: Some(4.0) })
-                                        .with_name("Appearance Field")
+                                    WidgetNode::new(Widget::VStack { gap: Some(12.0) })
                                         .with_style(NodeStyle {
                                             width: Some(Dimension::Percent(100.0)),
                                             ..Default::default()
                                         })
                                         .with_child(
                                             WidgetNode::new(Widget::Label {
-                                                text: "Appearance".into(),
+                                                text: "Preferences".into(),
                                             })
                                             .with_style(NodeStyle {
-                                                text_tier: Some(DescTextTier::Caption),
-                                                opacity: Some(0.68),
+                                                text_tier: Some(DescTextTier::Subheading),
+                                                font_weight: Some(FontWeight::Bold),
                                                 ..Default::default()
                                             }),
                                         )
                                         .with_child(
-                                            WidgetNode::new(Widget::RadioGroup {
-                                                options: vec![
-                                                    "Obsidian".into(),
-                                                    "Frosted".into(),
-                                                    "High Contrast".into(),
-                                                ],
-                                                selected: 0,
-                                            })
-                                            .with_event("on_change", "select_theme"),
-                                        ),
-                                )
-                                .with_child(
-                                    WidgetNode::new(Widget::VStack { gap: Some(4.0) })
-                                        .with_name("Scale Field")
-                                        .with_style(NodeStyle {
-                                            width: Some(Dimension::Percent(100.0)),
-                                            ..Default::default()
-                                        })
+                                            WidgetNode::new(Widget::VStack { gap: Some(4.0) })
+                                                .with_name("Appearance Field")
+                                                .with_style(NodeStyle {
+                                                    width: Some(Dimension::Percent(100.0)),
+                                                    ..Default::default()
+                                                })
+                                                .with_child(
+                                                    WidgetNode::new(Widget::Label {
+                                                        text: "Appearance".into(),
+                                                    })
+                                                    .with_style(NodeStyle {
+                                                        text_tier: Some(DescTextTier::Caption),
+                                                        opacity: Some(0.68),
+                                                        ..Default::default()
+                                                    }),
+                                                )
+                                                .with_child(
+                                                    WidgetNode::new(Widget::RadioGroup {
+                                                        options: vec![
+                                                            "System (Adaptive)".into(),
+                                                            "Light (Frosted)".into(),
+                                                            "Dark (Obsidian)".into(),
+                                                        ],
+                                                        selected: 0,
+                                                    })
+                                                    .with_event("on_change", "select_theme"),
+                                                ),
+                                        )
+                                        .with_child(
+                                            WidgetNode::new(Widget::VStack { gap: Some(4.0) })
+                                                .with_name("Scale Field")
+                                                .with_style(NodeStyle {
+                                                    width: Some(Dimension::Percent(100.0)),
+                                                    ..Default::default()
+                                                })
+                                                .with_child(
+                                                    WidgetNode::new(Widget::Label {
+                                                        text: "Interface Scale".into(),
+                                                    })
+                                                    .with_style(NodeStyle {
+                                                        text_tier: Some(DescTextTier::Caption),
+                                                        opacity: Some(0.68),
+                                                        ..Default::default()
+                                                    }),
+                                                )
+                                                .with_child(
+                                                    WidgetNode::new(Widget::Slider {
+                                                        min: 80.0,
+                                                        max: 140.0,
+                                                        value: 100.0,
+                                                        step: Some(5.0),
+                                                    })
+                                                    .with_style(NodeStyle {
+                                                        width: Some(Dimension::Percent(100.0)),
+                                                        ..Default::default()
+                                                    })
+                                                    .with_event("on_change", "set_ui_scale"),
+                                                ),
+                                        )
+                                        .with_child(WidgetNode::new(Widget::Divider {
+                                            vertical: false,
+                                            thickness: None,
+                                            color: None,
+                                        }))
                                         .with_child(
                                             WidgetNode::new(Widget::Label {
-                                                text: "Interface Scale".into(),
+                                                text: "Notifications".into(),
                                             })
                                             .with_style(NodeStyle {
-                                                text_tier: Some(DescTextTier::Caption),
-                                                opacity: Some(0.68),
+                                                text_tier: Some(DescTextTier::Subheading),
+                                                font_weight: Some(FontWeight::Bold),
                                                 ..Default::default()
                                             }),
                                         )
                                         .with_child(
-                                            WidgetNode::new(Widget::Slider {
-                                                min: 80.0,
-                                                max: 140.0,
-                                                value: 100.0,
-                                                step: Some(5.0),
+                                            WidgetNode::new(Widget::Toggle {
+                                                label: "Email digests".into(),
+                                                on: true,
                                             })
-                                            .with_style(NodeStyle {
-                                                width: Some(Dimension::Percent(100.0)),
-                                                ..Default::default()
+                                            .with_event("on_change", "toggle_email_digests"),
+                                        )
+                                        .with_child(
+                                            WidgetNode::new(Widget::Toggle {
+                                                label: "Desktop reminders".into(),
+                                                on: true,
                                             })
-                                            .with_event("on_change", "set_ui_scale"),
+                                            .with_event("on_change", "toggle_desktop_reminders"),
+                                        )
+                                        .with_child(
+                                            WidgetNode::new(Widget::Toggle {
+                                                label: "Mention alerts".into(),
+                                                on: false,
+                                            })
+                                            .with_event("on_change", "toggle_mention_alerts"),
                                         ),
-                                )
-                                .with_child(WidgetNode::new(Widget::Divider {
-                                    vertical: false,
-                                    thickness: None,
-                                    color: None,
-                                }))
-                                .with_child(
-                                    WidgetNode::new(Widget::Label {
-                                        text: "Notifications".into(),
-                                    })
-                                    .with_style(NodeStyle {
-                                        text_tier: Some(DescTextTier::Subheading),
-                                        font_weight: Some(FontWeight::Bold),
-                                        ..Default::default()
-                                    }),
-                                )
-                                .with_child(
-                                    WidgetNode::new(Widget::Toggle {
-                                        label: "Email digests".into(),
-                                        on: true,
-                                    })
-                                    .with_event("on_change", "toggle_email_digests"),
-                                )
-                                .with_child(
-                                    WidgetNode::new(Widget::Toggle {
-                                        label: "Desktop reminders".into(),
-                                        on: true,
-                                    })
-                                    .with_event("on_change", "toggle_desktop_reminders"),
-                                )
-                                .with_child(
-                                    WidgetNode::new(Widget::Toggle {
-                                        label: "Mention alerts".into(),
-                                        on: false,
-                                    })
-                                    .with_event("on_change", "toggle_mention_alerts"),
                                 ),
                         ),
                 ),
@@ -1111,11 +1459,16 @@ fn settings_screen() -> WidgetNode {
                 })
                 .with_child(
                     WidgetNode::new(Widget::Button {
-                        text: "Reset Defaults".into(),
+                        text: "Reset".into(),
                         variant: ButtonVariant::Ghost,
-                        icon: None,
+                        icon: Some("lucide:refresh".into()),
                     })
-                    .with_event("on_click", "reset_preferences"),
+                    .with_event("on_click", "reset_preferences")
+                    .with_tooltip(TooltipConfig {
+                        text: "Restore default workspace preferences".into(),
+                        shortcut: None,
+                        placement: TooltipPlacement::Above,
+                    }),
                 )
                 .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
                 .with_child(with_nav(
@@ -1130,11 +1483,264 @@ fn settings_screen() -> WidgetNode {
                 ))
                 .with_child(
                     WidgetNode::new(Widget::Button {
-                        text: "Save Changes".into(),
+                        text: "Save".into(),
                         variant: ButtonVariant::Primary,
-                        icon: None,
+                        icon: Some("lucide:checkmark".into()),
                     })
-                    .with_event("on_click", "save_settings"),
+                    .with_event("on_click", "save_settings")
+                    .with_tooltip(TooltipConfig {
+                        text: "Save settings".into(),
+                        shortcut: Some("⌘S".into()),
+                        placement: TooltipPlacement::Above,
+                    }),
+                ),
+        )
+}
+
+fn new_task_overlay_screen() -> WidgetNode {
+    WidgetNode::new(Widget::VStack { gap: Some(14.0) })
+        .with_name("New Task Modal")
+        .with_style(NodeStyle {
+            width: Some(Dimension::Percent(100.0)),
+            padding: Some(Edges::Uniform(20.0)),
+            ..Default::default()
+        })
+        .with_responsive(
+            ResponsiveSizeClass::Compact,
+            ResponsiveOverride {
+                gap: Some(12.0),
+                style: NodeStyle {
+                    padding: Some(Edges::Uniform(16.0)),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+        // ── Modal Header ────────────────────────────────────────
+        .with_child(
+            WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+                .with_name("Modal Header")
+                .with_style(NodeStyle {
+                    width: Some(Dimension::Percent(100.0)),
+                    align_items: Some(AlignItems::Center),
+                    ..Default::default()
+                })
+                .with_child(
+                    WidgetNode::new(Widget::Label {
+                        text: "New Task".into(),
+                    })
+                    .with_style(NodeStyle {
+                        text_tier: Some(DescTextTier::Subheading),
+                        font_weight: Some(FontWeight::Bold),
+                        ..Default::default()
+                    }),
+                )
+                .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
+                .with_child(
+                    with_dismiss(
+                        WidgetNode::new(Widget::IconButton {
+                            icon: "lucide:close".into(),
+                            label: "Close".into(),
+                            size: Some(16.0),
+                        })
+                        .with_name("Close Modal"),
+                        "on_click",
+                    )
+                    .with_tooltip(TooltipConfig {
+                        text: "Close dialog".into(),
+                        shortcut: Some("Esc".into()),
+                        placement: TooltipPlacement::Below,
+                    }),
+                ),
+        )
+        .with_child(WidgetNode::new(Widget::Divider {
+            vertical: false,
+            thickness: None,
+            color: None,
+        }))
+        // ── Title Field ─────────────────────────────────────────
+        .with_child(
+            WidgetNode::new(Widget::VStack { gap: Some(4.0) })
+                .with_name("Task Title Field")
+                .with_style(NodeStyle {
+                    width: Some(Dimension::Percent(100.0)),
+                    ..Default::default()
+                })
+                .with_child(
+                    WidgetNode::new(Widget::Label {
+                        text: "Title".into(),
+                    })
+                    .with_style(NodeStyle {
+                        text_tier: Some(DescTextTier::Caption),
+                        opacity: Some(0.68),
+                        ..Default::default()
+                    }),
+                )
+                .with_child(
+                    WidgetNode::new(Widget::TextInput {
+                        placeholder: "e.g. Ship responsive layouts".into(),
+                        value: String::new(),
+                    })
+                    .with_style(NodeStyle {
+                        width: Some(Dimension::Percent(100.0)),
+                        ..Default::default()
+                    })
+                    .with_validation(vec![
+                        ValidationRule::new(ValidationType::Required, "Task title is required"),
+                        ValidationRule::new(
+                            ValidationType::MinLength { min: 3 },
+                            "Title must be at least 3 characters",
+                        ),
+                    ])
+                    .with_validation_trigger(ValidationTrigger::OnBlur)
+                    .with_event("on_change", "update_task_title"),
+                ),
+        )
+        // ── Notes Field ─────────────────────────────────────────
+        .with_child(
+            WidgetNode::new(Widget::VStack { gap: Some(4.0) })
+                .with_name("Task Notes Field")
+                .with_style(NodeStyle {
+                    width: Some(Dimension::Percent(100.0)),
+                    ..Default::default()
+                })
+                .with_child(
+                    WidgetNode::new(Widget::Label {
+                        text: "Notes".into(),
+                    })
+                    .with_style(NodeStyle {
+                        text_tier: Some(DescTextTier::Caption),
+                        opacity: Some(0.68),
+                        ..Default::default()
+                    }),
+                )
+                .with_child(
+                    WidgetNode::new(Widget::TextArea {
+                        placeholder: "Add context or acceptance criteria...".into(),
+                        value: String::new(),
+                        rows: Some(3),
+                    })
+                    .with_style(NodeStyle {
+                        width: Some(Dimension::Percent(100.0)),
+                        ..Default::default()
+                    })
+                    .with_event("on_change", "update_task_notes"),
+                ),
+        )
+        // ── Priority + Tag Row ──────────────────────────────────
+        .with_child(
+            WidgetNode::new(Widget::HStack { gap: Some(12.0) })
+                .with_name("Task Meta Row")
+                .with_style(NodeStyle {
+                    width: Some(Dimension::Percent(100.0)),
+                    ..Default::default()
+                })
+                .with_responsive(
+                    ResponsiveSizeClass::Compact,
+                    ResponsiveOverride {
+                        direction: Some(StackDirection::Vertical),
+                        gap: Some(10.0),
+                        style: NodeStyle {
+                            align_items: Some(AlignItems::Stretch),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                )
+                .with_child(
+                    WidgetNode::new(Widget::VStack { gap: Some(4.0) })
+                        .with_name("Priority Field")
+                        .with_style(NodeStyle {
+                            flex_grow: Some(1.0),
+                            min_width: Some(Dimension::Px(0.0)),
+                            ..Default::default()
+                        })
+                        .with_responsive(ResponsiveSizeClass::Compact, compact_full_width())
+                        .with_child(
+                            WidgetNode::new(Widget::Label {
+                                text: "Priority".into(),
+                            })
+                            .with_style(NodeStyle {
+                                text_tier: Some(DescTextTier::Caption),
+                                opacity: Some(0.68),
+                                ..Default::default()
+                            }),
+                        )
+                        .with_child(
+                            WidgetNode::new(Widget::Select {
+                                options: vec!["High".into(), "Medium".into(), "Low".into()],
+                                selected: Some(1),
+                                placeholder: "Priority".into(),
+                            })
+                            .with_style(NodeStyle {
+                                width: Some(Dimension::Percent(100.0)),
+                                ..Default::default()
+                            })
+                            .with_event("on_change", "select_task_priority"),
+                        ),
+                )
+                .with_child(
+                    WidgetNode::new(Widget::VStack { gap: Some(4.0) })
+                        .with_name("Tag Field")
+                        .with_style(NodeStyle {
+                            flex_grow: Some(1.0),
+                            min_width: Some(Dimension::Px(0.0)),
+                            ..Default::default()
+                        })
+                        .with_responsive(ResponsiveSizeClass::Compact, compact_full_width())
+                        .with_child(
+                            WidgetNode::new(Widget::Label { text: "Tag".into() }).with_style(
+                                NodeStyle {
+                                    text_tier: Some(DescTextTier::Caption),
+                                    opacity: Some(0.68),
+                                    ..Default::default()
+                                },
+                            ),
+                        )
+                        .with_child(
+                            WidgetNode::new(Widget::Select {
+                                options: vec![
+                                    "Design".into(),
+                                    "Frontend".into(),
+                                    "Backend".into(),
+                                    "Infra".into(),
+                                ],
+                                selected: Some(0),
+                                placeholder: "Tag".into(),
+                            })
+                            .with_style(NodeStyle {
+                                width: Some(Dimension::Percent(100.0)),
+                                ..Default::default()
+                            })
+                            .with_event("on_change", "select_task_tag"),
+                        ),
+                ),
+        )
+        // ── Modal Footer ────────────────────────────────────────
+        .with_child(
+            WidgetNode::new(Widget::HStack { gap: Some(10.0) })
+                .with_name("Modal Footer")
+                .with_style(NodeStyle {
+                    width: Some(Dimension::Percent(100.0)),
+                    align_items: Some(AlignItems::Center),
+                    ..Default::default()
+                })
+                .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
+                .with_child(with_dismiss(
+                    WidgetNode::new(Widget::Button {
+                        text: "Cancel".into(),
+                        variant: ButtonVariant::Secondary,
+                        icon: None,
+                    }),
+                    "on_click",
+                ))
+                .with_child(
+                    WidgetNode::new(Widget::Button {
+                        text: "Create Task".into(),
+                        variant: ButtonVariant::Primary,
+                        icon: Some("lucide:plus".into()),
+                    })
+                    .with_event("on_click", "create_task"),
                 ),
         )
 }
@@ -6027,18 +6633,33 @@ mod tests {
     #[test]
     fn sample_project_exports_cleanly_with_navigation_and_handlers() {
         let project = sample_project();
-        assert_eq!(project.screens.len(), 3);
+        assert_eq!(project.screens.len(), 4);
         assert_eq!(project.screens[0].name, "Dashboard");
         assert!(project.screens[0].is_start);
         assert_eq!(project.screens[1].name, "Tasks");
         assert_eq!(project.screens[2].name, "Settings");
+        assert_eq!(project.screens[3].name, "New Task");
+        assert!(project.screens[3].presentation.is_overlay());
+
+        assert_eq!(project.appearance_mode, AppearanceMode::Adaptive);
+        assert_eq!(project.app_theme, AppTheme::Frosted);
+        assert_eq!(project.dark_app_theme, Some(AppTheme::Obsidian));
+        assert!(project.materials.contains_key("Surface Glass"));
+        assert!(project.toast_reactions.contains_key("create_task"));
+        assert!(project.toast_reactions.contains_key("save_settings"));
+        assert!(
+            project
+                .confirmation_guards
+                .contains_key("reset_preferences")
+        );
+        assert_eq!(project.keyboard_shortcuts.len(), 2);
 
         let generated = crate::export::generate(&project).expect("sample project must export");
         assert!(
             generated.ui_rs.contains("Screen::Dashboard")
                 && generated.ui_rs.contains("Screen::Tasks")
                 && generated.ui_rs.contains("Screen::Settings"),
-            "all three screens must appear in generated ui.rs"
+            "all main screens must appear in generated ui.rs"
         );
         assert!(
             generated.ui_rs.contains("nav.push(Screen::Settings)"),
@@ -6058,7 +6679,8 @@ mod tests {
         );
         assert!(
             generated.app_rs.contains("pub fn create_task(")
-                && generated.app_rs.contains("pub fn save_settings("),
+                && generated.app_rs.contains("pub fn save_settings(")
+                && generated.app_rs.contains("pub fn reset_preferences("),
             "wired handlers should generate stubs in app.rs"
         );
         assert_eq!(generated.crate_name, "taskflow");
@@ -6131,6 +6753,12 @@ mod tests {
             }
         }
 
+        let viewports: &[(&str, f32, f32)] = &[
+            ("Desktop", SAMPLE_SCREEN_WIDTH, SAMPLE_SCREEN_HEIGHT),
+            ("Wide", 1280.0, 800.0),
+            ("Mobile", 390.0, 844.0),
+        ];
+
         let project = sample_project();
         let settings = Settings::default();
         let prefs = PreferencesState::new(&settings, LiveAppearance::from_settings(&settings));
@@ -6138,52 +6766,107 @@ mod tests {
         let ws = Workspace::new(project.clone(), prefs, kbd, settings);
         let theme = ObsidianTheme::new();
 
-        for (idx, screen) in project.screens.iter().enumerate() {
-            ws.active_screen.set_unchecked(idx);
-            let view = ws
-                .canvas
-                .build(&screen.root, screen.width, screen.height, &theme);
-            let mut tree = ViewTree::new(view).expect("canvas tree");
-            tree.compute_layout_with_text(1400.0, 900.0, &mut CharMeasurer)
-                .expect("layout");
+        for &(vp_name, vp_w, vp_h) in viewports {
+            for (idx, screen) in project.screens.iter().enumerate() {
+                ws.active_screen.set_unchecked(idx);
+                let view = if screen.presentation.is_overlay() {
+                    ws.project.update(|p| {
+                        p.screens[idx].width = vp_w;
+                        p.screens[idx].height = vp_h;
+                    });
+                    ws.canvas.build_active()
+                } else {
+                    ws.canvas.build(&screen.root, vp_w, vp_h, &theme)
+                };
+                let mut tree = ViewTree::new(view).expect("canvas tree");
+                tree.compute_layout_with_text(1600.0, 1200.0, &mut CharMeasurer)
+                    .expect("layout");
 
-            let artboard_id = tree.find_view_by_key("artboard").expect("artboard");
-            let ab = tree.get_bounds(artboard_id).expect("artboard bounds");
-            assert!(
-                (ab.width - screen.width).abs() < 1.0 && (ab.height - screen.height).abs() < 1.0,
-                "screen '{}' artboard size mismatch: got {}x{}",
-                screen.name,
-                ab.width,
-                ab.height
-            );
+                let artboard_id = tree.find_view_by_key("artboard").expect("artboard");
+                let ab = tree.get_bounds(artboard_id).expect("artboard bounds");
+                assert!(
+                    (ab.width - vp_w).abs() < 1.0 && (ab.height - vp_h).abs() < 1.0,
+                    "screen '{}' ({vp_name}) artboard size mismatch: got {}x{}",
+                    screen.name,
+                    ab.width,
+                    ab.height
+                );
 
-            tree.for_each_view(|v| {
-                let role = v.a11y().role;
-                if matches!(
-                    role,
-                    Role::Button
-                        | Role::Checkbox
-                        | Role::Switch
-                        | Role::TextField
-                        | Role::Slider
-                        | Role::ComboBox
-                        | Role::RadioButton
-                ) {
-                    let b = tree.get_bounds(v.id()).expect("control bounds");
-                    assert!(
-                        b.x >= ab.x - 1.0
-                            && b.y >= ab.y - 1.0
-                            && b.x + b.width <= ab.x + ab.width + 1.0
-                            && b.y + b.height <= ab.y + ab.height + 1.0,
-                        "screen '{}' control {:?} ({:?}) overflows artboard {:?}: got {:?}",
-                        screen.name,
+                // Controls inside a ScrollView may scroll vertically below the viewport;
+                // every control must still fit horizontally inside the artboard, and
+                // non-scrollable controls must fit vertically too.
+                let mut scroll_ids = Vec::new();
+                tree.for_each_view(|v| {
+                    if v.a11y().role == Role::ScrollView {
+                        scroll_ids.push(v.id());
+                    }
+                });
+                let is_inside_scroll = |mut id: lumina::ViewId| -> bool {
+                    while let Some(parent) = tree.find_parent(id) {
+                        if scroll_ids.contains(&parent) {
+                            return true;
+                        }
+                        id = parent;
+                    }
+                    false
+                };
+
+                let mut saw_breadcrumb = false;
+                tree.for_each_view(|v| {
+                    let role = v.a11y().role;
+                    if role == Role::Navigation {
+                        saw_breadcrumb = true;
+                    }
+                    if matches!(
                         role,
-                        v.a11y().label,
-                        ab,
-                        b
-                    );
+                        Role::Button
+                            | Role::Checkbox
+                            | Role::Switch
+                            | Role::TextField
+                            | Role::Slider
+                            | Role::ComboBox
+                            | Role::RadioButton
+                            | Role::Link
+                            | Role::Navigation
+                    ) {
+                        let b = tree.get_bounds(v.id()).expect("control bounds");
+                        assert!(
+                            b.x >= ab.x - 1.0 && b.x + b.width <= ab.x + ab.width + 1.0,
+                            "screen '{}' ({vp_name}) control {:?} ({:?}) overflows artboard horizontally {:?}: got {:?}",
+                            screen.name,
+                            role,
+                            v.a11y().label,
+                            ab,
+                            b
+                        );
+                        if !is_inside_scroll(v.id()) {
+                            assert!(
+                                b.y >= ab.y - 1.0 && b.y + b.height <= ab.y + ab.height + 1.0,
+                                "screen '{}' ({vp_name}) control {:?} ({:?}) overflows artboard vertically {:?}: got {:?}",
+                                screen.name,
+                                role,
+                                v.a11y().label,
+                                ab,
+                                b
+                            );
+                        }
+                    }
+                });
+
+                if screen.name == "Tasks" {
+                    if vp_name == "Mobile" {
+                        assert!(
+                            !saw_breadcrumb,
+                            "Tasks breadcrumb must hide on Mobile to avoid clipping"
+                        );
+                    } else {
+                        assert!(
+                            saw_breadcrumb,
+                            "Tasks breadcrumb should be visible on {vp_name}"
+                        );
+                    }
                 }
-            });
+            }
         }
     }
 

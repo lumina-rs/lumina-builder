@@ -1751,8 +1751,16 @@ impl CanvasState {
         let mut layers: Vec<View> = Vec::with_capacity(4);
 
         // 1. Dimmed, read-only underlying screen for visual context.
+        // Classify against the overlay artboard width `sw` so responsive
+        // overrides on the underlying screen match the stage it renders inside.
         let underneath_view = if let Some(u_idx) = proj.resolve_preview_underneath(screen_idx) {
-            render_screen_with_theme(proj, u_idx, app_theme, scheme)
+            render_screen_with_theme_at_class(
+                proj,
+                u_idx,
+                app_theme,
+                scheme,
+                proj.breakpoints.classify(sw),
+            )
         } else {
             View::new().style(
                 Style::new()
@@ -4815,15 +4823,28 @@ pub(crate) fn render_screen_with_theme(
     theme: &dyn Theme,
     scheme: ColorScheme,
 ) -> View {
+    let size_class = project
+        .screens
+        .get(screen_idx)
+        .or_else(|| project.screens.first())
+        .map(|s| project.breakpoints.classify(s.width))
+        .unwrap_or(ResponsiveSizeClass::Regular);
+    render_screen_with_theme_at_class(project, screen_idx, theme, scheme, size_class)
+}
+
+fn render_screen_with_theme_at_class(
+    project: &Project,
+    screen_idx: usize,
+    theme: &dyn Theme,
+    scheme: ColorScheme,
+    size_class: ResponsiveSizeClass,
+) -> View {
     let bg = theme.colors().background;
     let assets = RefCell::new(crate::assets::AssetStore::new());
     let screen = project
         .screens
         .get(screen_idx)
         .or_else(|| project.screens.first());
-    let size_class = screen
-        .map(|s| project.breakpoints.classify(s.width))
-        .unwrap_or(ResponsiveSizeClass::Regular);
     let ctx = RenderContext {
         theme,
         materials: &project.materials,
@@ -4906,8 +4927,15 @@ fn build_node_widget(
         || eff_style.height.is_some()
         || (eff_style.flex_grow.is_some() && eff_widget.is_container())
     {
-        widget_view = widget_view.with_style(|mut s| {
+        let explicit_min_h = eff_style.min_height;
+        let clamp_min_h = is_root || matches!(eff_widget, Widget::ScrollView);
+        widget_view = widget_view.with_style(move |mut s| {
             s.flex_grow = 1.0;
+            if let Some(mh) = explicit_min_h {
+                s.min_height = mh;
+            } else if clamp_min_h {
+                s.min_height = Dimension::Px(0.0);
+            }
             s
         });
     }
@@ -5125,6 +5153,7 @@ fn wrapper_layout_style(widget: &Widget, style: &NodeStyle, is_root: bool) -> St
         }
         Widget::ScrollView => {
             s.min_height = Dimension::Px(0.0);
+            s.overflow = Overflow::Hidden;
         }
         _ => {}
     }
@@ -5310,11 +5339,14 @@ fn render_layout_widget(
         }
         Widget::ScrollView => {
             // Render as a clipped vstack (full scroll_view needs runtime state)
-            vstack(children).build().with_style(|mut s| {
-                s.overflow = Overflow::Hidden;
-                s.min_height = Dimension::Px(0.0);
-                s
-            })
+            vstack(children)
+                .build()
+                .role(lumina::Role::ScrollView)
+                .with_style(|mut s| {
+                    s.overflow = Overflow::Hidden;
+                    s.min_height = Dimension::Px(0.0);
+                    s
+                })
         }
         Widget::SplitView { ratio: _, vertical } => {
             // Simplified: layout children side-by-side or stacked
