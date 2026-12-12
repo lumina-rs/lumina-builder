@@ -32,7 +32,9 @@ use crate::description::{
 
 use super::ExportError;
 use super::expr::Expr;
-use super::idents::{HandlerParam, IdentMap, NodeStateIdent, crate_slug, item_arg_capture_names};
+use super::idents::{
+    HandlerIdent, HandlerParam, IdentMap, NodeStateIdent, crate_slug, item_arg_capture_names,
+};
 use super::tree::{
     ExportAssetEntry, LoweredTree, Lowerer, UiField, ValidatedField, ValidatedInputKind,
 };
@@ -45,6 +47,7 @@ pub(super) struct RenderedFiles {
     pub(super) gitignore: String,
     pub(super) ui_rs: String,
     pub(super) app_rs: String,
+    pub(super) handler_stubs: Vec<(String, String)>,
     pub(super) slots_rs: Option<String>,
     pub(super) main_rs: String,
     pub(super) theme_file: Option<(String, String)>,
@@ -105,6 +108,11 @@ pub(super) fn render(
         crate_name,
         ui_rs: ui_rs_src,
         app_rs: app_rs(idents, has_ui_state),
+        handler_stubs: idents
+            .handlers()
+            .iter()
+            .map(|h| (h.fn_name.clone(), format_handler_stub(h)))
+            .collect(),
         slots_rs: slots_rs_src,
         main_rs: main_rs(project, &resolved.shortcuts, has_slots),
         theme_file,
@@ -1909,26 +1917,33 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
         out.push_str("// the underscore from `_state` when you reach for it.\n");
         for handler in handlers {
             out.push('\n');
-            let _ = writeln!(out, "/// Handles the `{}` event.", handler.name);
-            let params_str = if handler.params.is_empty() {
-                "_state: &AppState".to_string()
-            } else {
-                format!(
-                    "_state: &AppState, {}",
-                    handler
-                        .params
-                        .iter()
-                        .map(|p| format!("_{}: {}", p.param_name, p.ty))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            };
-            let _ = writeln!(out, "pub fn {}({params_str}) {{", handler.fn_name);
-            let _ = writeln!(out, "    // TODO: handle {}", handler.name);
-            out.push_str("}\n");
+            out.push_str(&format_handler_stub(handler));
         }
     }
 
+    out
+}
+
+/// Formats one `src/app.rs` event handler stub function (doc comment + empty body).
+fn format_handler_stub(handler: &HandlerIdent) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "/// Handles the `{}` event.", handler.name);
+    let params_str = if handler.params.is_empty() {
+        "_state: &AppState".to_string()
+    } else {
+        format!(
+            "_state: &AppState, {}",
+            handler
+                .params
+                .iter()
+                .map(|p| format!("_{}: {}", p.param_name, p.ty))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    let _ = writeln!(out, "pub fn {}({params_str}) {{", handler.fn_name);
+    let _ = writeln!(out, "    // TODO: handle {}", handler.name);
+    out.push_str("}\n");
     out
 }
 

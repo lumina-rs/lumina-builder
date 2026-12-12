@@ -58,8 +58,8 @@ use crate::assets::{
 use crate::edit;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::export::{
-    crate_slug, generate_with_assets, needs_overwrite_confirmation, repair_broken_sibling_paths,
-    write_to_dir,
+    append_missing_handler_stubs, crate_slug, generate_with_assets, needs_overwrite_confirmation,
+    repair_broken_sibling_paths, write_to_dir,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ship::config::{
@@ -2346,6 +2346,22 @@ impl DistributeViewState {
         // is not beside the Lumina checkouts, repair those two dependency paths
         // automatically before launching `cargo-ship`.
         let _ = repair_broken_sibling_paths(&dir);
+        // Append stub functions for any newly added events missing from a
+        // preserved `src/app.rs` so incremental re-shipping compiles cleanly
+        // without overwriting user handler code.
+        if let Ok(added) = append_missing_handler_stubs(&dir, &generated)
+            && !added.is_empty()
+        {
+            let count = added.len();
+            self.toasts.show(
+                toast(format!(
+                    "Added {count} new handler stub{} to src/app.rs",
+                    if count == 1 { "" } else { "s" }
+                ))
+                .variant(ToastVariant::Info),
+                Duration::from_secs(4),
+            );
+        }
         let dir_str = dir.to_string_lossy().into_owned();
         self.export_dir.set(&dir_str);
         (actions.remember_export_dir)(&dir_str);

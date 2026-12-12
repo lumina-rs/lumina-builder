@@ -258,6 +258,66 @@ pub fn repair_broken_sibling_paths(dir: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
+/// Returns `true` when `source` already declares a function named `fn_name`
+/// (ignoring `//` line comments).
+#[cfg(not(target_arch = "wasm32"))]
+fn rust_source_defines_fn(source: &str, fn_name: &str) -> bool {
+    let needle = format!("fn {fn_name}");
+    for raw_line in source.lines() {
+        let code = raw_line.split("//").next().unwrap_or("");
+        let mut rest = code;
+        while let Some(idx) = rest.find(&needle) {
+            let before_ok = idx == 0
+                || !rest[..idx]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+            let after = &rest[idx + needle.len()..];
+            let after_trimmed = after.trim_start();
+            let after_ok = after_trimmed.starts_with('(') || after_trimmed.starts_with('<');
+            if before_ok && after_ok {
+                return true;
+            }
+            rest = after;
+        }
+    }
+    false
+}
+
+/// Appends stub definitions to an existing user-owned `src/app.rs` for any
+/// generated handler functions that are not yet declared there.
+///
+/// Leaves all existing user code untouched and returns the names of the newly
+/// appended functions. Used by Distribute right before `cargo-ship` builds so
+/// adding new widgets/screens in the Builder and re-shipping into an existing
+/// export directory compiles cleanly without overwriting `src/app.rs`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn append_missing_handler_stubs(
+    dir: &Path,
+    generated: &GeneratedProject,
+) -> std::io::Result<Vec<String>> {
+    let app_path = dir.join("src/app.rs");
+    if !app_path.is_file() || generated.handler_stubs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut existing = std::fs::read_to_string(&app_path)?;
+    let mut added = Vec::new();
+    for (fn_name, stub) in &generated.handler_stubs {
+        if !rust_source_defines_fn(&existing, fn_name) {
+            if !existing.ends_with('\n') {
+                existing.push('\n');
+            }
+            existing.push('\n');
+            existing.push_str(stub);
+            added.push(fn_name.clone());
+        }
+    }
+    if !added.is_empty() {
+        std::fs::write(&app_path, existing)?;
+    }
+    Ok(added)
+}
+
 /// Writes a complete, compilable Cargo crate into `dir`, creating `dir` and
 /// `dir/src` if necessary.
 ///
@@ -398,6 +458,9 @@ pub struct GeneratedProject {
     pub ui_rs: String,
     /// `src/app.rs` — write only if absent (user-owned).
     pub app_rs: String,
+    /// Per-handler `(fn_name, stub_source)` pairs matching `app_rs`, used to
+    /// append missing stubs when shipping over an existing `src/app.rs`.
+    pub handler_stubs: Vec<(String, String)>,
     /// `src/slots.rs` — user-owned custom widget slot stubs (§1.12); write only if absent.
     pub slots_rs: Option<String>,
     /// `src/main.rs` — regenerated glue.
@@ -591,6 +654,7 @@ pub fn generate_with_custom_widgets(
         gitignore: files.gitignore,
         ui_rs: files.ui_rs,
         app_rs: files.app_rs,
+        handler_stubs: files.handler_stubs,
         slots_rs: files.slots_rs,
         main_rs: files.main_rs,
         theme_file: files.theme_file,
@@ -1456,6 +1520,69 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn append_missing_handler_stubs_preserves_user_code_and_appends_new_handlers() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumina-builder-append-stubs-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let mut project = minimal_project();
+        project.screens[0]
+            .root
+            .children
+            .push(button("on_click", EventAction::handler("save_item")));
+        let first_gen = generate(&project).unwrap();
+        write_to_dir(&dir, &first_gen).unwrap();
+
+        // Customize an existing handler body in src/app.rs.
+        let app_path = dir.join("src/app.rs");
+        let customized = std::fs::read_to_string(&app_path)
+            .unwrap()
+            .replace("// TODO: handle save_item", "let _custom_user_logic = 42;");
+        std::fs::write(&app_path, &customized).unwrap();
+
+        // Add two new handlers (including one whose name is a prefix of save_item).
+        project.screens[0]
+            .root
+            .children
+            .push(button("on_click", EventAction::handler("save")));
+        project.screens[0]
+            .root
+            .children
+            .push(button("on_click", EventAction::handler("delete_item")));
+        let second_gen = generate(&project).unwrap();
+        write_to_dir(&dir, &second_gen).unwrap();
+
+        // write_to_dir itself preserved user-owned src/app.rs untouched.
+        assert_eq!(std::fs::read_to_string(&app_path).unwrap(), customized);
+
+        // append_missing_handler_stubs appends only the missing handlers while
+        // keeping every byte of user code intact.
+        let added = append_missing_handler_stubs(&dir, &second_gen).unwrap();
+        assert_eq!(added, vec!["save".to_string(), "delete_item".to_string()]);
+        let updated = std::fs::read_to_string(&app_path).unwrap();
+        assert!(updated.contains("let _custom_user_logic = 42;"));
+        assert!(updated.contains("pub fn save(_state: &AppState)"));
+        assert!(updated.contains("pub fn delete_item(_state: &AppState)"));
+        assert_eq!(
+            updated.matches("pub fn save_item(").count(),
+            1,
+            "existing handler must not be duplicated"
+        );
+
+        // Running a second time is a no-op.
+        assert!(
+            append_missing_handler_stubs(&dir, &second_gen)
+                .unwrap()
+                .is_empty()
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn needs_overwrite_confirmation_flags_unrelated_non_empty_dirs() {
         let base = std::env::temp_dir().join(format!(
             "lumina-builder-confirm-test-{}",
@@ -1514,6 +1641,7 @@ mod tests {
             ("fixture", fixture_project()),
             ("minimal", minimal_project()),
             ("reactions", reactions_project()),
+            ("sample", crate::workspace::sample_project()),
         ] {
             let generated = generate(&project).unwrap();
             let crate_dir = stage.join(&generated.crate_name);
@@ -1601,6 +1729,7 @@ mod tests {
             ("fixture", fixture_project()),
             ("minimal", minimal_project()),
             ("reactions", reactions_project()),
+            ("sample", crate::workspace::sample_project()),
         ] {
             let generated = generate(&project).unwrap();
             let crate_dir = stage.join(&generated.crate_name);
