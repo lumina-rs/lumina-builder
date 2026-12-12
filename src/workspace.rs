@@ -3768,6 +3768,7 @@ impl Workspace {
 
         // Active tool highlight color.
         let active_bg = tc.primary.with_alpha(0.15);
+        let focus = theme.focus_ring();
         let icon_size = theme.toolbar().icon_size;
         let btn_size = theme.toolbar().height - 8.0;
         let btn_radius = theme.toolbar().item_radius;
@@ -3803,6 +3804,11 @@ impl Workspace {
                 } else {
                     tc.hover_overlay
                 }))
+                .focused_style(
+                    StyleOverride::new()
+                        .outline(focus.width, tc.focus_ring)
+                        .outline_offset(focus.offset),
+                )
                 .child(icon_view)
                 .role(Role::Button)
                 .label(lbl)
@@ -3860,6 +3866,7 @@ impl Workspace {
             let fg = if is_on { tc.text } else { tc.text_secondary };
             let ws_switch = self.clone();
             View::new()
+                .key(format!("tb-mode-{}", target.label().to_lowercase()))
                 .style(
                     Style::new()
                         .height(btn_size)
@@ -3874,6 +3881,11 @@ impl Workspace {
                 } else {
                     tc.hover_overlay
                 }))
+                .focused_style(
+                    StyleOverride::new()
+                        .outline(focus.width, tc.focus_ring)
+                        .outline_offset(focus.offset),
+                )
                 .child(
                     label(lbl)
                         .typography(theme.text_style(TextTier::Caption))

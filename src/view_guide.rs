@@ -393,6 +393,7 @@ pub fn build_guide_toolbar_button(
 ) -> View {
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
+    let focus = theme.focus_ring();
     let active_mode = mode_signal.get();
     let guide_open = state.is_open();
     let has_unseen = state.has_unseen(active_mode);
@@ -459,6 +460,11 @@ pub fn build_guide_toolbar_button(
         } else {
             tc.hover_overlay
         }))
+        .focused_style(
+            StyleOverride::new()
+                .outline(focus.width, tc.focus_ring)
+                .outline_offset(focus.offset),
+        )
         .children(trigger_children)
         .role(Role::Button)
         .label(format!("Toggle {} guide", active_mode.label()));
@@ -470,6 +476,7 @@ pub fn build_guide_toolbar_button(
         .key("tb-view-guide-popover")
         .placement(OverlayAlignment::BottomEnd)
         .offset(6.0)
+        .trap_focus(true)
         .trigger(trigger)
         .content(move || {
             let current_mode = popover_mode.get();
@@ -620,6 +627,7 @@ fn build_header(
     .size(12.0)
     .color(tc.text_secondary)
     .build()
+    .key("view-guide-close")
     .on_click(move || close_state.close());
 
     hstack([help_icon, title, step_pill, spacer, close_btn])
@@ -749,6 +757,7 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
         &state.actions,
         keybindings::APP_KEYBOARD_DIRECTORY,
     ))
+    .key("view-guide-shortcuts")
     .variant(ButtonVariant::Ghost)
     .size(ControlSize::Small)
     .build()
@@ -759,10 +768,13 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
 
     let spacer = View::new().style(Style::new().flex_grow(1.0));
 
+    // Share one stable key across Next and Done so advancing views keeps focus
+    // on the primary footer action instead of stranding it on a removed label key.
     let trailing = if let Some(next) = spec.next_mode {
         let next_state = state.clone();
         let switch_mode = actions.switch_mode.clone();
         widgets::button(format!("Next: {} \u{2192}", next.label()))
+            .key("view-guide-next")
             .variant(ButtonVariant::Secondary)
             .size(ControlSize::Small)
             .build()
@@ -773,6 +785,7 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
     } else {
         let done_state = state.clone();
         widgets::button("Done")
+            .key("view-guide-next")
             .variant(ButtonVariant::Primary)
             .size(ControlSize::Small)
             .build()
@@ -1101,5 +1114,226 @@ mod tests {
                 "zone label {i} not horizontally centered in tag: tag_cx={tag_cx}, lbl_cx={lbl_cx}"
             );
         }
+    }
+
+    #[test]
+    fn guide_popover_traps_focus_and_preserves_next_focus_across_all_views() {
+        use lumina::{InteractionContext, Key, KeyEvent, Modifiers, OverlayFocus};
+        use lumina_ui::StandardResolver;
+
+        let state = test_state();
+        let mode_sig = Signal::new(WorkspaceMode::Screens);
+        let actions = GuideActions {
+            switch_mode: {
+                let mode_sig = mode_sig.clone();
+                Rc::new(move |next| mode_sig.set(next))
+            },
+            open_shortcuts: Rc::new(|| {}),
+        };
+        let btn_style = || GuideButtonStyle {
+            height: 28.0,
+            radius: 6.0,
+            active_bg: Color::TRANSPARENT,
+        };
+        let build_root = || {
+            lumina_ui::reset_build_ids();
+            let mut row_children: Vec<View> = WorkspaceMode::ALL
+                .iter()
+                .map(|m| {
+                    View::new()
+                        .key(format!("tb-mode-{}", m.label().to_lowercase()))
+                        .style(Style::new().width(64.0).height(28.0))
+                        .role(Role::Button)
+                        .label(m.label())
+                        .on_click(|| {})
+                })
+                .collect();
+            row_children.push(build_guide_toolbar_button(
+                &state,
+                mode_sig.clone(),
+                btn_style(),
+                actions.clone(),
+            ));
+            row_children.push(
+                View::new()
+                    .key("tb-preview")
+                    .style(Style::new().width(80.0).height(28.0))
+                    .role(Role::Button)
+                    .label("Preview")
+                    .on_click(|| {}),
+            );
+            View::new()
+                .style(Style::new().width(1280.0).height(900.0).row())
+                .children(row_children)
+        };
+
+        state.open_for(WorkspaceMode::Screens);
+        let mut tree = ViewTree::new(build_root()).expect("toolbar root");
+        tree.set_overlay_resolver(Some(Box::new(StandardResolver::new())));
+        tree.compute_layout_with_text(1280.0, 900.0, &mut CharMeasurer)
+            .expect("layout");
+
+        let layer = tree
+            .overlay("tb-view-guide-popover")
+            .expect("guide popover overlay");
+        assert_eq!(
+            layer.focus,
+            OverlayFocus::Trapped,
+            "multi-control guide popover must trap keyboard focus"
+        );
+
+        let mut ctx = InteractionContext::new();
+        let tab = |tree: &mut ViewTree, ctx: &mut InteractionContext, shift: bool| -> String {
+            let mods = if shift {
+                Modifiers::shift()
+            } else {
+                Modifiers::default()
+            };
+            assert!(tree.handle_key_event(ctx, KeyEvent::down(Key::Tab, mods)));
+            ctx.focused().expect("Tab focuses a control").to_owned()
+        };
+
+        // Tabbing cycles exclusively through the popover's controls and never
+        // leaks to the five preceding mode buttons or the trailing preview button.
+        let stop0 = tab(&mut tree, &mut ctx, false);
+        let stop1 = tab(&mut tree, &mut ctx, false);
+        let stop2 = tab(&mut tree, &mut ctx, false);
+        let stop3 = tab(&mut tree, &mut ctx, false);
+        let wrap = tab(&mut tree, &mut ctx, false);
+        assert_eq!(stop0, "view-guide-close");
+        assert!(stop1.contains("tabs"), "expected active tab, got {stop1}");
+        assert_eq!(stop2, "view-guide-shortcuts");
+        assert_eq!(stop3, "view-guide-next");
+        assert_eq!(wrap, "view-guide-close");
+
+        // Move back onto Next and tour every remaining view via Enter.
+        assert_eq!(tab(&mut tree, &mut ctx, true), "view-guide-next");
+
+        for expected_next in [
+            WorkspaceMode::Flow,
+            WorkspaceMode::Theme,
+            WorkspaceMode::Materials,
+            WorkspaceMode::Distribute,
+        ] {
+            assert!(
+                tree.handle_key_event(&mut ctx, KeyEvent::down(Key::Enter, Modifiers::default())),
+                "Enter must activate Next toward {}",
+                expected_next.label()
+            );
+            assert_eq!(mode_sig.get_untracked(), expected_next);
+
+            tree.set_root(build_root()).expect("rebuild root");
+            tree.compute_layout_with_text(1280.0, 900.0, &mut CharMeasurer)
+                .expect("relayout");
+
+            assert_eq!(
+                ctx.focused(),
+                Some("view-guide-next"),
+                "focus must remain on the trailing action after advancing to {}",
+                expected_next.label()
+            );
+            assert!(ctx.is_focus_visible());
+            let overlay = tree
+                .overlay("tb-view-guide-popover")
+                .expect("guide stays open");
+            assert!(
+                overlay.tree.find_view_by_key("view-guide-next").is_some(),
+                "trailing button key must exist in {}",
+                expected_next.label()
+            );
+
+            // One Tab wraps straight to Close inside the popover; Shift+Tab
+            // returns directly to Next/Done.
+            assert_eq!(tab(&mut tree, &mut ctx, false), "view-guide-close");
+            assert_eq!(tab(&mut tree, &mut ctx, true), "view-guide-next");
+        }
+
+        // On Distribute the same key now backs Done and Enter closes the guide.
+        assert!(tree.handle_key_event(&mut ctx, KeyEvent::down(Key::Enter, Modifiers::default())));
+        assert!(!state.is_open(), "Done should close the guide popover");
+    }
+
+    #[test]
+    fn clicking_next_with_pointer_keeps_subsequent_tab_inside_guide_popover() {
+        use lumina::{
+            InteractionContext, Key, KeyEvent, Modifiers, PointerEvent, PointerEventKind,
+        };
+        use lumina_ui::StandardResolver;
+
+        let state = test_state();
+        let mode_sig = Signal::new(WorkspaceMode::Screens);
+        let actions = GuideActions {
+            switch_mode: {
+                let mode_sig = mode_sig.clone();
+                Rc::new(move |next| mode_sig.set(next))
+            },
+            open_shortcuts: Rc::new(|| {}),
+        };
+        let build_root = || {
+            lumina_ui::reset_build_ids();
+            let mut row_children: Vec<View> = WorkspaceMode::ALL
+                .iter()
+                .map(|m| {
+                    View::new()
+                        .key(format!("tb-mode-{}", m.label().to_lowercase()))
+                        .style(Style::new().width(64.0).height(28.0))
+                        .role(Role::Button)
+                        .label(m.label())
+                        .on_click(|| {})
+                })
+                .collect();
+            row_children.push(build_guide_toolbar_button(
+                &state,
+                mode_sig.clone(),
+                GuideButtonStyle {
+                    height: 28.0,
+                    radius: 6.0,
+                    active_bg: Color::TRANSPARENT,
+                },
+                actions.clone(),
+            ));
+            View::new()
+                .style(Style::new().width(1280.0).height(900.0).row())
+                .children(row_children)
+        };
+
+        state.open_for(WorkspaceMode::Screens);
+        let mut tree = ViewTree::new(build_root()).expect("toolbar root");
+        tree.set_overlay_resolver(Some(Box::new(StandardResolver::new())));
+        tree.compute_layout_with_text(1280.0, 900.0, &mut CharMeasurer)
+            .expect("layout");
+
+        let layer = tree
+            .overlay("tb-view-guide-popover")
+            .expect("guide popover overlay");
+        let (_, local) = layer
+            .tree
+            .view_by_key("view-guide-next")
+            .expect("Next button bounds");
+        let (ox, oy) = layer
+            .tree
+            .transform()
+            .map(|t| t.offset)
+            .unwrap_or((0.0, 0.0));
+        let (cx, cy) = (
+            ox + local.x + local.width * 0.5,
+            oy + local.y + local.height * 0.5,
+        );
+
+        let mut ctx = InteractionContext::new();
+        tree.handle_pointer_event(&mut ctx, PointerEvent::new(cx, cy), PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, PointerEvent::new(cx, cy), PointerEventKind::Up);
+        assert_eq!(mode_sig.get_untracked(), WorkspaceMode::Flow);
+        assert_eq!(ctx.focused(), Some("view-guide-next"));
+
+        // Rebuild for Flow mode, then press Tab once: focus must land visibly
+        // inside the popover immediately instead of resetting to toolbar stop 0.
+        tree.set_root(build_root()).expect("rebuild root");
+        tree.compute_layout_with_text(1280.0, 900.0, &mut CharMeasurer)
+            .expect("relayout");
+
+        assert!(tree.handle_key_event(&mut ctx, KeyEvent::down(Key::Tab, Modifiers::default())));
+        assert_eq!(ctx.focused(), Some("view-guide-close"));
+        assert!(ctx.is_focus_visible());
     }
 }
