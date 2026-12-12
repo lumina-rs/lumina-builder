@@ -4740,15 +4740,9 @@ fn build_selection_badges(
     let outset = SELECTION_PADDING + SELECTION_BORDER_WIDTH;
     let icon_count =
         usize::from(has_states) + usize::from(has_tooltip) + usize::from(has_validation);
-    let rep_pill_w = repeater_count.map_or(0.0, |n| {
-        let digits = n.to_string().len() as f32;
-        (14.0 + digits * 7.0).max(24.0)
-    });
     let total_pills = icon_count + usize::from(repeater_count.is_some());
-    let strip_w = icon_count as f32 * BADGE_SIZE
-        + rep_pill_w
-        + (total_pills.saturating_sub(1)) as f32 * BADGE_GAP;
-    let left = (x + width + outset - strip_w).max(x - outset);
+    let strip_left = x - outset;
+    let strip_w = (width + outset * 2.0).max(BADGE_SIZE);
     let top = (y - outset - BADGE_SIZE - 4.0).max(2.0);
 
     let pill = |key: String, source: widgets::IconSource| {
@@ -4774,31 +4768,27 @@ fn build_selection_badges(
         } else {
             format!("selection-badge-repeater-{frame_idx}")
         };
+        let label_key = format!("{key}-label");
         pills.push(
             View::new()
                 .key(key)
                 .style(
                     Style::new()
-                        .size(rep_pill_w, BADGE_SIZE)
+                        .height(BADGE_SIZE)
+                        .min_width(BADGE_SIZE)
+                        .padding_vh(Space::Px(0.0), Space::Px(5.0))
                         .background(SELECTION_COLOR)
                         .corner_radius(Radius::Px(4.0))
                         .center()
                         .pointer_events_none(),
                 )
                 .child(
-                    View::new()
-                        .text(format!("\u{00D7}{count}"))
+                    label(format!("\u{00D7}{count}"))
                         .font_size(10.0)
-                        .text_weight(FontWeight::SemiBold)
-                        .line_height(12.0)
-                        .text_align(lumina::TextAlign::Center)
-                        .style(
-                            Style::new()
-                                .width(rep_pill_w)
-                                .height(12.0)
-                                .text_color(Color::WHITE)
-                                .pointer_events_none(),
-                        ),
+                        .weight(FontWeight::SemiBold)
+                        .color(Color::WHITE)
+                        .build()
+                        .key(label_key),
                 ),
         );
     }
@@ -4831,9 +4821,11 @@ fn build_selection_badges(
         .style(
             Style::new()
                 .absolute()
-                .left(left)
+                .left(strip_left)
                 .top(top)
+                .width(strip_w)
                 .row()
+                .justify(JustifyContent::End)
                 .gap(Space::Px(BADGE_GAP))
                 .pointer_events_none(),
         )
@@ -7155,17 +7147,41 @@ mod tests {
             copy1_style.subtree_opacity
         );
         canvas.sync_selection_overlay(&mut tree);
+        struct StubMeasurer;
+        impl lumina::TextMeasurer for StubMeasurer {
+            fn measure_text(
+                &mut self,
+                text: &str,
+                font_size: f32,
+                line_height: f32,
+                _max_width: Option<f32>,
+                _font_weight: Option<u16>,
+                _font_family: Option<&str>,
+            ) -> (f32, f32) {
+                (text.chars().count() as f32 * font_size * 0.6, line_height)
+            }
+        }
+        assert!(
+            tree.layout_pending_overlays_with_text(600.0, 400.0, &mut StubMeasurer)
+                .expect("overlay text layout"),
+            "sync_selection_overlay must mark overlay pending text layout"
+        );
         let layer = tree
             .overlay(SELECTION_OVERLAY_KEY)
             .expect("selection overlay");
-        let badge_id = layer
+        let (_, badge_bounds) = layer
             .tree
-            .find_view_by_key("selection-badge-repeater")
+            .view_by_key("selection-badge-repeater")
             .expect("selecting a repeater container must render its ×N badge");
-        let badge_bounds = layer.tree.get_bounds(badge_id).expect("badge bounds");
+        let (_, text_bounds) = layer
+            .tree
+            .view_by_key("selection-badge-repeater-label")
+            .expect("repeater badge label");
+        let pill_center = badge_bounds.x + badge_bounds.width * 0.5;
+        let text_center = text_bounds.x + text_bounds.width * 0.5;
         assert!(
-            badge_bounds.width >= 20.0 && badge_bounds.height >= 16.0,
-            "repeater pill must have explicit width to contain ×N text, got {badge_bounds:?}"
+            (pill_center - text_center).abs() < 0.5,
+            "×N label must be centered inside pill: pill={badge_bounds:?}, text={text_bounds:?}"
         );
     }
 }
