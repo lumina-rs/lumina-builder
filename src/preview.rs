@@ -2003,10 +2003,11 @@ impl PreviewState {
                         )
                         .child(crate::assets::render_resolved_icon(res, sz, tc.text))
                 } else {
-                    widgets::icon_button(source, lbl)
-                        .size(sz)
-                        .theme(theme)
-                        .build()
+                    let mut ib = widgets::icon_button(source, lbl).size(sz).theme(theme);
+                    if node.has_tooltip() {
+                        ib = ib.no_tooltip();
+                    }
+                    ib.build()
                 };
                 if matches!(style.disabled, Some(true)) {
                     v
@@ -3467,6 +3468,166 @@ mod tests {
         assert!(
             saw_content_mobile,
             "Content should remain visible on Mobile"
+        );
+    }
+
+    #[test]
+    fn icon_button_with_node_tooltip_registers_single_tooltip() {
+        let proj = crate::workspace::sample_project();
+        let preview = PreviewState::new(Signal::new(proj));
+        preview.open_at(Some(1)); // Tasks screen (has Back IconButton with Below tooltip)
+
+        let tree = ViewTree::new(preview.build()).expect("preview tree");
+        let back_tooltips: Vec<_> = tree
+            .query_user_data::<lumina_ui::overlay::OverlayRegistration>()
+            .filter_map(|(_, _, r, _)| match r {
+                lumina_ui::overlay::OverlayRegistration::Tooltip(t)
+                    if matches!(
+                        &t.content,
+                        lumina_ui::overlay::TooltipContent::Text(s) if s == "Back to Dashboard"
+                    ) =>
+                {
+                    Some(t.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            back_tooltips.len(),
+            1,
+            "IconButton with an explicit node tooltip must not duplicate its built-in tooltip"
+        );
+        assert_eq!(
+            back_tooltips[0].placement,
+            lumina_ui::overlay::Alignment::Bottom
+        );
+    }
+
+    #[test]
+    fn preview_modal_over_task_list_is_hittable_and_above_scroll_container() {
+        let proj = crate::workspace::sample_project();
+        let preview = PreviewState::new(Signal::new(proj));
+        preview.open_at(Some(1)); // Tasks screen with Task List + ScrollView
+        preview.fire_action(&EventAction::present_overlay("New Task"));
+
+        let root = View::new()
+            .style(Style::new().column().width(1280.0).height(900.0))
+            .child(preview.build());
+        let mut tree = ViewTree::new(root).expect("preview modal tree");
+        tree.compute_layout(1280.0, 900.0).expect("layout");
+
+        let card_id = tree
+            .find_view_by_key("preview-ov-card-1")
+            .expect("New Task modal card");
+        let card_bounds = tree.get_bounds(card_id).expect("card bounds");
+        assert!(
+            card_bounds.width >= 300.0 && card_bounds.height >= 200.0,
+            "modal card should lay out with full form dimensions: {card_bounds:?}"
+        );
+
+        // Clicking the center of the modal card must hit inside the modal card,
+        // never falling through to the Task List or scrim behind it.
+        let cx = card_bounds.x + card_bounds.width * 0.5;
+        let cy = card_bounds.y + card_bounds.height * 0.5;
+        let hit = tree.node_at(cx, cy).expect("modal center must hit a view");
+        let mut cur = Some(hit);
+        let mut inside_card = false;
+        while let Some(id) = cur {
+            if id == card_id {
+                inside_card = true;
+                break;
+            }
+            cur = tree.find_parent(id);
+        }
+        assert!(
+            inside_card,
+            "pointer hit at modal center ({cx}, {cy}) must land inside preview-ov-card-1"
+        );
+    }
+
+    #[test]
+    fn preview_toggle_updates_track_color_after_navigation_patch() {
+        use lumina_ui::component::{self, process_partial_updates, sync_components};
+
+        let proj = crate::workspace::sample_project();
+        let preview = PreviewState::new(Signal::new(proj));
+        preview.open_at(Some(0)); // Start on Dashboard
+
+        let preview_for_comp = preview.clone();
+        let root = component::component("live_preview_test", move || preview_for_comp.build());
+        let mut tree = ViewTree::new(root).expect("preview tree");
+        tree.compute_layout(1280.0, 900.0).expect("initial layout");
+        sync_components(&tree);
+
+        // Navigate to Settings via partial component update (mirrors live app).
+        preview.fire_action(&EventAction::navigate_to_with_mode(
+            "Settings",
+            NavMode::Push,
+        ));
+        let nav_patched = process_partial_updates(&mut tree, |k, e| {
+            panic!("nav patch {k} failed: {e}");
+        });
+        assert!(
+            nav_patched >= 1,
+            "navigation should patch live_preview_test"
+        );
+        tree.compute_layout(1280.0, 900.0).expect("settings layout");
+
+        let track_bg = |t: &ViewTree| -> lumina::Color {
+            let mut switch_id = None;
+            t.for_each_view(|v| {
+                if v.a11y().role == Role::Switch
+                    && v.a11y().label.as_deref() == Some("Email digests")
+                {
+                    switch_id = Some(v.id());
+                }
+            });
+            let sid = switch_id.expect("Email digests switch");
+            let mut found = None;
+            t.for_each_view(|v| {
+                if found.is_none()
+                    && t.find_parent(v.id()) == Some(sid)
+                    && v.text_content().is_none()
+                {
+                    found = t.get_style(v.id()).map(|s| s.background);
+                }
+            });
+            found.expect("Email digests toggle track")
+        };
+
+        let before = track_bg(&tree);
+        // Find the Email digests node id from Settings and flip its preview signal.
+        fn find_toggle_id(node: &WidgetNode, label: &str) -> Option<String> {
+            if matches!(&node.widget, Widget::Toggle { label: l, .. } if l == label) {
+                return Some(node.id.0.clone());
+            }
+            node.children.iter().find_map(|c| find_toggle_id(c, label))
+        }
+        let email_id = find_toggle_id(
+            &preview.project.get_untracked().screens[2].root,
+            "Email digests",
+        )
+        .expect("Email digests node");
+        let toggle_sig = preview
+            .widget_state
+            .borrow()
+            .bools
+            .get(&email_id)
+            .expect("Email digests bool signal")
+            .clone();
+        toggle_sig.set(false);
+
+        let toggle_patched = process_partial_updates(&mut tree, |k, e| {
+            panic!("toggle patch {k} failed: {e}");
+        });
+        assert!(
+            toggle_patched >= 1,
+            "nested NavigationStack screen component must patch after parent patch"
+        );
+        let after = track_bg(&tree);
+        assert_ne!(
+            before, after,
+            "toggling Email digests must update the track fill color, not only the knob"
         );
     }
 }

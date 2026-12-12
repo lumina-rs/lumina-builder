@@ -1751,6 +1751,9 @@ impl<'a> Lowerer<'a> {
                 if let Some(s) = bound_opt_val(node, "size", size.map(num)) {
                     e = e.method("size", vec![s]);
                 }
+                if node.has_tooltip() {
+                    e = e.method0("no_tooltip");
+                }
                 e = e.method0("build");
                 match wired.take("on_click") {
                     Some(event) => e.method("on_click", vec![handler(&event, "move ||")]),
