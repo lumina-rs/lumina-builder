@@ -449,7 +449,7 @@ fn profile_view(state: &AppState) -> View {
             .initial_ratio(0.35)
             .build(),
         panel().build(vec![label("Image: Profile photo").build()]),
-        panel().build(vec![label("Custom widget: SparkLine").build()]),
+        crate::slots::spark_line(state),
         status_bar().left(vec![label("Ready").build()]).build(),
         match state.ui.activity_card_state.get() {
             ActivityCardState::Default => panel().build(vec![label("All caught up").build()]),

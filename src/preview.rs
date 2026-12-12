@@ -164,6 +164,20 @@ pub struct PreviewState {
     assets_revision: Signal<u64>,
     /// Project file handle for resolving project-relative image paths.
     project_file: Option<Rc<RefCell<crate::project_file::ProjectFile>>>,
+    /// Shared custom widget manifest registry (§1.12).
+    custom_widgets: Rc<RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
+    /// Revision signal bumped when custom widget manifests reload.
+    custom_widgets_revision: Signal<u64>,
+    /// Shared live action registry for user-customizable shortcut matching.
+    actions: lumina_ui::ActionRegistry,
+}
+
+/// Active repeater item context while rendering an interactive preview subtree (§1.13).
+struct PreviewRepeaterCtx {
+    item_var: String,
+    scope_key: String,
+    sample: Option<serde_json::Value>,
+    copy_index: usize,
 }
 
 impl PreviewState {
@@ -190,7 +204,29 @@ impl PreviewState {
             assets: Rc::new(RefCell::new(crate::assets::AssetStore::new())),
             assets_revision: Signal::new(0),
             project_file: None,
+            custom_widgets: Rc::new(RefCell::new(
+                crate::custom_widgets::CustomWidgetRegistry::new(),
+            )),
+            custom_widgets_revision: Signal::new(0),
+            actions: crate::keybindings::default_registry(),
         }
+    }
+
+    /// Connects Live Preview to the workspace's live action registry.
+    pub fn with_actions(mut self, actions: lumina_ui::ActionRegistry) -> Self {
+        self.actions = actions;
+        self
+    }
+
+    /// Connects Live Preview to the workspace's shared custom widget registry (§1.12).
+    pub fn with_custom_widgets(
+        mut self,
+        custom_widgets: Rc<RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
+        custom_widgets_revision: Signal<u64>,
+    ) -> Self {
+        self.custom_widgets = custom_widgets;
+        self.custom_widgets_revision = custom_widgets_revision;
+        self
     }
 
     /// Connects Live Preview to the workspace's shared asset store and project file.
@@ -536,9 +572,14 @@ impl PreviewState {
                 return true;
             }
         }
-        if crate::shortcuts::keyboard_directory()
-            .matches(key, mods.ctrl, mods.shift, mods.alt, mods.meta)
-        {
+        if self.actions.matches_action(
+            crate::keybindings::APP_KEYBOARD_DIRECTORY,
+            key,
+            mods.ctrl,
+            mods.shift,
+            mods.alt,
+            mods.meta,
+        ) {
             let next = !self.shortcut_overlay_visible.get_untracked();
             self.shortcut_overlay_visible.set(next);
             return true;
@@ -1042,7 +1083,7 @@ impl PreviewState {
             EventAction::DismissOverlay => {
                 self.dismiss_top_overlay();
             }
-            EventAction::Handler { name } => {
+            EventAction::Handler { name, .. } => {
                 self.fire_named_event(name);
             }
             EventAction::ToggleColorScheme => {
@@ -1374,10 +1415,9 @@ impl PreviewState {
             .children(layer_views)
     }
 
-    /// Fires a named event through the project's configured confirmation guard
-    /// (§1.18) and toast reaction (§1.17), falling back to a debug info toast
-    /// when unconfigured.
-    pub fn fire_named_event(&self, event_name: &str) {
+    /// Fires a named event with optional formatted item-identity arguments
+    /// resolved from a repeater sample item (§1.13).
+    fn fire_named_event_with_detail(&self, event_name: &str, detail: Option<&str>) {
         let proj = self.project.get_untracked();
         if let Some(guard) = proj.confirmation_guards.get(event_name).cloned() {
             match guard.variant {
@@ -1390,7 +1430,7 @@ impl PreviewState {
                     return;
                 }
                 GuardVariant::Alert => {
-                    self.show_event_toast(event_name, &proj, false);
+                    self.show_event_toast_with_detail(event_name, detail, &proj, false);
                     self.active_guard.set(Some(ActivePreviewGuard {
                         event_name: event_name.to_string(),
                         guard,
@@ -1400,7 +1440,14 @@ impl PreviewState {
                 }
             }
         }
-        self.show_event_toast(event_name, &proj, true);
+        self.show_event_toast_with_detail(event_name, detail, &proj, true);
+    }
+
+    /// Fires a named event through the project's configured confirmation guard
+    /// (§1.18) and toast reaction (§1.17), falling back to a debug info toast
+    /// when unconfigured.
+    pub fn fire_named_event(&self, event_name: &str) {
+        self.fire_named_event_with_detail(event_name, None);
     }
 
     fn confirm_active_guard(&self) {
@@ -1429,6 +1476,16 @@ impl PreviewState {
     }
 
     fn show_event_toast(&self, event_name: &str, proj: &Project, fallback_debug: bool) {
+        self.show_event_toast_with_detail(event_name, None, proj, fallback_debug);
+    }
+
+    fn show_event_toast_with_detail(
+        &self,
+        event_name: &str,
+        detail: Option<&str>,
+        proj: &Project,
+        fallback_debug: bool,
+    ) {
         if let Some(reaction) = proj.toast_reactions.get(event_name) {
             let dark = self.dark_mode.get_untracked();
             let app_theme = resolve_project_theme_for_pole(proj, dark);
@@ -1452,9 +1509,12 @@ impl PreviewState {
             };
             self.toasts.show(card, duration);
         } else if fallback_debug {
+            let msg = match detail {
+                Some(args) if !args.is_empty() => format!("Event fired: {event_name}({args})"),
+                _ => format!("Event fired: {event_name}"),
+            };
             self.toasts.show(
-                widgets::toast(format!("Event fired: {event_name}"))
-                    .variant(widgets::ToastVariant::Info),
+                widgets::toast(msg).variant(widgets::ToastVariant::Info),
                 std::time::Duration::from_secs(3),
             );
         }
@@ -1475,7 +1535,7 @@ impl PreviewState {
             .breakpoints
             .classify(self.viewport_size.get_untracked().0);
         let mut errors = 0usize;
-        self.validate_subtree(&screen.root, &active_states, size_class, &mut errors);
+        self.validate_subtree(&screen.root, &active_states, size_class, None, &mut errors);
         (errors == 0, errors)
     }
 
@@ -1484,6 +1544,7 @@ impl PreviewState {
         raw_node: &WidgetNode,
         active_states: &BTreeMap<String, String>,
         size_class: ResponsiveSizeClass,
+        scope_key: Option<&str>,
         errors: &mut usize,
     ) {
         if raw_node.is_hidden_at(size_class) {
@@ -1493,24 +1554,46 @@ impl PreviewState {
         if node.is_hidden_at(size_class) {
             return;
         }
+        let field_id = match scope_key {
+            Some(sk) => format!("{}#{sk}", node.id.0),
+            None => node.id.0.clone(),
+        };
         if node.has_validation() {
-            let value = self.current_input_value(node);
+            let value = self.current_input_value(node, &field_id);
             let rules: Vec<FieldRule> = node
                 .validation
                 .iter()
                 .map(ValidationRule::to_field_rule)
                 .collect();
-            if !self.validation.validate_field(&node.id.0, &value, &rules) {
+            if !self.validation.validate_field(&field_id, &value, &rules) {
                 *errors += 1;
             }
         }
-        for child in &node.children {
-            self.validate_subtree(child, active_states, size_class, errors);
+        if let Some(rep) = &node.repeater {
+            let count = rep.preview_len().clamp(1, 50);
+            for idx in 0..count {
+                let next_scope = match scope_key {
+                    Some(prev) => format!("{prev}/{idx}"),
+                    None => idx.to_string(),
+                };
+                for child in &node.children {
+                    self.validate_subtree(
+                        child,
+                        active_states,
+                        size_class,
+                        Some(&next_scope),
+                        errors,
+                    );
+                }
+            }
+        } else {
+            for child in &node.children {
+                self.validate_subtree(child, active_states, size_class, scope_key, errors);
+            }
         }
     }
 
-    fn current_input_value(&self, node: &WidgetNode) -> String {
-        let id = &node.id.0;
+    fn current_input_value(&self, node: &WidgetNode, id: &str) -> String {
         let ws = self.widget_state.borrow();
         match &node.widget {
             Widget::TextInput { value, .. } | Widget::TextArea { value, .. } => ws
@@ -1542,9 +1625,45 @@ impl PreviewState {
         }
     }
 
-    fn make_event_callback(&self, node: &WidgetNode, event_name: &str) -> Option<Rc<dyn Fn()>> {
+    fn make_event_callback(
+        &self,
+        node: &WidgetNode,
+        event_name: &str,
+        item_ctx: Option<&PreviewRepeaterCtx>,
+    ) -> Option<Rc<dyn Fn()>> {
         let action = node.events.get(event_name)?.clone();
         let st = self.clone();
+        if let EventAction::Handler {
+            ref name,
+            ref item_args,
+        } = action
+            && !item_args.is_empty()
+        {
+            let name = name.clone();
+            let detail = item_args
+                .iter()
+                .filter(|expr| !expr.trim().is_empty())
+                .map(|expr| {
+                    let expr = expr.trim();
+                    if let Some(ctx) = item_ctx
+                        && let Some(sample) = ctx.sample.as_ref()
+                        && let Some(val) =
+                            crate::description::resolve_binding_value(expr, &ctx.item_var, sample)
+                        && let Some(s) = crate::description::json_value_to_display_string(val)
+                    {
+                        s
+                    } else if let Some(ctx) = item_ctx {
+                        format!("#{}", ctx.copy_index + 1)
+                    } else {
+                        expr.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Some(Rc::new(move || {
+                st.fire_named_event_with_detail(&name, Some(&detail));
+            }));
+        }
         Some(Rc::new(move || st.fire_action(&action)))
     }
 
@@ -1557,6 +1676,19 @@ impl PreviewState {
         theme: &dyn Theme,
         scheme: ColorScheme,
     ) -> View {
+        self.render_interactive_node_scoped(raw_node, is_root, proj, theme, scheme, None)
+    }
+
+    #[inline(never)]
+    fn render_interactive_node_scoped(
+        &self,
+        raw_node: &WidgetNode,
+        is_root: bool,
+        proj: &Project,
+        theme: &dyn Theme,
+        scheme: ColorScheme,
+        item_ctx: Option<&PreviewRepeaterCtx>,
+    ) -> View {
         let size_class = proj.breakpoints.classify(self.viewport_size.get().0);
         if raw_node.is_hidden_at(size_class) {
             return View::new();
@@ -1568,12 +1700,29 @@ impl PreviewState {
         }
 
         let children: Vec<View> = if let Some(rep) = &node.repeater {
-            let count = rep.sample_count.clamp(1, 20);
+            let count = rep.preview_len().clamp(1, 50);
             let mut out = Vec::with_capacity(node.children.len() * count);
-            for _ in 0..count {
+            for idx in 0..count {
+                let scope_key = match item_ctx {
+                    Some(parent) => format!("{}/{idx}", parent.scope_key),
+                    None => idx.to_string(),
+                };
+                let child_ctx = PreviewRepeaterCtx {
+                    item_var: rep.item_var.clone(),
+                    scope_key,
+                    sample: rep.sample_item(idx).cloned(),
+                    copy_index: idx,
+                };
                 for child in &node.children {
                     if !child.is_hidden_at(size_class) {
-                        out.push(self.render_interactive_node(child, false, proj, theme, scheme));
+                        out.push(self.render_interactive_node_scoped(
+                            child,
+                            false,
+                            proj,
+                            theme,
+                            scheme,
+                            Some(&child_ctx),
+                        ));
                     }
                 }
             }
@@ -1582,7 +1731,9 @@ impl PreviewState {
             node.children
                 .iter()
                 .filter(|c| !c.is_hidden_at(size_class))
-                .map(|c| self.render_interactive_node(c, false, proj, theme, scheme))
+                .map(|c| {
+                    self.render_interactive_node_scoped(c, false, proj, theme, scheme, item_ctx)
+                })
                 .collect()
         };
 
@@ -1601,6 +1752,7 @@ impl PreviewState {
             children,
             theme,
             resolved_material.as_ref(),
+            item_ctx,
         );
 
         let apply_material = if matches!(eff_widget.as_ref(), Widget::Panel { .. }) {
@@ -1610,9 +1762,13 @@ impl PreviewState {
         };
         let view = apply_node_style(view, &eff_style, apply_material);
         let view = apply_outer_layout_style(view, &eff_widget, &eff_style, is_root);
+        let tooltip_key = match item_ctx {
+            Some(ctx) => format!("preview-tooltip-{}#{}", node.id.0, ctx.scope_key),
+            None => format!("preview-tooltip-{}", node.id.0),
+        };
         if let Some(cfg) = node.tooltip.as_ref().filter(|t| t.is_active()) {
             let mut tt = Tooltip::new(&cfg.text)
-                .key(format!("preview-tooltip-{}", node.id.0))
+                .key(tooltip_key)
                 .placement(cfg.placement.to_alignment())
                 .trigger(view);
             if let Some(sc) = cfg.shortcut.as_deref().filter(|s| !s.is_empty()) {
@@ -1625,6 +1781,7 @@ impl PreviewState {
     }
 
     #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
     fn render_widget(
         &self,
         node: &WidgetNode,
@@ -1633,11 +1790,25 @@ impl PreviewState {
         children: Vec<View>,
         theme: &dyn Theme,
         material: Option<&lumina::Material>,
+        item_ctx: Option<&PreviewRepeaterCtx>,
     ) -> View {
-        let id = &node.id.0;
+        let scoped_id = match item_ctx {
+            Some(ctx) => format!("{}#{}", node.id.0, ctx.scope_key),
+            None => node.id.0.clone(),
+        };
+        let id = &scoped_id;
         let tc = theme.colors();
+        let bound_widget = item_ctx.and_then(|ctx| {
+            crate::description::resolve_bound_widget(
+                node,
+                &ctx.item_var,
+                ctx.sample.as_ref(),
+                ctx.copy_index,
+            )
+        });
+        let effective_widget = bound_widget.as_ref().unwrap_or(widget);
 
-        match widget {
+        match effective_widget {
             // ── Layout ──────────────────────────────────────────────────
             Widget::VStack { gap } => {
                 let mut s = vstack(children);
@@ -1740,7 +1911,7 @@ impl PreviewState {
                     b = b.disabled(true);
                 }
                 let v = b.build();
-                if let Some(cb) = self.make_event_callback(node, "on_click") {
+                if let Some(cb) = self.make_event_callback(node, "on_click", item_ctx) {
                     let is_primary_handler = matches!(variant, ButtonVariant::Primary)
                         && matches!(
                             node.events.get("on_click"),
@@ -1808,7 +1979,7 @@ impl PreviewState {
                 };
                 if matches!(style.disabled, Some(true)) {
                     v
-                } else if let Some(cb) = self.make_event_callback(node, "on_click") {
+                } else if let Some(cb) = self.make_event_callback(node, "on_click", item_ctx) {
                     v.on_click(move || cb())
                 } else {
                     v
@@ -1816,7 +1987,7 @@ impl PreviewState {
             }
             Widget::Chip { text, selected } => {
                 let mut c = widgets::chip(text).selected(*selected).theme(theme).build();
-                if let Some(cb) = self.make_event_callback(node, "on_click") {
+                if let Some(cb) = self.make_event_callback(node, "on_click", item_ctx) {
                     c = c.on_click_event(move |_| {
                         cb();
                         EventResult::Consume
@@ -1830,7 +2001,7 @@ impl PreviewState {
             } => {
                 let sig = self.widget_state.borrow_mut().bool_sig(id, *checked);
                 let is_checked = sig.get();
-                let cb = self.make_event_callback(node, "on_change");
+                let cb = self.make_event_callback(node, "on_change", item_ctx);
                 widgets::checkbox(is_checked, lbl)
                     .theme(theme)
                     .build()
@@ -1844,7 +2015,7 @@ impl PreviewState {
             }
             Widget::Toggle { label: lbl, on } => {
                 let sig = self.widget_state.borrow_mut().bool_sig(id, *on);
-                let cb = self.make_event_callback(node, "on_change");
+                let cb = self.make_event_callback(node, "on_change", item_ctx);
                 let mut t = widgets::toggle(&sig, lbl).theme(theme);
                 if let Some(f) = cb {
                     t = t.on_change(move |_| f());
@@ -1853,7 +2024,7 @@ impl PreviewState {
             }
             Widget::RadioGroup { options, selected } => {
                 let sig = self.widget_state.borrow_mut().index_sig(id, *selected);
-                let cb = self.make_event_callback(node, "on_change");
+                let cb = self.make_event_callback(node, "on_change", item_ctx);
                 let refs: Vec<&str> = options.iter().map(|s| s.as_str()).collect();
                 let mut rg = widgets::radio_group(&refs, &sig).theme(theme);
                 if let Some(f) = cb {
@@ -1868,7 +2039,7 @@ impl PreviewState {
                 step,
             } => {
                 let sig = self.widget_state.borrow_mut().float_sig(id, *value);
-                let cb = self.make_event_callback(node, "on_change");
+                let cb = self.make_event_callback(node, "on_change", item_ctx);
                 let mut s = widgets::slider(&sig).range(*min, *max).theme(theme);
                 if let Some(st) = step {
                     s = s.step(*st);
@@ -1895,7 +2066,7 @@ impl PreviewState {
                 if has_val {
                     ti = ti.validation(self.validation.result(id));
                 }
-                let change_cb = self.make_event_callback(node, "on_change");
+                let change_cb = self.make_event_callback(node, "on_change", item_ctx);
                 if has_val || change_cb.is_some() {
                     let val_state = self.validation.clone();
                     let fid = id.clone();
@@ -1919,7 +2090,7 @@ impl PreviewState {
                         val_state.on_blur(&fid, trigger, &current, &rules);
                     });
                 }
-                let submit_cb = self.make_event_callback(node, "on_submit");
+                let submit_cb = self.make_event_callback(node, "on_submit", item_ctx);
                 if has_val || submit_cb.is_some() {
                     let val_state = self.validation.clone();
                     let fid = id.clone();
@@ -1961,7 +2132,7 @@ impl PreviewState {
                 if has_val {
                     ta = ta.validation(self.validation.result(id));
                 }
-                let change_cb = self.make_event_callback(node, "on_change");
+                let change_cb = self.make_event_callback(node, "on_change", item_ctx);
                 if has_val || change_cb.is_some() {
                     let val_state = self.validation.clone();
                     let fid = id.clone();
@@ -2016,7 +2187,7 @@ impl PreviewState {
                 if has_val {
                     ni = ni.validation(self.validation.result(id));
                 }
-                let change_cb = self.make_event_callback(node, "on_change");
+                let change_cb = self.make_event_callback(node, "on_change", item_ctx);
                 if has_val || change_cb.is_some() {
                     let val_state = self.validation.clone();
                     let fid = id.clone();
@@ -2052,7 +2223,7 @@ impl PreviewState {
                     .widget_state
                     .borrow_mut()
                     .bool_sig(&format!("{id}:open"), false);
-                let cb = self.make_event_callback(node, "on_change");
+                let cb = self.make_event_callback(node, "on_change", item_ctx);
                 let has_val = node.has_validation();
                 let rules: Rc<Vec<FieldRule>> = Rc::new(
                     node.validation
@@ -2107,7 +2278,7 @@ impl PreviewState {
             }
             Widget::Tabs { labels, active } => {
                 let sig = self.widget_state.borrow_mut().index_sig(id, *active);
-                let cb = self.make_event_callback(node, "on_change");
+                let cb = self.make_event_callback(node, "on_change", item_ctx);
                 let refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
                 let mut t = widgets::tabs(&refs, &sig).theme(theme);
                 if let Some(f) = cb {
@@ -2117,7 +2288,7 @@ impl PreviewState {
             }
             Widget::Breadcrumb { segments, .. } => {
                 let refs: Vec<&str> = segments.iter().map(|s| s.as_str()).collect();
-                let cb = self.make_event_callback(node, "on_navigate");
+                let cb = self.make_event_callback(node, "on_navigate", item_ctx);
                 let mut bc = widgets::breadcrumb(&refs).theme(theme);
                 if let Some(f) = cb {
                     bc = bc.on_navigate(move |_| f());
@@ -2216,7 +2387,7 @@ impl PreviewState {
             }
             Widget::ColorPicker => placeholder_box("Color Picker", theme),
             Widget::Menu { items, item_icons } => {
-                let cb = self.make_event_callback(node, "on_select");
+                let cb = self.make_event_callback(node, "on_select", item_ctx);
                 let store = self.assets.borrow();
                 let entries: Vec<widgets::MenuEntry> = items
                     .iter()
@@ -2256,9 +2427,40 @@ impl PreviewState {
             )
             .gap(Space::Md)
             .build(),
-            Widget::Custom { type_name, .. } => placeholder_box(type_name, theme),
+            Widget::Custom { type_name, .. } => {
+                let _ = self.custom_widgets_revision.get();
+                let preview_path = self
+                    .custom_widgets
+                    .borrow()
+                    .get(type_name)
+                    .and_then(|m| m.preview.clone());
+                if let Some(rel_path) = preview_path.as_deref().filter(|s| !s.trim().is_empty()) {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let status = {
+                        let dir = self.project_dir();
+                        self.assets
+                            .borrow_mut()
+                            .load_image(rel_path, dir.as_deref())
+                    };
+                    #[cfg(target_arch = "wasm32")]
+                    let status = self.assets.borrow_mut().load_image(rel_path);
+                    if matches!(status, crate::assets::ImageAssetStatus::Loaded(_)) {
+                        return crate::assets::render_image_view(
+                            &status,
+                            rel_path,
+                            type_name,
+                            Some(crate::description::ImageFit::Contain),
+                            None,
+                            None,
+                            crate::assets::ImageBoxSizing::for_preview_node(style, &status),
+                            theme,
+                        );
+                    }
+                }
+                placeholder_box(type_name, theme)
+            }
             Widget::ListView { items } => {
-                let cb = self.make_event_callback(node, "on_select");
+                let cb = self.make_event_callback(node, "on_select", item_ctx);
                 let rows: Vec<View> = items
                     .iter()
                     .map(|item| {
@@ -2288,7 +2490,7 @@ impl PreviewState {
                 vstack(rows).gap(Space::Xs).build()
             }
             Widget::TreeView { items, item_icons } => {
-                let cb = self.make_event_callback(node, "on_select");
+                let cb = self.make_event_callback(node, "on_select", item_ctx);
                 let store = self.assets.borrow();
                 let rows: Vec<View> = items
                     .iter()
@@ -2354,7 +2556,7 @@ impl PreviewState {
                 .build()
                 .with_style(|s| s.width_percent(100.0).padding(Space::Px(6.0)));
 
-                let cb = self.make_event_callback(node, "on_select");
+                let cb = self.make_event_callback(node, "on_select", item_ctx);
                 let mut rows = vec![header, divider().build()];
                 for r in 0..(*row_count).min(8) {
                     let cb = cb.clone();

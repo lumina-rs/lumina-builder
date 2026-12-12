@@ -22,9 +22,10 @@
 //! [`Project::rename_screen`]: crate::description::Project::rename_screen
 //! [`Project::broken_nav_refs`]: crate::description::Project::broken_nav_refs
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::description::{EventAction, Project, WidgetNode};
+use crate::custom_widgets::CustomWidgetRegistry;
+use crate::description::{EventAction, Project, RepeaterBinding, Widget, WidgetNode};
 
 /// Rust keywords (2024 edition): strict, reserved, and the reserved-for-future
 /// set worth guarding against. A generated identifier equal to any of these is
@@ -53,6 +54,15 @@ pub struct ScreenIdent {
     pub is_start: bool,
 }
 
+/// One item-identity parameter passed to a repeater-scoped event handler (§1.13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandlerParam {
+    /// Sanitized Rust parameter name (e.g., `task_id` or `id`).
+    pub param_name: String,
+    /// Inferred Rust type for `app.rs` scaffolding (e.g., `String`, `f32`, `bool`).
+    pub ty: String,
+}
+
 /// One named event's resolved identifiers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandlerIdent {
@@ -65,6 +75,27 @@ pub struct HandlerIdent {
     /// event has a configured toast reaction or confirmation guard; `None`
     /// when the event has no reactions (zero-overhead direct lowering).
     pub wrapper_fn: Option<String>,
+    /// Extra item-identity parameters carried by this handler when wired
+    /// inside a repeater template (§1.13).
+    pub params: Vec<HandlerParam>,
+}
+
+/// One field inferred on a repeater item struct for `app.rs` scaffolding (§1.13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepeaterFieldScaffold {
+    pub name: String,
+    pub ty: String,
+}
+
+/// One `state.<collection>` repeater inferred for `app.rs` scaffolding (§1.13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepeaterCollectionScaffold {
+    /// Field name on `AppState` (e.g., `tasks`).
+    pub field_name: String,
+    /// Generated PascalCase item struct name (e.g., `TaskItem`).
+    pub struct_name: String,
+    /// Inferred public fields on the item struct.
+    pub fields: Vec<RepeaterFieldScaffold>,
 }
 
 /// One named material's resolved Rust function identifier.
@@ -92,9 +123,18 @@ pub struct NodeStateIdent {
     pub variants: Vec<(String, String)>,
 }
 
+/// One unmanifested custom widget slot resolved to its `slots.rs` function (§1.12).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotIdent {
+    /// The slot's display/type name (`Widget::Custom::type_name`).
+    pub type_name: String,
+    /// The snake_case function name in `src/slots.rs` (`crate::slots::{fn_name}`).
+    pub fn_name: String,
+}
+
 /// The resolved identifier maps for a whole project: screens (route + view fn),
-/// event handlers, named materials, and node state enums, plus name → ident
-/// lookups used during lowering.
+/// event handlers, named materials, node state enums, and custom widget slots,
+/// plus name → ident lookups used during lowering.
 #[derive(Debug, Clone)]
 pub struct IdentMap {
     screens: Vec<ScreenIdent>,
@@ -105,6 +145,9 @@ pub struct IdentMap {
     material_by_name: HashMap<String, usize>,
     node_states: Vec<NodeStateIdent>,
     node_state_by_id: HashMap<String, usize>,
+    repeater_scaffolds: Vec<RepeaterCollectionScaffold>,
+    slots: Vec<SlotIdent>,
+    slot_by_name: HashMap<String, usize>,
 }
 
 impl IdentMap {
@@ -117,6 +160,15 @@ impl IdentMap {
     /// [`generate`](crate::export::generate)); on a duplicate the later screen's
     /// name silently shadows the earlier in the lookup map.
     pub fn build(project: &Project) -> Self {
+        Self::build_with_custom_widgets(project, &CustomWidgetRegistry::new())
+    }
+
+    /// Builds the identifier maps from a project using `custom_widgets` to
+    /// distinguish manifested custom widgets from opaque slots (§1.12).
+    pub fn build_with_custom_widgets(
+        project: &Project,
+        custom_widgets: &CustomWidgetRegistry,
+    ) -> Self {
         let mut variant_dedup = Deduper::new();
         let mut view_fn_dedup = Deduper::new();
         let mut screens = Vec::with_capacity(project.screens.len());
@@ -140,8 +192,15 @@ impl IdentMap {
         // 3. Transitive toast-action and guard-cancel follow-on events
         let mut ordered_names: Vec<String> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
+        let mut handler_arg_specs: HashMap<String, Vec<HandlerParam>> = HashMap::new();
         for screen in &project.screens {
-            collect_event_names(&screen.root, &mut ordered_names, &mut seen);
+            collect_event_names(
+                &screen.root,
+                None,
+                &mut ordered_names,
+                &mut seen,
+                &mut handler_arg_specs,
+            );
         }
         for shortcut in &project.keyboard_shortcuts {
             if !shortcut.event.trim().is_empty() && seen.insert(shortcut.event.clone()) {
@@ -202,11 +261,13 @@ impl IdentMap {
             let reacts = project.toast_reactions.contains_key(&name)
                 || project.confirmation_guards.contains_key(&name);
             let wrapper_fn = reacts.then(|| wrapper_dedup.unique(&format!("fire_{fn_name}")));
+            let params = handler_arg_specs.remove(&name).unwrap_or_default();
             handler_by_name.insert(name.clone(), handlers.len());
             handlers.push(HandlerIdent {
                 name,
                 fn_name,
                 wrapper_fn,
+                params,
             });
         }
 
@@ -225,6 +286,27 @@ impl IdentMap {
             );
         }
 
+        let repeater_scaffolds = collect_repeater_scaffolds(project);
+
+        let mut slot_names: Vec<String> = Vec::new();
+        let mut seen_slots: HashSet<String> = HashSet::new();
+        for screen in &project.screens {
+            collect_slot_names(
+                &screen.root,
+                custom_widgets,
+                &mut slot_names,
+                &mut seen_slots,
+            );
+        }
+        let mut slot_dedup = Deduper::new();
+        let mut slots = Vec::with_capacity(slot_names.len());
+        let mut slot_by_name = HashMap::new();
+        for type_name in slot_names {
+            let fn_name = slot_dedup.unique(&sanitize_handler(&type_name));
+            slot_by_name.insert(type_name.clone(), slots.len());
+            slots.push(SlotIdent { type_name, fn_name });
+        }
+
         Self {
             screens,
             route_by_name,
@@ -234,7 +316,34 @@ impl IdentMap {
             material_by_name,
             node_states,
             node_state_by_id,
+            repeater_scaffolds,
+            slots,
+            slot_by_name,
         }
+    }
+
+    /// The resolved unmanifested custom widget slots (`src/slots.rs`, §1.12).
+    pub fn slots(&self) -> &[SlotIdent] {
+        &self.slots
+    }
+
+    /// The `crate::slots::<fn_name>` identifier for an unmanifested custom slot.
+    pub fn slot_fn(&self, type_name: &str) -> Option<&str> {
+        self.slot_by_name
+            .get(type_name)
+            .map(|&i| self.slots[i].fn_name.as_str())
+    }
+
+    /// Repeater collection structs and fields to scaffold in `app.rs` (§1.13).
+    pub fn repeater_scaffolds(&self) -> &[RepeaterCollectionScaffold] {
+        &self.repeater_scaffolds
+    }
+
+    /// Extra item-identity parameters for a named event handler (§1.13).
+    pub fn handler_params(&self, event_name: &str) -> &[HandlerParam] {
+        self.handler_by_name
+            .get(event_name)
+            .map_or(&[], |&i| self.handlers[i].params.as_slice())
     }
 
     /// The resolved node-state enums, in deterministic screen/tree order (§1.16).
@@ -316,23 +425,280 @@ impl IdentMap {
 /// keys, keeping the result deterministic. Navigation events carry no name and
 /// are skipped, as does a hidden node's subtree — it reaches neither the canvas
 /// nor the exported tree, so nothing there can fire.
-fn collect_event_names(node: &WidgetNode, ordered: &mut Vec<String>, seen: &mut HashSet<String>) {
+fn collect_event_names(
+    node: &WidgetNode,
+    repeater: Option<&RepeaterBinding>,
+    ordered: &mut Vec<String>,
+    seen: &mut HashSet<String>,
+    arg_specs: &mut HashMap<String, Vec<HandlerParam>>,
+) {
     for action in node.events.values() {
-        if let EventAction::Handler { name } = action
-            && seen.insert(name.clone())
-        {
-            ordered.push(name.clone());
+        if let EventAction::Handler { name, item_args } = action {
+            if seen.insert(name.clone()) {
+                ordered.push(name.clone());
+            }
+            if !item_args.is_empty() && !arg_specs.contains_key(name) {
+                let params = build_handler_params(item_args, repeater);
+                arg_specs.insert(name.clone(), params);
+            }
         }
     }
+    let child_repeater = node.repeater.as_ref().or(repeater);
     for child in &node.children {
         if !child.hidden {
-            collect_event_names(child, ordered, seen);
+            collect_event_names(child, child_repeater, ordered, seen, arg_specs);
         }
     }
     for variant in node.states.values() {
         if !variant.hidden {
-            collect_event_names(variant, ordered, seen);
+            collect_event_names(variant, repeater, ordered, seen, arg_specs);
         }
+    }
+}
+
+/// Turns raw item argument expressions (e.g. `["task.id", "task.count"]`) into
+/// unique Rust parameter names and inferred types.
+pub(super) fn build_handler_params(
+    item_args: &[String],
+    repeater: Option<&RepeaterBinding>,
+) -> Vec<HandlerParam> {
+    let mut dedup = Deduper::new();
+    dedup.unique("state");
+    item_args
+        .iter()
+        .filter(|expr| !expr.trim().is_empty())
+        .map(|expr| {
+            let trimmed = expr.trim();
+            let leaf = trimmed.rsplit('.').next().unwrap_or("arg");
+            let param_name = dedup.unique(&field_ident(leaf));
+            let ty = infer_expr_type_from_sample(trimmed, repeater).unwrap_or("String".to_string());
+            HandlerParam { param_name, ty }
+        })
+        .collect()
+}
+
+/// Derives unique local capture identifiers for `item_args` inside a generated
+/// closure capture block (kept identical to [`build_handler_params`] naming).
+pub(super) fn item_arg_capture_names(item_args: &[String]) -> Vec<String> {
+    let mut dedup = Deduper::new();
+    dedup.unique("state");
+    item_args
+        .iter()
+        .filter(|expr| !expr.trim().is_empty())
+        .map(|expr| {
+            let leaf = expr.trim().rsplit('.').next().unwrap_or("arg");
+            dedup.unique(&field_ident(leaf))
+        })
+        .collect()
+}
+
+fn infer_expr_type_from_sample(expr: &str, repeater: Option<&RepeaterBinding>) -> Option<String> {
+    let rep = repeater?;
+    let sample = rep.sample_item(0)?;
+    let val = crate::description::resolve_binding_value(expr, &rep.item_var, sample)?;
+    Some(match val {
+        serde_json::Value::Bool(_) => "bool".to_string(),
+        serde_json::Value::Number(n) if n.is_i64() || n.is_u64() => "i64".to_string(),
+        serde_json::Value::Number(_) => "f32".to_string(),
+        _ => "String".to_string(),
+    })
+}
+
+/// Collects `state.<field>` repeaters across visible trees so `app.rs` can
+/// scaffold compiling item structs and `Vec<Item>` fields on `AppState`.
+fn collect_repeater_scaffolds(project: &Project) -> Vec<RepeaterCollectionScaffold> {
+    let mut order: Vec<String> = Vec::new();
+    let mut fields_by_coll: HashMap<String, (String, BTreeMap<String, String>)> = HashMap::new();
+
+    for screen in &project.screens {
+        collect_repeater_scaffolds_node(&screen.root, &mut order, &mut fields_by_coll);
+    }
+
+    let mut struct_dedup = Deduper::new();
+    struct_dedup.unique("AppState");
+    struct_dedup.unique("UiState");
+    struct_dedup.unique("Screen");
+
+    order
+        .into_iter()
+        .filter_map(|field_name| {
+            let (item_var, field_map) = fields_by_coll.remove(&field_name)?;
+            let stem = sanitize_variant(
+                if item_var.trim().is_empty() || item_var.trim() == "item" {
+                    &field_name
+                } else {
+                    item_var.trim()
+                },
+                "Item",
+            );
+            let struct_base = if stem.ends_with("Item") {
+                stem
+            } else {
+                format!("{stem}Item")
+            };
+            let struct_name = struct_dedup.unique(&struct_base);
+            let fields = field_map
+                .into_iter()
+                .map(|(name, ty)| RepeaterFieldScaffold { name, ty })
+                .collect();
+            Some(RepeaterCollectionScaffold {
+                field_name,
+                struct_name,
+                fields,
+            })
+        })
+        .collect()
+}
+
+fn collect_repeater_scaffolds_node(
+    node: &WidgetNode,
+    order: &mut Vec<String>,
+    fields_by_coll: &mut HashMap<String, (String, BTreeMap<String, String>)>,
+) {
+    if node.hidden {
+        return;
+    }
+    if let Some(rep) = &node.repeater {
+        let coll = rep.collection.trim();
+        if let Some(field_name) = coll.strip_prefix("state.")
+            && is_simple_rust_ident(field_name)
+        {
+            if !fields_by_coll.contains_key(field_name) {
+                order.push(field_name.to_string());
+                fields_by_coll.insert(
+                    field_name.to_string(),
+                    (rep.item_var.clone(), BTreeMap::new()),
+                );
+            }
+            if let Some((_, field_map)) = fields_by_coll.get_mut(field_name) {
+                if let Some(key) = rep
+                    .key
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|k| is_simple_rust_ident(k))
+                {
+                    let key_ty = infer_expr_type_from_sample(key, Some(rep))
+                        .unwrap_or_else(|| "String".to_string());
+                    field_map.entry(key.to_string()).or_insert(key_ty);
+                }
+                for child in &node.children {
+                    if !child.hidden {
+                        collect_template_item_fields(child, rep, field_map);
+                    }
+                }
+            }
+        }
+    }
+    for child in &node.children {
+        collect_repeater_scaffolds_node(child, order, fields_by_coll);
+    }
+    for variant in node.states.values() {
+        collect_repeater_scaffolds_node(variant, order, fields_by_coll);
+    }
+}
+
+fn collect_template_item_fields(
+    node: &WidgetNode,
+    rep: &RepeaterBinding,
+    field_map: &mut BTreeMap<String, String>,
+) {
+    if node.hidden {
+        return;
+    }
+    let var_prefix = format!("{}.", rep.item_var.trim());
+    for (prop, expr) in &node.bindings {
+        if let Some(field) = expr.trim().strip_prefix(&var_prefix)
+            && is_simple_rust_ident(field)
+        {
+            let ty = infer_bound_prop_rust_type(&node.widget, prop, expr, rep);
+            field_map.entry(field.to_string()).or_insert(ty);
+        }
+    }
+    for action in node.events.values() {
+        if let EventAction::Handler { item_args, .. } = action {
+            for arg in item_args {
+                if let Some(field) = arg.trim().strip_prefix(&var_prefix)
+                    && is_simple_rust_ident(field)
+                {
+                    let ty = infer_expr_type_from_sample(arg, Some(rep))
+                        .unwrap_or_else(|| "String".to_string());
+                    field_map.entry(field.to_string()).or_insert(ty);
+                }
+            }
+        }
+    }
+    // Stop descending into a nested repeater's children (those belong to the inner item).
+    if node.repeater.is_none() {
+        for child in &node.children {
+            collect_template_item_fields(child, rep, field_map);
+        }
+    }
+    for variant in node.states.values() {
+        collect_template_item_fields(variant, rep, field_map);
+    }
+}
+
+fn infer_bound_prop_rust_type(
+    widget: &Widget,
+    prop: &str,
+    expr: &str,
+    rep: &RepeaterBinding,
+) -> String {
+    match (widget, prop) {
+        (Widget::Slider { .. }, "value") => "Signal<f32>".to_string(),
+        (Widget::Toggle { .. }, "on") => "Signal<bool>".to_string(),
+        (Widget::TextInput { .. } | Widget::TextArea { .. }, "value") => {
+            "TextFieldState".to_string()
+        }
+        (Widget::NumberInput { .. }, "value") => "NumberInputState".to_string(),
+        (Widget::Checkbox { .. }, "checked") | (Widget::Chip { .. }, "selected") => {
+            "bool".to_string()
+        }
+        (Widget::Slider { .. }, "min" | "max" | "step")
+        | (Widget::NumberInput { .. }, "min" | "max" | "step")
+        | (Widget::ProgressBar { .. }, "value")
+        | (Widget::Icon { .. } | Widget::IconButton { .. } | Widget::Spinner { .. }, "size") => {
+            "f32".to_string()
+        }
+        (Widget::Custom { .. }, _) => {
+            infer_expr_type_from_sample(expr, Some(rep)).unwrap_or_else(|| "String".to_string())
+        }
+        _ => "String".to_string(),
+    }
+}
+
+pub(super) fn is_simple_rust_ident(s: &str) -> bool {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !KEYWORDS.contains(&s)
+}
+
+/// Walks a visible widget subtree pre-order, collecting distinct `type_name`s
+/// for `Widget::Custom` nodes that have no manifest in `custom_widgets` (§1.12).
+fn collect_slot_names(
+    node: &WidgetNode,
+    custom_widgets: &CustomWidgetRegistry,
+    ordered: &mut Vec<String>,
+    seen: &mut HashSet<String>,
+) {
+    if node.hidden {
+        return;
+    }
+    if let Widget::Custom { type_name, .. } = &node.widget
+        && custom_widgets.get(type_name).is_none()
+        && seen.insert(type_name.clone())
+    {
+        ordered.push(type_name.clone());
+    }
+    for child in &node.children {
+        collect_slot_names(child, custom_widgets, ordered, seen);
+    }
+    for variant in node.states.values() {
+        collect_slot_names(variant, custom_widgets, ordered, seen);
     }
 }
 

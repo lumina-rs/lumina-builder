@@ -20,9 +20,9 @@ use lumina_ui::widgets::{self, ButtonVariant, ControlSize, icon, icon_button, ta
 use lumina_ui::{Alignment as OverlayAlignment, Popover, Radius, Tooltip, WidgetIcons};
 
 use crate::icons::ToolbarIcons;
+use crate::keybindings;
 use crate::materials_view::WorkspaceMode;
 use crate::preferences::Settings;
-use crate::shortcuts;
 
 /// Logical width of the anchored View Guide popover body.
 const POPOVER_WIDTH: f32 = 384.0;
@@ -49,6 +49,7 @@ pub struct ViewGuideState {
     active_tab: Signal<usize>,
     shared_settings: Rc<RefCell<Settings>>,
     settings_revision: Signal<u64>,
+    actions: lumina_ui::ActionRegistry,
 }
 
 impl ViewGuideState {
@@ -59,7 +60,15 @@ impl ViewGuideState {
             active_tab: Signal::new(0),
             shared_settings,
             settings_revision,
+            actions: keybindings::default_registry(),
         }
+    }
+
+    /// Connects the view guide to the workspace's live action registry so
+    /// shortcut hints reflect user keybindings.
+    pub fn with_actions(mut self, actions: lumina_ui::ActionRegistry) -> Self {
+        self.actions = actions;
+        self
     }
 
     /// Underlying visibility signal bound to the toolbar [`Popover`].
@@ -177,9 +186,24 @@ struct ViewGuideContent {
     next_mode: Option<WorkspaceMode>,
 }
 
-fn content_for(mode: WorkspaceMode) -> ViewGuideContent {
-    let preview_key = shortcuts::preview().display();
-    let export_key = shortcuts::export().display();
+fn content_for(mode: WorkspaceMode, actions: &lumina_ui::ActionRegistry) -> ViewGuideContent {
+    let preview_tip = match actions.shortcut(keybindings::CANVAS_PREVIEW) {
+        Some(sc) => format!(
+            "Press {} anytime to test interactions in Live Preview.",
+            sc.display()
+        ),
+        None => "Click Preview anytime to test interactions in Live Preview.".into(),
+    };
+    let export_tip = match actions.shortcut(keybindings::FILE_EXPORT) {
+        Some(sc) => format!(
+            "Need raw Rust source only? Press {} to open the Export Crate dialog.",
+            sc.display()
+        ),
+        None => {
+            "Need raw Rust source only? Open File \u{2192} Export to open the Export Crate dialog."
+                .into()
+        }
+    };
 
     match mode {
         WorkspaceMode::Screens => ViewGuideContent {
@@ -206,7 +230,7 @@ fn content_for(mode: WorkspaceMode) -> ViewGuideContent {
             ],
             tips: vec![
                 "Hold Space (or press H) to pan the canvas; press V to return to Select.".into(),
-                format!("Press {preview_key} anytime to test interactions in Live Preview."),
+                preview_tip,
                 "Visual changes export to ui.rs; your behavioral Rust code stays safe in app.rs."
                     .into(),
             ],
@@ -329,7 +353,7 @@ fn content_for(mode: WorkspaceMode) -> ViewGuideContent {
                     .into(),
                 "Signing secrets stay out of project files; credentials come from environment or keychain."
                     .into(),
-                format!("Need raw Rust source only? Press {export_key} to open the Export Crate dialog."),
+                export_tip,
             ],
             next_mode: None,
         },
@@ -456,17 +480,18 @@ pub fn build_guide_toolbar_button(
         // current view as seen and clears the unread dot immediately.
         .on_click(move || toggle_state.toggle(active_mode));
 
+    let _ = state.actions.revision().get();
     let guide_tip = if guide_open {
-        format!(
-            "Hide {} guide ({})",
-            active_mode.label(),
-            shortcuts::view_guide().display()
+        keybindings::tooltip_with_shortcut(
+            &format!("Hide {} guide", active_mode.label()),
+            &state.actions,
+            keybindings::APP_VIEW_GUIDE,
         )
     } else {
-        format!(
-            "Open {} guide ({})",
-            active_mode.label(),
-            shortcuts::view_guide().display()
+        keybindings::tooltip_with_shortcut(
+            &format!("Open {} guide", active_mode.label()),
+            &state.actions,
+            keybindings::APP_VIEW_GUIDE,
         )
     };
 
@@ -491,7 +516,8 @@ pub fn build_guide_popover_content(
     let tc = theme.colors();
     let body = theme.text_style(TextTier::Body);
     let small = theme.text_style(TextTier::Caption);
-    let spec = content_for(mode);
+    let _ = state.actions.revision().get();
+    let spec = content_for(mode, &state.actions);
 
     let header = build_header(state, &spec, tc, body, small);
 
@@ -586,9 +612,10 @@ fn build_header(
         WidgetIcons::builtin().close,
         format!("Close {} guide", spec.mode.label()),
     )
-    .tooltip(format!(
-        "Close guide ({})",
-        shortcuts::view_guide().display()
+    .tooltip(keybindings::tooltip_with_shortcut(
+        "Close guide",
+        &state.actions,
+        keybindings::APP_VIEW_GUIDE,
     ))
     .size(12.0)
     .color(tc.text_secondary)
@@ -717,9 +744,10 @@ fn build_tips_rows(tips: &[String], tc: &ThemeColors, small: TextMetrics) -> Vec
 fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &GuideActions) -> View {
     let shortcuts_state = state.clone();
     let open_shortcuts = actions.open_shortcuts.clone();
-    let shortcuts_btn = widgets::button(format!(
-        "Shortcuts ({})",
-        shortcuts::keyboard_directory().display()
+    let shortcuts_btn = widgets::button(keybindings::tooltip_with_shortcut(
+        "Shortcuts",
+        &state.actions,
+        keybindings::APP_KEYBOARD_DIRECTORY,
     ))
     .variant(ButtonVariant::Ghost)
     .size(ControlSize::Small)
@@ -807,8 +835,9 @@ mod tests {
 
     #[test]
     fn all_five_views_have_complete_guide_content() {
+        let actions = keybindings::default_registry();
         for mode in WorkspaceMode::ALL {
-            let content = content_for(mode);
+            let content = content_for(mode, &actions);
             assert_eq!(content.mode, mode);
             assert!(
                 !content.summary.is_empty(),

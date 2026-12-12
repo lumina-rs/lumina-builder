@@ -81,11 +81,12 @@ pub(super) enum Expr {
     },
 }
 
-/// One `.name(args)` step of a [`Expr::Chain`].
+/// One `.name(args)` method call or `.name` field access step of a [`Expr::Chain`].
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Link {
     pub(super) name: String,
     pub(super) args: Vec<Expr>,
+    pub(super) is_field: bool,
 }
 
 impl Expr {
@@ -115,6 +116,7 @@ impl Expr {
         let link = Link {
             name: name.into(),
             args,
+            is_field: false,
         };
         match self {
             Expr::Chain { head, mut links } => {
@@ -126,6 +128,40 @@ impl Expr {
                 links: vec![link],
             },
         }
+    }
+
+    /// Appends a `.field` access, starting a chain if this is not one already.
+    pub(super) fn field(self, name: impl Into<String>) -> Self {
+        let link = Link {
+            name: name.into(),
+            args: Vec::new(),
+            is_field: true,
+        };
+        match self {
+            Expr::Chain { head, mut links } => {
+                links.push(link);
+                Expr::Chain { head, links }
+            }
+            head => Expr::Chain {
+                head: Box::new(head),
+                links: vec![link],
+            },
+        }
+    }
+
+    /// Builds a field-access chain from a dot-separated path (e.g. `"state.tasks"`
+    /// → `state.tasks`) so `rustfmt`-style chain breaking splits field steps when
+    /// chained with `.iter().map(...)`.
+    pub(super) fn path_chain(path: &str) -> Self {
+        let mut parts = path.split('.');
+        let Some(first) = parts.next() else {
+            return Expr::atom(path);
+        };
+        let mut expr = Expr::atom(first);
+        for seg in parts {
+            expr = expr.field(seg);
+        }
+        expr
     }
 
     /// Appends `.name()`.
@@ -356,12 +392,20 @@ fn render_block_stmt(stmt: &BlockStmt, indent: usize, out: &mut String) {
 impl Link {
     /// The link on one line, `None` if its arguments cannot be.
     fn flat(&self) -> Option<String> {
-        Some(format!(".{}({})", self.name, flat_list(&self.args)?))
+        if self.is_field {
+            Some(format!(".{}", self.name))
+        } else {
+            Some(format!(".{}({})", self.name, flat_list(&self.args)?))
+        }
     }
 
     /// The link rendered on its own line at `indent`.
     fn render(&self, indent: usize) -> String {
-        render_args(&format!(".{}", self.name), "(", ")", &self.args, indent)
+        if self.is_field {
+            format!(".{}", self.name)
+        } else {
+            render_args(&format!(".{}", self.name), "(", ")", &self.args, indent)
+        }
     }
 }
 

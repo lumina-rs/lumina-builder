@@ -300,12 +300,15 @@ pub fn write_to_dir(
         };
         generated_files.push((rel_static, content.as_str()));
     }
-    let user_owned_files: [(&'static str, &str); 4] = [
+    let mut user_owned_files: Vec<(&'static str, &str)> = vec![
         ("src/app.rs", &generated.app_rs),
         ("Cargo.toml", &resolved_cargo_toml),
         ("index.html", &generated.index_html),
         (".gitignore", &generated.gitignore),
     ];
+    if let Some(ref slots_src) = generated.slots_rs {
+        user_owned_files.insert(1, ("src/slots.rs", slots_src.as_str()));
+    }
 
     let any_existed = generated_files
         .iter()
@@ -395,6 +398,8 @@ pub struct GeneratedProject {
     pub ui_rs: String,
     /// `src/app.rs` — write only if absent (user-owned).
     pub app_rs: String,
+    /// `src/slots.rs` — user-owned custom widget slot stubs (§1.12); write only if absent.
+    pub slots_rs: Option<String>,
     /// `src/main.rs` — regenerated glue.
     pub main_rs: String,
     /// Optional bundled custom theme file (`("src/theme.toml", ...)` or
@@ -531,6 +536,28 @@ pub fn generate_with_assets(
     project: &Project,
     #[cfg(not(target_arch = "wasm32"))] project_dir: Option<&Path>,
 ) -> Result<GeneratedProject, ExportError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let custom_widgets = project_dir
+        .map(crate::custom_widgets::CustomWidgetRegistry::load_from_project_dir)
+        .unwrap_or_default();
+    #[cfg(target_arch = "wasm32")]
+    let custom_widgets = crate::custom_widgets::CustomWidgetRegistry::new();
+
+    generate_with_custom_widgets(
+        project,
+        &custom_widgets,
+        #[cfg(not(target_arch = "wasm32"))]
+        project_dir,
+    )
+}
+
+/// Generates a standalone Cargo crate using an explicit [`CustomWidgetRegistry`]
+/// for manifested custom widgets and slots (§1.12).
+pub fn generate_with_custom_widgets(
+    project: &Project,
+    custom_widgets: &crate::custom_widgets::CustomWidgetRegistry,
+    #[cfg(not(target_arch = "wasm32"))] project_dir: Option<&Path>,
+) -> Result<GeneratedProject, ExportError> {
     if project.screens.is_empty() {
         return Err(ExportError::NoScreens);
     }
@@ -542,10 +569,11 @@ pub fn generate_with_assets(
         }
     }
 
-    let idents = IdentMap::build(project);
+    let idents = IdentMap::build_with_custom_widgets(project, custom_widgets);
     let files = codegen::render(
         project,
         &idents,
+        custom_widgets,
         #[cfg(not(target_arch = "wasm32"))]
         project_dir,
     )?;
@@ -563,6 +591,7 @@ pub fn generate_with_assets(
         gitignore: files.gitignore,
         ui_rs: files.ui_rs,
         app_rs: files.app_rs,
+        slots_rs: files.slots_rs,
         main_rs: files.main_rs,
         theme_file: files.theme_file,
         dark_theme_file: files.dark_theme_file,
@@ -1239,6 +1268,9 @@ mod tests {
         let generated = generate(&fixture_project()).unwrap();
         check_golden("export_fixture/src/ui.rs", &generated.ui_rs);
         check_golden("export_fixture/src/app.rs", &generated.app_rs);
+        if let Some(ref slots_src) = generated.slots_rs {
+            check_golden("export_fixture/src/slots.rs", slots_src);
+        }
         check_golden("export_fixture/src/main.rs", &generated.main_rs);
         for (rel, bytes) in &generated.assets {
             check_golden_bytes(&format!("export_fixture/{rel}"), bytes);
@@ -1293,11 +1325,15 @@ mod tests {
     fn generated_code_is_rustfmt_clean() {
         for project in [fixture_project(), minimal_project()] {
             let generated = generate(&project).unwrap();
-            for (name, src) in [
+            let mut sources: Vec<(&str, &str)> = vec![
                 ("ui.rs", &generated.ui_rs),
                 ("app.rs", &generated.app_rs),
                 ("main.rs", &generated.main_rs),
-            ] {
+            ];
+            if let Some(ref slots_src) = generated.slots_rs {
+                sources.push(("slots.rs", slots_src.as_str()));
+            }
+            for (name, src) in sources {
                 let Some(formatted) = rustfmt(src) else {
                     eprintln!("skipping rustfmt check: rustfmt unavailable");
                     return;
@@ -2870,5 +2906,275 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn repeater_export_with_bindings_item_args_and_rustfmt() {
+        use crate::description::{
+            ButtonVariant, ConfirmationGuard, EventAction, GuardVariant, RepeaterBinding,
+            ToastReaction, ToastVariant, Widget, WidgetNode,
+        };
+
+        let mut project = Project::new("RepeaterApp");
+        let row = WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+            .with_name("Param Row")
+            .with_child(
+                WidgetNode::new(Widget::Label {
+                    text: "Label".into(),
+                })
+                .with_binding("text", "param.name"),
+            )
+            .with_child(
+                WidgetNode::new(Widget::Slider {
+                    min: 0.0,
+                    max: 1.0,
+                    value: 0.5,
+                    step: None,
+                })
+                .with_binding("value", "param.value")
+                .with_binding("min", "param.min")
+                .with_binding("max", "param.max")
+                .with_event("on_change", "ParamChanged"),
+            )
+            .with_child(
+                WidgetNode::new(Widget::Checkbox {
+                    label: "Active".into(),
+                    checked: false,
+                })
+                .with_binding("label", "param.name")
+                .with_binding("checked", "param.enabled"),
+            )
+            .with_child({
+                let mut btn = WidgetNode::new(Widget::Button {
+                    text: "Delete".into(),
+                    variant: ButtonVariant::Danger,
+                    icon: None,
+                });
+                btn.events.insert(
+                    "on_click".into(),
+                    EventAction::handler_with_args("DeleteParam", vec!["param.id".into()]),
+                );
+                btn
+            });
+
+        let repeater = WidgetNode::new(Widget::VStack { gap: Some(12.0) })
+            .with_name("Parameters")
+            .with_repeater(RepeaterBinding {
+                collection: "state.parameters".into(),
+                item_var: "param".into(),
+                key: Some("id".into()),
+                sample_data: Some(vec![
+                    serde_json::json!({
+                        "id": "p1",
+                        "name": "Gain",
+                        "value": 0.75,
+                        "min": 0.0,
+                        "max": 1.0,
+                        "enabled": true
+                    }),
+                    serde_json::json!({
+                        "id": "p2",
+                        "name": "Cutoff",
+                        "value": 0.3,
+                        "min": 0.0,
+                        "max": 1.0,
+                        "enabled": false
+                    }),
+                ]),
+                sample_count: 3,
+            })
+            .with_child(row);
+
+        project.screens[0].root =
+            WidgetNode::new(Widget::VStack { gap: Some(16.0) }).with_child(repeater);
+        project.confirmation_guards.insert(
+            "DeleteParam".into(),
+            ConfirmationGuard {
+                title: "Delete parameter?".into(),
+                message: "This cannot be undone.".into(),
+                variant: GuardVariant::Confirm,
+                confirm_label: Some("Delete".into()),
+                cancel_label: None,
+                destructive: true,
+                cancel_event: None,
+            },
+        );
+        project.toast_reactions.insert(
+            "DeleteParam".into(),
+            ToastReaction {
+                text: "Parameter removed".into(),
+                variant: ToastVariant::Info,
+                duration_secs: 3.0,
+                action: None,
+            },
+        );
+
+        let generated = generate(&project).unwrap();
+        assert!(generated.ui_rs.contains(".parameters"));
+        assert!(generated.ui_rs.contains(".iter()"));
+        assert!(generated.ui_rs.contains(".map(|param|"));
+        assert!(generated.ui_rs.contains(".collect::<Vec<_>>()"));
+        assert!(generated.ui_rs.contains("label(&param.name)"));
+        assert!(generated.ui_rs.contains("slider(&param.value)"));
+        assert!(generated.ui_rs.contains(".range(param.min, param.max)"));
+        assert!(
+            generated
+                .ui_rs
+                .contains("checkbox(param.enabled, &param.name)")
+        );
+        assert!(generated.ui_rs.contains(".key(format!(\"{}\", param.id))"));
+        assert!(generated.ui_rs.contains("let id = param.id.clone();"));
+        assert!(
+            generated
+                .ui_rs
+                .contains("fire_delete_param(&state, id.clone())")
+        );
+        assert!(generated.app_rs.contains("pub struct ParamItem"));
+        assert!(generated.app_rs.contains("pub parameters: Vec<ParamItem>"));
+        assert!(
+            generated
+                .app_rs
+                .contains("pub fn delete_param(_state: &AppState, _id: String)")
+        );
+
+        for (name, src) in [
+            ("ui.rs", &generated.ui_rs),
+            ("app.rs", &generated.app_rs),
+            ("main.rs", &generated.main_rs),
+        ] {
+            if let Some(formatted) = rustfmt(src) {
+                assert_eq!(
+                    src, &formatted,
+                    "repeater export {name} must be rustfmt-clean"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn custom_widget_manifest_and_slot_export_is_rustfmt_clean() {
+        use std::collections::BTreeMap;
+
+        use crate::custom_widgets::{CustomPropDef, CustomWidgetManifest, CustomWidgetRegistry};
+        use crate::description::{RepeaterBinding, Widget, WidgetNode};
+
+        let mut registry = CustomWidgetRegistry::new();
+        let mut prop_defs = BTreeMap::new();
+        prop_defs.insert(
+            "height".into(),
+            CustomPropDef::F32 {
+                default: 300.0,
+                min: Some(100.0),
+                max: Some(800.0),
+                step: Some(10.0),
+            },
+        );
+        prop_defs.insert(
+            "theme".into(),
+            CustomPropDef::Enum {
+                options: vec!["light".into(), "dark".into()],
+                default: Some("dark".into()),
+                rust_type: Some("ChartTheme".into()),
+            },
+        );
+        prop_defs.insert("show_volume".into(), CustomPropDef::Bool { default: true });
+        prop_defs.insert(
+            "symbol".into(),
+            CustomPropDef::String {
+                default: "BTC-USD".into(),
+            },
+        );
+        registry.insert(CustomWidgetManifest {
+            name: "CandlestickChart".into(),
+            properties: prop_defs,
+            preview: None,
+            constructor: "my_chart_lib::candlestick".into(),
+            constructor_args: vec!["&state.prices".into()],
+        });
+
+        let mut props = BTreeMap::new();
+        props.insert("height".into(), serde_json::json!(320.0));
+        props.insert("theme".into(), serde_json::json!("dark"));
+        props.insert("show_volume".into(), serde_json::json!(true));
+
+        let chart_in_repeater = WidgetNode::new(Widget::VStack { gap: Some(8.0) })
+            .with_repeater(RepeaterBinding {
+                collection: "state.charts".into(),
+                item_var: "chart".into(),
+                key: None,
+                sample_data: None,
+                sample_count: 2,
+            })
+            .with_child(
+                WidgetNode::new(Widget::Custom {
+                    type_name: "CandlestickChart".into(),
+                    properties: props,
+                })
+                .with_binding("symbol", "chart.symbol"),
+            );
+        let slot_node = WidgetNode::new(Widget::Custom {
+            type_name: "VideoSurface".into(),
+            properties: BTreeMap::new(),
+        });
+
+        let mut project = Project::new("CustomWidgetsApp");
+        project.screens[0].root = WidgetNode::new(Widget::VStack { gap: Some(12.0) })
+            .with_child(chart_in_repeater)
+            .with_child(slot_node);
+
+        let generated = generate_with_custom_widgets(&project, &registry, None).unwrap();
+        assert!(
+            generated
+                .ui_rs
+                .contains("my_chart_lib::candlestick(&state.prices)")
+        );
+        assert!(generated.ui_rs.contains(".height(320.0)"));
+        assert!(generated.ui_rs.contains(".show_volume(true)"));
+        assert!(generated.ui_rs.contains(".symbol(&chart.symbol)"));
+        assert!(generated.ui_rs.contains(".theme(ChartTheme::Dark)"));
+        assert!(
+            generated
+                .ui_rs
+                .contains("crate::slots::video_surface(state)")
+        );
+        assert!(generated.main_rs.contains("mod slots;"));
+        let slots_src = generated.slots_rs.as_deref().expect("slots.rs generated");
+        assert!(slots_src.contains("pub fn video_surface(_state: &AppState) -> View"));
+
+        for (name, src) in [
+            ("ui.rs", generated.ui_rs.as_str()),
+            ("app.rs", generated.app_rs.as_str()),
+            ("slots.rs", slots_src),
+            ("main.rs", generated.main_rs.as_str()),
+        ] {
+            if let Some(formatted) = rustfmt(src) {
+                assert_eq!(
+                    src, &formatted,
+                    "custom widget export {name} must be rustfmt-clean"
+                );
+            }
+        }
+
+        // Verify write_to_dir writes src/slots.rs on first export and preserves user edits on re-export.
+        let out_dir = std::env::temp_dir().join(format!(
+            "lumina-builder-slots-export-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let first = write_to_dir(&out_dir, &generated).unwrap();
+        assert_eq!(
+            first.action_for("src/slots.rs"),
+            Some(FileWriteAction::Created)
+        );
+        std::fs::write(out_dir.join("src/slots.rs"), "// user custom slot code\n").unwrap();
+        let second = write_to_dir(&out_dir, &generated).unwrap();
+        assert_eq!(
+            second.action_for("src/slots.rs"),
+            Some(FileWriteAction::Preserved)
+        );
+        assert_eq!(
+            std::fs::read_to_string(out_dir.join("src/slots.rs")).unwrap(),
+            "// user custom slot code\n"
+        );
+        let _ = std::fs::remove_dir_all(&out_dir);
     }
 }

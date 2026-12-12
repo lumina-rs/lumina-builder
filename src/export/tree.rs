@@ -140,6 +140,7 @@ pub(super) struct Lowerer<'a> {
     is_adaptive: bool,
     transitions: &'a TransitionPlan,
     materials: &'a std::collections::BTreeMap<String, MaterialDef>,
+    custom_widgets: &'a crate::custom_widgets::CustomWidgetRegistry,
     fields: Vec<UiField>,
     field_names: Deduper,
     validation_field: Option<String>,
@@ -171,6 +172,7 @@ impl<'a> Lowerer<'a> {
         project: &'a crate::description::Project,
         idents: &'a super::idents::IdentMap,
         transitions: &'a TransitionPlan,
+        custom_widgets: &'a crate::custom_widgets::CustomWidgetRegistry,
         #[cfg(not(target_arch = "wasm32"))] project_dir: Option<&'a Path>,
     ) -> Self {
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
@@ -184,6 +186,7 @@ impl<'a> Lowerer<'a> {
             is_adaptive: project.is_adaptive(),
             transitions,
             materials: &project.materials,
+            custom_widgets,
             fields: Vec::new(),
             field_names: Deduper::new(),
             validation_field: None,
@@ -441,14 +444,20 @@ impl<'a> Lowerer<'a> {
         overlays: &OverlayPlan,
         ctx: &mut NodeContext,
     ) -> Result<Expr, ExportError> {
+        let active_repeater = node
+            .repeater
+            .as_ref()
+            .filter(|r| node.widget.is_container() && !r.collection.trim().is_empty());
+
         let visible_children: Vec<&WidgetNode> = node
             .children
             .iter()
             .filter(|c| !c.is_hidden_everywhere())
             .collect();
-        let any_child_resp_vis = visible_children
-            .iter()
-            .any(|c| c.visibility_varies_responsively());
+        let any_child_resp_vis = active_repeater.is_none()
+            && visible_children
+                .iter()
+                .any(|c| c.visibility_varies_responsively());
         let has_resp_layout = node.supports_direction_override()
             && node.responsive.values().any(|ov| ov.has_layout_override());
         let has_resp_builder = responsive_touches_widget_builder(node);
@@ -456,10 +465,45 @@ impl<'a> Lowerer<'a> {
         // Fast path: no responsive child visibility, layout, or builder-level overrides.
         // Produces byte-identical output for projects without responsive overrides.
         if !any_child_resp_vis && !has_resp_layout && !has_resp_builder {
-            let children: Vec<Expr> = visible_children
-                .into_iter()
-                .map(|c| self.node(c, overlays, ctx))
-                .collect::<Result<_, _>>()?;
+            let children = if let Some(rep) = active_repeater {
+                let collection = rep.collection.trim();
+                if collection == "state" || collection.starts_with("state.") {
+                    ctx.uses_state = true;
+                }
+                let raw_var = rep.item_var.trim();
+                let item_var = if raw_var.is_empty() { "item" } else { raw_var };
+                let key_field = rep.key.as_deref().map(str::trim).filter(|k| !k.is_empty());
+
+                let visible_count = visible_children.len();
+                let template_children: Vec<Expr> = visible_children
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, c)| {
+                        let mut expr = self.node(c, overlays, ctx)?;
+                        if let Some(key) = key_field {
+                            let key_expr = if visible_count == 1 {
+                                format!("format!(\"{{}}\", {item_var}.{key})")
+                            } else {
+                                format!("format!(\"{{}}-{idx}\", {item_var}.{key})")
+                            };
+                            expr = expr.method("key", vec![Expr::atom(key_expr)]);
+                        }
+                        Ok(expr)
+                    })
+                    .collect::<Result<_, ExportError>>()?;
+
+                let expr =
+                    build_repeater_iter(collection, item_var, template_children.clone(), false);
+                let toolbar_expr =
+                    build_repeater_iter(collection, item_var, template_children, true);
+                ChildrenExpr::Iter { expr, toolbar_expr }
+            } else {
+                let static_children: Vec<Expr> = visible_children
+                    .into_iter()
+                    .map(|c| self.node(c, overlays, ctx))
+                    .collect::<Result<_, _>>()?;
+                ChildrenExpr::Static(static_children)
+            };
 
             let mut wired = WiredEvents::new(
                 node,
@@ -669,7 +713,7 @@ impl<'a> Lowerer<'a> {
                 e.method("initial_ratio", vec![num(*ratio)])
                     .method0("build")
             }
-            _ => self.widget(node, Vec::new(), &mut wired, ctx)?,
+            _ => self.widget(node, ChildrenExpr::Static(Vec::new()), &mut wired, ctx)?,
         };
         wired.finish()?;
         Ok(expr)
@@ -844,7 +888,7 @@ impl<'a> Lowerer<'a> {
             if wired.uses_state() {
                 ctx.uses_state = true;
             }
-            let mut e = self.widget(&variant, Vec::new(), &mut wired, ctx)?;
+            let mut e = self.widget(&variant, ChildrenExpr::Static(Vec::new()), &mut wired, ctx)?;
             wired.finish()?;
             if let Some(stmt) = self.tier_binding(&variant.style, &variant) {
                 ctx.needs_theme = true;
@@ -905,7 +949,7 @@ impl<'a> Lowerer<'a> {
     fn widget(
         &mut self,
         node: &WidgetNode,
-        children: Vec<Expr>,
+        children: ChildrenExpr,
         wired: &mut WiredEvents,
         ctx: &mut NodeContext,
     ) -> Result<Expr, ExportError> {
@@ -913,9 +957,9 @@ impl<'a> Lowerer<'a> {
         let disabled = matches!(style.disabled, Some(true));
         let expr = match &node.widget {
             // ── Layout ──────────────────────────────────────────────────
-            Widget::VStack { gap } => self.stack("vstack", *gap, children),
-            Widget::HStack { gap } => self.stack("hstack", *gap, children),
-            Widget::ZStack => Expr::call("zstack", vec![Expr::Vector(children)]).method0("build"),
+            Widget::VStack { gap } => self.stack("vstack", *gap, children.into_vec_expr()),
+            Widget::HStack { gap } => self.stack("hstack", *gap, children.into_vec_expr()),
+            Widget::ZStack => Expr::call("zstack", vec![children.into_vec_expr()]).method0("build"),
             Widget::Spacer { min_size } => match min_size {
                 Some(min) => Expr::call0("spacer")
                     .method("min", vec![num(*min)])
@@ -949,12 +993,19 @@ impl<'a> Lowerer<'a> {
                     "Signal<ScrollState>",
                     "Signal::new(ScrollState::new())",
                 );
-                Expr::call("scroll_view", vec![stack_of("vstack", children)])
+                let content = Expr::call("vstack", vec![children.into_vec_expr()]).method0("build");
+                Expr::call("scroll_view", vec![content])
                     .method("scroll", vec![Expr::atom(format!("&{field}"))])
                     .method0("build")
             }
             Widget::SplitView { ratio, vertical } => {
-                let (first, second) = split_panes(children);
+                let (first, second) = match children {
+                    ChildrenExpr::Static(list) => split_panes(list),
+                    ChildrenExpr::Iter { expr, .. } => (
+                        Expr::call("vstack", vec![expr]).method0("build"),
+                        Expr::call0("View::new"),
+                    ),
+                };
                 let mut e = Expr::call("split_view", vec![first, second]);
                 if *vertical {
                     e = e.method0("vertical");
@@ -974,7 +1025,7 @@ impl<'a> Lowerer<'a> {
                 } else if let Some(blur) = glass {
                     e = e.method("glass", vec![num(*blur)]);
                 }
-                e.method("build", vec![Expr::Vector(children)])
+                e.method("build", vec![children.into_vec_expr()])
             }
 
             // ── Input ───────────────────────────────────────────────────
@@ -983,7 +1034,7 @@ impl<'a> Lowerer<'a> {
                 variant,
                 icon: icon_name,
             } => {
-                let mut e = Expr::call("button", vec![string(text)])
+                let mut e = Expr::call("button", vec![bound_str(node, "text", text)])
                     .method("variant", vec![Expr::atom(button_variant(*variant))]);
                 if let Some(name) = icon_name.as_deref().filter(|s| !s.trim().is_empty()) {
                     let src = self.lower_icon_source(name);
@@ -1005,12 +1056,13 @@ impl<'a> Lowerer<'a> {
                         node.events.get("on_change"),
                         Some(crate::description::EventAction::ToggleColorScheme)
                     );
+                let label_expr = bound_str(node, "label", label);
                 if is_scheme_toggle && let Some(event) = wired.take("on_change") {
                     let mut e = Expr::call(
                         "checkbox",
                         vec![
                             Expr::atom("preferences().color_scheme.is_dark()"),
-                            string(label),
+                            label_expr,
                         ],
                     );
                     if disabled {
@@ -1018,6 +1070,16 @@ impl<'a> Lowerer<'a> {
                     }
                     e.method0("build")
                         .method("on_click", vec![handler(&event, "move ||")])
+                } else if let Some(bound_checked) = bound_expr(node, "checked") {
+                    let mut e = Expr::call("checkbox", vec![Expr::atom(bound_checked), label_expr]);
+                    if disabled {
+                        e = e.method("disabled", vec![Expr::atom("true")]);
+                    }
+                    let built = e.method0("build");
+                    match wired.take("on_change") {
+                        Some(event) => built.method("on_click", vec![handler(&event, "move ||")]),
+                        None => built,
+                    }
                 } else {
                     let field = self.claim(
                         node,
@@ -1027,7 +1089,7 @@ impl<'a> Lowerer<'a> {
                     );
                     let mut e = Expr::call(
                         "checkbox",
-                        vec![Expr::atom(format!("{field}.get()")), string(label)],
+                        vec![Expr::atom(format!("{field}.get()")), label_expr],
                     );
                     if disabled {
                         e = e.method("disabled", vec![Expr::atom("true")]);
@@ -1066,19 +1128,25 @@ impl<'a> Lowerer<'a> {
                         node.events.get("on_change"),
                         Some(crate::description::EventAction::ToggleColorScheme)
                     );
-                let field = self.claim(
-                    node,
-                    ctx,
-                    "Signal<bool>",
-                    &format!(
-                        "Signal::new({})",
-                        if is_scheme_toggle { false } else { *on }
-                    ),
-                );
-                let mut e = Expr::call(
-                    "toggle",
-                    vec![Expr::atom(format!("&{field}")), string(label)],
-                );
+                let label_expr = bound_str(node, "label", label);
+                let bound_on = (!is_scheme_toggle)
+                    .then(|| bound_expr(node, "on"))
+                    .flatten();
+                let (field_ref, owned_field) = if let Some(expr) = bound_on {
+                    (format!("&{expr}"), None)
+                } else {
+                    let field = self.claim(
+                        node,
+                        ctx,
+                        "Signal<bool>",
+                        &format!(
+                            "Signal::new({})",
+                            if is_scheme_toggle { false } else { *on }
+                        ),
+                    );
+                    (format!("&{field}"), Some(field))
+                };
+                let mut e = Expr::call("toggle", vec![Expr::atom(field_ref), label_expr]);
                 if disabled {
                     e = e.method("disabled", vec![Expr::atom("true")]);
                 }
@@ -1086,7 +1154,7 @@ impl<'a> Lowerer<'a> {
                     e = e.method("on_change", vec![handler(&event, "move |_|")]);
                 }
                 let built = e.method0("build");
-                if is_scheme_toggle {
+                if is_scheme_toggle && let Some(field) = owned_field {
                     Expr::Block {
                         stmts: vec![
                             "let is_dark = preferences().color_scheme.is_dark();".to_string(),
@@ -1125,16 +1193,26 @@ impl<'a> Lowerer<'a> {
                 value,
                 step,
             } => {
-                let field = self.claim(
-                    node,
-                    ctx,
-                    "Signal<f32>",
-                    &format!("Signal::new({})", float(*value)),
+                let field_ref = if let Some(expr) = bound_expr(node, "value") {
+                    format!("&{expr}")
+                } else {
+                    let field = self.claim(
+                        node,
+                        ctx,
+                        "Signal<f32>",
+                        &format!("Signal::new({})", float(*value)),
+                    );
+                    format!("&{field}")
+                };
+                let mut e = Expr::call("slider", vec![Expr::atom(field_ref)]).method(
+                    "range",
+                    vec![
+                        bound_val(node, "min", num(*min)),
+                        bound_val(node, "max", num(*max)),
+                    ],
                 );
-                let mut e = Expr::call("slider", vec![Expr::atom(format!("&{field}"))])
-                    .method("range", vec![num(*min), num(*max)]);
-                if let Some(s) = step {
-                    e = e.method("step", vec![num(*s)]);
+                if let Some(s_expr) = bound_opt_val(node, "step", step.map(num)) {
+                    e = e.method("step", vec![s_expr]);
                 }
                 if disabled {
                     e = e.method("disabled", vec![Expr::atom("true")]);
@@ -1145,15 +1223,23 @@ impl<'a> Lowerer<'a> {
                 e.method0("build")
             }
             Widget::TextInput { placeholder, value } => {
-                let field = self.claim(
-                    node,
-                    ctx,
-                    "TextFieldState",
-                    &format!("TextFieldState::new(\"{}\")", escape_str(value)),
-                );
+                let field = if let Some(expr) = bound_expr(node, "value") {
+                    expr.to_string()
+                } else {
+                    self.claim(
+                        node,
+                        ctx,
+                        "TextFieldState",
+                        &format!("TextFieldState::new(\"{}\")", escape_str(value)),
+                    )
+                };
                 let mut e = Expr::call("text_input", vec![Expr::atom(format!("&{field}"))]);
-                if !placeholder.is_empty() {
-                    e = e.method("placeholder", vec![string(placeholder)]);
+                if let Some(ph) = bound_opt_str(
+                    node,
+                    "placeholder",
+                    (!placeholder.is_empty()).then_some(placeholder.as_str()),
+                ) {
+                    e = e.method("placeholder", vec![ph]);
                 }
                 if disabled {
                     e = e.method("disabled", vec![Expr::atom("true")]);
@@ -1184,15 +1270,23 @@ impl<'a> Lowerer<'a> {
                 value,
                 rows,
             } => {
-                let field = self.claim(
-                    node,
-                    ctx,
-                    "TextFieldState",
-                    &format!("TextFieldState::new(\"{}\")", escape_str(value)),
-                );
+                let field = if let Some(expr) = bound_expr(node, "value") {
+                    expr.to_string()
+                } else {
+                    self.claim(
+                        node,
+                        ctx,
+                        "TextFieldState",
+                        &format!("TextFieldState::new(\"{}\")", escape_str(value)),
+                    )
+                };
                 let mut e = Expr::call("text_area", vec![Expr::atom(format!("&{field}"))]);
-                if !placeholder.is_empty() {
-                    e = e.method("placeholder", vec![string(placeholder)]);
+                if let Some(ph) = bound_opt_str(
+                    node,
+                    "placeholder",
+                    (!placeholder.is_empty()).then_some(placeholder.as_str()),
+                ) {
+                    e = e.method("placeholder", vec![ph]);
                 }
                 if let Some(r) = rows {
                     e = e.method("rows", vec![Expr::atom(r.to_string())]);
@@ -1225,18 +1319,25 @@ impl<'a> Lowerer<'a> {
                 step,
                 precision,
             } => {
-                let field = self.claim(
-                    node,
-                    ctx,
-                    "NumberInputState",
-                    &format!("NumberInputState::new({})", float(*value)),
-                );
+                let field = if let Some(expr) = bound_expr(node, "value") {
+                    expr.to_string()
+                } else {
+                    self.claim(
+                        node,
+                        ctx,
+                        "NumberInputState",
+                        &format!("NumberInputState::new({})", float(*value)),
+                    )
+                };
                 let mut e = Expr::call("number_input", vec![Expr::atom(format!("&{field}"))]);
-                if let (Some(lo), Some(hi)) = (min, max) {
-                    e = e.method("range", vec![num(*lo), num(*hi)]);
+                if let (Some(lo), Some(hi)) = (
+                    bound_opt_val(node, "min", min.map(num)),
+                    bound_opt_val(node, "max", max.map(num)),
+                ) {
+                    e = e.method("range", vec![lo, hi]);
                 }
-                if let Some(s) = step {
-                    e = e.method("step", vec![num(*s)]);
+                if let Some(s) = bound_opt_val(node, "step", step.map(num)) {
+                    e = e.method("step", vec![s]);
                 }
                 if let Some(p) = precision {
                     e = e.method("precision", vec![Expr::atom(p.to_string())]);
@@ -1293,8 +1394,12 @@ impl<'a> Lowerer<'a> {
                         Expr::atom(format!("&{open}")),
                     ],
                 );
-                if !placeholder.is_empty() {
-                    e = e.method("placeholder", vec![string(placeholder)]);
+                if let Some(ph) = bound_opt_str(
+                    node,
+                    "placeholder",
+                    (!placeholder.is_empty()).then_some(placeholder.as_str()),
+                ) {
+                    e = e.method("placeholder", vec![ph]);
                 }
                 if disabled {
                     e = e.method("disabled", vec![Expr::atom("true")]);
@@ -1321,7 +1426,7 @@ impl<'a> Lowerer<'a> {
 
             // ── Display ─────────────────────────────────────────────────
             Widget::Label { text } => {
-                let mut e = Expr::call("label", vec![string(text)]);
+                let mut e = Expr::call("label", vec![bound_str(node, "text", text)]);
                 if let Some(tier) = style.text_tier {
                     e = e.method("tier", vec![Expr::atom(text_tier(tier))]);
                 }
@@ -1411,8 +1516,8 @@ impl<'a> Lowerer<'a> {
             Widget::Icon { name, size, color } => {
                 let src = self.lower_icon_source(name);
                 let mut e = Expr::call("icon", vec![src]);
-                if let Some(sz) = size {
-                    e = e.method("size", vec![num(*sz)]);
+                if let Some(sz) = bound_opt_val(node, "size", size.map(num)) {
+                    e = e.method("size", vec![sz]);
                 }
                 if let Some(c) = hex_color(color.as_ref()) {
                     e = e.method("color", vec![c]);
@@ -1439,20 +1544,26 @@ impl<'a> Lowerer<'a> {
                 e.method0("build")
             }
             Widget::ProgressBar { value, label } => {
-                let mut e = Expr::call("progress_bar", vec![num(*value)]);
-                if let Some(text) = label {
-                    e = e.method("label", vec![string(text)]);
+                let mut e = Expr::call("progress_bar", vec![bound_val(node, "value", num(*value))]);
+                if let Some(text) = bound_opt_str(node, "label", label.as_deref()) {
+                    e = e.method("label", vec![text]);
                 }
                 e.method0("build")
             }
             Widget::Badge { text, variant } => {
-                let e = Expr::call("badge", vec![string(text)])
+                let e = Expr::call("badge", vec![bound_str(node, "text", text)])
                     .method("variant", vec![Expr::atom(badge_variant(*variant))]);
                 control_typography(e, style).method0("build")
             }
             Widget::Chip { text, selected } => {
-                let mut e = Expr::call("chip", vec![string(text)])
-                    .method("selected", vec![Expr::atom(selected.to_string())]);
+                let mut e = Expr::call("chip", vec![bound_str(node, "text", text)]).method(
+                    "selected",
+                    vec![bound_val(
+                        node,
+                        "selected",
+                        Expr::atom(selected.to_string()),
+                    )],
+                );
                 e = control_typography(e, style);
                 if let Some(event) = wired.take("on_click") {
                     e = e.method("on_click", vec![handler(&event, "move ||")]);
@@ -1616,11 +1727,11 @@ impl<'a> Lowerer<'a> {
             // ── Feedback ────────────────────────────────────────────────
             Widget::Spinner { size, label } => {
                 let mut e = Expr::call0("spinner");
-                if let Some(s) = size {
-                    e = e.method("size", vec![num(*s)]);
+                if let Some(s) = bound_opt_val(node, "size", size.map(num)) {
+                    e = e.method("size", vec![s]);
                 }
-                if let Some(text) = label {
-                    e = e.method("label", vec![string(text)]);
+                if let Some(text) = bound_opt_str(node, "label", label.as_deref()) {
+                    e = e.method("label", vec![text]);
                 }
                 e.method0("build")
             }
@@ -1628,14 +1739,17 @@ impl<'a> Lowerer<'a> {
             // ── Compound ────────────────────────────────────────────────
             Widget::RichLabel { text } => Expr::call(
                 "rich_label",
-                vec![Expr::call0("RichText::new").method("text", vec![string(text)])],
+                vec![
+                    Expr::call0("RichText::new")
+                        .method("text", vec![bound_str(node, "text", text)]),
+                ],
             )
             .method0("build"),
             Widget::IconButton { icon, label, size } => {
                 let src = self.lower_icon_source(icon);
-                let mut e = Expr::call("icon_button", vec![src, string(label)]);
-                if let Some(s) = size {
-                    e = e.method("size", vec![num(*s)]);
+                let mut e = Expr::call("icon_button", vec![src, bound_str(node, "label", label)]);
+                if let Some(s) = bound_opt_val(node, "size", size.map(num)) {
+                    e = e.method("size", vec![s]);
                 }
                 e = e.method0("build");
                 match wired.take("on_click") {
@@ -1670,32 +1784,99 @@ impl<'a> Lowerer<'a> {
             }
 
             // ── Chrome ──────────────────────────────────────────────────
-            Widget::Toolbar => Expr::call(
-                "toolbar",
-                vec![Expr::Vector(
-                    children
-                        .into_iter()
-                        .map(|c| Expr::call("ToolbarItem::custom", vec![c]))
-                        .collect(),
-                )],
-            )
-            .method0("build"),
+            Widget::Toolbar => {
+                let items_expr = match children {
+                    ChildrenExpr::Static(list) => Expr::Vector(
+                        list.into_iter()
+                            .map(|c| Expr::call("ToolbarItem::custom", vec![c]))
+                            .collect(),
+                    ),
+                    ChildrenExpr::Iter { toolbar_expr, .. } => toolbar_expr,
+                };
+                Expr::call("toolbar", vec![items_expr]).method0("build")
+            }
             Widget::StatusBar => Expr::call0("status_bar")
-                .method("left", vec![Expr::Vector(children)])
+                .method("left", vec![children.into_vec_expr()])
                 .method0("build"),
 
-            // ── Custom ──────────────────────────────────────────────────
-            Widget::Custom { type_name, .. } => {
-                self.placeholders = true;
-                not_yet_exportable("Custom widget", type_name)
+            // ── Custom (§1.12) ──────────────────────────────────────────
+            Widget::Custom {
+                type_name,
+                properties,
+            } => {
+                if let Some(manifest) = self.custom_widgets.get(type_name) {
+                    let args: Vec<Expr> = manifest
+                        .constructor_args
+                        .iter()
+                        .map(|arg| {
+                            let trimmed = arg.trim();
+                            if trimmed.contains("state.")
+                                || trimmed == "state"
+                                || trimmed == "&state"
+                            {
+                                ctx.uses_state = true;
+                            }
+                            Expr::atom(trimmed)
+                        })
+                        .collect();
+                    let mut e = Expr::call(&manifest.constructor, args);
+                    for (prop_key, prop_def) in &manifest.properties {
+                        let val_expr = if let Some(expr) = bound_expr(node, prop_key) {
+                            match prop_def {
+                                crate::custom_widgets::CustomPropDef::String { .. } => {
+                                    Expr::atom(format!("&{expr}"))
+                                }
+                                _ => Expr::atom(expr),
+                            }
+                        } else {
+                            let stored = properties.get(prop_key);
+                            match prop_def {
+                                crate::custom_widgets::CustomPropDef::F32 { .. } => {
+                                    num(prop_def.f32_value(stored))
+                                }
+                                crate::custom_widgets::CustomPropDef::Bool { .. } => {
+                                    Expr::atom(prop_def.bool_value(stored).to_string())
+                                }
+                                crate::custom_widgets::CustomPropDef::String { .. } => {
+                                    string(&prop_def.string_value(stored))
+                                }
+                                crate::custom_widgets::CustomPropDef::Enum {
+                                    rust_type, ..
+                                } => {
+                                    let val = prop_def.string_value(stored);
+                                    if let Some(ty) = rust_type
+                                        .as_deref()
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                    {
+                                        let variant =
+                                            crate::custom_widgets::enum_variant_ident(&val);
+                                        Expr::atom(format!("{ty}::{variant}"))
+                                    } else {
+                                        string(&val)
+                                    }
+                                }
+                            }
+                        };
+                        e = e.method(prop_key, vec![val_expr]);
+                    }
+                    e.method0("build")
+                } else {
+                    let fn_name = self.idents.slot_fn(type_name).unwrap_or("custom_slot");
+                    ctx.uses_state = true;
+                    Expr::call(
+                        format!("crate::slots::{fn_name}"),
+                        vec![Expr::atom("state")],
+                    )
+                }
             }
         };
         Ok(expr)
     }
 
     /// `vstack`/`hstack` with the designed gap resolved back to a named step.
-    fn stack(&self, name: &str, gap: Option<f32>, children: Vec<Expr>) -> Expr {
-        let stack = Expr::call(name, vec![Expr::Vector(children)]);
+    fn stack(&self, name: &str, gap: Option<f32>, children: Expr) -> Expr {
+        let stack = Expr::call(name, vec![children]);
         match gap {
             Some(g) => stack.method("gap", vec![Expr::atom(self.space(g))]),
             None => stack,
@@ -2027,6 +2208,99 @@ impl WiredEvents {
             }),
             None => Ok(()),
         }
+    }
+}
+
+/// Lowered container children: either a static list (`vec![...]`) or a
+/// repeater iterator chain (`collection.iter().map(...).collect::<Vec<_>>()`).
+enum ChildrenExpr {
+    Static(Vec<Expr>),
+    Iter { expr: Expr, toolbar_expr: Expr },
+}
+
+impl ChildrenExpr {
+    fn into_vec_expr(self) -> Expr {
+        match self {
+            Self::Static(list) => Expr::Vector(list),
+            Self::Iter { expr, .. } => expr,
+        }
+    }
+}
+
+/// Builds `{collection}.iter().map(|{item_var}| ...).collect::<Vec<_>>()` (or
+/// `flat_map` when the template has multiple direct children).
+fn build_repeater_iter(
+    collection: &str,
+    item_var: &str,
+    children: Vec<Expr>,
+    wrap_toolbar: bool,
+) -> Expr {
+    let mut children = children;
+    if wrap_toolbar {
+        children = children
+            .into_iter()
+            .map(|c| Expr::call("ToolbarItem::custom", vec![c]))
+            .collect();
+    }
+    if children.is_empty() {
+        return Expr::Vector(Vec::new());
+    }
+    let head = Expr::path_chain(collection).method0("iter");
+    if children.len() == 1 {
+        let body = children.remove(0);
+        head.method(
+            "map",
+            vec![Expr::Closure {
+                params: format!("|{item_var}|"),
+                body: Box::new(body),
+            }],
+        )
+        .method0("collect::<Vec<_>>")
+    } else {
+        head.method(
+            "flat_map",
+            vec![Expr::Closure {
+                params: format!("|{item_var}|"),
+                body: Box::new(Expr::Vector(children)),
+            }],
+        )
+        .method0("collect::<Vec<_>>")
+    }
+}
+
+fn bound_expr<'a>(node: &'a WidgetNode, key: &str) -> Option<&'a str> {
+    node.bindings
+        .get(key)
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn bound_str(node: &WidgetNode, key: &str, fallback: &str) -> Expr {
+    match bound_expr(node, key) {
+        Some(expr) => Expr::atom(format!("&{expr}")),
+        None => string(fallback),
+    }
+}
+
+fn bound_opt_str(node: &WidgetNode, key: &str, fallback: Option<&str>) -> Option<Expr> {
+    match bound_expr(node, key) {
+        Some(expr) => Some(Expr::atom(format!("&{expr}"))),
+        None => fallback.map(string),
+    }
+}
+
+fn bound_val(node: &WidgetNode, key: &str, fallback: Expr) -> Expr {
+    match bound_expr(node, key) {
+        Some(expr) => Expr::atom(expr),
+        None => fallback,
+    }
+}
+
+fn bound_opt_val(node: &WidgetNode, key: &str, fallback: Option<Expr>) -> Option<Expr> {
+    match bound_expr(node, key) {
+        Some(expr) => Some(Expr::atom(expr)),
+        None => fallback,
     }
 }
 
@@ -2560,10 +2834,12 @@ mod tests {
         project.screens = vec![screen];
         let idents = IdentMap::build(&project);
         let transitions = TransitionPlan::build(&project, &idents);
+        let empty_custom = crate::custom_widgets::CustomWidgetRegistry::new();
         let mut lowerer = Lowerer::new(
             &project,
             &idents,
             &transitions,
+            &empty_custom,
             #[cfg(not(target_arch = "wasm32"))]
             None,
         );
@@ -2829,10 +3105,12 @@ mod tests {
         project.screens = vec![screen];
         let idents = IdentMap::build(&project);
         let transitions = TransitionPlan::build(&project, &idents);
+        let empty_custom = crate::custom_widgets::CustomWidgetRegistry::new();
         let err = Lowerer::new(
             &project,
             &idents,
             &transitions,
+            &empty_custom,
             #[cfg(not(target_arch = "wasm32"))]
             None,
         )

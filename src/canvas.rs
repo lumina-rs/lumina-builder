@@ -32,8 +32,8 @@ use crate::description::{
     validate_state_name,
 };
 use crate::edit;
+use crate::keybindings;
 use crate::preferences::{CanvasBackground, LiveAppearance, parse_hex_color};
-use crate::shortcuts;
 use crate::undo::UndoStack;
 
 // =============================================================================
@@ -419,6 +419,7 @@ struct SelectionFrameItem {
     has_tooltip: bool,
     has_validation: bool,
     has_states: bool,
+    repeater_count: Option<usize>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -636,6 +637,15 @@ pub struct CanvasState {
 
     /// Transient pill readout shown while drag-resizing an artboard (§1.10).
     pub snap_guide_label: Signal<Option<String>>,
+
+    /// Shared custom widget manifest registry (§1.12).
+    pub custom_widgets: Rc<RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
+
+    /// Revision signal bumped when custom widget manifests reload.
+    pub custom_widgets_revision: Signal<u64>,
+
+    /// Shared live action registry for user-customizable shortcut display.
+    pub actions: lumina_ui::ActionRegistry,
 }
 
 impl CanvasState {
@@ -680,7 +690,29 @@ impl CanvasState {
             artboard_resize: Rc::new(RefCell::new(None)),
             artboard_move: Rc::new(RefCell::new(None)),
             snap_guide_label: Signal::new(None),
+            custom_widgets: Rc::new(RefCell::new(
+                crate::custom_widgets::CustomWidgetRegistry::new(),
+            )),
+            custom_widgets_revision: Signal::new(0),
+            actions: crate::keybindings::default_registry(),
         }
+    }
+
+    /// Connects the canvas to the workspace's live action registry.
+    pub fn with_actions(mut self, actions: lumina_ui::ActionRegistry) -> Self {
+        self.actions = actions;
+        self
+    }
+
+    /// Connects the canvas to the workspace's shared custom widget registry (§1.12).
+    pub fn with_custom_widgets(
+        mut self,
+        custom_widgets: Rc<RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
+        custom_widgets_revision: Signal<u64>,
+    ) -> Self {
+        self.custom_widgets = custom_widgets;
+        self.custom_widgets_revision = custom_widgets_revision;
+        self
     }
 
     /// Connects the canvas to the workspace's shared asset store and project file
@@ -873,13 +905,14 @@ impl CanvasState {
             size_class,
             error_preview: None,
             assets: &self.assets,
+            custom_widgets: Some(&self.custom_widgets),
             #[cfg(not(target_arch = "wasm32"))]
             project_dir: proj_dir.as_deref(),
         };
         let probe = View::new()
             .key("fit-probe-root")
             .style(Style::new().width(ab.width).column().gap(Space::Px(0.0)))
-            .child(render_preview_subtree(&screen.root, &ctx));
+            .child(render_preview_subtree(&screen.root, &ctx, None));
         let Ok(mut tree) = ViewTree::new(probe) else {
             return;
         };
@@ -2573,23 +2606,24 @@ impl CanvasState {
                     let hide_label = if is_hidden { "Show" } else { "Hide" };
                     let nid = nid.clone();
 
+                    let _ = c.actions.revision().get();
                     vec![
                         menu_item("Cut")
-                            .shortcut(shortcuts::cut())
+                            .shortcut_opt(c.actions.shortcut(keybindings::EDIT_CUT))
                             .action({
                                 let c = c.clone();
                                 move || c.cut_selected()
                             })
                             .into(),
                         menu_item("Copy")
-                            .shortcut(shortcuts::copy())
+                            .shortcut_opt(c.actions.shortcut(keybindings::EDIT_COPY))
                             .action({
                                 let c = c.clone();
                                 move || c.copy_selected()
                             })
                             .into(),
                         menu_item("Paste")
-                            .shortcut(shortcuts::paste())
+                            .shortcut_opt(c.actions.shortcut(keybindings::EDIT_PASTE))
                             .disabled(!has_clipboard)
                             .action({
                                 let c = c.clone();
@@ -2597,14 +2631,14 @@ impl CanvasState {
                             })
                             .into(),
                         menu_item("Duplicate")
-                            .shortcut(shortcuts::duplicate())
+                            .shortcut_opt(c.actions.shortcut(keybindings::EDIT_DUPLICATE))
                             .action({
                                 let c = c.clone();
                                 move || c.duplicate_selected()
                             })
                             .into(),
                         menu_item("Delete")
-                            .shortcut(shortcuts::delete_selected())
+                            .shortcut_opt(c.actions.shortcut(keybindings::EDIT_DELETE))
                             .action({
                                 let c = c.clone();
                                 move || c.delete_selected()
@@ -2612,7 +2646,7 @@ impl CanvasState {
                             .into(),
                         menu_separator(),
                         menu_item("Wrap in VStack")
-                            .shortcut(shortcuts::wrap_in_container())
+                            .shortcut_opt(c.actions.shortcut(keybindings::CANVAS_WRAP))
                             .action({
                                 let c = c.clone();
                                 move || c.wrap_selected_in(Widget::VStack { gap: Some(8.0) })
@@ -2637,7 +2671,7 @@ impl CanvasState {
                             })
                             .into(),
                         menu_item("Unwrap")
-                            .shortcut(shortcuts::unwrap_container())
+                            .shortcut_opt(c.actions.shortcut(keybindings::CANVAS_UNWRAP))
                             .disabled(!is_container)
                             .action({
                                 let c = c.clone();
@@ -2670,9 +2704,10 @@ impl CanvasState {
                     ]
                 } else {
                     // Right-clicked on empty canvas — paste only
+                    let _ = c.actions.revision().get();
                     vec![
                         menu_item("Paste")
-                            .shortcut(shortcuts::paste())
+                            .shortcut_opt(c.actions.shortcut(keybindings::EDIT_PASTE))
                             .disabled(!has_clipboard)
                             .action({
                                 let c = c.clone();
@@ -3458,6 +3493,7 @@ impl CanvasState {
     ) -> View {
         let project_snapshot = self.project.get_untracked();
         let _ = self.assets_revision.get();
+        let _ = self.custom_widgets_revision.get();
         let preview_dark =
             self.preview_pole.get_untracked() == crate::theme_editor::ThemePole::Dark;
         let error_preview_nodes = self.error_preview_nodes.get();
@@ -3475,6 +3511,7 @@ impl CanvasState {
             size_class,
             error_preview: Some(&error_preview_nodes),
             assets: &self.assets,
+            custom_widgets: Some(&self.custom_widgets),
             #[cfg(not(target_arch = "wasm32"))]
             project_dir: proj_dir.as_deref(),
         };
@@ -3484,6 +3521,7 @@ impl CanvasState {
             is_root: bool,
             next_child: usize,
             child_views: Vec<View>,
+            repeater_ctx: Option<RepeaterSampleCtx<'a>>,
         }
 
         if root.is_hidden_at(size_class) {
@@ -3495,6 +3533,7 @@ impl CanvasState {
             is_root: root_is_root,
             next_child: 0,
             child_views: Vec::with_capacity(effective_root.children.len()),
+            repeater_ctx: None,
         };
         let mut parents: Vec<Frame<'_>> = Vec::new();
 
@@ -3522,18 +3561,33 @@ impl CanvasState {
                     continue;
                 }
                 let child = raw_child.resolve_active(&active_states);
+                let child_repeater_ctx = if let Some(rep) = &current.node.repeater {
+                    Some(RepeaterSampleCtx {
+                        item_var: &rep.item_var,
+                        sample: rep.sample_item(0),
+                        copy_index: 0,
+                    })
+                } else {
+                    current.repeater_ctx
+                };
                 let next = Frame {
                     node: child,
                     is_root: false,
                     next_child: 0,
                     child_views: Vec::with_capacity(child.children.len()),
+                    repeater_ctx: child_repeater_ctx,
                 };
                 parents.push(std::mem::replace(&mut current, next));
                 continue;
             }
 
             if current.node.repeater.is_some() {
-                append_repeater_previews(current.node, &mut current.child_views, &ctx);
+                append_repeater_previews(
+                    current.node,
+                    &mut current.child_views,
+                    &ctx,
+                    Some(&self.selection),
+                );
             }
             let view = self.node_view_for_artboard(
                 current.node,
@@ -3542,6 +3596,7 @@ impl CanvasState {
                 current.is_root,
                 artboard_idx,
                 is_active_artboard,
+                current.repeater_ctx,
             );
             if let Some(mut parent) = parents.pop() {
                 parent.child_views.push(view);
@@ -3568,6 +3623,7 @@ impl CanvasState {
             size_class: self.active_size_class(),
             error_preview: None,
             assets: &self.assets,
+            custom_widgets: Some(&self.custom_widgets),
             #[cfg(not(target_arch = "wasm32"))]
             project_dir: proj_dir.as_deref(),
         };
@@ -3577,7 +3633,7 @@ impl CanvasState {
             .map(|c| self.render_node(c, app_theme))
             .collect();
         if node.repeater.is_some() {
-            append_repeater_previews(node, &mut views, &ctx);
+            append_repeater_previews(node, &mut views, &ctx, Some(&self.selection));
         }
         views
     }
@@ -3589,6 +3645,7 @@ impl CanvasState {
     /// calls so the wrapper's stack frame is never live while `render_widget`
     /// runs.
     #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
     fn node_view_for_artboard(
         &self,
         node: &WidgetNode,
@@ -3597,8 +3654,9 @@ impl CanvasState {
         is_root: bool,
         artboard_idx: usize,
         is_active_artboard: bool,
+        repeater_ctx: Option<RepeaterSampleCtx<'_>>,
     ) -> View {
-        let widget_view = build_node_widget(node, child_views, ctx, is_root);
+        let widget_view = build_node_widget(node, child_views, ctx, is_root, repeater_ctx);
         self.wrap_node_view_for_artboard(
             node,
             widget_view,
@@ -3667,6 +3725,9 @@ impl CanvasState {
                     has_tooltip: node.is_some_and(WidgetNode::has_tooltip),
                     has_validation: node.is_some_and(WidgetNode::has_validation),
                     has_states: is_state_root || node.is_some_and(WidgetNode::has_states),
+                    repeater_count: node
+                        .and_then(|n| n.repeater.as_ref())
+                        .map(RepeaterBinding::preview_len),
                 });
             }
         }
@@ -4184,6 +4245,7 @@ struct RenderContext<'a> {
     size_class: ResponsiveSizeClass,
     error_preview: Option<&'a HashSet<String>>,
     assets: &'a RefCell<crate::assets::AssetStore>,
+    custom_widgets: Option<&'a RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
     #[cfg(not(target_arch = "wasm32"))]
     project_dir: Option<&'a std::path::Path>,
 }
@@ -4225,11 +4287,12 @@ pub(crate) fn render_screen_with_theme(
         size_class,
         error_preview: None,
         assets: &assets,
+        custom_widgets: None,
         #[cfg(not(target_arch = "wasm32"))]
         project_dir: None,
     };
     let content = match screen {
-        Some(s) => render_preview_subtree(&s.root, &ctx),
+        Some(s) => render_preview_subtree(&s.root, &ctx, None),
         None => View::new(),
     };
     View::new()
@@ -4245,12 +4308,21 @@ pub(crate) fn render_screen_with_theme(
         .child(content)
 }
 
+/// Active repeater item context while rendering a template instance on canvas.
+#[derive(Clone, Copy)]
+struct RepeaterSampleCtx<'a> {
+    item_var: &'a str,
+    sample: Option<&'a serde_json::Value>,
+    copy_index: usize,
+}
+
 #[inline(never)]
 fn build_node_widget(
     node: &WidgetNode,
     child_views: Vec<View>,
     ctx: &RenderContext<'_>,
     is_root: bool,
+    repeater_ctx: Option<RepeaterSampleCtx<'_>>,
 ) -> View {
     let preview_validation = if ctx
         .error_preview
@@ -4269,20 +4341,19 @@ fn build_node_widget(
         None
     };
 
+    let resp_widget = node.effective_widget(ctx.size_class);
+    let bound_widget = repeater_ctx.and_then(|rctx| {
+        crate::description::resolve_bound_widget(node, rctx.item_var, rctx.sample, rctx.copy_index)
+    });
+    let eff_widget: &Widget = bound_widget.as_ref().unwrap_or(resp_widget.as_ref());
+    let eff_style = node.effective_style(ctx.size_class);
+
     // Render the widget visual (pointer-events disabled), themed with the app theme.
     // Empty containers get a placeholder instead of the invisible zero-sized widget.
-    let eff_widget = node.effective_widget(ctx.size_class);
-    let eff_style = node.effective_style(ctx.size_class);
     let mut widget_view = if eff_widget.is_container() && node.children.is_empty() {
         build_empty_container_placeholder(eff_widget.type_name(), ctx.theme)
     } else {
-        render_widget_with_validation(
-            &eff_widget,
-            &eff_style,
-            child_views,
-            ctx,
-            preview_validation,
-        )
+        render_widget_with_validation(eff_widget, &eff_style, child_views, ctx, preview_validation)
     };
 
     // Containers stretch to fill their wrapper's height when the wrapper is
@@ -4300,7 +4371,12 @@ fn build_node_widget(
 }
 
 #[inline(never)]
-fn append_repeater_previews(node: &WidgetNode, views: &mut Vec<View>, ctx: &RenderContext<'_>) {
+fn append_repeater_previews(
+    node: &WidgetNode,
+    views: &mut Vec<View>,
+    ctx: &RenderContext<'_>,
+    selection: Option<&Signal<HashSet<String>>>,
+) {
     let Some(repeater) = &node.repeater else {
         return;
     };
@@ -4308,12 +4384,18 @@ fn append_repeater_previews(node: &WidgetNode, views: &mut Vec<View>, ctx: &Rend
     #[cfg(feature = "profiler")]
     let repeater_start = Instant::now();
 
-    for i in 1..repeater.sample_count {
+    let count = repeater.preview_len();
+    for i in 1..count {
+        let rctx = RepeaterSampleCtx {
+            item_var: &repeater.item_var,
+            sample: repeater.sample_item(i),
+            copy_index: i,
+        };
         for child in &node.children {
             if child.is_hidden_at(ctx.size_class) {
                 continue;
             }
-            views.push(preview_copy_view(child, i, ctx));
+            views.push(preview_copy_view(child, i, ctx, rctx, selection));
         }
     }
 
@@ -4342,17 +4424,23 @@ fn hidden_node_view() -> View {
 ///
 /// Iterative post-order so a repeater wrapping a maximally deep subtree keeps
 /// O(1) stack usage.
-fn render_preview_subtree(root: &WidgetNode, ctx: &RenderContext<'_>) -> View {
+fn render_preview_subtree(
+    root: &WidgetNode,
+    ctx: &RenderContext<'_>,
+    repeater_ctx: Option<RepeaterSampleCtx<'_>>,
+) -> View {
     struct Frame<'a> {
         node: &'a WidgetNode,
         next_child: usize,
         child_views: Vec<View>,
+        repeater_ctx: Option<RepeaterSampleCtx<'a>>,
     }
 
     let mut current = Frame {
         node: root,
         next_child: 0,
         child_views: Vec::with_capacity(root.children.len()),
+        repeater_ctx,
     };
     let mut parents: Vec<Frame<'_>> = Vec::new();
 
@@ -4370,16 +4458,26 @@ fn render_preview_subtree(root: &WidgetNode, ctx: &RenderContext<'_>) -> View {
         if current.next_child < current.node.children.len() {
             let child = &current.node.children[current.next_child];
             current.next_child += 1;
+            let child_rctx = if let Some(rep) = &current.node.repeater {
+                Some(RepeaterSampleCtx {
+                    item_var: &rep.item_var,
+                    sample: rep.sample_item(0),
+                    copy_index: 0,
+                })
+            } else {
+                current.repeater_ctx
+            };
             let next = Frame {
                 node: child,
                 next_child: 0,
                 child_views: Vec::with_capacity(child.children.len()),
+                repeater_ctx: child_rctx,
             };
             parents.push(std::mem::replace(&mut current, next));
             continue;
         }
 
-        let view = build_preview_node(current.node, current.child_views, ctx);
+        let view = build_preview_node(current.node, current.child_views, ctx, current.repeater_ctx);
         if let Some(mut parent) = parents.pop() {
             parent.child_views.push(view);
             current = parent;
@@ -4390,8 +4488,13 @@ fn render_preview_subtree(root: &WidgetNode, ctx: &RenderContext<'_>) -> View {
 }
 
 #[inline(never)]
-fn build_preview_node(node: &WidgetNode, child_views: Vec<View>, ctx: &RenderContext<'_>) -> View {
-    let widget_view = build_node_widget(node, child_views, ctx, false);
+fn build_preview_node(
+    node: &WidgetNode,
+    child_views: Vec<View>,
+    ctx: &RenderContext<'_>,
+    repeater_ctx: Option<RepeaterSampleCtx<'_>>,
+) -> View {
+    let widget_view = build_node_widget(node, child_views, ctx, false, repeater_ctx);
     wrap_preview_node(node, widget_view, ctx.size_class)
 }
 
@@ -4409,12 +4512,35 @@ fn wrap_preview_node(
 }
 
 /// One faded copy of a repeater's template child, the `copy`th after the
-/// template itself.
+/// template itself. Clicking any preview copy selects the template node (§1.13).
 #[inline(never)]
-fn preview_copy_view(child: &WidgetNode, copy: usize, ctx: &RenderContext<'_>) -> View {
-    render_preview_subtree(child, ctx)
+fn preview_copy_view(
+    child: &WidgetNode,
+    copy: usize,
+    ctx: &RenderContext<'_>,
+    repeater_ctx: RepeaterSampleCtx<'_>,
+    selection: Option<&Signal<HashSet<String>>>,
+) -> View {
+    let mut view = render_preview_subtree(child, ctx, Some(repeater_ctx))
         .key(format!("rep-{}-{}", copy - 1, child.id.0))
-        .with_style(|s| s.opacity(0.4))
+        .with_style(|mut s| {
+            // Use `subtree_opacity` (not `opacity`) so the entire preview copy
+            // subtree — text, badges, borders, controls — dims uniformly.
+            s.subtree_opacity = 0.6;
+            if selection.is_some() {
+                s.inert = false;
+            }
+            s
+        });
+    if let Some(sel) = selection {
+        let sel = sel.clone();
+        let template_id = child.id.0.clone();
+        view = view.on_click_event(move |_| {
+            sel.set(HashSet::from([template_id.clone()]));
+            EventResult::Consume
+        });
+    }
+    view
 }
 
 /// Computes the outer layout/flex style for a canvas selection wrapper so the
@@ -5032,21 +5158,66 @@ fn render_display_and_chrome_widget(
             menu(entries).theme(theme).build()
         }
         Widget::Custom { type_name, .. } => {
-            // Placeholder for custom widgets
+            let manifest_info = ctx.custom_widgets.and_then(|reg| {
+                let reg = reg.borrow();
+                reg.get(type_name).map(|m| (true, m.preview.clone()))
+            });
+            let (is_manifested, preview_path) = match manifest_info {
+                Some((m, p)) => (m, p),
+                None => (false, None),
+            };
+            if let Some(rel_path) = preview_path.as_deref().filter(|s| !s.trim().is_empty()) {
+                #[cfg(not(target_arch = "wasm32"))]
+                let status = ctx
+                    .assets
+                    .borrow_mut()
+                    .load_image(rel_path, ctx.project_dir);
+                #[cfg(target_arch = "wasm32")]
+                let status = ctx.assets.borrow_mut().load_image(rel_path);
+                if matches!(status, crate::assets::ImageAssetStatus::Loaded(_)) {
+                    let sizing = crate::assets::ImageBoxSizing::for_canvas_node(style, &status);
+                    return crate::assets::render_image_view(
+                        &status,
+                        rel_path,
+                        type_name,
+                        Some(crate::description::ImageFit::Contain),
+                        None,
+                        None,
+                        sizing,
+                        theme,
+                    );
+                }
+            }
+            let subtitle = if is_manifested {
+                "Custom Widget"
+            } else {
+                "Slot"
+            };
             View::new()
                 .style(
                     Style::new()
-                        .min_width(60.0)
-                        .min_height(32.0)
+                        .min_width(120.0)
+                        .min_height(48.0)
+                        .padding_vh(Space::Px(8.0), Space::Px(12.0))
                         .background(theme.colors().surface)
-                        .corner_radius(Radius::Px(4.0)),
+                        .border(1.0, theme.colors().border)
+                        .corner_radius(Radius::Px(6.0))
+                        .column()
+                        .align(AlignItems::Center)
+                        .justify(JustifyContent::Center)
+                        .gap(Space::Px(2.0)),
                 )
-                .child(
+                .children(vec![
                     label(type_name)
-                        .font_size(11.0)
-                        .color(theme.colors().text_secondary)
+                        .font_size(12.0)
+                        .weight(FontWeight::SemiBold)
+                        .color(theme.colors().text)
                         .build(),
-                )
+                    label(subtitle)
+                        .font_size(10.0)
+                        .color(theme.colors().text_tertiary)
+                        .build(),
+                ])
         }
         _ => unreachable!("dispatched by category"),
     }
@@ -5338,7 +5509,11 @@ fn build_selection_overlay(viewport: Rect, items: &[SelectionFrameItem]) -> View
         if show_handles {
             children.extend(build_selection_handles(rx, ry, rect.width, rect.height));
         }
-        if item.has_tooltip || item.has_validation || item.has_states {
+        if item.has_tooltip
+            || item.has_validation
+            || item.has_states
+            || item.repeater_count.is_some()
+        {
             children.push(build_selection_badges(
                 i,
                 rx,
@@ -5347,6 +5522,7 @@ fn build_selection_overlay(viewport: Rect, items: &[SelectionFrameItem]) -> View
                 item.has_tooltip,
                 item.has_validation,
                 item.has_states,
+                item.repeater_count,
             ));
         }
     }
@@ -5423,8 +5599,9 @@ fn build_selection_handles(x: f32, y: f32, width: f32, height: f32) -> Vec<View>
 }
 
 /// Compact indicator pills anchored just above the top-right corner of a
-/// selected widget's frame when it carries states (§1.16), a tooltip (§1.20),
-/// or validation rules (§1.21).
+/// selected widget's frame when it carries a repeater (§1.13), states (§1.16),
+/// a tooltip (§1.20), or validation rules (§1.21).
+#[allow(clippy::too_many_arguments)]
 fn build_selection_badges(
     frame_idx: usize,
     x: f32,
@@ -5433,13 +5610,16 @@ fn build_selection_badges(
     has_tooltip: bool,
     has_validation: bool,
     has_states: bool,
+    repeater_count: Option<usize>,
 ) -> View {
     const BADGE_SIZE: f32 = 18.0;
     const BADGE_GAP: f32 = 3.0;
     let outset = SELECTION_PADDING + SELECTION_BORDER_WIDTH;
-    let count = usize::from(has_states) + usize::from(has_tooltip) + usize::from(has_validation);
-    let strip_w = count as f32 * BADGE_SIZE + (count.saturating_sub(1)) as f32 * BADGE_GAP;
-    let left = (x + width + outset - strip_w).max(x - outset);
+    let icon_count =
+        usize::from(has_states) + usize::from(has_tooltip) + usize::from(has_validation);
+    let total_pills = icon_count + usize::from(repeater_count.is_some());
+    let strip_left = x - outset;
+    let strip_w = (width + outset * 2.0).max(BADGE_SIZE);
     let top = (y - outset - BADGE_SIZE - 4.0).max(2.0);
 
     let pill = |key: String, source: widgets::IconSource| {
@@ -5458,7 +5638,37 @@ fn build_selection_badges(
             .child(widgets::icon(source).size(11.0).color(Color::WHITE).build())
     };
 
-    let mut pills = Vec::with_capacity(count);
+    let mut pills = Vec::with_capacity(total_pills);
+    if let Some(count) = repeater_count {
+        let key = if frame_idx == 0 {
+            "selection-badge-repeater".to_string()
+        } else {
+            format!("selection-badge-repeater-{frame_idx}")
+        };
+        let label_key = format!("{key}-label");
+        pills.push(
+            View::new()
+                .key(key)
+                .style(
+                    Style::new()
+                        .height(BADGE_SIZE)
+                        .min_width(BADGE_SIZE)
+                        .padding_vh(Space::Px(0.0), Space::Px(5.0))
+                        .background(SELECTION_COLOR)
+                        .corner_radius(Radius::Px(4.0))
+                        .center()
+                        .pointer_events_none(),
+                )
+                .child(
+                    label(format!("\u{00D7}{count}"))
+                        .font_size(10.0)
+                        .weight(FontWeight::SemiBold)
+                        .color(Color::WHITE)
+                        .build()
+                        .key(label_key),
+                ),
+        );
+    }
     if has_states {
         let key = if frame_idx == 0 {
             "selection-badge-states".to_string()
@@ -5488,9 +5698,11 @@ fn build_selection_badges(
         .style(
             Style::new()
                 .absolute()
-                .left(left)
+                .left(strip_left)
                 .top(top)
+                .width(strip_w)
                 .row()
+                .justify(JustifyContent::End)
                 .gap(Space::Px(BADGE_GAP))
                 .pointer_events_none(),
         )
@@ -5800,6 +6012,7 @@ mod tests {
             size_class: ResponsiveSizeClass::Regular,
             error_preview: None,
             assets: &assets,
+            custom_widgets: None,
             #[cfg(not(target_arch = "wasm32"))]
             project_dir: None,
         };
@@ -5828,6 +6041,7 @@ mod tests {
             size_class: ResponsiveSizeClass::Regular,
             error_preview: None,
             assets: &assets,
+            custom_widgets: None,
             #[cfg(not(target_arch = "wasm32"))]
             project_dir: None,
         };
@@ -7841,5 +8055,93 @@ mod tests {
         let (_, ab_after, _) = canvas.active_artboard_info().expect("active ab");
         assert!((ab_after.width - 620.0).abs() < 0.5);
         assert!((ab_after.height - 880.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn repeater_selection_badge_and_sample_data_preview_count() {
+        let lbl = WidgetNode::new(Widget::Label {
+            text: "Static".into(),
+        })
+        .with_binding("text", "row.title");
+        let lbl_id = lbl.id.0.clone();
+        let rep = WidgetNode::new(Widget::VStack { gap: Some(6.0) })
+            .with_repeater(RepeaterBinding {
+                collection: "state.rows".into(),
+                item_var: "row".into(),
+                key: Some("id".into()),
+                sample_data: Some(vec![
+                    serde_json::json!({ "id": 1, "title": "Alpha" }),
+                    serde_json::json!({ "id": 2, "title": "Beta" }),
+                    serde_json::json!({ "id": 3, "title": "Gamma" }),
+                ]),
+                sample_count: 3,
+            })
+            .with_child(lbl);
+        let rep_id = rep.id.0.clone();
+        let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(rep.clone());
+
+        let canvas = test_canvas();
+        canvas.project.update(|p| p.screens[0].root = root.clone());
+        let theme = test_theme();
+        assert_eq!(canvas.render_children(&rep, &theme).len(), 3);
+
+        // Dialing sample_count down from 3 -> 2 updates the canvas copy count immediately.
+        let mut rep_two = rep.clone();
+        rep_two.repeater.as_mut().unwrap().sample_count = 2;
+        assert_eq!(canvas.render_children(&rep_two, &theme).len(), 2);
+
+        canvas.selection.update(|s| {
+            s.insert(rep_id);
+        });
+        let view = canvas.build(&root, 400.0, 300.0, &theme);
+        let mut tree = ViewTree::new(view).expect("canvas tree");
+        tree.compute_layout(600.0, 400.0).expect("layout");
+        // Preview copies (rep-0-*, rep-1-*) must use subtree_opacity 0.6 so children dim.
+        let copy1_style = tree
+            .find_view_by_key(&format!("rep-0-{lbl_id}"))
+            .and_then(|id| tree.get_style(id))
+            .expect("first preview copy");
+        assert!(
+            (copy1_style.subtree_opacity - 0.6).abs() < 1e-4,
+            "expected preview copy subtree_opacity 0.6, got {}",
+            copy1_style.subtree_opacity
+        );
+        canvas.sync_selection_overlay(&mut tree);
+        struct StubMeasurer;
+        impl lumina::TextMeasurer for StubMeasurer {
+            fn measure_text(
+                &mut self,
+                text: &str,
+                font_size: f32,
+                line_height: f32,
+                _max_width: Option<f32>,
+                _font_weight: Option<u16>,
+                _font_family: Option<&str>,
+            ) -> (f32, f32) {
+                (text.chars().count() as f32 * font_size * 0.6, line_height)
+            }
+        }
+        assert!(
+            tree.layout_pending_overlays_with_text(600.0, 400.0, &mut StubMeasurer)
+                .expect("overlay text layout"),
+            "sync_selection_overlay must mark overlay pending text layout"
+        );
+        let layer = tree
+            .overlay(SELECTION_OVERLAY_KEY)
+            .expect("selection overlay");
+        let (_, badge_bounds) = layer
+            .tree
+            .view_by_key("selection-badge-repeater")
+            .expect("selecting a repeater container must render its ×N badge");
+        let (_, text_bounds) = layer
+            .tree
+            .view_by_key("selection-badge-repeater-label")
+            .expect("repeater badge label");
+        let pill_center = badge_bounds.x + badge_bounds.width * 0.5;
+        let text_center = text_bounds.x + text_bounds.width * 0.5;
+        assert!(
+            (pill_center - text_center).abs() < 0.5,
+            "×N label must be centered inside pill: pill={badge_bounds:?}, text={text_bounds:?}"
+        );
     }
 }

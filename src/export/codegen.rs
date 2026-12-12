@@ -32,7 +32,7 @@ use crate::description::{
 
 use super::ExportError;
 use super::expr::Expr;
-use super::idents::{IdentMap, NodeStateIdent, crate_slug};
+use super::idents::{HandlerParam, IdentMap, NodeStateIdent, crate_slug, item_arg_capture_names};
 use super::tree::{
     ExportAssetEntry, LoweredTree, Lowerer, UiField, ValidatedField, ValidatedInputKind,
 };
@@ -45,6 +45,7 @@ pub(super) struct RenderedFiles {
     pub(super) gitignore: String,
     pub(super) ui_rs: String,
     pub(super) app_rs: String,
+    pub(super) slots_rs: Option<String>,
     pub(super) main_rs: String,
     pub(super) theme_file: Option<(String, String)>,
     pub(super) dark_theme_file: Option<(String, String)>,
@@ -59,11 +60,13 @@ pub(super) struct RenderedFiles {
 pub(super) fn render(
     project: &Project,
     idents: &IdentMap,
+    custom_widgets: &crate::custom_widgets::CustomWidgetRegistry,
     #[cfg(not(target_arch = "wasm32"))] project_dir: Option<&std::path::Path>,
 ) -> Result<RenderedFiles, ExportError> {
     let resolved = resolve_screens(
         project,
         idents,
+        custom_widgets,
         #[cfg(not(target_arch = "wasm32"))]
         project_dir,
     )?;
@@ -93,6 +96,8 @@ pub(super) fn render(
         .map(|a| (a.rel_path.clone(), a.bytes.clone()))
         .collect();
     let node_state_fields = resolved.node_state_fields;
+    let has_slots = !idents.slots().is_empty();
+    let slots_rs_src = has_slots.then(|| slots_rs(idents));
     Ok(RenderedFiles {
         cargo_toml: cargo_toml(project, &crate_name),
         index_html: index_html(project, &crate_name),
@@ -100,7 +105,8 @@ pub(super) fn render(
         crate_name,
         ui_rs: ui_rs_src,
         app_rs: app_rs(idents, has_ui_state),
-        main_rs: main_rs(project, &resolved.shortcuts),
+        slots_rs: slots_rs_src,
+        main_rs: main_rs(project, &resolved.shortcuts, has_slots),
         theme_file,
         dark_theme_file,
         assets,
@@ -232,6 +238,7 @@ struct ResolvedMaterial {
 /// One resolved confirmation/alert guard for a reacting event (§1.18).
 struct ResolvedGuard {
     signal_field: String,
+    args_field: Option<String>,
     title: String,
     message: String,
     variant: GuardVariant,
@@ -254,6 +261,7 @@ struct ResolvedReaction {
     event_name: String,
     handler_fn: String,
     wrapper_fn: String,
+    params: Vec<HandlerParam>,
     guard: Option<ResolvedGuard>,
     toast: Option<ResolvedToast>,
 }
@@ -376,6 +384,7 @@ struct ResolvedProject {
 fn resolve_screens(
     project: &Project,
     idents: &IdentMap,
+    custom_widgets: &crate::custom_widgets::CustomWidgetRegistry,
     #[cfg(not(target_arch = "wasm32"))] project_dir: Option<&std::path::Path>,
 ) -> Result<ResolvedProject, ExportError> {
     let transitions = TransitionPlan::build(project, idents);
@@ -391,6 +400,7 @@ fn resolve_screens(
         project,
         idents,
         &transitions,
+        custom_widgets,
         #[cfg(not(target_arch = "wasm32"))]
         project_dir,
     );
@@ -493,6 +503,26 @@ fn resolve_screens(
                 "Signal<bool>",
                 "Signal::new(false)",
             );
+            let args_field =
+                (g.variant == GuardVariant::Confirm && !h.params.is_empty()).then(|| {
+                    let tuple_ty = if h.params.len() == 1 {
+                        h.params[0].ty.clone()
+                    } else {
+                        format!(
+                            "({})",
+                            h.params
+                                .iter()
+                                .map(|p| p.ty.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    };
+                    lowerer.claim_reaction_field(
+                        &format!("{}_guard_args", h.fn_name),
+                        &format!("Signal<Option<{tuple_ty}>>"),
+                        "Signal::new(None)",
+                    )
+                });
             let cancel_call = g
                 .cancel_event
                 .as_deref()
@@ -500,6 +530,7 @@ fn resolve_screens(
                 .and_then(|ev| event_call_in_ui(idents, ev));
             ResolvedGuard {
                 signal_field,
+                args_field,
                 title: g.title.clone(),
                 message: g.message.clone(),
                 variant: g.variant,
@@ -537,6 +568,7 @@ fn resolve_screens(
                 event_name: h.name.clone(),
                 handler_fn: h.fn_name.clone(),
                 wrapper_fn: wrapper_fn.clone(),
+                params: h.params.clone(),
                 guard,
                 toast,
             });
@@ -754,9 +786,31 @@ pub(super) fn lower_event(
                 })
             }
         }
-        EventAction::Handler { name } => {
+        EventAction::Handler { name, item_args } => {
+            let mut bindings = vec!["let state = state.clone();".to_string()];
+            let non_empty_args: Vec<&str> = item_args
+                .iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let capture_names = item_arg_capture_names(item_args);
+            for (cap, expr) in capture_names.iter().zip(non_empty_args.iter()) {
+                bindings.push(format!("let {cap} = {expr}.clone();"));
+            }
+            let call_args = if capture_names.is_empty() {
+                "&state".to_string()
+            } else {
+                format!(
+                    "&state, {}",
+                    capture_names
+                        .iter()
+                        .map(|c| format!("{c}.clone()"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
             let call = if let Some(wrapper) = idents.wrapper_fn(name) {
-                format!("{wrapper}(&state)")
+                format!("{wrapper}({call_args})")
             } else {
                 let handler =
                     idents
@@ -766,10 +820,10 @@ pub(super) fn lower_event(
                             event_name: event_name.to_string(),
                             action_name: name.clone(),
                         })?;
-                format!("crate::app::{handler}(&state)")
+                format!("crate::app::{handler}({call_args})")
             };
             Ok(LoweredEvent {
-                bindings: vec!["let state = state.clone();".to_string()],
+                bindings,
                 pre_stmts: Vec::new(),
                 call,
                 block_body: false,
@@ -1098,7 +1152,7 @@ fn emit_ui_state(out: &mut String, fields: &[UiField]) {
     out.push_str("}\n\n");
 }
 
-/// Emits one `pub fn fire_<h>(state: &AppState)` wrapper per reacting event.
+/// Emits one `pub fn fire_<h>(state: &AppState, ...)` wrapper per reacting event.
 fn reaction_wrapper_fns(resolved: &ResolvedProject) -> String {
     let mut out = String::new();
     let toast_field = resolved.toast_host_field.as_deref();
@@ -1109,14 +1163,53 @@ fn reaction_wrapper_fns(resolved: &ResolvedProject) -> String {
             "/// Fires the `{}` event with its configured reactions.",
             escape_str(&r.event_name)
         );
-        let _ = writeln!(out, "pub fn {}(state: &AppState) {{", r.wrapper_fn);
+        let sig_params = if r.params.is_empty() {
+            "state: &AppState".to_string()
+        } else {
+            format!(
+                "state: &AppState, {}",
+                r.params
+                    .iter()
+                    .map(|p| format!("{}: {}", p.param_name, p.ty))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        let forward_args = if r.params.is_empty() {
+            "state".to_string()
+        } else {
+            format!(
+                "state, {}",
+                r.params
+                    .iter()
+                    .map(|p| p.param_name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        let _ = writeln!(out, "pub fn {}({sig_params}) {{", r.wrapper_fn);
         match r.guard.as_ref() {
             Some(g) if g.variant == GuardVariant::Confirm => {
+                if let Some(ref af) = g.args_field {
+                    let tuple_val = if r.params.len() == 1 {
+                        r.params[0].param_name.clone()
+                    } else {
+                        format!(
+                            "({})",
+                            r.params
+                                .iter()
+                                .map(|p| p.param_name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    };
+                    let _ = writeln!(out, "    state.ui.{af}.set(Some({tuple_val}));");
+                }
                 let _ = writeln!(out, "    state.ui.{}.set(true);", g.signal_field);
             }
             Some(g) => {
                 // Alert guard: handler (and any toast) runs first, then alert opens.
-                let _ = writeln!(out, "    crate::app::{}(state);", r.handler_fn);
+                let _ = writeln!(out, "    crate::app::{}({forward_args});", r.handler_fn);
                 if let (Some(t), Some(tf)) = (r.toast.as_ref(), toast_field) {
                     let show = toast_show_expr(tf, t, "state");
                     let _ = writeln!(out, "    {};", show.render(4));
@@ -1124,7 +1217,7 @@ fn reaction_wrapper_fns(resolved: &ResolvedProject) -> String {
                 let _ = writeln!(out, "    state.ui.{}.set(true);", g.signal_field);
             }
             None => {
-                let _ = writeln!(out, "    crate::app::{}(state);", r.handler_fn);
+                let _ = writeln!(out, "    crate::app::{}({forward_args});", r.handler_fn);
                 if let (Some(t), Some(tf)) = (r.toast.as_ref(), toast_field) {
                     let show = toast_show_expr(tf, t, "state");
                     let _ = writeln!(out, "    {};", show.render(4));
@@ -1328,7 +1421,33 @@ fn emit_guard_modal(
                     vec![Expr::atom(format!("\"{}\"", escape_str(lbl)))],
                 );
             }
-            let mut confirm_stmts = vec![format!("crate::app::{}(&state);", reaction.handler_fn)];
+            let mut confirm_stmts = if let Some(ref af) = guard.args_field {
+                let pat = if reaction.params.len() == 1 {
+                    reaction.params[0].param_name.clone()
+                } else {
+                    format!(
+                        "({})",
+                        reaction
+                            .params
+                            .iter()
+                            .map(|p| p.param_name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                };
+                let args = reaction
+                    .params
+                    .iter()
+                    .map(|p| p.param_name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                vec![format!(
+                    "if let Some({pat}) = state.ui.{af}.get_untracked() {{\n    crate::app::{}(&state, {args});\n}}",
+                    reaction.handler_fn
+                )]
+            } else {
+                vec![format!("crate::app::{}(&state);", reaction.handler_fn)]
+            };
             if let (Some(t), Some(tf)) = (reaction.toast.as_ref(), toast_host_field) {
                 let show_expr = toast_show_expr(tf, t, "state");
                 // Render at the inner `on_confirm` block's true column (28) so
@@ -1700,6 +1819,12 @@ fn emit_read_value_stmt(out: &mut String, f: &ValidatedField, var: &str) -> Stri
 /// grows `UiState` in `ui.rs` and leaves this scaffold alone.
 fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
     let start_variant = idents.start().map(|s| s.variant.as_str()).unwrap_or("");
+    let repeaters = idents.repeater_scaffolds();
+    let needs_prelude = repeaters.iter().any(|r| {
+        r.fields.iter().any(|f| {
+            f.ty.starts_with("Signal<") || f.ty == "TextFieldState" || f.ty == "NumberInputState"
+        })
+    });
 
     let mut out = String::new();
     out.push_str("//! Application state and event handlers - scaffolded once, yours to edit.\n");
@@ -1709,11 +1834,26 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
     out.push_str("//! and fill in the event handlers below. On re-export the builder only\n");
     out.push_str("//! reports changes here (new or removed events, a moved start screen); it\n");
     out.push_str("//! never edits your code.\n\n");
-    out.push_str("use lumina_ui::NavPath;\n\n");
+    if needs_prelude {
+        out.push_str("use lumina_ui::NavPath;\n");
+        out.push_str("use lumina_ui::prelude::*;\n\n");
+    } else {
+        out.push_str("use lumina_ui::NavPath;\n\n");
+    }
     if has_ui_state {
         out.push_str("use crate::ui::{Screen, UiState};\n\n");
     } else {
         out.push_str("use crate::ui::Screen;\n\n");
+    }
+
+    for rep in repeaters {
+        let _ = writeln!(out, "/// One item in `AppState::{}`.", rep.field_name);
+        out.push_str("#[derive(Clone)]\n");
+        let _ = writeln!(out, "pub struct {} {{", rep.struct_name);
+        for f in &rep.fields {
+            let _ = writeln!(out, "    pub {}: {},", f.name, f.ty);
+        }
+        out.push_str("}\n\n");
     }
 
     out.push_str("/// The application state. Every field is a cheap, cloneable handle (a\n");
@@ -1728,6 +1868,14 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
         out.push_str("    /// The designed controls' values, generated from the design. Read\n");
         out.push_str("    /// them here; the builder regenerates the struct, never this field.\n");
         out.push_str("    pub ui: UiState,\n");
+    }
+    for rep in repeaters {
+        let _ = writeln!(
+            out,
+            "    /// Collection backing the `{}` repeater.",
+            rep.field_name
+        );
+        let _ = writeln!(out, "    pub {}: Vec<{}>,", rep.field_name, rep.struct_name);
     }
     out.push_str("    // Your fields go below (use `Signal<T>` for reactive state); re-export\n");
     out.push_str("    // never touches them.\n");
@@ -1744,6 +1892,9 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
     if has_ui_state {
         out.push_str("            ui: UiState::new(),\n");
     }
+    for rep in repeaters {
+        let _ = writeln!(out, "            {}: Vec::new(),", rep.field_name);
+    }
     out.push_str("        }\n");
     out.push_str("    }\n");
     out.push_str("}\n");
@@ -1759,10 +1910,66 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
         for handler in handlers {
             out.push('\n');
             let _ = writeln!(out, "/// Handles the `{}` event.", handler.name);
-            let _ = writeln!(out, "pub fn {}(_state: &AppState) {{", handler.fn_name);
+            let params_str = if handler.params.is_empty() {
+                "_state: &AppState".to_string()
+            } else {
+                format!(
+                    "_state: &AppState, {}",
+                    handler
+                        .params
+                        .iter()
+                        .map(|p| format!("_{}: {}", p.param_name, p.ty))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            let _ = writeln!(out, "pub fn {}({params_str}) {{", handler.fn_name);
             let _ = writeln!(out, "    // TODO: handle {}", handler.name);
             out.push_str("}\n");
         }
+    }
+
+    out
+}
+
+// =============================================================================
+// slots.rs
+// =============================================================================
+
+/// Emits `slots.rs` — the user-owned file implementing unmanifested custom
+/// widget slots (§1.12). Scaffolded once and never overwritten on re-export.
+fn slots_rs(idents: &IdentMap) -> String {
+    let mut out = String::new();
+    out.push_str("//! Custom widget slots - scaffolded once, yours to edit.\n");
+    out.push_str("//!\n");
+    out.push_str("//! Lumina Builder generates this file on the first export containing custom\n");
+    out.push_str(
+        "//! widget slots and never overwrites it. Implement each slot function below to\n",
+    );
+    out.push_str("//! return your custom `View`.\n\n");
+    out.push_str("use lumina_ui::prelude::*;\n\n");
+    out.push_str("use crate::app::AppState;\n");
+
+    for slot in idents.slots() {
+        out.push('\n');
+        let _ = writeln!(
+            out,
+            "/// Renders the `{}` slot.",
+            escape_str(&slot.type_name)
+        );
+        let _ = writeln!(out, "pub fn {}(_state: &AppState) -> View {{", slot.fn_name);
+        let body = Expr::call0("panel").method(
+            "build",
+            vec![Expr::Vector(vec![
+                Expr::call(
+                    "label",
+                    vec![Expr::atom(format!("\"{}\"", escape_str(&slot.type_name)))],
+                )
+                .method0("build"),
+            ])],
+        );
+        let _ = writeln!(out, "    {}", body.render(4));
+        out.push_str("}\n");
     }
 
     out
@@ -1774,7 +1981,7 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
 
 /// Emits `main.rs`: the module declarations and the `app(..).build(..).run()`
 /// glue, with Escape wired explicitly to navigation back (design §6).
-fn main_rs(project: &Project, shortcuts: &[ResolvedShortcut]) -> String {
+fn main_rs(project: &Project, shortcuts: &[ResolvedShortcut], has_slots: bool) -> String {
     let title = escape_str(&project.metadata.name);
     let (width, height) = window_size(project);
     let theme_ctor = theme_constructor(&project.app_theme);
@@ -1795,6 +2002,9 @@ fn main_rs(project: &Project, shortcuts: &[ResolvedShortcut]) -> String {
     out.push_str("//! from the project; Escape is wired to navigation back.\n\n");
     out.push_str("#![cfg_attr(not(debug_assertions), windows_subsystem = \"windows\")]\n\n");
     out.push_str("mod app;\n");
+    if has_slots {
+        out.push_str("mod slots;\n");
+    }
     out.push_str("mod ui;\n\n");
     if is_locked_single {
         out.push_str("use lumina::{ColorScheme, PreferenceOverrides};\n");
@@ -2379,7 +2589,13 @@ mod tests {
         let mut proj = Project::new("App");
         proj.default_transition = NavTransitionKind::Fade;
         proj.screens = vec![Screen::start("Home"), Screen::new("Next")];
-        let files = render(&proj, &IdentMap::build(&proj), None).unwrap();
+        let files = render(
+            &proj,
+            &IdentMap::build(&proj),
+            &crate::custom_widgets::CustomWidgetRegistry::new(),
+            None,
+        )
+        .unwrap();
         assert!(files.ui_rs.contains(".transition(NavTransition::Fade)"));
         assert!(!files.ui_rs.contains(".transition_for("));
 
@@ -2396,7 +2612,13 @@ mod tests {
             ),
         ));
         proj.screens = vec![home, Screen::new("Settings")];
-        let files = render(&proj, &IdentMap::build(&proj), None).unwrap();
+        let files = render(
+            &proj,
+            &IdentMap::build(&proj),
+            &crate::custom_widgets::CustomWidgetRegistry::new(),
+            None,
+        )
+        .unwrap();
         assert!(
             files
                 .ui_rs
@@ -2431,7 +2653,13 @@ mod tests {
             ),
         ));
         proj.screens = vec![home, Screen::new("Detail")];
-        let files = render(&proj, &IdentMap::build(&proj), None).unwrap();
+        let files = render(
+            &proj,
+            &IdentMap::build(&proj),
+            &crate::custom_widgets::CustomWidgetRegistry::new(),
+            None,
+        )
+        .unwrap();
         assert!(!files.ui_rs.contains(".transition_for("));
         assert!(
             files
@@ -2502,7 +2730,7 @@ mod tests {
             let mut project = Project::new("ThemeTest");
             project.appearance_mode = crate::description::AppearanceMode::Single;
             project.app_theme = theme.clone();
-            let main = main_rs(&project, &[]);
+            let main = main_rs(&project, &[], false);
             assert!(
                 main.contains(
                     "#![cfg_attr(not(debug_assertions), windows_subsystem = \"windows\")]"

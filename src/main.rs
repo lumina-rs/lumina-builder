@@ -9,6 +9,7 @@ mod asset_sidebar;
 mod assets;
 mod autosave;
 mod canvas;
+mod custom_widgets;
 mod description;
 mod edit;
 mod export;
@@ -17,6 +18,7 @@ mod flow_view;
 mod icon_browser;
 mod icons;
 mod inspector;
+mod keybindings;
 mod keyboard_directory;
 mod materials;
 mod materials_view;
@@ -175,8 +177,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         appearance.clone(),
     );
 
-    // ── Keyboard directory ─────────────────────────────────────────────
-    let kbd_state = KeyboardDirectoryState::new();
+    // ── Keybindings & Keyboard directory ───────────────────────────────
+    let actions = keybindings::default_registry();
+    let saved_overrides = keybindings::load_overrides();
+    if !saved_overrides.is_empty() {
+        for (winner, displaced) in actions.apply_overrides(&saved_overrides) {
+            eprintln!(
+                "Keybinding conflict at startup: custom `{winner}` displaced default `{displaced}` (unbound)."
+            );
+        }
+    }
+    let kbd_state = KeyboardDirectoryState::with_actions(actions.clone());
 
     // ── Workspace ───────────────────────────────────────────────────────
     // Start with a blank Untitled project — the welcome screen offers
@@ -191,6 +202,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // ── App ─────────────────────────────────────────────────────────────
     let app = lumina_ui::app("Lumina Builder")
+        .with_actions(actions.clone())
         .maximized(true)
         .min_size(800, 500)
         .scroll(false);
@@ -244,15 +256,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .on_shortcut_key({
             let ws = ws.clone();
+            let actions = actions.clone();
             move |key, mods| {
+                if ws.keyboard_directory.handle_key_capture(key, mods) {
+                    return true;
+                }
                 if ws.inspector.commit_recorded_shortcut(key, mods) {
                     return true;
                 }
                 if ws.preview.active.get_untracked() {
-                    if shortcuts::preview().matches(key, mods.ctrl, mods.shift, mods.alt, mods.meta)
-                        || shortcuts::quit()
-                            .matches(key, mods.ctrl, mods.shift, mods.alt, mods.meta)
-                    {
+                    if actions.matches_action(
+                        keybindings::CANVAS_PREVIEW,
+                        key,
+                        mods.ctrl,
+                        mods.shift,
+                        mods.alt,
+                        mods.meta,
+                    ) || actions.matches_action(
+                        keybindings::APP_QUIT,
+                        key,
+                        mods.ctrl,
+                        mods.shift,
+                        mods.alt,
+                        mods.meta,
+                    ) {
                         return false;
                     }
                     ws.preview.handle_shortcut_key(key, mods);
@@ -293,8 +320,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 canvas.center_in_viewport(est_viewport_w, est_viewport_h);
             }
         })
-        // ── Theme shortcuts ────────────────────────────────────────────
-        .shortcut(shortcuts::cycle_theme(), "Cycle theme", {
+        // ── Theme actions ──────────────────────────────────────────────
+        .action(keybindings::spec_for(keybindings::VIEW_CYCLE_THEME), {
             let appearance = appearance.clone();
             let shared_settings = shared_settings.clone();
             let widget_icons = widget_icons.clone();
@@ -313,9 +340,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 save_preferences(&appearance, &shared_settings);
             }
         })
-        .shortcut(
-            shortcuts::cycle_artboard_preset(),
-            "Cycle artboard size preset",
+        .action(
+            keybindings::spec_for(keybindings::VIEW_CYCLE_ARTBOARD_PRESET),
             {
                 let canvas = ws.canvas.clone();
                 let mode = ws.mode.clone();
@@ -326,9 +352,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             },
         )
-        .shortcut(
-            shortcuts::flip_artboard_orientation(),
-            "Flip artboard orientation",
+        .action(
+            keybindings::spec_for(keybindings::VIEW_FLIP_ARTBOARD_ORIENTATION),
             {
                 let canvas = ws.canvas.clone();
                 let mode = ws.mode.clone();
@@ -339,7 +364,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             },
         )
-        .shortcut(shortcuts::increase_ui_size(), "Increase UI size", {
+        .action(keybindings::spec_for(keybindings::VIEW_UI_SCALE_UP), {
             let appearance = appearance.clone();
             let shared_settings = shared_settings.clone();
             let widget_icons = widget_icons.clone();
@@ -364,7 +389,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         })
-        .shortcut(shortcuts::decrease_ui_size(), "Decrease UI size", {
+        .action(keybindings::spec_for(keybindings::VIEW_UI_SCALE_DOWN), {
             let appearance = appearance.clone();
             let shared_settings = shared_settings.clone();
             let widget_icons = widget_icons.clone();
@@ -389,41 +414,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         })
-        .shortcut(shortcuts::quit(), "Quit", || {
-            #[cfg(not(target_arch = "wasm32"))]
-            lumina_ui::request_close();
+        .action(keybindings::spec_for(keybindings::APP_QUIT), {
+            let kbd = kbd_state.clone();
+            move || {
+                if kbd.is_capturing() {
+                    return;
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                lumina_ui::request_close();
+            }
         })
-        // ── File shortcuts ───────────────────────────────────────────────
-        .shortcut(shortcuts::new_project(), "New project", {
+        // ── File actions ───────────────────────────────────────────────
+        .action(keybindings::spec_for(keybindings::FILE_NEW), {
             let ws = ws.clone();
             move || {
                 ws.new_project();
             }
         })
-        .shortcut(shortcuts::open_project(), "Open project", {
+        .action(keybindings::spec_for(keybindings::FILE_OPEN), {
             let ws = ws.clone();
             move || {
                 ws.open_project();
             }
         })
-        .shortcut(shortcuts::save(), "Save", {
+        .action(keybindings::spec_for(keybindings::FILE_SAVE), {
             let ws = ws.clone();
             move || {
                 ws.save();
             }
         })
-        .shortcut(shortcuts::save_as(), "Save As\u{2026}", {
+        .action(keybindings::spec_for(keybindings::FILE_SAVE_AS), {
             let ws = ws.clone();
             move || {
                 ws.save_as();
             }
         })
-        .shortcut(shortcuts::export(), "Export to Rust", {
+        .action(keybindings::spec_for(keybindings::FILE_EXPORT), {
             let ws = ws.clone();
             move || ws.open_export()
         })
-        // ── Preferences shortcut ─────────────────────────────────────
-        .shortcut(shortcuts::preferences(), "Preferences", {
+        // ── Preferences action ─────────────────────────────────────────
+        .action(keybindings::spec_for(keybindings::APP_PREFERENCES), {
             let prefs = prefs_state.clone();
             move || {
                 if prefs.visible.get() {
@@ -434,86 +465,79 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         })
-        // ── Undo/Redo shortcuts ──────────────────────────────────────────
-        .shortcut(shortcuts::undo(), "Undo", {
+        // ── Undo/Redo actions ──────────────────────────────────────────
+        .action(keybindings::spec_for(keybindings::EDIT_UNDO), {
             let ws = ws.clone();
             move || ws.undo()
         })
-        .shortcut(shortcuts::redo(), "Redo", {
+        .action(keybindings::spec_for(keybindings::EDIT_REDO), {
             let ws = ws.clone();
             move || ws.redo()
         })
-        // ── Canvas editing shortcuts ───────────────────────────────────
-        .shortcut(shortcuts::delete_selected(), "Delete selected", {
+        // ── Canvas editing actions ─────────────────────────────────────
+        .action(keybindings::spec_for(keybindings::EDIT_DELETE), {
             let canvas = ws.canvas.clone();
             move || canvas.delete_selected()
         })
-        .shortcut(shortcuts::delete_selected_forward(), "Delete selected", {
-            let canvas = ws.canvas.clone();
-            move || canvas.delete_selected()
-        })
-        .shortcut(shortcuts::cut(), "Cut", {
+        .action(keybindings::spec_for(keybindings::EDIT_CUT), {
             let canvas = ws.canvas.clone();
             move || canvas.cut_selected()
         })
-        .shortcut(shortcuts::copy(), "Copy", {
+        .action(keybindings::spec_for(keybindings::EDIT_COPY), {
             let canvas = ws.canvas.clone();
             move || canvas.copy_selected()
         })
-        .shortcut(shortcuts::paste(), "Paste", {
+        .action(keybindings::spec_for(keybindings::EDIT_PASTE), {
             let canvas = ws.canvas.clone();
             move || canvas.paste()
         })
-        .shortcut(shortcuts::duplicate(), "Duplicate", {
+        .action(keybindings::spec_for(keybindings::EDIT_DUPLICATE), {
             let canvas = ws.canvas.clone();
             move || canvas.duplicate_selected()
         })
-        .shortcut(shortcuts::wrap_in_container(), "Wrap in container", {
+        .action(keybindings::spec_for(keybindings::CANVAS_WRAP), {
             let canvas = ws.canvas.clone();
             move || canvas.wrap_selected()
         })
-        .shortcut(shortcuts::unwrap_container(), "Unwrap container", {
+        .action(keybindings::spec_for(keybindings::CANVAS_UNWRAP), {
             let canvas = ws.canvas.clone();
             move || canvas.unwrap_selected()
         })
-        // ── Canvas zoom shortcuts ─────────────────────────────────────
-        .shortcut(shortcuts::zoom_in(), "Zoom in", {
+        // ── Canvas zoom actions ────────────────────────────────────────
+        .action(keybindings::spec_for(keybindings::VIEW_ZOOM_IN), {
             let canvas = ws.canvas.clone();
             move || canvas.zoom_in()
         })
-        .shortcut(shortcuts::zoom_in_alt(), "Zoom in", {
-            let canvas = ws.canvas.clone();
-            move || canvas.zoom_in()
-        })
-        .shortcut(shortcuts::zoom_out(), "Zoom out", {
+        .action(keybindings::spec_for(keybindings::VIEW_ZOOM_OUT), {
             let canvas = ws.canvas.clone();
             move || canvas.zoom_out()
         })
-        .shortcut(shortcuts::zoom_to_fit(), "Zoom to fit", {
+        .action(keybindings::spec_for(keybindings::VIEW_ZOOM_FIT), {
             let canvas = ws.canvas.clone();
             move || canvas.zoom_to_fit()
         })
-        .shortcut(shortcuts::zoom_to_selection(), "Zoom to selection", {
+        .action(keybindings::spec_for(keybindings::VIEW_ZOOM_SELECTION), {
             let canvas = ws.canvas.clone();
             move || canvas.zoom_to_selection()
         })
         // ── Search & Preview ───────────────────────────────────────────
-        .shortcut(shortcuts::search_project(), "Search project", {
+        .action(keybindings::spec_for(keybindings::CANVAS_SEARCH), {
             let ws = ws.clone();
             move || ws.toggle_search()
         })
-        .shortcut(shortcuts::preview(), "Toggle live preview", {
+        .action(keybindings::spec_for(keybindings::CANVAS_PREVIEW), {
             let ws = ws.clone();
             move || ws.toggle_preview()
         })
         // ── Escape (global — fires even when a text input has focus) ──
-        // Priority: search palette > live preview > screen rename > tree panel rename.
-        // Each check is gated so Escape is a no-op when nothing dismissable
-        // is open, allowing the key to propagate normally.
-        .global_shortcut(shortcuts::dismiss(), "Dismiss", {
+        // Priority: keybinding capture > inspector shortcut record > search palette >
+        // live preview > screen rename > tree panel rename.
+        .action(keybindings::spec_for(keybindings::CANVAS_DISMISS), {
             let ws = ws.clone();
             move || {
-                if ws.inspector.recording_shortcut.get_untracked().is_some() {
+                if ws.keyboard_directory.is_capturing() {
+                    ws.keyboard_directory.cancel_capture();
+                } else if ws.inspector.recording_shortcut.get_untracked().is_some() {
                     ws.inspector.cancel_shortcut_recording();
                 } else if ws.search_visible.get_untracked() {
                     ws.close_search();
@@ -526,59 +550,68 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         })
-        // ── Tool mode shortcuts ────────────────────────────────────────
-        .shortcut(shortcuts::selection_tool(), "Selection tool", {
+        // ── Tool mode actions ──────────────────────────────────────────
+        .action(keybindings::spec_for(keybindings::TOOLS_SELECT), {
             let tool_mode = ws.canvas.tool_mode.clone();
             move || tool_mode.set(canvas::ToolMode::Select)
         })
-        .shortcut(shortcuts::hand_tool(), "Hand tool", {
+        .action(keybindings::spec_for(keybindings::TOOLS_HAND), {
             let tool_mode = ws.canvas.tool_mode.clone();
             move || tool_mode.set(canvas::ToolMode::Pan)
         })
-        // ── Alignment shortcuts ────────────────────────────────────────
-        // Cmd+Alt+arrow aligns the selection's flow-container parent along
-        // the corresponding edge; Cmd+Alt+H/V centers. No-ops silently when
-        // the selection's parent isn't a flow container.
-        .shortcut(shortcuts::align_left(), "Align left", {
+        // ── Alignment actions ──────────────────────────────────────────
+        .action(keybindings::spec_for(keybindings::ALIGN_LEFT), {
             let canvas = ws.canvas.clone();
             move || canvas.align_selected(canvas::AlignAction::Left)
         })
-        .shortcut(shortcuts::align_right(), "Align right", {
+        .action(keybindings::spec_for(keybindings::ALIGN_RIGHT), {
             let canvas = ws.canvas.clone();
             move || canvas.align_selected(canvas::AlignAction::Right)
         })
-        .shortcut(shortcuts::align_top(), "Align top", {
+        .action(keybindings::spec_for(keybindings::ALIGN_TOP), {
             let canvas = ws.canvas.clone();
             move || canvas.align_selected(canvas::AlignAction::Top)
         })
-        .shortcut(shortcuts::align_bottom(), "Align bottom", {
+        .action(keybindings::spec_for(keybindings::ALIGN_BOTTOM), {
             let canvas = ws.canvas.clone();
             move || canvas.align_selected(canvas::AlignAction::Bottom)
         })
-        .shortcut(shortcuts::center_horizontally(), "Center horizontally", {
+        .action(keybindings::spec_for(keybindings::ALIGN_CENTER_H), {
             let canvas = ws.canvas.clone();
             move || canvas.align_selected(canvas::AlignAction::CenterH)
         })
-        .shortcut(shortcuts::center_vertically(), "Center vertically", {
+        .action(keybindings::spec_for(keybindings::ALIGN_CENTER_V), {
             let canvas = ws.canvas.clone();
             move || canvas.align_selected(canvas::AlignAction::CenterV)
         })
         // ── Keyboard shortcut directory & View Guide ────────────────────
-        .shortcut(shortcuts::view_guide(), "Toggle view guide", {
+        .action(keybindings::spec_for(keybindings::APP_VIEW_GUIDE), {
             let ws = ws.clone();
-            move || ws.toggle_active_view_guide()
-        })
-        .shortcut(shortcuts::keyboard_directory(), "Keyboard shortcuts", {
             let kbd = kbd_state.clone();
             move || {
-                let is_open = kbd.visible.get();
-                if is_open {
-                    kbd.visible.set(false);
-                } else {
-                    kbd.open();
+                if kbd.is_capturing() {
+                    return;
                 }
+                ws.toggle_active_view_guide();
             }
         })
+        .action(
+            keybindings::spec_for(keybindings::APP_KEYBOARD_DIRECTORY),
+            {
+                let kbd = kbd_state.clone();
+                move || {
+                    if kbd.is_capturing() {
+                        return;
+                    }
+                    let is_open = kbd.visible.get();
+                    if is_open {
+                        kbd.close();
+                    } else {
+                        kbd.open();
+                    }
+                }
+            },
+        )
         // ── Build UI ────────────────────────────────────────────────────
         .build({
             let builder_theme = builder_theme.clone();
@@ -675,6 +708,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 last_app = None;
             }
+
+            ws.sync_custom_widgets();
         }
     });
 

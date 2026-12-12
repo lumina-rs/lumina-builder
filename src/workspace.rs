@@ -14,7 +14,7 @@ use lumina::{
 };
 use lumina_ui::{Radius, ScrollController};
 
-use crate::shortcuts;
+use crate::keybindings;
 use lumina_ui::component;
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::{divider, label, vstack};
@@ -644,6 +644,48 @@ fn tasks_screen() -> WidgetNode {
                                     collection: "state.tasks".into(),
                                     item_var: "task".into(),
                                     key: Some("id".into()),
+                                    sample_data: Some(vec![
+                                        serde_json::json!({
+                                            "id": "t1",
+                                            "title": "Finalize design tokens",
+                                            "done": false,
+                                            "assignee": "Alex Chen",
+                                            "status": "In Progress",
+                                            "tag": "Design"
+                                        }),
+                                        serde_json::json!({
+                                            "id": "t2",
+                                            "title": "Wire repeater data bindings",
+                                            "done": true,
+                                            "assignee": "Sam Patel",
+                                            "status": "Done",
+                                            "tag": "Builder"
+                                        }),
+                                        serde_json::json!({
+                                            "id": "t3",
+                                            "title": "Audit keyboard shortcuts",
+                                            "done": false,
+                                            "assignee": "Maya Lin",
+                                            "status": "Review",
+                                            "tag": "UX"
+                                        }),
+                                        serde_json::json!({
+                                            "id": "t4",
+                                            "title": "Ship custom widget manifests",
+                                            "done": false,
+                                            "assignee": "Jordan Wu",
+                                            "status": "Queued",
+                                            "tag": "Export"
+                                        }),
+                                        serde_json::json!({
+                                            "id": "t5",
+                                            "title": "Verify dark-theme contrast",
+                                            "done": true,
+                                            "assignee": "Alex Chen",
+                                            "status": "Done",
+                                            "tag": "A11y"
+                                        }),
+                                    ]),
                                     sample_count: 5,
                                 })
                                 .with_style(NodeStyle {
@@ -663,6 +705,8 @@ fn tasks_screen() -> WidgetNode {
                                                 label: "Finalize design tokens".into(),
                                                 checked: false,
                                             })
+                                            .with_binding("label", "task.title")
+                                            .with_binding("checked", "task.done")
                                             .with_event("on_change", "toggle_task"),
                                         )
                                         .with_child(WidgetNode::new(Widget::Spacer {
@@ -672,20 +716,27 @@ fn tasks_screen() -> WidgetNode {
                                             WidgetNode::new(Widget::Label {
                                                 text: "Alex Chen".into(),
                                             })
+                                            .with_binding("text", "task.assignee")
                                             .with_style(NodeStyle {
                                                 text_tier: Some(DescTextTier::Caption),
                                                 opacity: Some(0.68),
                                                 ..Default::default()
                                             }),
                                         )
-                                        .with_child(WidgetNode::new(Widget::Badge {
-                                            text: "In Progress".into(),
-                                            variant: BadgeVariant::Warning,
-                                        }))
-                                        .with_child(WidgetNode::new(Widget::Chip {
-                                            text: "Design".into(),
-                                            selected: false,
-                                        })),
+                                        .with_child(
+                                            WidgetNode::new(Widget::Badge {
+                                                text: "In Progress".into(),
+                                                variant: BadgeVariant::Warning,
+                                            })
+                                            .with_binding("text", "task.status"),
+                                        )
+                                        .with_child(
+                                            WidgetNode::new(Widget::Chip {
+                                                text: "Design".into(),
+                                                selected: false,
+                                            })
+                                            .with_binding("text", "task.tag"),
+                                        ),
                                 ),
                         ),
                 ),
@@ -1293,6 +1344,14 @@ pub struct Workspace {
 
     /// Bumped whenever images are imported/re-linked or icon folders change.
     pub assets_revision: Signal<u64>,
+
+    /// Shared custom widget manifest registry loaded from `<project_dir>/widgets/*.json` (§1.12).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub custom_widgets: Rc<RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
+
+    /// Bumped whenever custom widget manifests are added, edited, or removed.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub custom_widgets_revision: Signal<u64>,
 }
 
 impl Workspace {
@@ -1324,7 +1383,9 @@ impl Workspace {
         // so recent-project bookkeeping and preferences saves never clobber each other.
         let settings = prefs.shared_settings();
         let settings_revision = prefs.settings_revision();
-        let view_guide = ViewGuideState::new(settings.clone(), settings_revision.clone());
+        let actions = keyboard_directory.actions.clone();
+        let view_guide = ViewGuideState::new(settings.clone(), settings_revision.clone())
+            .with_actions(actions.clone());
         let show_welcome = settings.borrow().project.show_welcome_on_startup;
 
         let autosave_ctrl = crate::autosave::AutosaveController::new(recovery_store);
@@ -1347,6 +1408,10 @@ impl Workspace {
         let toasts = ToastHost::new();
         let assets = Rc::new(RefCell::new(crate::assets::AssetStore::new()));
         let assets_revision = Signal::new(0u64);
+        let custom_widgets = Rc::new(RefCell::new(
+            crate::custom_widgets::CustomWidgetRegistry::new(),
+        ));
+        let custom_widgets_revision = Signal::new(0u64);
         let canvas = CanvasState::new(
             project.clone(),
             active_screen.clone(),
@@ -1354,21 +1419,23 @@ impl Workspace {
             toasts.clone(),
         )
         .with_live_appearance(prefs.live())
-        .with_assets(assets.clone(), assets_revision.clone(), file.clone());
+        .with_assets(assets.clone(), assets_revision.clone(), file.clone())
+        .with_custom_widgets(custom_widgets.clone(), custom_widgets_revision.clone())
+        .with_actions(actions.clone());
         let palette = PaletteState::new(
             project.clone(),
             active_screen.clone(),
             canvas.selection.clone(),
             undo.clone(),
             toasts.clone(),
-        );
+        )
+        .with_custom_widgets(custom_widgets.clone(), custom_widgets_revision.clone());
         let mode = Signal::new(WorkspaceMode::Screens);
         let flow_view = FlowViewState::new(project.clone(), active_screen.clone(), undo.clone());
-        let preview = PreviewState::new(project.clone()).with_assets(
-            assets.clone(),
-            assets_revision.clone(),
-            file.clone(),
-        );
+        let preview = PreviewState::new(project.clone())
+            .with_assets(assets.clone(), assets_revision.clone(), file.clone())
+            .with_custom_widgets(custom_widgets.clone(), custom_widgets_revision.clone())
+            .with_actions(actions);
         let materials_view = MaterialsViewState::new(
             project.clone(),
             active_screen.clone(),
@@ -1455,6 +1522,7 @@ impl Workspace {
         .with_error_preview(canvas.error_preview_nodes.clone())
         .with_active_states(canvas.active_states.clone())
         .with_assets(assets.clone(), assets_revision.clone(), file.clone())
+        .with_custom_widgets(custom_widgets.clone(), custom_widgets_revision.clone())
         .with_open_icon_browser({
             let left_bottom_tab = left_bottom_tab.clone();
             let mode = mode.clone();
@@ -1556,6 +1624,32 @@ impl Workspace {
             search_results_scroll: ScrollController::new(0.0, 0.0).key_prefix("search-results"),
             assets,
             assets_revision,
+            custom_widgets,
+            custom_widgets_revision,
+        }
+    }
+
+    /// Rescans `<project_dir>/widgets/*.json` for custom widget manifests (§1.12),
+    /// bumping `custom_widgets_revision` when anything changes on disk.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn sync_custom_widgets(&self) {
+        let proj_dir = self
+            .file
+            .borrow()
+            .path
+            .as_deref()
+            .and_then(std::path::Path::parent)
+            .map(std::path::Path::to_path_buf);
+        let changed = self
+            .custom_widgets
+            .borrow_mut()
+            .sync_project_dir(proj_dir.as_deref());
+        if changed {
+            self.custom_widgets_revision
+                .update(|r| *r = r.wrapping_add(1));
+            for (file, err) in self.custom_widgets.borrow().load_errors() {
+                self.show_error_toast(&format!("Custom widget manifest `{file}`: {err}"));
+            }
         }
     }
 
@@ -2925,6 +3019,8 @@ impl Workspace {
         let has_clipboard = !self.canvas.clipboard.get().nodes.is_empty();
         let _ = self.file_revision.get();
         let _ = self.settings_revision.get();
+        let actions = &self.keyboard_directory.actions;
+        let _ = actions.revision().get();
         let recoverable_count = self.recoverable_count.get();
 
         let mb = menu_bar(vec![
@@ -2968,13 +3064,13 @@ impl Workspace {
 
                 vec![
                     menu_item("New")
-                        .shortcut(shortcuts::new_project())
+                        .shortcut_opt(actions.shortcut(keybindings::FILE_NEW))
                         .action(move || {
                             ws_new.new_project();
                         })
                         .into(),
                     menu_item("Open\u{2026}")
-                        .shortcut(shortcuts::open_project())
+                        .shortcut_opt(actions.shortcut(keybindings::FILE_OPEN))
                         .action(move || {
                             ws_open.open_project();
                         })
@@ -2982,13 +3078,13 @@ impl Workspace {
                     menu_item("Open Recent").submenu(recent_entries).into(),
                     menu_separator(),
                     menu_item("Save")
-                        .shortcut(shortcuts::save())
+                        .shortcut_opt(actions.shortcut(keybindings::FILE_SAVE))
                         .action(move || {
                             ws_save.save();
                         })
                         .into(),
                     menu_item("Save As\u{2026}")
-                        .shortcut(shortcuts::save_as())
+                        .shortcut_opt(actions.shortcut(keybindings::FILE_SAVE_AS))
                         .action(move || {
                             ws_save_as.save_as();
                         })
@@ -3046,7 +3142,7 @@ impl Workspace {
                     },
                     menu_separator(),
                     menu_item("Export\u{2026}")
-                        .shortcut(shortcuts::export())
+                        .shortcut_opt(actions.shortcut(keybindings::FILE_EXPORT))
                         .action(move || ws_export.open_export())
                         .into(),
                 ]
@@ -3064,49 +3160,49 @@ impl Workspace {
                 let canvas_del = self.canvas.clone();
                 vec![
                     menu_item("Undo")
-                        .shortcut(shortcuts::undo())
+                        .shortcut_opt(actions.shortcut(keybindings::EDIT_UNDO))
                         .disabled(!can_undo)
                         .action(move || ws_undo.undo())
                         .into(),
                     menu_item("Redo")
-                        .shortcut(shortcuts::redo())
+                        .shortcut_opt(actions.shortcut(keybindings::EDIT_REDO))
                         .disabled(!can_redo)
                         .action(move || ws_redo.redo())
                         .into(),
                     menu_separator(),
                     menu_item("Cut")
-                        .shortcut(shortcuts::cut())
+                        .shortcut_opt(actions.shortcut(keybindings::EDIT_CUT))
                         .disabled(!has_selection)
                         .action(move || canvas_cut.cut_selected())
                         .into(),
                     menu_item("Copy")
-                        .shortcut(shortcuts::copy())
+                        .shortcut_opt(actions.shortcut(keybindings::EDIT_COPY))
                         .disabled(!has_selection)
                         .action(move || canvas_copy.copy_selected())
                         .into(),
                     menu_item("Paste")
-                        .shortcut(shortcuts::paste())
+                        .shortcut_opt(actions.shortcut(keybindings::EDIT_PASTE))
                         .disabled(!has_clipboard)
                         .action(move || canvas_paste.paste())
                         .into(),
                     menu_item("Duplicate")
-                        .shortcut(shortcuts::duplicate())
+                        .shortcut_opt(actions.shortcut(keybindings::EDIT_DUPLICATE))
                         .disabled(!has_selection)
                         .action(move || canvas_dup.duplicate_selected())
                         .into(),
                     menu_item("Delete")
-                        .shortcut(shortcuts::delete_selected())
+                        .shortcut_opt(actions.shortcut(keybindings::EDIT_DELETE))
                         .disabled(!has_selection)
                         .action(move || canvas_del.delete_selected())
                         .into(),
                     menu_separator(),
                     menu_item("Find\u{2026}")
-                        .shortcut(shortcuts::search_project())
+                        .shortcut_opt(actions.shortcut(keybindings::CANVAS_SEARCH))
                         .action(move || ws_find.open_search())
                         .into(),
                     menu_separator(),
                     menu_item("Preferences\u{2026}")
-                        .shortcut(shortcuts::preferences())
+                        .shortcut_opt(actions.shortcut(keybindings::APP_PREFERENCES))
                         .action({
                             let visible = self.prefs.visible.clone();
                             move || visible.set(true)
@@ -3150,34 +3246,34 @@ impl Workspace {
                         .into(),
                     menu_separator(),
                     menu_item("Live Preview")
-                        .shortcut(shortcuts::preview())
+                        .shortcut_opt(actions.shortcut(keybindings::CANVAS_PREVIEW))
                         .action(move || ws_preview.toggle_preview())
                         .into(),
                     menu_separator(),
                     menu_item("Zoom In")
-                        .shortcut(shortcuts::zoom_in())
+                        .shortcut_opt(actions.shortcut(keybindings::VIEW_ZOOM_IN))
                         .disabled(not_screens)
                         .action(move || c_in.zoom_in())
                         .into(),
                     menu_item("Zoom Out")
-                        .shortcut(shortcuts::zoom_out())
+                        .shortcut_opt(actions.shortcut(keybindings::VIEW_ZOOM_OUT))
                         .disabled(not_screens)
                         .action(move || c_out.zoom_out())
                         .into(),
                     menu_separator(),
                     menu_item("Zoom to Fit")
-                        .shortcut(shortcuts::zoom_to_fit())
+                        .shortcut_opt(actions.shortcut(keybindings::VIEW_ZOOM_FIT))
                         .disabled(not_screens)
                         .action(move || c_fit.zoom_to_fit())
                         .into(),
                     menu_item("Zoom to Selection")
-                        .shortcut(shortcuts::zoom_to_selection())
+                        .shortcut_opt(actions.shortcut(keybindings::VIEW_ZOOM_SELECTION))
                         .disabled(not_screens || !has_selection)
                         .action(move || c_sel.zoom_to_selection())
                         .into(),
                     menu_separator(),
                     menu_item("Cycle Artboard Size Preset")
-                        .shortcut(shortcuts::cycle_artboard_preset())
+                        .shortcut_opt(actions.shortcut(keybindings::VIEW_CYCLE_ARTBOARD_PRESET))
                         .disabled(not_screens)
                         .action({
                             let c = self.canvas.clone();
@@ -3185,7 +3281,7 @@ impl Workspace {
                         })
                         .into(),
                     menu_item("Flip Artboard Orientation")
-                        .shortcut(shortcuts::flip_artboard_orientation())
+                        .shortcut_opt(actions.shortcut(keybindings::VIEW_FLIP_ARTBOARD_ORIENTATION))
                         .disabled(not_screens)
                         .action({
                             let c = self.canvas.clone();
@@ -3213,12 +3309,12 @@ impl Workspace {
                 };
                 vec![
                     menu_item(&toggle_label)
-                        .shortcut(shortcuts::view_guide())
+                        .shortcut_opt(actions.shortcut(keybindings::APP_VIEW_GUIDE))
                         .action(move || vg_toggle.toggle(active_mode))
                         .into(),
                     menu_separator(),
                     menu_item("Keyboard Shortcuts\u{2026}")
-                        .shortcut(shortcuts::keyboard_directory())
+                        .shortcut_opt(actions.shortcut(keybindings::APP_KEYBOARD_DIRECTORY))
                         .action(move || kbd.open())
                         .into(),
                 ]
@@ -3724,20 +3820,31 @@ impl Workspace {
             ToolbarItem::custom(wrapped)
         };
 
+        let actions = &self.keyboard_directory.actions;
+        let _ = actions.revision().get();
+
         let cursor_source = toolbar_icons.cursor;
         let hand_source = toolbar_icons.hand;
+
+        let select_tip = keybindings::tooltip_with_shortcut(
+            "Selection tool",
+            actions,
+            keybindings::TOOLS_SELECT,
+        );
+        let hand_tip =
+            keybindings::tooltip_with_shortcut("Hand tool", actions, keybindings::TOOLS_HAND);
 
         let select_btn = tool_btn(
             cursor_source,
             "Selection tool",
-            "Selection tool (V)",
+            &select_tip,
             active_mode == ToolMode::Select,
             ToolMode::Select,
         );
         let pan_btn = tool_btn(
             hand_source,
             "Hand tool",
-            "Hand tool (H)",
+            &hand_tip,
             active_mode == ToolMode::Pan,
             ToolMode::Pan,
         );
@@ -3853,23 +3960,32 @@ impl Workspace {
                     let canvas = self.canvas.clone();
                     move || canvas.zoom_in()
                 })
-                .with_tooltip(format!("Zoom in ({})", shortcuts::zoom_in().display())),
+                .with_tooltip(keybindings::tooltip_with_shortcut(
+                    "Zoom in",
+                    actions,
+                    keybindings::VIEW_ZOOM_IN,
+                )),
             );
             items.push(
                 ToolbarItem::icon(wi.zoom_out, "Zoom out", {
                     let canvas = self.canvas.clone();
                     move || canvas.zoom_out()
                 })
-                .with_tooltip(format!("Zoom out ({})", shortcuts::zoom_out().display())),
+                .with_tooltip(keybindings::tooltip_with_shortcut(
+                    "Zoom out",
+                    actions,
+                    keybindings::VIEW_ZOOM_OUT,
+                )),
             );
             items.push(
                 ToolbarItem::icon(wi.fullscreen, "Zoom to fit", {
                     let canvas = self.canvas.clone();
                     move || canvas.zoom_to_fit()
                 })
-                .with_tooltip(format!(
-                    "Zoom to fit ({})",
-                    shortcuts::zoom_to_fit().display()
+                .with_tooltip(keybindings::tooltip_with_shortcut(
+                    "Zoom to fit",
+                    actions,
+                    keybindings::VIEW_ZOOM_FIT,
                 )),
             );
             items.push(
@@ -3877,9 +3993,10 @@ impl Workspace {
                     let canvas = self.canvas.clone();
                     move || canvas.zoom_to_selection()
                 })
-                .with_tooltip(format!(
-                    "Zoom to selection ({})",
-                    shortcuts::zoom_to_selection().display()
+                .with_tooltip(keybindings::tooltip_with_shortcut(
+                    "Zoom to selection",
+                    actions,
+                    keybindings::VIEW_ZOOM_SELECTION,
                 )),
             );
         }
@@ -3907,22 +4024,27 @@ impl Workspace {
             items.push(align_btn(
                 ti.align_left,
                 "Align left",
-                &format!("Align left ({})", shortcuts::align_left().display()),
+                &keybindings::tooltip_with_shortcut("Align left", actions, keybindings::ALIGN_LEFT),
                 AlignAction::Left,
             ));
             items.push(align_btn(
                 ti.align_center_h,
                 "Align center horizontal",
-                &format!(
-                    "Align center ({})",
-                    shortcuts::center_horizontally().display()
+                &keybindings::tooltip_with_shortcut(
+                    "Align center",
+                    actions,
+                    keybindings::ALIGN_CENTER_H,
                 ),
                 AlignAction::CenterH,
             ));
             items.push(align_btn(
                 ti.align_right,
                 "Align right",
-                &format!("Align right ({})", shortcuts::align_right().display()),
+                &keybindings::tooltip_with_shortcut(
+                    "Align right",
+                    actions,
+                    keybindings::ALIGN_RIGHT,
+                ),
                 AlignAction::Right,
             ));
 
@@ -3931,22 +4053,27 @@ impl Workspace {
             items.push(align_btn(
                 ti.align_top,
                 "Align top",
-                &format!("Align top ({})", shortcuts::align_top().display()),
+                &keybindings::tooltip_with_shortcut("Align top", actions, keybindings::ALIGN_TOP),
                 AlignAction::Top,
             ));
             items.push(align_btn(
                 ti.align_center_v,
                 "Align center vertical",
-                &format!(
-                    "Align middle ({})",
-                    shortcuts::center_vertically().display()
+                &keybindings::tooltip_with_shortcut(
+                    "Align middle",
+                    actions,
+                    keybindings::ALIGN_CENTER_V,
                 ),
                 AlignAction::CenterV,
             ));
             items.push(align_btn(
                 ti.align_bottom,
                 "Align bottom",
-                &format!("Align bottom ({})", shortcuts::align_bottom().display()),
+                &keybindings::tooltip_with_shortcut(
+                    "Align bottom",
+                    actions,
+                    keybindings::ALIGN_BOTTOM,
+                ),
                 AlignAction::Bottom,
             ));
 
