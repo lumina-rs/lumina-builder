@@ -8,6 +8,15 @@ repository = "https://github.com/lumina-rs/lumina-builder"
 keywords = ["ui", "gui", "lumina", "builder", "visual-editor"]
 categories = ["gui", "graphics", "development-tools"]
 rust-version = "1.94"
+# Keep internal config, CI, agent instructions, and local docs out of the
+# published crates.io tarball.
+exclude = [
+    ".cargo/",
+    ".github/",
+    "AGENTS.md",
+    "deny.toml",
+    "docs/",
+]
 
 [[bin]]
 name = "lumina-builder"
