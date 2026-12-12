@@ -4742,7 +4742,7 @@ fn build_selection_badges(
         usize::from(has_states) + usize::from(has_tooltip) + usize::from(has_validation);
     let rep_pill_w = repeater_count.map_or(0.0, |n| {
         let digits = n.to_string().len() as f32;
-        (16.0 + digits * 7.0).max(26.0)
+        (14.0 + digits * 7.0).max(24.0)
     });
     let total_pills = icon_count + usize::from(repeater_count.is_some());
     let strip_w = icon_count as f32 * BADGE_SIZE
@@ -4779,20 +4779,26 @@ fn build_selection_badges(
                 .key(key)
                 .style(
                     Style::new()
-                        .height(BADGE_SIZE)
-                        .padding_vh(Space::Px(0.0), Space::Px(5.0))
+                        .size(rep_pill_w, BADGE_SIZE)
                         .background(SELECTION_COLOR)
                         .corner_radius(Radius::Px(4.0))
-                        .row()
-                        .align(lumina::AlignItems::Center)
-                        .justify(lumina::JustifyContent::Center)
+                        .center()
                         .pointer_events_none(),
                 )
                 .child(
-                    label(format!("\u{00D7}{count}"))
+                    View::new()
+                        .text(format!("\u{00D7}{count}"))
                         .font_size(10.0)
-                        .color(Color::WHITE)
-                        .build(),
+                        .text_weight(FontWeight::SemiBold)
+                        .line_height(12.0)
+                        .text_align(lumina::TextAlign::Center)
+                        .style(
+                            Style::new()
+                                .width(rep_pill_w)
+                                .height(12.0)
+                                .text_color(Color::WHITE)
+                                .pointer_events_none(),
+                        ),
                 ),
         );
     }
@@ -7152,12 +7158,14 @@ mod tests {
         let layer = tree
             .overlay(SELECTION_OVERLAY_KEY)
             .expect("selection overlay");
+        let badge_id = layer
+            .tree
+            .find_view_by_key("selection-badge-repeater")
+            .expect("selecting a repeater container must render its ×N badge");
+        let badge_bounds = layer.tree.get_bounds(badge_id).expect("badge bounds");
         assert!(
-            layer
-                .tree
-                .find_view_by_key("selection-badge-repeater")
-                .is_some(),
-            "selecting a repeater container must render its ×N badge"
+            badge_bounds.width >= 20.0 && badge_bounds.height >= 16.0,
+            "repeater pill must have explicit width to contain ×N text, got {badge_bounds:?}"
         );
     }
 }
