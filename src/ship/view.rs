@@ -58,8 +58,8 @@ use crate::assets::{
 use crate::edit;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::export::{
-    append_missing_handler_stubs, crate_slug, generate_with_assets, needs_overwrite_confirmation,
-    repair_broken_sibling_paths, write_to_dir,
+    append_missing_handler_stubs, crate_slug, ensure_custom_theme_serde_feature,
+    generate_with_assets, needs_overwrite_confirmation, repair_broken_sibling_paths, write_to_dir,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ship::config::{
@@ -2346,6 +2346,16 @@ impl DistributeViewState {
         // is not beside the Lumina checkouts, repair those two dependency paths
         // automatically before launching `cargo-ship`.
         let _ = repair_broken_sibling_paths(&dir);
+        // If the project switched from a built-in theme to a custom theme on
+        // re-export, enable `lumina-ui`'s `serde` feature in the preserved
+        // `Cargo.toml` so `CustomTheme` resolves without clobbering user edits.
+        if let Ok(true) = ensure_custom_theme_serde_feature(&dir, &generated) {
+            self.toasts.show(
+                toast("Enabled lumina-ui serde feature in Cargo.toml for custom theme")
+                    .variant(ToastVariant::Info),
+                Duration::from_secs(4),
+            );
+        }
         // Append stub functions for any newly added events missing from a
         // preserved `src/app.rs` so incremental re-shipping compiles cleanly
         // without overwriting user handler code.

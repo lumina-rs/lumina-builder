@@ -258,6 +258,502 @@ pub fn repair_broken_sibling_paths(dir: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
+/// Inspects a parsed `Cargo.toml` for a `[dependencies]` entry targeting
+/// `lumina-ui` (either directly or renamed via `package = "lumina-ui"`).
+///
+/// Returns `Some((dep_key, has_serde))` when found, or `None` if `cargo_toml`
+/// is not valid TOML or declares no `lumina-ui` dependency.
+#[cfg(not(target_arch = "wasm32"))]
+fn inspect_lumina_ui_dep(cargo_toml: &str) -> Option<(String, bool)> {
+    let doc: toml::Value = toml::from_str(cargo_toml).ok()?;
+    let deps = doc.get("dependencies")?.as_table()?;
+    let (key, val) = if let Some(val) = deps.get("lumina-ui") {
+        ("lumina-ui".to_string(), val)
+    } else {
+        deps.iter()
+            .find(|(_, v)| {
+                v.as_table()
+                    .and_then(|t| t.get("package"))
+                    .and_then(|p| p.as_str())
+                    == Some("lumina-ui")
+            })
+            .map(|(k, v)| (k.clone(), v))?
+    };
+    let has_serde = val
+        .as_table()
+        .and_then(|t| t.get("features"))
+        .and_then(|f| f.as_array())
+        .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some("serde")));
+    Some((key, has_serde))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn split_line_eol(line: &str) -> (&str, &str) {
+    if let Some(body) = line.strip_suffix("\r\n") {
+        (body, "\r\n")
+    } else if let Some(body) = line.strip_suffix('\n') {
+        (body, "\n")
+    } else {
+        (line, "")
+    }
+}
+
+/// Splits a single TOML line (without trailing newline) into `(code, comment)`
+/// at the first `#` outside single- or double-quoted strings.
+#[cfg(not(target_arch = "wasm32"))]
+fn split_toml_comment(line: &str) -> (&str, &str) {
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+        } else {
+            match ch {
+                '"' => in_double = true,
+                '\'' => in_single = true,
+                '#' => return (&line[..idx], &line[idx..]),
+                _ => {}
+            }
+        }
+    }
+    (line, "")
+}
+
+/// Parses a TOML `[section.header]` line, returning normalized dot-separated
+/// segment names (or `Some(String::new())` for `[[array.tables]]` so callers
+/// know the preceding table section ended).
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_toml_section_header(code: &str) -> Option<String> {
+    let trimmed = code.trim();
+    if trimmed.starts_with("[[") && trimmed.ends_with("]]") {
+        return Some(String::new());
+    }
+    let inner = trimmed.strip_prefix('[')?.strip_suffix(']')?.trim();
+    if inner.is_empty() {
+        return None;
+    }
+    let normalized = inner
+        .split('.')
+        .map(|seg| {
+            let s = seg.trim();
+            s.strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .or_else(|| s.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+                .unwrap_or(s)
+        })
+        .collect::<Vec<_>>()
+        .join(".");
+    Some(normalized)
+}
+
+/// Strips optional surrounding `"` or `'` quotes from a TOML bare/quoted key.
+#[cfg(not(target_arch = "wasm32"))]
+fn unquote_toml_key(key: &str) -> &str {
+    let s = key.trim();
+    s.strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| s.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+        .unwrap_or(s)
+}
+
+/// Finds the byte index of the matching closing delimiter (`]` or `}`) for an
+/// opening delimiter at byte index `open_idx` (respecting TOML string quotes).
+#[cfg(not(target_arch = "wasm32"))]
+fn find_matching_delim(s: &str, open_idx: usize, open: char, close: char) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    for (rel, ch) in s[open_idx..].char_indices() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+        } else {
+            match ch {
+                '"' => in_double = true,
+                '\'' => in_single = true,
+                c if c == open => depth += 1,
+                c if c == close => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return Some(open_idx + rel);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// Appends `"serde"` to a single-line TOML array literal `[...]`.
+#[cfg(not(target_arch = "wasm32"))]
+fn append_serde_to_inline_array(array_src: &str) -> Option<String> {
+    let inner = array_src.strip_prefix('[')?.strip_suffix(']')?;
+    if inner.trim().is_empty() {
+        return Some("[\"serde\"]".to_string());
+    }
+    let trimmed_end = inner.trim_end();
+    let insert_at = trimmed_end.len();
+    let suffix = &inner[insert_at..];
+    let addition = if trimmed_end.ends_with(',') {
+        " \"serde\""
+    } else {
+        ", \"serde\""
+    };
+    Some(format!("[{trimmed_end}{addition}{suffix}]"))
+}
+
+/// Adds `"serde"` to a single-line TOML inline table `{ ... }` (either by
+/// appending to an existing `features = [...]` entry or adding
+/// `features = ["serde"]`).
+#[cfg(not(target_arch = "wasm32"))]
+fn add_serde_to_inline_table(table_src: &str) -> Option<String> {
+    let inner = table_src.strip_prefix('{')?.strip_suffix('}')?;
+
+    // Scan top-level key/value entries inside `{ ... }` for an existing `features` key.
+    let mut start = 0usize;
+    let mut depth_brace = 0usize;
+    let mut depth_bracket = 0usize;
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for (idx, ch) in inner.char_indices() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+        } else {
+            match ch {
+                '"' => in_double = true,
+                '\'' => in_single = true,
+                '{' => depth_brace += 1,
+                '}' => depth_brace = depth_brace.saturating_sub(1),
+                '[' => depth_bracket += 1,
+                ']' => depth_bracket = depth_bracket.saturating_sub(1),
+                ',' if depth_brace == 0 && depth_bracket == 0 => {
+                    spans.push((start, idx));
+                    start = idx + 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    spans.push((start, inner.len()));
+
+    for (seg_start, seg_end) in spans {
+        let seg = &inner[seg_start..seg_end];
+        let Some(eq_rel) = seg.find('=') else {
+            continue;
+        };
+        if unquote_toml_key(&seg[..eq_rel]) == "features" {
+            let rhs_start = seg_start + eq_rel + 1;
+            let rhs = &inner[rhs_start..seg_end];
+            let arr_rel = rhs.find('[')?;
+            let arr_start = rhs_start + arr_rel;
+            let arr_end = find_matching_delim(inner, arr_start, '[', ']')?;
+            let new_arr = append_serde_to_inline_array(&inner[arr_start..=arr_end])?;
+            let mut rebuilt = String::with_capacity(inner.len() + 12);
+            rebuilt.push('{');
+            rebuilt.push_str(&inner[..arr_start]);
+            rebuilt.push_str(&new_arr);
+            rebuilt.push_str(&inner[arr_end + 1..]);
+            rebuilt.push('}');
+            return Some(rebuilt);
+        }
+    }
+
+    if inner.trim().is_empty() {
+        return Some("{ features = [\"serde\"] }".to_string());
+    }
+    let trimmed_end = inner.trim_end();
+    let suffix = &inner[trimmed_end.len()..];
+    let addition = if trimmed_end.ends_with(',') {
+        " features = [\"serde\"]"
+    } else {
+        ", features = [\"serde\"]"
+    };
+    Some(format!("{{{trimmed_end}{addition}{suffix}}}"))
+}
+
+/// Surgically enables the `"serde"` feature on `lumina-ui` in an existing
+/// `Cargo.toml` string while preserving all user comments, ordering, and other
+/// dependencies. Returns `None` if `"serde"` is already enabled, `lumina-ui` is
+/// absent, or the edit cannot be validated by the TOML parser.
+#[cfg(not(target_arch = "wasm32"))]
+fn enable_lumina_ui_serde_feature(cargo_toml: &str) -> Option<String> {
+    let (dep_key, has_serde) = inspect_lumina_ui_dep(cargo_toml)?;
+    if has_serde {
+        return None;
+    }
+
+    let mut lines: Vec<String> = cargo_toml
+        .split_inclusive('\n')
+        .map(str::to_string)
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+
+    let dep_table_section = format!("dependencies.{dep_key}");
+    let mut current_section: Option<String> = None;
+    let mut edited = false;
+
+    // Track dotted `lumina-ui.*` lines under `[dependencies]` and table lines
+    // under `[dependencies.lumina-ui]` in case no `features` line exists yet.
+    let mut last_dotted_dep_line: Option<usize> = None;
+    let mut table_section_range: Option<(usize, usize)> = None;
+
+    for idx in 0..lines.len() {
+        let (body, eol) = split_line_eol(&lines[idx]);
+        let (code, comment) = split_toml_comment(body);
+
+        if let Some(sec) = parse_toml_section_header(code) {
+            if current_section.as_deref() == Some(dep_table_section.as_str())
+                && let Some((start, _)) = table_section_range
+            {
+                table_section_range = Some((start, idx));
+            }
+            if sec == dep_table_section {
+                table_section_range = Some((idx + 1, lines.len()));
+            }
+            current_section = Some(sec);
+            continue;
+        }
+
+        if current_section.as_deref() != Some("dependencies") {
+            continue;
+        }
+
+        let Some(eq_pos) = code.find('=') else {
+            continue;
+        };
+        let lhs = code[..eq_pos].trim();
+        let rhs_raw = &code[eq_pos + 1..];
+        let rhs_trimmed = rhs_raw.trim();
+
+        // Direct assignment: `lumina-ui = ...`
+        if unquote_toml_key(lhs) == dep_key {
+            let leading_ws = &rhs_raw[..rhs_raw.len() - rhs_raw.trim_start().len()];
+            let trailing_ws = &rhs_raw[rhs_raw.trim_end().len()..];
+            let replacement = if (rhs_trimmed.starts_with('"') && rhs_trimmed.ends_with('"'))
+                || (rhs_trimmed.starts_with('\'') && rhs_trimmed.ends_with('\''))
+            {
+                Some(format!(
+                    "{{ version = {rhs_trimmed}, features = [\"serde\"] }}"
+                ))
+            } else if rhs_trimmed.starts_with('{') && rhs_trimmed.ends_with('}') {
+                add_serde_to_inline_table(rhs_trimmed)
+            } else {
+                None
+            };
+
+            if let Some(new_rhs) = replacement {
+                lines[idx] = format!(
+                    "{}={leading_ws}{new_rhs}{trailing_ws}{comment}{eol}",
+                    &code[..eq_pos]
+                );
+                edited = true;
+                break;
+            }
+        }
+
+        // Dotted assignment under `[dependencies]`: `lumina-ui.path = ...` / `lumina-ui.features = [...]`
+        if let Some((first_seg, rest_seg)) = lhs.split_once('.')
+            && unquote_toml_key(first_seg) == dep_key
+        {
+            last_dotted_dep_line = Some(idx);
+            if unquote_toml_key(rest_seg) == "features"
+                && rhs_trimmed.starts_with('[')
+                && rhs_trimmed.ends_with(']')
+                && let Some(new_arr) = append_serde_to_inline_array(rhs_trimmed)
+            {
+                let leading_ws = &rhs_raw[..rhs_raw.len() - rhs_raw.trim_start().len()];
+                let trailing_ws = &rhs_raw[rhs_raw.trim_end().len()..];
+                lines[idx] = format!(
+                    "{}={leading_ws}{new_arr}{trailing_ws}{comment}{eol}",
+                    &code[..eq_pos]
+                );
+                edited = true;
+                break;
+            }
+        }
+    }
+
+    // If `[dependencies]` used dotted `lumina-ui.*` keys without `features`, add one.
+    if !edited && let Some(last_idx) = last_dotted_dep_line {
+        let eol = if cargo_toml.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        if !lines[last_idx].ends_with('\n') {
+            lines[last_idx].push_str(eol);
+        }
+        lines.insert(
+            last_idx + 1,
+            format!("{dep_key}.features = [\"serde\"]{eol}"),
+        );
+        edited = true;
+    }
+
+    // Handle `[dependencies.lumina-ui]` table form.
+    if !edited && let Some((sec_start, sec_end)) = table_section_range {
+        let mut features_multiline_start: Option<usize> = None;
+        for (idx, line) in lines.iter_mut().enumerate().take(sec_end).skip(sec_start) {
+            let (body, eol) = split_line_eol(line);
+            let (code, comment) = split_toml_comment(body);
+            if let Some(eq_pos) = code.find('=')
+                && unquote_toml_key(&code[..eq_pos]) == "features"
+            {
+                let rhs_raw = &code[eq_pos + 1..];
+                let rhs_trimmed = rhs_raw.trim();
+                if rhs_trimmed.starts_with('[') && rhs_trimmed.ends_with(']') {
+                    if let Some(new_arr) = append_serde_to_inline_array(rhs_trimmed) {
+                        let leading_ws = &rhs_raw[..rhs_raw.len() - rhs_raw.trim_start().len()];
+                        let trailing_ws = &rhs_raw[rhs_raw.trim_end().len()..];
+                        *line = format!(
+                            "{}={leading_ws}{new_arr}{trailing_ws}{comment}{eol}",
+                            &code[..eq_pos]
+                        );
+                        edited = true;
+                        break;
+                    }
+                } else if rhs_trimmed.starts_with('[') {
+                    features_multiline_start = Some(idx);
+                    break;
+                }
+            }
+        }
+
+        if !edited && let Some(ml_start) = features_multiline_start {
+            let eol = if cargo_toml.contains("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            for idx in (ml_start + 1)..sec_end {
+                let indent = {
+                    let (body, _) = split_line_eol(&lines[idx]);
+                    let (code, _) = split_toml_comment(body);
+                    code.find(']').map(|close_pos| {
+                        if close_pos > 0 {
+                            format!("{}    ", code[..close_pos].trim_end())
+                        } else {
+                            "    ".to_string()
+                        }
+                    })
+                };
+                if let Some(indent) = indent {
+                    // Ensure the preceding non-blank element line ends with a comma.
+                    for prev in (ml_start..idx).rev() {
+                        let (p_body, p_eol) = split_line_eol(&lines[prev]);
+                        let (p_code, p_comment) = split_toml_comment(p_body);
+                        let p_trim = p_code.trim_end();
+                        if p_trim.is_empty() || p_trim.ends_with('[') {
+                            continue;
+                        }
+                        if !p_trim.ends_with(',') {
+                            let trailing = &p_code[p_trim.len()..];
+                            lines[prev] = format!("{p_trim},{trailing}{p_comment}{p_eol}");
+                        }
+                        break;
+                    }
+                    lines.insert(idx, format!("{indent}\"serde\",{eol}"));
+                    edited = true;
+                    break;
+                }
+            }
+        }
+
+        if !edited {
+            let eol = if cargo_toml.contains("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            let mut insert_at = sec_end;
+            while insert_at > sec_start && lines[insert_at - 1].trim().is_empty() {
+                insert_at -= 1;
+            }
+            if insert_at > 0 && !lines[insert_at - 1].ends_with('\n') {
+                lines[insert_at - 1].push_str(eol);
+            }
+            lines.insert(insert_at, format!("features = [\"serde\"]{eol}"));
+            edited = true;
+        }
+    }
+
+    if !edited {
+        return None;
+    }
+
+    let updated: String = lines.concat();
+    match inspect_lumina_ui_dep(&updated) {
+        Some((_, true)) => Some(updated),
+        _ => None,
+    }
+}
+
+/// Ensures an existing preserved `Cargo.toml` enables `lumina-ui`'s `"serde"`
+/// feature whenever the exported crate uses a custom theme (`CustomTheme`).
+///
+/// Re-exporting a project that previously used a built-in theme overwrites
+/// `src/main.rs` with `CustomTheme::from_toml`/`from_json` while preserving
+/// `Cargo.toml`. Because `lumina_ui::CustomTheme` is gated behind the `serde`
+/// feature, enabling `"serde"` in place keeps re-exports and Distribute builds
+/// compiling cleanly without clobbering user edits to `Cargo.toml`.
+///
+/// Returns `Ok(true)` if `Cargo.toml` was updated.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn ensure_custom_theme_serde_feature(
+    dir: &Path,
+    generated: &GeneratedProject,
+) -> std::io::Result<bool> {
+    if generated.theme_file.is_none() {
+        return Ok(false);
+    }
+    let cargo_path = dir.join("Cargo.toml");
+    if !cargo_path.is_file() {
+        return Ok(false);
+    }
+    let existing = std::fs::read_to_string(&cargo_path)?;
+    let Some(updated) = enable_lumina_ui_serde_feature(&existing) else {
+        return Ok(false);
+    };
+    std::fs::write(&cargo_path, updated)?;
+    Ok(true)
+}
+
 /// Returns `true` when `source` already declares a function named `fn_name`
 /// (ignoring `//` line comments).
 #[cfg(not(target_arch = "wasm32"))]
@@ -1583,6 +2079,126 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn enable_lumina_ui_serde_feature_handles_common_cargo_toml_forms() {
+        // 1. Default exported inline table without features, preserving comments.
+        let basic = "[package]\nname = \"taskflow\"\nversion = \"0.1.0\"\n\n[dependencies]\n# keep me\nlumina = { package = \"lumina-engine\", path = \"../../workspace/lumina\" }\nlumina-ui = { path = \"../../workspace/lumina-ui\" } # local checkout\n";
+        let updated = enable_lumina_ui_serde_feature(basic).expect("adds serde feature");
+        assert!(updated.contains(
+            "lumina-ui = { path = \"../../workspace/lumina-ui\", features = [\"serde\"] } # local checkout"
+        ));
+        assert!(updated.contains("# keep me"));
+        assert_eq!(enable_lumina_ui_serde_feature(&updated), None);
+
+        // 2. Inline table with existing features (non-empty and empty).
+        let with_other =
+            "[dependencies]\nlumina-ui = { path = \"../lumina-ui\", features = [\"devtools\"] }\n";
+        let updated = enable_lumina_ui_serde_feature(with_other).expect("appends serde");
+        assert!(updated.contains(
+            "lumina-ui = { path = \"../lumina-ui\", features = [\"devtools\", \"serde\"] }"
+        ));
+
+        let with_empty = "[dependencies]\nlumina-ui = { path = \"../lumina-ui\", features = [] }\n";
+        let updated = enable_lumina_ui_serde_feature(with_empty).expect("fills empty features");
+        assert!(
+            updated.contains("lumina-ui = { path = \"../lumina-ui\", features = [\"serde\"] }")
+        );
+
+        // Already has serde -> no-op.
+        let already = "[dependencies]\nlumina-ui = { path = \"../lumina-ui\", features = [\"devtools\", \"serde\"] }\n";
+        assert_eq!(enable_lumina_ui_serde_feature(already), None);
+
+        // 3. Simple version string.
+        let version_str = "[dependencies]\nlumina-ui = \"0.1\" # crates.io\n";
+        let updated = enable_lumina_ui_serde_feature(version_str).expect("converts to table");
+        assert!(
+            updated
+                .contains("lumina-ui = { version = \"0.1\", features = [\"serde\"] } # crates.io")
+        );
+
+        // 4. Dotted key syntax under [dependencies].
+        let dotted = "[dependencies]\nlumina-ui.path = \"../lumina-ui\"\n";
+        let updated = enable_lumina_ui_serde_feature(dotted).expect("adds dotted features");
+        assert!(updated.contains("lumina-ui.features = [\"serde\"]"));
+
+        // 5. Table header [dependencies.lumina-ui] without features, single-line, and multi-line.
+        let table_no_feat = "[dependencies.lumina-ui]\npath = \"../lumina-ui\"\n\n[profile.release]\nlto = \"fat\"\n";
+        let updated = enable_lumina_ui_serde_feature(table_no_feat).expect("adds table features");
+        assert!(
+            updated
+                .contains("path = \"../lumina-ui\"\nfeatures = [\"serde\"]\n\n[profile.release]")
+        );
+
+        let table_multiline = "[dependencies.lumina-ui]\npath = \"../lumina-ui\"\nfeatures = [\n    \"devtools\"\n]\n";
+        let updated =
+            enable_lumina_ui_serde_feature(table_multiline).expect("appends to multiline features");
+        assert!(updated.contains("\"devtools\",\n    \"serde\",\n]"));
+
+        // 6. Renamed package (`package = "lumina-ui"`).
+        let renamed = "[dependencies]\nui = { package = \"lumina-ui\", path = \"../lumina-ui\" }\n";
+        let updated = enable_lumina_ui_serde_feature(renamed).expect("updates renamed dep");
+        assert!(updated.contains(
+            "ui = { package = \"lumina-ui\", path = \"../lumina-ui\", features = [\"serde\"] }"
+        ));
+
+        // 7. Ignores [dev-dependencies] when [dependencies] has no lumina-ui.
+        let dev_only = "[dev-dependencies]\nlumina-ui = { path = \"../lumina-ui\" }\n";
+        assert_eq!(enable_lumina_ui_serde_feature(dev_only), None);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ensure_custom_theme_serde_feature_upgrades_preserved_cargo_toml() {
+        use crate::description::{AppTheme, ProjectCustomTheme, ThemeFileFormat};
+
+        let dir = std::env::temp_dir().join(format!(
+            "lumina-builder-serde-upgrade-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // First export with built-in theme (no `serde` feature on `lumina-ui`).
+        let mut project = minimal_project();
+        let builtin_gen = generate(&project).unwrap();
+        write_to_dir(&dir, &builtin_gen).unwrap();
+        assert!(!ensure_custom_theme_serde_feature(&dir, &builtin_gen).unwrap());
+
+        let cargo_path = dir.join("Cargo.toml");
+        let mut custom_cargo = std::fs::read_to_string(&cargo_path).unwrap();
+        custom_cargo.push_str("\n# user comment must survive\n");
+        std::fs::write(&cargo_path, &custom_cargo).unwrap();
+
+        // Switch project to a custom theme and re-export.
+        project.app_theme = AppTheme::Custom;
+        project.custom_theme = Some(ProjectCustomTheme {
+            name: "Custom Frosted".to_string(),
+            format: ThemeFileFormat::Toml,
+            source:
+                "name = \"Custom Frosted\"\nbase = \"frosted\"\n[colors]\nprimary = \"#4F46E5\"\n"
+                    .to_string(),
+            dark_source: None,
+        });
+        let custom_gen = generate(&project).unwrap();
+        let report = write_to_dir(&dir, &custom_gen).unwrap();
+        assert_eq!(
+            report.action_for("Cargo.toml"),
+            Some(FileWriteAction::Preserved)
+        );
+        assert_eq!(std::fs::read_to_string(&cargo_path).unwrap(), custom_cargo);
+
+        // Upgrading Cargo.toml adds `features = ["serde"]` while keeping user comments.
+        assert!(ensure_custom_theme_serde_feature(&dir, &custom_gen).unwrap());
+        let upgraded = std::fs::read_to_string(&cargo_path).unwrap();
+        assert!(upgraded.contains("features = [\"serde\"]"));
+        assert!(upgraded.contains("# user comment must survive"));
+
+        // Running a second time is a no-op.
+        assert!(!ensure_custom_theme_serde_feature(&dir, &custom_gen).unwrap());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn needs_overwrite_confirmation_flags_unrelated_non_empty_dirs() {
         let base = std::env::temp_dir().join(format!(
             "lumina-builder-confirm-test-{}",
@@ -1636,12 +2252,28 @@ mod tests {
             }
         }
 
+        let mut custom_theme_project = minimal_project();
+        custom_theme_project.metadata.name = "Custom Theme App".to_string();
+        custom_theme_project.app_theme = crate::description::AppTheme::Custom;
+        custom_theme_project.custom_theme = Some(crate::description::ProjectCustomTheme {
+            name: "Custom Frosted".to_string(),
+            format: crate::description::ThemeFileFormat::Toml,
+            source:
+                "name = \"Custom Frosted\"\nbase = \"frosted\"\n[colors]\nprimary = \"#4F46E5\"\n"
+                    .to_string(),
+            dark_source: Some(
+                "name = \"Custom Frosted\"\nbase = \"obsidian\"\n[colors]\nprimary = \"#818CF8\"\n"
+                    .to_string(),
+            ),
+        });
+
         let target_dir = stage.join("shared-target");
         for (label, project) in [
             ("fixture", fixture_project()),
             ("minimal", minimal_project()),
             ("reactions", reactions_project()),
             ("sample", crate::workspace::sample_project()),
+            ("custom-theme", custom_theme_project),
         ] {
             let generated = generate(&project).unwrap();
             let crate_dir = stage.join(&generated.crate_name);
@@ -1701,6 +2333,39 @@ mod tests {
             String::from_utf8_lossy(&recheck.stderr),
         );
 
+        // Verify switching an already-exported built-in-theme crate to a custom
+        // theme upgrades `Cargo.toml` with `lumina-ui`'s `serde` feature while
+        // preserving user comments, and compiles cleanly with `-D warnings`.
+        edited.app_theme = crate::description::AppTheme::Custom;
+        edited.custom_theme = Some(crate::description::ProjectCustomTheme {
+            name: "Custom Minimal".to_string(),
+            format: crate::description::ThemeFileFormat::Toml,
+            source:
+                "name = \"Custom Minimal\"\nbase = \"frosted\"\n[colors]\nprimary = \"#2563EB\"\n"
+                    .to_string(),
+            dark_source: None,
+        });
+        let custom_re_gen = generate(&edited).unwrap();
+        write_to_dir(&minimal_dir, &custom_re_gen).unwrap();
+        assert!(ensure_custom_theme_serde_feature(&minimal_dir, &custom_re_gen).unwrap());
+        let upgraded_cargo = std::fs::read_to_string(&cargo_path).unwrap();
+        assert!(upgraded_cargo.contains("# user comment preserved on re-export"));
+        assert!(upgraded_cargo.contains("features = [\"serde\"]"));
+
+        let custom_recheck = Command::new("cargo")
+            .arg("check")
+            .current_dir(&minimal_dir)
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .env("RUSTFLAGS", "-D warnings")
+            .output()
+            .expect("failed to invoke cargo on custom-theme re-export");
+        assert!(
+            custom_recheck.status.success(),
+            "custom-theme re-exported crate failed `cargo check`:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&custom_recheck.stdout),
+            String::from_utf8_lossy(&custom_recheck.stderr),
+        );
+
         let _ = std::fs::remove_dir_all(&stage);
     }
 
@@ -1724,12 +2389,28 @@ mod tests {
             }
         }
 
+        let mut custom_theme_project = minimal_project();
+        custom_theme_project.metadata.name = "Custom Theme App".to_string();
+        custom_theme_project.app_theme = crate::description::AppTheme::Custom;
+        custom_theme_project.custom_theme = Some(crate::description::ProjectCustomTheme {
+            name: "Custom Frosted".to_string(),
+            format: crate::description::ThemeFileFormat::Toml,
+            source:
+                "name = \"Custom Frosted\"\nbase = \"frosted\"\n[colors]\nprimary = \"#4F46E5\"\n"
+                    .to_string(),
+            dark_source: Some(
+                "name = \"Custom Frosted\"\nbase = \"obsidian\"\n[colors]\nprimary = \"#818CF8\"\n"
+                    .to_string(),
+            ),
+        });
+
         let target_dir = stage.join("shared-target");
         for (label, project) in [
             ("fixture", fixture_project()),
             ("minimal", minimal_project()),
             ("reactions", reactions_project()),
             ("sample", crate::workspace::sample_project()),
+            ("custom-theme", custom_theme_project),
         ] {
             let generated = generate(&project).unwrap();
             let crate_dir = stage.join(&generated.crate_name);

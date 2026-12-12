@@ -29,8 +29,8 @@ use lumina_ui::{Modal, ModalBackdrop, Radius, ScrollState};
 use crate::description::Project;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::export::{
-    ExportChange, ExportWriteReport, diff, needs_overwrite_confirmation, read_manifest,
-    write_to_dir,
+    ExportChange, ExportWriteReport, diff, ensure_custom_theme_serde_feature,
+    needs_overwrite_confirmation, read_manifest, write_to_dir,
 };
 use crate::export::{GeneratedProject, generate_with_assets};
 
@@ -53,6 +53,10 @@ pub struct ExportDialogState {
     /// Last successful write report (shown inline after clicking Export).
     #[cfg(not(target_arch = "wasm32"))]
     last_report: Signal<Option<ExportWriteReport>>,
+    /// Whether the last export enabled `lumina-ui`'s `serde` feature in a
+    /// preserved `Cargo.toml` for a custom theme.
+    #[cfg(not(target_arch = "wasm32"))]
+    last_cargo_serde_added: Signal<bool>,
     /// Last filesystem I/O error, if writing failed.
     #[cfg(not(target_arch = "wasm32"))]
     last_io_error: Signal<Option<String>>,
@@ -67,6 +71,8 @@ impl ExportDialogState {
             code_scroll: Signal::new(ScrollState::new()),
             #[cfg(not(target_arch = "wasm32"))]
             last_report: Signal::new(None),
+            #[cfg(not(target_arch = "wasm32"))]
+            last_cargo_serde_added: Signal::new(false),
             #[cfg(not(target_arch = "wasm32"))]
             last_io_error: Signal::new(None),
         }
@@ -83,6 +89,7 @@ impl ExportDialogState {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.last_report.set(None);
+            self.last_cargo_serde_added.set(false);
             self.last_io_error.set(None);
         }
         self.visible.set(true);
@@ -97,6 +104,7 @@ impl ExportDialogState {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.last_report.set(None);
+            self.last_cargo_serde_added.set(false);
             self.last_io_error.set(None);
         }
     }
@@ -515,6 +523,7 @@ fn build_dialog(
                     body_items.push(build_report_banner(
                         &report,
                         &generated.crate_name,
+                        state.last_cargo_serde_added.get(),
                         tc,
                         small,
                     ));
@@ -576,6 +585,7 @@ fn build_dialog(
         {
             let output_dir = state.output_dir.clone();
             let last_report = state.last_report.clone();
+            let last_cargo_serde_added = state.last_cargo_serde_added.clone();
             let last_io_error = state.last_io_error.clone();
             shell = shell.on_confirm(move || {
                 let dir = expand_tilde_path(&output_dir.get_untracked());
@@ -596,12 +606,16 @@ fn build_dialog(
                 }
                 match write_to_dir(&dir, &generated) {
                     Ok(report) => {
+                        let serde_added =
+                            ensure_custom_theme_serde_feature(&dir, &generated).unwrap_or(false);
                         on_exported(&dir.to_string_lossy());
                         last_io_error.set(None);
+                        last_cargo_serde_added.set(serde_added);
                         last_report.set(Some(report));
                     }
                     Err(e) => {
                         last_report.set(None);
+                        last_cargo_serde_added.set(false);
                         last_io_error.set(Some(e.to_string()));
                     }
                 }
@@ -651,6 +665,7 @@ fn file_status_pill(
 fn build_report_banner(
     report: &ExportWriteReport,
     crate_name: &str,
+    cargo_serde_added: bool,
     tc: &ThemeColors,
     small: lumina_ui::theme::TextMetrics,
 ) -> View {
@@ -690,6 +705,14 @@ fn build_report_banner(
             .color(tc.text_secondary)
             .build(),
     ];
+    if cargo_serde_added {
+        rows.push(
+            label("\u{2022} Enabled lumina-ui `serde` feature in Cargo.toml for custom theme.")
+                .typography(small)
+                .color(tc.text_secondary)
+                .build(),
+        );
+    }
     for change in report.changes.iter().take(4) {
         let color = if change.needs_action() {
             tc.warning
