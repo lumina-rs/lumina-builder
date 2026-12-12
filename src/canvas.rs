@@ -656,6 +656,11 @@ pub struct CanvasState {
 
     /// Last rendered focus overlay geometry for skipping redundant rebuilds.
     focus_overlay_cache: Rc<RefCell<Option<crate::focus_overlay::FocusOverlaySnapshot>>>,
+
+    /// Viewport-local rendered bounds of laid-out nodes on the active screen,
+    /// refreshed in `sync_selection_overlay` for true marquee intersection and
+    /// `zoom_to_selection`.
+    last_node_bounds: Rc<RefCell<std::collections::HashMap<String, Rect>>>,
 }
 
 impl CanvasState {
@@ -708,6 +713,7 @@ impl CanvasState {
             focus_overlay: Signal::new(false),
             focus_backtracks: Signal::new(0),
             focus_overlay_cache: Rc::new(RefCell::new(None)),
+            last_node_bounds: Rc::new(RefCell::new(std::collections::HashMap::new())),
         }
     }
 
@@ -3025,6 +3031,7 @@ impl CanvasState {
                 let active_screen = self.active_screen.clone();
                 let active_states = self.active_states.clone();
                 let pan_dragging = self.pan_dragging.clone();
+                let last_node_bounds = self.last_node_bounds.clone();
                 move |_event| {
                     // End pan-drag if active
                     if pan_dragging.get_untracked() {
@@ -3037,17 +3044,21 @@ impl CanvasState {
 
                     // Only trigger selection if the marquee rect is large enough
                     // (avoids accidental micro-drags acting as select-all).
-                    let [_, _, w, h] = m.rect();
-                    if w < 5.0 || h < 5.0 {
+                    let [mx, my, mw, mh] = m.rect();
+                    if mw < 5.0 || mh < 5.0 {
                         return EventResult::Propagate;
                     }
+                    let marquee_rect = Rect {
+                        x: mx,
+                        y: my,
+                        width: mw,
+                        height: mh,
+                    };
 
-                    // Without ViewTree bounds, select all visible non-locked nodes
-                    // in the active screen. Future: intersect marquee rect with
-                    // rendered node bounds via ViewTree::get_bounds().
                     let proj = project.get_untracked();
                     let idx = active_screen.get_untracked();
                     let active_states = active_states.get_untracked();
+                    let bounds_map = last_node_bounds.borrow();
                     if let Some(screen) = proj.screens.get(idx) {
                         let current_sel = selection.get_untracked();
                         let scope_root = current_sel
@@ -3058,11 +3069,22 @@ impl CanvasState {
                             .unwrap_or(&screen.root);
                         let mut ids = Vec::new();
                         collect_selectable_ids(scope_root, &active_states, &mut ids);
+                        let hits: Vec<String> = ids
+                            .into_iter()
+                            .filter(|id| {
+                                bounds_map.get(id).is_some_and(|r| {
+                                    r.x < marquee_rect.x + marquee_rect.width
+                                        && r.x + r.width > marquee_rect.x
+                                        && r.y < marquee_rect.y + marquee_rect.height
+                                        && r.y + r.height > marquee_rect.y
+                                })
+                            })
+                            .collect();
                         selection.update(|s| {
                             if !m.additive {
                                 s.clear();
                             }
-                            for id in ids {
+                            for id in hits {
                                 s.insert(id);
                             }
                         });
@@ -3145,12 +3167,58 @@ impl CanvasState {
         }
     }
 
-    /// Zoom to selection: resets zoom to 100% and centers the artboard in the
-    /// viewport so the selected widget's screen is in view.
+    /// Zoom to selection: frames the selected node(s)' rendered bounds in the
+    /// viewport (or resets to 100% centered if bounds haven't been measured yet).
     pub fn zoom_to_selection(&self) {
-        if self.selection.get_untracked().is_empty() {
+        let sel = self.selection.get_untracked();
+        if sel.is_empty() {
             return;
         }
+        let [vw, vh] = self.viewport_size.get_untracked();
+        let bounds_map = self.last_node_bounds.borrow();
+        let mut union: Option<(f32, f32, f32, f32)> = None;
+        for id in &sel {
+            if let Some(r) = bounds_map.get(id)
+                && (r.width > 0.0 || r.height > 0.0)
+            {
+                union = Some(match union {
+                    None => (r.x, r.y, r.x + r.width, r.y + r.height),
+                    Some((x0, y0, x1, y1)) => (
+                        x0.min(r.x),
+                        y0.min(r.y),
+                        x1.max(r.x + r.width),
+                        y1.max(r.y + r.height),
+                    ),
+                });
+            }
+        }
+        drop(bounds_map);
+
+        if let Some((vx0, vy0, vx1, vy1)) = union
+            && vw > 80.0
+            && vh > 80.0
+        {
+            let cur_zoom = self.zoom.get_untracked().max(0.05);
+            let cur_pan_x = self.pan_x.get_untracked();
+            let cur_pan_y = self.pan_y.get_untracked();
+            // Convert viewport-local selection box back into unzoomed world space.
+            let wx = (vx0 - cur_pan_x) / cur_zoom;
+            let wy = (vy0 - cur_pan_y) / cur_zoom;
+            let ww = ((vx1 - vx0) / cur_zoom).max(16.0);
+            let wh = ((vy1 - vy0) / cur_zoom).max(16.0);
+
+            let pad = 64.0;
+            let fit_z = ((vw - pad * 2.0) / ww)
+                .min((vh - pad * 2.0) / wh)
+                .clamp(0.25, 2.0);
+            let target_pan_x = vw * 0.5 - (wx + ww * 0.5) * fit_z;
+            let target_pan_y = vh * 0.5 - (wy + wh * 0.5) * fit_z;
+            self.zoom.set(fit_z);
+            self.pan_x.set(target_pan_x);
+            self.pan_y.set(target_pan_y);
+            return;
+        }
+
         self.zoom.set(1.0);
         self.recenter();
     }
@@ -3322,7 +3390,7 @@ impl CanvasState {
         self.clipboard.set(BuilderClipboard { nodes });
     }
 
-    /// Paste from clipboard into the selected container (or root).
+    /// Paste from clipboard into the selected container (or root), selecting the pasted nodes.
     pub fn paste(&self) {
         let cb = self.clipboard.get();
         if cb.nodes.is_empty() {
@@ -3330,15 +3398,19 @@ impl CanvasState {
         }
         let sel = self.selection.get_untracked();
         let target_id = sel.iter().next().cloned();
+        let pasted_ids: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let pasted_ids_mut = pasted_ids.clone();
 
-        self.edit_active_root(|root| {
+        let committed = self.edit_active_root(|root| {
             let cloned: Vec<WidgetNode> = cb.nodes.iter().map(|n| n.deep_clone()).collect();
+            let new_ids: Vec<String> = cloned.iter().map(|n| n.id.0.clone()).collect();
             // Try to paste into selected container
             if let Some(ref tid) = target_id {
                 if let Some(node) = root.find_node_mut(tid)
                     && node.widget.is_container()
                 {
                     node.children.extend(cloned);
+                    *pasted_ids_mut.borrow_mut() = new_ids;
                     return;
                 }
                 // State isolation: if the selection lives inside a state variant,
@@ -3352,6 +3424,7 @@ impl CanvasState {
                         && variant.widget.is_container()
                     {
                         variant.children.extend(cloned);
+                        *pasted_ids_mut.borrow_mut() = new_ids;
                         return;
                     }
                     return;
@@ -3359,25 +3432,47 @@ impl CanvasState {
             }
             // Fallback: paste into root
             root.children.extend(cloned);
+            *pasted_ids_mut.borrow_mut() = new_ids;
         });
+        let ids = pasted_ids.borrow();
+        if committed && !ids.is_empty() {
+            self.selection.update(|s| {
+                s.clear();
+                for id in ids.iter() {
+                    s.insert(id.clone());
+                }
+            });
+        }
     }
 
-    /// Duplicate selected nodes (copy + paste as siblings).
+    /// Duplicate selected nodes (copy + paste as siblings), selecting the new copies.
     pub fn duplicate_selected(&self) {
         let sel = self.selection.get_untracked();
         if sel.is_empty() {
             return;
         }
+        let dup_ids: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let dup_ids_mut = dup_ids.clone();
 
-        self.edit_active_root(|root| {
+        let committed = self.edit_active_root(|root| {
             let ids: Vec<String> = sel.iter().cloned().collect();
             for id in &ids {
                 if let Some((children, idx)) = root.find_parent_of_mut(id) {
                     let cloned = children[idx].deep_clone();
+                    dup_ids_mut.borrow_mut().push(cloned.id.0.clone());
                     children.insert(idx + 1, cloned);
                 }
             }
         });
+        let ids = dup_ids.borrow();
+        if committed && !ids.is_empty() {
+            self.selection.update(|s| {
+                s.clear();
+                for id in ids.iter() {
+                    s.insert(id.clone());
+                }
+            });
+        }
     }
 
     /// Cut selected nodes (copy + delete).
@@ -3513,12 +3608,14 @@ impl CanvasState {
         });
     }
 
-    /// Wrap selected nodes in a specific container widget.
+    /// Wrap selected nodes in a specific container widget and select the new wrapper.
     pub fn wrap_selected_in(&self, container: Widget) {
         let sel = self.selection.get_untracked();
         if sel.is_empty() {
             return;
         }
+        let wrapper_id: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+        let wrapper_id_mut = wrapper_id.clone();
 
         let wrapped = self.edit_active_root(|root| {
             let ids: Vec<String> = sel.iter().cloned().collect();
@@ -3545,12 +3642,19 @@ impl CanvasState {
             removed.reverse();
 
             let wrapper = WidgetNode::new(container.clone()).with_children(removed);
+            *wrapper_id_mut.borrow_mut() = Some(wrapper.id.0.clone());
             let insert_at = first_idx.min(parent_children.len());
             parent_children.insert(insert_at, wrapper);
         });
 
         if wrapped {
-            self.selection.update(|s| s.clear());
+            let next_id = wrapper_id.borrow().clone();
+            self.selection.update(|s| {
+                s.clear();
+                if let Some(id) = next_id {
+                    s.insert(id);
+                }
+            });
         }
     }
 
@@ -3559,7 +3663,7 @@ impl CanvasState {
         self.wrap_selected_in(Widget::VStack { gap: Some(8.0) });
     }
 
-    /// Unwrap selected container — replace it with its children.
+    /// Unwrap selected container — replace it with its children and select them.
     pub fn unwrap_selected(&self) {
         let sel = self.selection.get_untracked();
         if sel.len() != 1 {
@@ -3567,8 +3671,10 @@ impl CanvasState {
         }
         let id = sel.iter().next().cloned();
         let Some(id) = id else { return };
+        let child_ids: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let child_ids_mut = child_ids.clone();
 
-        self.edit_active_root(|root| {
+        let committed = self.edit_active_root(|root| {
             // Check if the node is a container with children
             let is_container_with_children = root
                 .find_node(&id)
@@ -3584,13 +3690,24 @@ impl CanvasState {
             };
 
             let removed = parent_children.remove(idx);
+            let mut promoted = Vec::with_capacity(removed.children.len());
             // Insert removed node's children at the same position
             for (i, child) in removed.children.into_iter().enumerate() {
+                promoted.push(child.id.0.clone());
                 parent_children.insert(idx + i, child);
             }
+            *child_ids_mut.borrow_mut() = promoted;
         });
 
-        self.selection.update(|s| s.clear());
+        if committed {
+            let promoted = child_ids.borrow();
+            self.selection.update(|s| {
+                s.clear();
+                for cid in promoted.iter() {
+                    s.insert(cid.clone());
+                }
+            });
+        }
     }
 
     /// Renders a WidgetNode with selection, drag, and drop wrappers.
@@ -3824,6 +3941,40 @@ impl CanvasState {
             }
         }
 
+        let proj = self.project.get_untracked();
+        let screen_idx = self.active_screen.get_untracked();
+        let active_states = self.active_states.get_untracked();
+        let screen_root = proj.screens.get(screen_idx).map(|s| &s.root);
+
+        // Cache viewport-local rendered bounds for all visible nodes on the
+        // active screen so marquee intersection and zoom-to-selection operate
+        // on real laid-out geometry.
+        {
+            let mut map = self.last_node_bounds.borrow_mut();
+            map.clear();
+            if let Some(root) = screen_root {
+                let mut all_ids = vec![root.id.0.clone()];
+                collect_selectable_ids(root, &active_states, &mut all_ids);
+                for id in all_ids {
+                    let key = canvas_node_key(&id);
+                    if let Some(view_id) = tree.find_view_by_key(&key)
+                        && let Some(b) = tree.get_rendered_bounds(view_id)
+                        && (b.width > 0.0 || b.height > 0.0)
+                    {
+                        map.insert(
+                            id,
+                            Rect {
+                                x: b.x - viewport.x,
+                                y: b.y - viewport.y,
+                                width: b.width,
+                                height: b.height,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+
         let sel = self.selection.get_untracked();
         if sel.is_empty() {
             self.clear_selection_overlay(tree);
@@ -3832,10 +3983,6 @@ impl CanvasState {
 
         let mut ids: Vec<&String> = sel.iter().collect();
         ids.sort_unstable();
-
-        let proj = self.project.get_untracked();
-        let screen_idx = self.active_screen.get_untracked();
-        let screen_root = proj.screens.get(screen_idx).map(|s| &s.root);
 
         let mut items = Vec::with_capacity(ids.len());
         for id in ids {
@@ -4267,15 +4414,21 @@ impl CanvasState {
                         }
                     } else if let Some(payload) = data.get::<PaletteDragPayload>() {
                         let new_node = payload.to_node();
+                        let new_id = new_node.id.0.clone();
                         let idx = active_screen.get_untracked();
                         let target_id = container_id.clone();
-                        edit::commit(&project, &undo, &toasts, move |proj| {
+                        if edit::commit(&project, &undo, &toasts, move |proj| {
                             if let Some(screen) = proj.screens.get_mut(idx)
                                 && let Some(target) = screen.root.find_node_mut(&target_id)
                             {
                                 target.children.push(new_node);
                             }
-                        });
+                        }) {
+                            selection.update(|s| {
+                                s.clear();
+                                s.insert(new_id);
+                            });
+                        }
                     } else if let Some(payload) = data.get::<crate::assets::IconDragPayload>() {
                         let new_node = WidgetNode::new(Widget::Icon {
                             name: payload.icon_name.clone(),
@@ -5834,21 +5987,17 @@ fn collect_selectable_ids(
 }
 
 // =============================================================================
-// Selection Overlay & Handles
+// Selection Overlay
 // =============================================================================
-
-/// Size of a selection handle in logical pixels.
-const HANDLE_SIZE: f32 = 6.0;
 
 fn canvas_node_key(id: &str) -> String {
     format!("canvas-node-{id}")
 }
 
 /// Builds the viewport-clipped overlay tree containing padded selection frames
-/// (plus corner handles and tooltip/validation badges) for all selected canvas nodes.
+/// and tooltip/validation/state badges for all selected canvas nodes.
 fn build_selection_overlay(viewport: Rect, items: &[SelectionFrameItem]) -> View {
-    let show_handles = items.len() == 1;
-    let mut children = Vec::with_capacity(items.len() * 3 + if show_handles { 4 } else { 0 });
+    let mut children = Vec::with_capacity(items.len() * 2);
 
     for (i, item) in items.iter().enumerate() {
         let rect = item.rect;
@@ -5860,9 +6009,6 @@ fn build_selection_overlay(viewport: Rect, items: &[SelectionFrameItem]) -> View
             format!("selection-frame-{i}")
         };
         children.push(build_selection_frame(key, rx, ry, rect.width, rect.height));
-        if show_handles {
-            children.extend(build_selection_handles(rx, ry, rect.width, rect.height));
-        }
         if item.has_tooltip
             || item.has_validation
             || item.has_states
@@ -5920,36 +6066,6 @@ fn build_selection_frame(key: String, x: f32, y: f32, width: f32, height: f32) -
             .border(SELECTION_BORDER_WIDTH, SELECTION_COLOR)
             .pointer_events_none(),
     )
-}
-
-/// Corner handles centered on the padded selection border's four corners so
-/// they stay clear of the widget content (single selection only).
-fn build_selection_handles(x: f32, y: f32, width: f32, height: f32) -> Vec<View> {
-    let stroke_center = SELECTION_PADDING + SELECTION_BORDER_WIDTH * 0.5;
-    let half = HANDLE_SIZE * 0.5;
-    let left = x - stroke_center - half;
-    let right = x + width + stroke_center - half;
-    let top = y - stroke_center - half;
-    let bottom = y + height + stroke_center - half;
-
-    let handle = |key: &'static str, hx: f32, hy: f32| {
-        View::new().key(key).style(
-            Style::new()
-                .absolute()
-                .left(hx)
-                .top(hy)
-                .size(HANDLE_SIZE, HANDLE_SIZE)
-                .background(SELECTION_COLOR)
-                .pointer_events_none(),
-        )
-    };
-
-    vec![
-        handle("handle-nw", left, top),
-        handle("handle-ne", right, top),
-        handle("handle-sw", left, bottom),
-        handle("handle-se", right, bottom),
-    ]
 }
 
 /// Compact indicator pills anchored just above the top-right corner of a
@@ -6568,7 +6684,10 @@ mod tests {
         let wrapper = &root.children[0].children[0];
         assert!(matches!(wrapper.widget, Widget::VStack { .. }));
         assert_eq!(wrapper.children[0].id.0, leaf);
-        assert!(canvas.selection.get_untracked().is_empty());
+        assert_eq!(
+            canvas.selection.get_untracked(),
+            HashSet::from([wrapper.id.0.clone()])
+        );
         assert_eq!(canvas.undo.borrow().undo_depth(), 1);
     }
 
@@ -7444,8 +7563,8 @@ mod tests {
             "only the editable template row should render a selection frame, not preview copies"
         );
         assert_eq!(
-            handle_count, 4,
-            "only the editable template row should render corner handles"
+            handle_count, 0,
+            "non-interactive corner resize handles must not be rendered"
         );
 
         let node_id = tree
@@ -7531,23 +7650,10 @@ mod tests {
             (inner_bottom - (node_bounds.y + node_bounds.height) - SELECTION_PADDING).abs() < 0.01
         );
 
-        // Corner handles must stay completely outside the widget's bounding box.
-        let nw = layer
-            .tree
-            .get_bounds(layer.tree.find_view_by_key("handle-nw").expect("nw"))
-            .expect("nw bounds");
-        let se = layer
-            .tree
-            .get_bounds(layer.tree.find_view_by_key("handle-se").expect("se"))
-            .expect("se bounds");
-        assert!(
-            nw.x + nw.width < node_bounds.x && nw.y + nw.height < node_bounds.y,
-            "nw handle must not overlap text area: nw={nw:?}, node={node_bounds:?}"
-        );
-        assert!(
-            se.x > node_bounds.x + node_bounds.width && se.y > node_bounds.y + node_bounds.height,
-            "se handle must not overlap text area: se={se:?}, node={node_bounds:?}"
-        );
+        // Non-interactive corner resize handles must not be drawn until widget
+        // drag-resizing exists (no false affordances).
+        assert!(layer.tree.find_view_by_key("handle-nw").is_none());
+        assert!(layer.tree.find_view_by_key("handle-se").is_none());
     }
 
     #[test]

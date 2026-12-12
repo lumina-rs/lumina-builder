@@ -235,7 +235,7 @@ pub struct InspectorState {
     rename_state_error: Signal<Option<String>>,
     /// Pending confirmation dialog when deleting a modified state variant (§1.16).
     pending_delete_state: Signal<Option<(String, String)>>,
-    delete_state_modal_visible: Signal<bool>,
+    pub(crate) delete_state_modal_visible: Signal<bool>,
     /// Scroll state for the inspector panel.
     pub scroll: ScrollController,
     /// Optional callback invoked by the Material picker's "Edit in Materials"
@@ -673,12 +673,19 @@ impl InspectorState {
         // No widget selected — inspect the active Screen (name, dimensions, presets, start flag).
         if sel.is_empty() {
             let ab_idx = self.active_artboard.get();
-            let screen_key = format!("__screen_{idx}_ab_{ab_idx}__");
+            let screen_prefix = format!("__screen_{idx}_");
+            let screen_key = format!("{screen_prefix}ab_{ab_idx}__");
             {
                 let mut cache = self.cache.borrow_mut();
+                let same_screen = cache
+                    .node_id
+                    .as_deref()
+                    .is_some_and(|prev| prev.starts_with(&screen_prefix));
                 let changed = cache.node_id.as_deref() != Some(screen_key.as_str());
                 cache.ensure_for(&screen_key);
-                if changed {
+                // Switching artboards on the same screen should keep the user's
+                // scroll position instead of yanking back to the top.
+                if changed && !same_screen {
                     self.scroll.scroll_signal().set(ScrollState::new());
                 }
             }
@@ -1246,9 +1253,6 @@ fn build_screen_inspector(
         let state = name_state.clone();
         move || {
             let trimmed = state.get_untracked().trim().to_string();
-            if trimmed.is_empty() {
-                return;
-            }
             let (old_name, taken) = {
                 let proj = doc.project.get_untracked();
                 let old = proj.screens.get(screen_idx).map(|s| s.name.clone());
@@ -1260,7 +1264,25 @@ fn build_screen_inspector(
                 (old, dup)
             };
             let Some(old_name) = old_name else { return };
-            if old_name == trimmed || taken {
+            if trimmed.is_empty() {
+                state.set(&old_name);
+                doc.toasts.show(
+                    widgets::toast("Screen name cannot be empty.")
+                        .variant(widgets::ToastVariant::Warning),
+                    std::time::Duration::from_secs(3),
+                );
+                return;
+            }
+            if old_name == trimmed {
+                return;
+            }
+            if taken {
+                state.set(&old_name);
+                doc.toasts.show(
+                    widgets::toast(format!("A screen named \"{trimmed}\" already exists."))
+                        .variant(widgets::ToastVariant::Warning),
+                    std::time::Duration::from_secs(3),
+                );
                 return;
             }
             doc.update_project(move |proj| {
@@ -1660,37 +1682,49 @@ fn build_screen_inspector(
         });
 
     // Save current dimensions as a project custom preset
-    let cp_name_state = cache.borrow_mut().text_state("__custom_preset_name__", "");
+    let cp_name_state = cache
+        .borrow_mut()
+        .draft_text_state("__custom_preset_name__", "");
+    let save_custom_preset = {
+        let doc = doc.clone();
+        let cp_state = cp_name_state.clone();
+        let cw = active_ab.width;
+        let ch = active_ab.height;
+        move || {
+            let trimmed = cp_state.get_untracked().trim().to_string();
+            let name = if trimmed.is_empty() {
+                format!("{}\u{00D7}{}", cw.round() as i32, ch.round() as i32)
+            } else {
+                trimmed
+            };
+            cp_state.set("");
+            doc.update_project(move |proj| {
+                proj.custom_presets.retain(|p| p.name != name);
+                proj.custom_presets.push(CustomPreset {
+                    name,
+                    width: cw,
+                    height: ch,
+                });
+            });
+        }
+    };
     let save_custom_row = hstack(vec![
         text_input(&cp_name_state)
             .placeholder("Save preset name\u{2026}")
+            .on_submit({
+                let save = save_custom_preset.clone();
+                move |_: &str| save()
+            })
             .build()
             .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
         widgets::button("Save")
-            .variant(widgets::ButtonVariant::Ghost)
+            .variant(widgets::ButtonVariant::Secondary)
             .size(ControlSize::Small)
             .build()
             .on_click_event({
-                let doc = doc.clone();
-                let cp_state = cp_name_state.clone();
-                let cw = active_ab.width;
-                let ch = active_ab.height;
+                let save = save_custom_preset;
                 move |_| {
-                    let trimmed = cp_state.get_untracked().trim().to_string();
-                    let name = if trimmed.is_empty() {
-                        format!("{}\u{00D7}{}", cw.round() as i32, ch.round() as i32)
-                    } else {
-                        trimmed
-                    };
-                    cp_state.set("");
-                    doc.update_project(move |proj| {
-                        proj.custom_presets.retain(|p| p.name != name);
-                        proj.custom_presets.push(CustomPreset {
-                            name,
-                            width: cw,
-                            height: ch,
-                        });
-                    });
+                    save();
                     EventResult::Consume
                 }
             }),
@@ -3738,13 +3772,15 @@ fn build_property_editors(
         // ── Containers ──────────────────────────────────────────────────
         Widget::SplitView { ratio, vertical } => {
             vec![
-                number_editor(
+                number_editor_with_precision(
                     doc,
                     cache,
                     node_id,
                     "Ratio",
                     *ratio,
                     UNIT,
+                    2,
+                    0.05,
                     theme,
                     |w, val| {
                         if let Widget::SplitView { ratio, .. } = w {
@@ -4565,13 +4601,15 @@ fn build_property_editors(
         Widget::ProgressBar { value, label: lbl } => {
             vec![
                 bindable_prop(doc, cache, node_id, "value", "Value", bctx, theme, || {
-                    number_editor(
+                    number_editor_with_precision(
                         doc,
                         cache,
                         node_id,
                         "Value",
                         *value,
                         UNIT,
+                        2,
+                        0.05,
                         theme,
                         |w, val| {
                             if let Widget::ProgressBar { value, .. } = w {
@@ -5210,6 +5248,31 @@ impl DocRef {
                 f(node);
             }
         });
+    }
+
+    /// Like [`Self::update_node`], coalescing rapid consecutive edits carrying
+    /// the same `coalesce_key` (e.g. typing into one text field) into one undo step.
+    fn update_node_coalesced(
+        &self,
+        id: &str,
+        coalesce_key: &str,
+        f: impl FnOnce(&mut WidgetNode) + 'static,
+    ) {
+        let idx = self.active_screen.get_untracked();
+        let id = id.to_string();
+        edit::commit_coalesced(
+            &self.project,
+            &self.undo,
+            &self.toasts,
+            coalesce_key,
+            move |proj| {
+                if let Some(screen) = proj.screens.get_mut(idx)
+                    && let Some(node) = screen.root.find_node_mut(&id)
+                {
+                    f(node);
+                }
+            },
+        );
     }
 
     /// Edits the active style target of widget `id`: base `node.style` when
@@ -5982,9 +6045,10 @@ fn text_editor(
         .on_change({
             let doc = doc.clone();
             let id = node_id.to_string();
+            let coalesce_key = format!("text:{node_id}:{label_text}");
             move |new_text: &str| {
                 let text = new_text.to_string();
-                doc.update_node(&id, move |node| {
+                doc.update_node_coalesced(&id, &coalesce_key, move |node| {
                     updater(&mut node.widget, text.clone());
                 });
             }
@@ -6160,13 +6224,14 @@ fn name_editor(
         .on_change({
             let doc = doc.clone();
             let id = node_id.to_string();
+            let coalesce_key = format!("name:{node_id}");
             move |new_text: &str| {
                 let name = if new_text.is_empty() {
                     None
                 } else {
                     Some(new_text.to_string())
                 };
-                doc.update_node(&id, move |node| node.name = name);
+                doc.update_node_coalesced(&id, &coalesce_key, move |node| node.name = name);
             }
         })
         .build();
@@ -10812,33 +10877,40 @@ fn build_project_toast_list(
     }
 
     // Add new project-level toast reaction
-    let add_ev = cache.borrow_mut().text_state("__proj_add_toast_ev__", "");
+    let add_ev = cache
+        .borrow_mut()
+        .draft_text_state("__proj_add_toast_ev__", "");
+    let commit_add_toast = {
+        let doc = doc.clone();
+        let add_ev = add_ev.clone();
+        move || {
+            let name = add_ev.get_untracked().trim().to_string();
+            if name.is_empty() {
+                return;
+            }
+            add_ev.set("");
+            doc.update_project(move |p| {
+                p.toast_reactions
+                    .entry(name.clone())
+                    .or_insert_with(|| ToastReaction::new(format!("{name} completed")));
+            });
+        }
+    };
     items.push(
         hstack(vec![
             text_input(&add_ev)
                 .placeholder("Event name\u{2026}")
+                .on_submit({
+                    let commit = commit_add_toast.clone();
+                    move |_: &str| commit()
+                })
                 .build()
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
             button("+ Add")
                 .variant(UiButtonVariant::Secondary)
                 .size(ControlSize::Small)
                 .build()
-                .on_click({
-                    let doc = doc.clone();
-                    let add_ev = add_ev.clone();
-                    move || {
-                        let name = add_ev.get_untracked().trim().to_string();
-                        if name.is_empty() {
-                            return;
-                        }
-                        add_ev.set("");
-                        doc.update_project(move |p| {
-                            p.toast_reactions
-                                .entry(name.clone())
-                                .or_insert_with(|| ToastReaction::new(format!("{name} completed")));
-                        });
-                    }
-                }),
+                .on_click(commit_add_toast),
         ])
         .gap(Space::Xs)
         .build()
@@ -10974,40 +11046,47 @@ fn build_project_guard_list(
         }
     }
 
-    let add_ev = cache.borrow_mut().text_state("__proj_add_guard_ev__", "");
+    let add_ev = cache
+        .borrow_mut()
+        .draft_text_state("__proj_add_guard_ev__", "");
+    let commit_add_guard = {
+        let doc = doc.clone();
+        let add_ev = add_ev.clone();
+        move || {
+            let name = add_ev.get_untracked().trim().to_string();
+            if name.is_empty() {
+                return;
+            }
+            add_ev.set("");
+            doc.update_project(move |p| {
+                p.confirmation_guards
+                    .entry(name.clone())
+                    .or_insert_with(|| {
+                        let mut g = ConfirmationGuard::new(
+                            name.clone(),
+                            "Are you sure you want to continue?",
+                        );
+                        g.destructive = is_destructive_event_name(&name);
+                        g
+                    });
+            });
+        }
+    };
     items.push(
         hstack(vec![
             text_input(&add_ev)
                 .placeholder("Event name\u{2026}")
+                .on_submit({
+                    let commit = commit_add_guard.clone();
+                    move |_: &str| commit()
+                })
                 .build()
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
             button("+ Add")
                 .variant(UiButtonVariant::Secondary)
                 .size(ControlSize::Small)
                 .build()
-                .on_click({
-                    let doc = doc.clone();
-                    let add_ev = add_ev.clone();
-                    move || {
-                        let name = add_ev.get_untracked().trim().to_string();
-                        if name.is_empty() {
-                            return;
-                        }
-                        add_ev.set("");
-                        doc.update_project(move |p| {
-                            p.confirmation_guards
-                                .entry(name.clone())
-                                .or_insert_with(|| {
-                                    let mut g = ConfirmationGuard::new(
-                                        name.clone(),
-                                        "Are you sure you want to continue?",
-                                    );
-                                    g.destructive = is_destructive_event_name(&name);
-                                    g
-                                });
-                        });
-                    }
-                }),
+                .on_click(commit_add_guard),
         ])
         .gap(Space::Xs)
         .build()
@@ -11030,7 +11109,9 @@ fn build_project_shortcut_list(
     let active_rec = inspector.recording_shortcut.get();
 
     // Filter input when multiple shortcuts exist
-    let filter_state = cache.borrow_mut().text_state("__proj_sc_filter__", "");
+    let filter_state = cache
+        .borrow_mut()
+        .draft_text_state("__proj_sc_filter__", "");
     let filter_query = filter_state.get().trim().to_ascii_lowercase();
     if proj.keyboard_shortcuts.len() > 2 || !filter_query.is_empty() {
         items.push(
@@ -11165,33 +11246,76 @@ fn build_project_shortcut_list(
         }
     }
 
+    // Show visible recording banner when recording a brand-new event shortcut
+    if let Some(ShortcutRecordTarget::ForEvent {
+        ref event,
+        node_id: None,
+    }) = active_rec
+    {
+        let rec_sig = inspector.recording_shortcut.clone();
+        items.push(
+            hstack(vec![
+                label(format!(
+                    "Press keys for \"{event}\"\u{2026} (Esc to cancel)"
+                ))
+                .typography(small)
+                .color(tc.primary)
+                .weight(FontWeight::Medium)
+                .build()
+                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                button("Cancel")
+                    .variant(UiButtonVariant::Ghost)
+                    .size(ControlSize::Small)
+                    .build()
+                    .on_click(move || rec_sig.set(None)),
+            ])
+            .gap(Space::Xs)
+            .align(lumina::AlignItems::Center)
+            .build()
+            .with_style(|s| {
+                s.width_percent(100.0)
+                    .padding_vh(Space::Xs, Space::Sm)
+                    .background(tc.primary.with_alpha(0.10))
+                    .border(1.0, tc.primary.with_alpha(0.35))
+                    .corner_radius(Radius::Sm)
+            }),
+        );
+    }
+
     // Add new shortcut by event name and immediately start recording
-    let add_ev = cache.borrow_mut().text_state("__proj_add_sc_ev__", "");
+    let add_ev = cache
+        .borrow_mut()
+        .draft_text_state("__proj_add_sc_ev__", "");
+    let start_recording_new = {
+        let rec_sig = inspector.recording_shortcut.clone();
+        let add_ev = add_ev.clone();
+        move || {
+            let name = add_ev.get_untracked().trim().to_string();
+            if name.is_empty() {
+                return;
+            }
+            add_ev.set("");
+            rec_sig.set(Some(ShortcutRecordTarget::ForEvent {
+                event: name,
+                node_id: None,
+            }));
+        }
+    };
     items.push(
         hstack(vec![
             text_input(&add_ev)
                 .placeholder("Event name\u{2026}")
+                .on_submit({
+                    let start = start_recording_new.clone();
+                    move |_: &str| start()
+                })
                 .build()
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
             button("Record")
                 .variant(UiButtonVariant::Secondary)
                 .size(ControlSize::Small)
                 .build()
-                .on_click({
-                    let rec_sig = inspector.recording_shortcut.clone();
-                    let add_ev = add_ev.clone();
-                    move || {
-                        let name = add_ev.get_untracked().trim().to_string();
-                        if name.is_empty() {
-                            return;
-                        }
-                        add_ev.set("");
-                        rec_sig.set(Some(ShortcutRecordTarget::ForEvent {
-                            event: name,
-                            node_id: None,
-                        }));
-                    }
-                }),
+                .on_click(start_recording_new),
         ])
         .gap(Space::Xs)
         .build()

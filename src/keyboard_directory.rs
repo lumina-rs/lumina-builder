@@ -498,6 +498,17 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
         .on_cancel(move || st_close.close())
         .build()
         .on_key_down(move |ev: &KeyEvent| match ev {
+            // While a collision prompt is showing, let Enter/Space activate
+            // the focused [Swap] or [Cancel] button instead of capturing them.
+            KeyEvent::Down { key, modifiers, .. }
+                if matches!(
+                    st_key.feedback.get_untracked(),
+                    Some(CaptureFeedback::Collision { .. })
+                ) && modifiers.is_empty()
+                    && matches!(key, Key::Enter | Key::Space) =>
+            {
+                EventResult::Propagate
+            }
             KeyEvent::Down { key, modifiers, .. }
                 if st_key.handle_key_capture(*key, *modifiers) =>
             {

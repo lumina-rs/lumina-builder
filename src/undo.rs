@@ -7,10 +7,16 @@
 //! The stack has a bounded depth to cap memory usage — at typical design
 //! complexity (~50 widgets, ~20 KB per snapshot), 200 levels is ~4 MB.
 
+use std::time::Duration;
+use web_time::Instant;
+
 use crate::description::Project;
 
 /// Default maximum undo depth.
 const DEFAULT_MAX_DEPTH: usize = 200;
+
+/// Rapid edits carrying the same coalesce key within this window fold into one undo step.
+const COALESCE_WINDOW: Duration = Duration::from_millis(800);
 
 /// Snapshot-based undo/redo stack.
 ///
@@ -27,6 +33,9 @@ pub struct UndoStack {
 
     /// Maximum number of undo levels to retain.
     max_depth: usize,
+
+    /// Last coalesced edit key and timestamp (cleared on discrete pushes or undo/redo).
+    last_coalesce: Option<(String, Instant)>,
 }
 
 impl UndoStack {
@@ -36,6 +45,7 @@ impl UndoStack {
             past: Vec::new(),
             future: Vec::new(),
             max_depth: DEFAULT_MAX_DEPTH,
+            last_coalesce: None,
         }
     }
 
@@ -46,6 +56,7 @@ impl UndoStack {
             past: Vec::new(),
             future: Vec::new(),
             max_depth: max_depth.max(1),
+            last_coalesce: None,
         }
     }
 
@@ -57,6 +68,7 @@ impl UndoStack {
     /// Clears the redo stack — once a new action is taken, the undone
     /// future is discarded.
     pub fn push(&mut self, snapshot: Project) {
+        self.last_coalesce = None;
         self.future.clear();
         self.past.push(snapshot);
 
@@ -67,6 +79,27 @@ impl UndoStack {
         }
     }
 
+    /// Like [`Self::push`], but folds rapid consecutive edits with the same
+    /// `key` (e.g. typing in one text field) into a single undo entry.
+    pub fn push_coalesced(&mut self, key: &str, snapshot: Project) {
+        let now = Instant::now();
+        self.future.clear();
+        if let Some((ref prev_key, ref mut prev_at)) = self.last_coalesce
+            && prev_key == key
+            && now.saturating_duration_since(*prev_at) < COALESCE_WINDOW
+            && !self.past.is_empty()
+        {
+            *prev_at = now;
+            return;
+        }
+        self.past.push(snapshot);
+        if self.past.len() > self.max_depth {
+            let excess = self.past.len() - self.max_depth;
+            self.past.drain(..excess);
+        }
+        self.last_coalesce = Some((key.to_string(), now));
+    }
+
     /// Undoes the last action, returning the restored project state.
     ///
     /// `current` is the project state *before* undoing — it gets pushed
@@ -74,6 +107,7 @@ impl UndoStack {
     ///
     /// Returns `None` if there's nothing to undo.
     pub fn undo(&mut self, current: Project) -> Option<Project> {
+        self.last_coalesce = None;
         let restored = self.past.pop()?;
         self.future.push(current);
         Some(restored)
@@ -86,6 +120,7 @@ impl UndoStack {
     ///
     /// Returns `None` if there's nothing to redo.
     pub fn redo(&mut self, current: Project) -> Option<Project> {
+        self.last_coalesce = None;
         let restored = self.future.pop()?;
         self.past.push(current);
         Some(restored)
@@ -115,6 +150,7 @@ impl UndoStack {
 
     /// Clears all undo and redo history.
     pub fn clear(&mut self) {
+        self.last_coalesce = None;
         self.past.clear();
         self.future.clear();
     }
@@ -295,5 +331,23 @@ mod tests {
         let restored = stack.undo(project("v3")).unwrap();
         assert_eq!(restored.metadata.name, "v2");
         assert!(!stack.can_undo());
+    }
+
+    #[test]
+    fn push_coalesced_folds_rapid_same_key_edits_into_one_undo_step() {
+        let mut stack = UndoStack::new();
+        stack.push_coalesced("text:node1:Label", project("before"));
+        stack.push_coalesced("text:node1:Label", project("b"));
+        stack.push_coalesced("text:node1:Label", project("be"));
+        assert_eq!(stack.undo_depth(), 1);
+
+        // Switching keys starts a new undo entry.
+        stack.push_coalesced("text:node1:Placeholder", project("best"));
+        assert_eq!(stack.undo_depth(), 2);
+
+        let r1 = stack.undo(project("final")).unwrap();
+        assert_eq!(r1.metadata.name, "best");
+        let r2 = stack.undo(r1).unwrap();
+        assert_eq!(r2.metadata.name, "before");
     }
 }

@@ -442,26 +442,33 @@ pub fn validate_binding(
         if entry.id == for_action {
             continue;
         }
-        let Some(ref cur) = entry.current_shortcut else {
-            continue;
-        };
-        let cur_norm = cur.normalized();
-        if cur_norm == norm {
+        if let Some(ref cur) = entry.current_shortcut {
+            let cur_norm = cur.normalized();
+            if cur_norm == norm {
+                conflicts.push(BindingConflict::DirectCollision {
+                    action: entry.id,
+                    name: entry.display_name.clone(),
+                });
+            } else if cur_norm.key == norm.key
+                && !norm.modifiers.is_empty()
+                && norm.modifiers.len() < cur_norm.modifiers.len()
+                && norm
+                    .modifiers
+                    .iter()
+                    .all(|m| cur_norm.modifiers.contains(m))
+            {
+                conflicts.push(BindingConflict::ModifierSubsetHint {
+                    other_name: entry.display_name.clone(),
+                    other_shortcut: cur_norm,
+                });
+            }
+        }
+        if let Some(ref alt) = entry.alternate_shortcut
+            && alt.normalized() == norm
+        {
             conflicts.push(BindingConflict::DirectCollision {
                 action: entry.id,
                 name: entry.display_name.clone(),
-            });
-        } else if cur_norm.key == norm.key
-            && !norm.modifiers.is_empty()
-            && norm.modifiers.len() < cur_norm.modifiers.len()
-            && norm
-                .modifiers
-                .iter()
-                .all(|m| cur_norm.modifiers.contains(m))
-        {
-            conflicts.push(BindingConflict::ModifierSubsetHint {
-                other_name: entry.display_name.clone(),
-                other_shortcut: cur_norm,
             });
         }
     }
@@ -488,10 +495,14 @@ fn os_reserved_reason(sc: &Shortcut) -> Option<&'static str> {
             return match sc.key {
                 Key::H => Some("Hide application (macOS)"),
                 Key::M => Some("Minimize window (macOS)"),
+                Key::Q => Some("Quit application (macOS)"),
                 Key::Tab => Some("Application switcher (macOS)"),
                 Key::Space => Some("Spotlight search (macOS)"),
                 _ => None,
             };
+        }
+        if primary && alt && !shift && !ctrl && sc.key == Key::H {
+            return Some("Hide other applications (macOS)");
         }
         if primary && shift && !alt && !ctrl {
             return match sc.key {

@@ -417,7 +417,8 @@ fn build_details(
         children.push(note);
 
         let discard_one = widgets::button("Discard Draft")
-            .variant(widgets::ButtonVariant::Secondary)
+            .variant(widgets::ButtonVariant::Danger)
+            .size(widgets::ControlSize::Small)
             .build()
             .on_click({
                 let discard = actions.discard_entry.clone();

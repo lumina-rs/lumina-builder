@@ -223,8 +223,14 @@ pub fn analyze_screen_focus(
             screen.presentation,
             ScreenPresentation::Fullscreen
         ));
-        if backdrop_dismiss || has_explicit_dismiss {
-            Some(format!("{kind_label} traps focus · Esc dismisses"))
+        if backdrop_dismiss && has_explicit_dismiss {
+            Some(format!("{kind_label} traps focus · Esc / button dismisses"))
+        } else if backdrop_dismiss {
+            Some(format!(
+                "{kind_label} traps focus · Esc / backdrop dismisses"
+            ))
+        } else if has_explicit_dismiss {
+            Some(format!("{kind_label} traps focus · button dismisses"))
         } else {
             Some(format!("{kind_label} traps focus · no dismiss path"))
         }
@@ -553,7 +559,7 @@ pub fn build_focus_overlay(snapshot: &FocusOverlaySnapshot, theme: &dyn Theme) -
                             .pointer_events_none(),
                     ),
             );
-            children.push(build_skipped_badge(rx, ry, pal, theme));
+            children.push(build_skipped_badge(&skipped.node_id, rx, ry, pal, theme));
         }
 
         // 2. Connecting path segments between consecutive stops.
@@ -613,6 +619,20 @@ pub fn build_focus_overlay(snapshot: &FocusOverlaySnapshot, theme: &dyn Theme) -
         if let Some((artboard_rect, ref text)) = ab.trap_banner {
             let bx = (artboard_rect.x - viewport.x + 8.0).max(4.0);
             let by = (artboard_rect.y - viewport.y + 8.0).max(4.0);
+            let is_missing_dismiss = text.contains("no dismiss path");
+            let (bg, border_col, text_col) = if is_missing_dismiss {
+                (
+                    pal.warning.with_alpha(0.18),
+                    pal.warning.with_alpha(0.85),
+                    pal.warning,
+                )
+            } else {
+                (
+                    pal.surface.with_alpha(0.94),
+                    pal.accent.with_alpha(0.75),
+                    pal.text,
+                )
+            };
             children.push(
                 View::new()
                     .key(format!("focus-trap-banner-{}", ab.artboard_idx))
@@ -626,15 +646,15 @@ pub fn build_focus_overlay(snapshot: &FocusOverlaySnapshot, theme: &dyn Theme) -
                             .row()
                             .align(AlignItems::Center)
                             .gap(Space::Xs)
-                            .background(pal.surface.with_alpha(0.94))
-                            .border(1.0, pal.accent.with_alpha(0.75))
+                            .background(bg)
+                            .border(1.0, border_col)
                             .corner_radius(Radius::Px(6.0))
                             .pointer_events_none(),
                     )
                     .child(
                         label(text)
                             .typography(theme.text_style(TextTier::Caption))
-                            .color(pal.text)
+                            .color(text_col)
                             .weight(FontWeight::SemiBold)
                             .build(),
                     ),
@@ -749,11 +769,17 @@ fn build_stop_badge(
         )
 }
 
-fn build_skipped_badge(rx: f32, ry: f32, pal: FocusOverlayPalette, theme: &dyn Theme) -> View {
+fn build_skipped_badge(
+    node_id: &str,
+    rx: f32,
+    ry: f32,
+    pal: FocusOverlayPalette,
+    theme: &dyn Theme,
+) -> View {
     let left = (rx - BADGE_OFFSET_X).max(2.0);
     let top = (ry - BADGE_OFFSET_Y).max(2.0);
     View::new()
-        .key("focus-badge-skipped")
+        .key(format!("focus-badge-skipped-{node_id}"))
         .style(
             Style::new()
                 .absolute()

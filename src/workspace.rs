@@ -2669,10 +2669,34 @@ impl Workspace {
         }
     }
 
+    /// Returns `true` when any blocking modal dialog or search overlay is open,
+    /// so app-level shortcuts cannot mutate the canvas or stack modals behind it.
+    pub fn has_open_modal(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        let version_history_open = self.version_history.visible.get_untracked();
+        #[cfg(target_arch = "wasm32")]
+        let version_history_open = false;
+
+        self.welcome.visible.get_untracked()
+            || self.prefs.visible.get_untracked()
+            || self.keyboard_directory.visible.get_untracked()
+            || self.recovery_dialog.visible.get_untracked()
+            || version_history_open
+            || self.export_dialog.visible.get_untracked()
+            || self.asset_sidebar.relink_visible.get_untracked()
+            || self.inspector.delete_state_modal_visible.get_untracked()
+            || self.search_visible.get_untracked()
+    }
+
     /// Whether the app may quit: asks first when quitting would interrupt an
     /// active build or lose unsaved changes.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn confirm_quit(&self) -> bool {
+        // Confirm unsaved changes BEFORE cancelling any running build so
+        // declining the unsaved prompt never aborts an active build.
+        if !self.confirm_discard_unsaved("Quit Lumina Builder") {
+            return false;
+        }
         if self.build_runner.is_active() {
             let cancel_ok = FileDialog::yes_no(
                 "Cancel Active Build?",
@@ -2683,13 +2707,9 @@ impl Workspace {
             }
             self.build_runner.cancel();
         }
-        if self.confirm_discard_unsaved("Quit Lumina Builder") {
-            self.autosave.borrow_mut().clear_current_draft();
-            self.autosave_saved_at.set(None);
-            true
-        } else {
-            false
-        }
+        self.autosave.borrow_mut().clear_current_draft();
+        self.autosave_saved_at.set(None);
+        true
     }
 
     /// Re-scans the recovery store and updates reactive recovery state.
@@ -2784,8 +2804,18 @@ impl Workspace {
         true
     }
 
-    /// Permanently discards a single crashed draft and refreshes the modal.
+    /// Permanently discards a single crashed draft after user confirmation and refreshes the modal.
     fn discard_recovery_entry(&self, entry: crate::autosave::RecoveryEntry) {
+        let confirmed = self.confirm_yes_no(
+            "Discard Recovery Draft?",
+            &format!(
+                "Permanently delete the unsaved recovery draft for \"{}\"? This cannot be undone.",
+                entry.project_name
+            ),
+        );
+        if !confirmed {
+            return;
+        }
         self.autosave.borrow().store().discard_entry(&entry);
         let remaining = self.refresh_recoverable();
         if remaining.is_empty() {
@@ -4054,17 +4084,22 @@ impl Workspace {
                     keybindings::VIEW_ZOOM_FIT,
                 )),
             );
-            items.push(
+            let has_selection = !self.canvas.selection.get().is_empty();
+            let zoom_sel_tip = keybindings::tooltip_with_shortcut(
+                "Zoom to selection",
+                actions,
+                keybindings::VIEW_ZOOM_SELECTION,
+            );
+            items.push(if has_selection {
                 ToolbarItem::icon(wi.fullscreen_exit, "Zoom to selection", {
                     let canvas = self.canvas.clone();
                     move || canvas.zoom_to_selection()
                 })
-                .with_tooltip(keybindings::tooltip_with_shortcut(
-                    "Zoom to selection",
-                    actions,
-                    keybindings::VIEW_ZOOM_SELECTION,
-                )),
-            );
+                .with_tooltip(zoom_sel_tip)
+            } else {
+                ToolbarItem::icon_disabled(wi.fullscreen_exit, "Zoom to selection")
+                    .with_tooltip(zoom_sel_tip)
+            });
         }
 
         // ── Alignment & distribution ─────────────────────────────────────
@@ -4996,6 +5031,9 @@ impl Workspace {
             return;
         };
         self.active_screen.set_unchecked(hit.screen_idx);
+        if self.mode.get_untracked() != WorkspaceMode::Screens {
+            self.mode.set(WorkspaceMode::Screens);
+        }
         self.canvas.activate_states_for_node(screen, &hit.node_id);
         let mut sel = std::collections::HashSet::new();
         sel.insert(hit.node_id.clone());

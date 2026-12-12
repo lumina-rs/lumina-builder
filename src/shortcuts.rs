@@ -179,7 +179,8 @@ pub fn align_bottom() -> Shortcut {
 }
 
 pub fn center_horizontally() -> Shortcut {
-    primary_alt(Key::H)
+    // Avoid Cmd+Alt+H, which is reserved by macOS "Hide Others".
+    primary_alt(Key::C)
 }
 
 pub fn center_vertically() -> Shortcut {

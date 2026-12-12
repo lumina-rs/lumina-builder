@@ -83,6 +83,10 @@ pub struct TreePanelState {
     /// Expanded node IDs (hashed u64 keys, matching tree_view's ID space).
     expanded: Signal<HashSet<u64>>,
 
+    /// Root hashes that have already been auto-expanded once, so manually
+    /// collapsing the screen root stays collapsed across rebuilds.
+    auto_expanded_roots: std::rc::Rc<std::cell::RefCell<HashSet<u64>>>,
+
     /// Scroll state for the tree content.
     pub scroll: ScrollController,
 
@@ -113,6 +117,7 @@ impl TreePanelState {
         Self {
             canvas,
             expanded: Signal::new(HashSet::new()),
+            auto_expanded_roots: std::rc::Rc::new(std::cell::RefCell::new(HashSet::new())),
             scroll: ScrollController::both(0.0, 0.0, 0.0, 0.0).key_prefix("layers"),
             last_revealed: Signal::new(None),
             ctx_visible: Signal::new(false),
@@ -252,10 +257,10 @@ impl TreePanelState {
             &mut id_map,
         )];
 
-        // Auto-expand the root node on first render.
+        // Auto-expand each screen root once on first render so collapsing it sticks.
         let effective_root = screen.root.resolve_active(&active_states);
         let root_hash = hash_id(&effective_root.id.0);
-        if !self.expanded.get_untracked().contains(&root_hash) {
+        if self.auto_expanded_roots.borrow_mut().insert(root_hash) {
             self.expanded.update(|set| {
                 set.insert(root_hash);
             });

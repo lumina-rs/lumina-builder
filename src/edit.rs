@@ -30,12 +30,39 @@ pub fn commit(
     toasts: &ToastHost,
     edit: impl FnOnce(&mut Project),
 ) -> bool {
+    commit_inner(project, undo, toasts, None, edit)
+}
+
+/// Applies `edit` like [`commit`], coalescing rapid consecutive edits sharing
+/// `coalesce_key` (such as typing characters in one text input) into a single
+/// undo step.
+pub fn commit_coalesced(
+    project: &Signal<Project>,
+    undo: &RefCell<UndoStack>,
+    toasts: &ToastHost,
+    coalesce_key: &str,
+    edit: impl FnOnce(&mut Project),
+) -> bool {
+    commit_inner(project, undo, toasts, Some(coalesce_key), edit)
+}
+
+fn commit_inner(
+    project: &Signal<Project>,
+    undo: &RefCell<UndoStack>,
+    toasts: &ToastHost,
+    coalesce_key: Option<&str>,
+    edit: impl FnOnce(&mut Project),
+) -> bool {
     let before = project.get_untracked();
     let mut after = before.clone();
     edit(&mut after);
     match validate(&after) {
         Ok(()) => {
-            undo.borrow_mut().push(before);
+            if let Some(key) = coalesce_key {
+                undo.borrow_mut().push_coalesced(key, before);
+            } else {
+                undo.borrow_mut().push(before);
+            }
             project.set(after);
             true
         }
