@@ -12628,4 +12628,113 @@ mod tests {
             Some(Edges::Uniform(5.0))
         );
     }
+
+    #[test]
+    fn inspector_color_well_alpha_slider_persists_across_rebuild() {
+        use lumina::OverlayResolver;
+        use lumina_ui::overlay::StandardResolver;
+
+        let inspecting = Inspecting::new(Widget::VStack { gap: None });
+        // First build primes the node cache (which resets expanded sections).
+        let _ = inspecting.inspector.build();
+        inspecting.inspector.expanded_style_sections.update(|s| {
+            s.insert("Visual");
+        });
+
+        let build_tree = || {
+            let root = View::new()
+                .style(Style::new().width(360.0).height(4000.0))
+                .child(inspecting.inspector.build());
+            let mut tree = ViewTree::new(root).expect("inspector view");
+            tree.compute_layout_with_text(360.0, 4000.0, &mut FlatMeasurer)
+                .expect("layout");
+            tree
+        };
+
+        // Click the Background color well to open its popover.
+        let mut tree = build_tree();
+        let well_id = tree
+            .find_view_by_key("__style_Background__")
+            .expect("Background color well");
+        let well_b = tree.get_bounds(well_id).expect("well bounds");
+        let mut ctx = InteractionContext::new();
+        let well_pt = PointerEvent::new(
+            well_b.x + well_b.width * 0.5,
+            well_b.y + well_b.height * 0.5,
+        );
+        tree.handle_pointer_event(&mut ctx, well_pt, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, well_pt, PointerEventKind::Up);
+
+        // Resolve the open popover and find the alpha slider bar.
+        let resolver = StandardResolver::new();
+        let mut layers = resolver.resolve(&tree, &mut FlatMeasurer, (360.0, 4000.0));
+        assert_eq!(layers.len(), 1, "Background swatch opens one popover");
+        let mut pop_tree = layers.pop().unwrap().tree;
+
+        let find_alpha_bar = |t: &ViewTree| -> (lumina::ViewId, String) {
+            t.view_node_pairs()
+                .map(|(id, _)| *id)
+                .find_map(|id| {
+                    let a = t.get_a11y(id)?;
+                    let lbl = a.label.as_deref()?;
+                    (a.role == Role::Slider && lbl.starts_with("Opacity:"))
+                        .then(|| (id, lbl.to_string()))
+                })
+                .expect("Opacity slider in color picker popover")
+        };
+
+        let (alpha_id, initial_lbl) = find_alpha_bar(&pop_tree);
+        assert_eq!(initial_lbl, "Opacity: 100%");
+
+        // Click at 25% along the alpha bar (in window coordinates — pop_tree
+        // applies its own RenderTransform offset during hit-testing).
+        let alpha_b = pop_tree.get_bounds(alpha_id).expect("alpha bar bounds");
+        let origin = pop_tree.transform().map_or((0.0, 0.0), |t| t.offset);
+        let click_x = origin.0 + alpha_b.x + alpha_b.width * 0.25;
+        let click_y = origin.1 + alpha_b.y + alpha_b.height * 0.5;
+        let mut pop_ctx = InteractionContext::new();
+        let click = PointerEvent::new(click_x, click_y);
+        pop_tree.handle_pointer_event(&mut pop_ctx, click, PointerEventKind::Down);
+        pop_tree.handle_pointer_event(&mut pop_ctx, click, PointerEventKind::Up);
+
+        // The document must record an 8-digit #RRGGBBAA hex with ~25% alpha.
+        let proj = inspecting.project.get_untracked();
+        let bg = proj.screens[0].root.children[0]
+            .style
+            .background
+            .as_ref()
+            .expect("background color written");
+        assert_eq!(
+            bg.0.len(),
+            9,
+            "translucent color serializes as #RRGGBBAA: {}",
+            bg.0
+        );
+        let parsed = bg.to_color().expect("valid #RRGGBBAA");
+        assert!(
+            (parsed.a - 0.25).abs() < 0.03,
+            "stored alpha should be ~0.25, got {} ({})",
+            parsed.a,
+            bg.0
+        );
+        assert_eq!(validate(&proj), Ok(()));
+
+        // Rebuild the inspector (simulating the reactive rebuild after edit)
+        // and re-resolve the popover: swatch_state::seed must NOT reset alpha
+        // back to 100%.
+        let rebuilt = build_tree();
+        let layers_after = resolver.resolve(&rebuilt, &mut FlatMeasurer, (360.0, 4000.0));
+        assert_eq!(layers_after.len(), 1, "popover stays open after rebuild");
+        let (_, after_lbl) = find_alpha_bar(&layers_after[0].tree);
+        assert_ne!(
+            after_lbl, "Opacity: 100%",
+            "alpha must not snap back to 100% on rebuild"
+        );
+        assert!(
+            after_lbl == "Opacity: 25%"
+                || after_lbl == "Opacity: 24%"
+                || after_lbl == "Opacity: 26%",
+            "expected ~25% opacity after rebuild, got {after_lbl}"
+        );
+    }
 }

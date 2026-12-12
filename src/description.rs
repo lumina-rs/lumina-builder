@@ -51,20 +51,15 @@ impl ColorValue {
         Self(name.to_string())
     }
 
-    /// Creates a hex color value from a `Color` (linear → sRGB conversion).
+    /// Creates a hex color value from a `Color` (`#RRGGBB` when opaque,
+    /// `#RRGGBBAA` when translucent, in sRGB).
     pub fn from_color(color: lumina::Color) -> Self {
-        fn linear_to_srgb_u8(c: f32) -> u8 {
-            let srgb = if c <= 0.0031308 {
-                c * 12.92
-            } else {
-                1.055 * c.powf(1.0 / 2.4) - 0.055
-            };
-            (srgb.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+        let [r, g, b, a] = color.to_rgba8();
+        if a == 255 {
+            Self(format!("#{r:02X}{g:02X}{b:02X}"))
+        } else {
+            Self(format!("#{r:02X}{g:02X}{b:02X}{a:02X}"))
         }
-        let r = linear_to_srgb_u8(color.r);
-        let g = linear_to_srgb_u8(color.g);
-        let b = linear_to_srgb_u8(color.b);
-        Self(format!("#{r:02X}{g:02X}{b:02X}"))
     }
 
     /// Returns `true` if this is a hex color (starts with `#`).
@@ -5860,6 +5855,24 @@ mod tests {
         let c = ColorValue::hex("#FF550080");
         let color = c.to_color().unwrap();
         assert!((color.a - 0.502).abs() < 0.01);
+    }
+
+    #[test]
+    fn color_value_from_color_preserves_alpha() {
+        let opaque = ColorValue::from_color(lumina::Color::hex(0xFF5500));
+        assert_eq!(opaque.0, "#FF5500");
+
+        let half = ColorValue::from_color(lumina::Color::hex(0xFF5500).with_alpha(128.0 / 255.0));
+        assert_eq!(half.0, "#FF550080");
+        let roundtripped = half.to_color().expect("8-digit hex parses back");
+        assert_eq!(roundtripped.to_rgba8(), [0xFF, 0x55, 0x00, 0x80]);
+
+        let clear = ColorValue::from_color(lumina::Color::hex(0x336699).with_alpha(0.0));
+        assert_eq!(clear.0, "#33669900");
+        assert_eq!(
+            clear.to_color().unwrap().to_rgba8(),
+            [0x33, 0x66, 0x99, 0x00]
+        );
     }
 
     #[test]

@@ -446,7 +446,8 @@ pub fn parse_hex_color(hex: &str) -> Option<Color> {
     ColorValue::hex(hex.trim()).to_color()
 }
 
-/// Formats a [`Color`] as an uppercase `#RRGGBB` hex string.
+/// Formats a [`Color`] as an uppercase `#RRGGBB` (opaque) or `#RRGGBBAA`
+/// (translucent) hex string.
 pub fn format_hex_color(color: Color) -> String {
     ColorValue::from_color(color).0
 }
