@@ -1541,8 +1541,10 @@ pub fn parse_image_dimensions(bytes: &[u8], kind: ImageKind) -> Option<(u32, u32
     }
 }
 
+/// Parses `(width, height)` from a PNG header (`\x89PNG` signature + `IHDR` chunk).
+/// Returns `None` if `bytes` does not start with a valid PNG header.
 #[cfg(any(not(target_arch = "wasm32"), test))]
-fn parse_png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+pub fn parse_png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     const PNG_SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
     if bytes.len() < 24 || &bytes[..8] != PNG_SIG || &bytes[12..16] != b"IHDR" {
         return None;

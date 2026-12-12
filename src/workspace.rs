@@ -1452,6 +1452,8 @@ impl Workspace {
             undo.clone(),
             toasts.clone(),
             build_runner.clone(),
+            assets.clone(),
+            assets_revision.clone(),
         );
         #[cfg(target_arch = "wasm32")]
         let distribute_view =
@@ -1668,6 +1670,20 @@ impl Workspace {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn handle_dropped_images(&self, paths: Vec<std::path::PathBuf>) {
         if paths.is_empty() {
+            return;
+        }
+        if self.mode.get_untracked() == WorkspaceMode::Distribute {
+            let proj_dir = self
+                .file
+                .borrow()
+                .path
+                .as_deref()
+                .and_then(|p| p.parent())
+                .map(|p| p.to_path_buf());
+            if let Some(first) = paths.first() {
+                self.distribute_view
+                    .set_app_icon_from_path(first, proj_dir.as_deref());
+            }
             return;
         }
         if self.mode.get_untracked() != WorkspaceMode::Screens {

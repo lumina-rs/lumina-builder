@@ -224,16 +224,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .and_then(|n| n.to_str())
                         .unwrap_or("image")
                         .to_string();
-                    ws.canvas.file_drop_hover.set(Some(name));
+                    if ws.mode.get_untracked() == crate::materials_view::WorkspaceMode::Distribute {
+                        ws.distribute_view.set_file_drop_hover(Some(name));
+                    } else {
+                        ws.canvas.file_drop_hover.set(Some(name));
+                    }
                 }
             }
             lumina_ui::FileDropEvent::Cancelled => {
                 handler.on_leave();
                 ws.canvas.file_drop_hover.set(None);
+                ws.distribute_view.set_file_drop_hover(None);
             }
             lumina_ui::FileDropEvent::Dropped { path } => {
                 handler.on_drop(0.0, 0.0, vec![path]);
                 ws.canvas.file_drop_hover.set(None);
+                ws.distribute_view.set_file_drop_hover(None);
                 if let Some((_, _, paths)) = handler.take_dropped() {
                     ws.handle_dropped_images(paths);
                 }

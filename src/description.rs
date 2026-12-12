@@ -4677,6 +4677,12 @@ pub struct ShipSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identifier: Option<String>,
 
+    /// Source PNG path for the application icon (1024x1024 square PNG recommended).
+    /// Stored relative to the `.lumina` file's parent directory when underneath it,
+    /// or absolute otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+
     /// Selected output formats keyed by platform (`"macos"`, `"linux"`, `"windows"`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub formats: BTreeMap<String, Vec<String>>,
@@ -4740,6 +4746,7 @@ impl Default for ShipSettings {
     fn default() -> Self {
         Self {
             identifier: None,
+            icon: None,
             formats: BTreeMap::new(),
             universal_binary: false,
             linux_category: None,

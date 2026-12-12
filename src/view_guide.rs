@@ -336,7 +336,7 @@ fn content_for(mode: WorkspaceMode, actions: &lumina_ui::ActionRegistry) -> View
             zones: &[
                 ZoneItem {
                     area: "Left",
-                    detail: "Export crate folder, target platform, formats, app identity, and signing metadata.",
+                    detail: "Export crate folder, target platform, formats, app icon, identity, and signing metadata.",
                 },
                 ZoneItem {
                     area: "Right",
@@ -344,7 +344,7 @@ fn content_for(mode: WorkspaceMode, actions: &lumina_ui::ActionRegistry) -> View
                 },
             ],
             steps: &[
-                "Choose an export directory and fill in your App Name, Version, and Bundle ID on the left.",
+                "Choose an export directory, pick a PNG app icon, and fill in your App Name, Version, and Bundle ID on the left.",
                 "Verify host preflight checks and select target formats (.app, .dmg, .deb, .msi, or Web).",
                 "Click Ship to export ui.rs, build, and bundle \u{2014} then Reveal outputs in your file manager.",
             ],
