@@ -532,7 +532,7 @@ fn build_dialog(
             }
 
             // Code preview tabs + scrollable source box
-            body_items.push(build_code_preview(state, generated, tc, small));
+            body_items.push(build_code_preview(state, generated, &*theme, small));
         }
     }
 
@@ -551,8 +551,8 @@ fn build_dialog(
         .build();
 
     let visible_close = state.visible.clone();
-    let base_w = 740.0_f32.min(880.0 / density);
-    let base_h = 590.0_f32.min(680.0 / density);
+    let base_w = 740.0_f32.min(860.0 / density);
+    let base_h = 540.0_f32.min(620.0 / density);
 
     #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
     let mut shell = dialog_shell("Export Crate", body_view)
@@ -585,7 +585,8 @@ fn build_dialog(
                         &format!(
                             "\"{}\" is not empty and does not contain a previous Lumina export.\n\n\
                              Existing Cargo.toml, index.html, .gitignore, and src/app.rs will be \
-                             preserved, while src/ui.rs and src/main.rs will be overwritten. Continue?",
+                             preserved, while src/ui.rs, src/main.rs, src/slots.rs, exported theme \
+                             files, and referenced assets may be overwritten. Continue?",
                             dir.display()
                         ),
                     );
@@ -772,9 +773,11 @@ fn build_changes_box(
 fn build_code_preview(
     state: &ExportDialogState,
     generated: &GeneratedProject,
-    tc: &ThemeColors,
+    theme: &dyn lumina_ui::theme::Theme,
     small: lumina_ui::theme::TextMetrics,
 ) -> View {
+    let tc = theme.colors();
+    let focus = theme.focus_ring();
     let mut files: Vec<(&str, &str)> = vec![
         ("src/ui.rs", generated.ui_rs.as_str()),
         ("src/app.rs", generated.app_rs.as_str()),
@@ -821,13 +824,23 @@ fn build_code_preview(
                 })
                 .build()
                 .with_style(move |s| {
-                    s.padding_vh(Space::Px(4.0), Space::Px(10.0))
+                    s.padding_vh(Space::Px(4.0), Space::Px(8.0))
                         .background(bg)
                         .corner_radius(Radius::Px(4.0))
                         .cursor(CursorStyle::Pointer)
                         .flex_shrink(0.0)
                 })
-                .hover_style(StyleOverride::new().background(tc.hover_overlay))
+                .hover_style(StyleOverride::new().background(if active {
+                    bg
+                } else {
+                    tc.hover_overlay
+                }))
+                .focused_style(
+                    StyleOverride::new()
+                        .outline(focus.width, tc.focus_ring)
+                        .outline_offset(focus.offset),
+                )
+                .focusable(true)
                 .role(Role::Tab)
                 .label(*name)
                 .on_click({
@@ -851,11 +864,49 @@ fn build_code_preview(
         .build()
         .with_style(|s| s.flex_shrink(0.0));
 
-    let mut tab_row_items = tab_buttons;
-    tab_row_items.push(View::new().with_style(|s| s.flex_grow(1.0)));
-    tab_row_items.push(lines_lbl);
+    let source_for_copy = source.to_string();
+    let copy_btn = widgets::button("Copy")
+        .variant(widgets::ButtonVariant::Ghost)
+        .size(widgets::ControlSize::Small)
+        .build()
+        .on_click(move || {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _ = lumina::Clipboard::new().and_then(|mut cb| cb.set_text(&source_for_copy));
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = &source_for_copy;
+            }
+        });
 
-    let tab_bar = hstack(tab_row_items)
+    let tabs_rows: View = if tab_buttons.len() <= 5 {
+        hstack(tab_buttons)
+            .gap(Space::Xs)
+            .align(AlignItems::Center)
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_width(0.0).overflow(Overflow::Hidden))
+    } else {
+        let split = tab_buttons.len().div_ceil(2);
+        let mut iter = tab_buttons.into_iter();
+        let row1: Vec<View> = iter.by_ref().take(split).collect();
+        let row2: Vec<View> = iter.collect();
+        vstack(vec![
+            hstack(row1)
+                .gap(Space::Xs)
+                .align(AlignItems::Center)
+                .build(),
+            hstack(row2)
+                .gap(Space::Xs)
+                .align(AlignItems::Center)
+                .build(),
+        ])
+        .gap(Space::Xs)
+        .build()
+        .with_style(|s| s.flex_grow(1.0).min_width(0.0).overflow(Overflow::Hidden))
+    };
+
+    let tab_bar = hstack(vec![tabs_rows, lines_lbl, copy_btn])
         .gap(Space::Xs)
         .align(AlignItems::Center)
         .build()
@@ -863,6 +914,7 @@ fn build_code_preview(
 
     let code_view = label(source)
         .typography(small)
+        .font_family("monospace")
         .color(tc.text)
         .build()
         .with_style(|s| s.width_percent(100.0).padding(Space::Px(12.0)));

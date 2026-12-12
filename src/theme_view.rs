@@ -149,7 +149,7 @@ struct ThemeControlSignals {
     // Slice 2: Named $palette manager, Split Diff, and Widgets override pool
     new_palette_name: TextFieldState,
     new_palette_swatch: ColorSwatchState,
-    palette_swatches: [ColorSwatchState; 16],
+    palette_swatches: [ColorSwatchState; 32],
     diff_target_idx: Signal<Option<usize>>,
     diff_target_open: Signal<bool>,
     widget_section_idx: Signal<Option<usize>>,
@@ -1011,22 +1011,71 @@ impl ThemeViewState {
 
     /// Switches to Split Diff comparing the active theme against `slug`.
     fn compare_in_split_diff(&self, slug: &str) {
-        self.diff_target.set(DiffTarget::Builtin(slug.to_string()));
+        let target = DiffTarget::Builtin(slug.to_string());
+        self.controls.diff_target_idx.set(target.to_index());
+        self.diff_target.set(target);
         self.set_stage_mode(ThemeStageMode::SplitDiff);
     }
 
-    /// Forks a specific built-in theme slug into `Project::custom_theme`.
+    /// Forks a specific built-in theme slug into `Project::custom_theme` in a single undo step.
     fn fork_builtin_to_custom(&self, slug: &str) {
-        self.select_builtin(slug);
-        self.edit_doc(|_, _| {});
-        self.toasts.show(
-            toast(format!(
-                "Forked {} into project",
-                builtin_display_name(slug)
-            ))
-            .variant(ToastVariant::Success),
-            Duration::from_secs(2),
-        );
+        let project = self.project.get_untracked();
+        let pole = self.active_pole.get_untracked();
+        let is_paired = project.is_adaptive();
+        let mut doc = ThemeDocument::from_builtin(slug);
+        doc.sync_project_materials(&project.materials);
+        doc.name = format!("Custom {}", builtin_display_name(slug));
+
+        let result = if is_paired && pole == ThemePole::Dark {
+            let (mut light_doc, _, _) =
+                ThemeDocument::from_project_pole(&project, ThemePole::Light);
+            light_doc.sync_project_materials(&project.materials);
+            light_doc.name = doc.name.clone();
+            light_doc.format = doc.format;
+            doc.to_source()
+                .and_then(|dark_src| light_doc.to_project_custom_theme_with_dark(Some(dark_src)))
+        } else if is_paired {
+            let (mut dark_doc, _, _) = ThemeDocument::from_project_pole(&project, ThemePole::Dark);
+            dark_doc.sync_project_materials(&project.materials);
+            dark_doc.name = doc.name.clone();
+            dark_doc.format = doc.format;
+            dark_doc
+                .to_source()
+                .and_then(|dark_src| doc.to_project_custom_theme_with_dark(Some(dark_src)))
+        } else {
+            let existing_dark = project
+                .custom_theme
+                .as_ref()
+                .and_then(|ct| ct.dark_source.clone());
+            doc.to_project_custom_theme_with_dark(existing_dark)
+        };
+
+        match result {
+            Ok(custom) => {
+                let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
+                    p.custom_theme = Some(custom);
+                    p.app_theme = AppTheme::Custom;
+                });
+                if committed {
+                    self.app_theme_idx.set(Some(AppTheme::Custom.index()));
+                    self.refresh_chrome_preview();
+                    self.toasts.show(
+                        toast(format!(
+                            "Forked {} into project",
+                            builtin_display_name(slug)
+                        ))
+                        .variant(ToastVariant::Success),
+                        Duration::from_secs(2),
+                    );
+                }
+            }
+            Err(err) => {
+                self.toasts.show(
+                    toast(format!("Theme fork error: {err}")).variant(ToastVariant::Error),
+                    Duration::from_secs(5),
+                );
+            }
+        }
     }
 
     /// Switches to the project's existing custom theme if present, or forks the
@@ -1949,10 +1998,28 @@ impl ThemeViewState {
             items.push(pal_row);
         }
 
-        // Add new $palette entry row
+        // Add new $palette entry row (Enter or "+" adds the swatch)
+        let add_palette_entry = {
+            let st = self.clone();
+            move || {
+                let raw = st.controls.new_palette_name.get_untracked();
+                let col = st.controls.new_palette_swatch.color();
+                if !raw.trim().is_empty() {
+                    st.edit_doc(|d, _| {
+                        d.set_palette_entry(&raw, col);
+                    });
+                    st.controls.new_palette_name.set("");
+                }
+            }
+        };
         let add_pal_row = hstack([
             text_input(&self.controls.new_palette_name)
+                .size(ControlSize::Small)
                 .placeholder("brand_gold")
+                .on_submit({
+                    let add = add_palette_entry.clone();
+                    move |_| add()
+                })
                 .build()
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
             color_swatch(&self.controls.new_palette_swatch)
@@ -1960,20 +2027,9 @@ impl ThemeViewState {
                 .build(),
             widgets::button("+")
                 .variant(ButtonVariant::Secondary)
+                .size(ControlSize::Small)
                 .build()
-                .on_click({
-                    let st = self.clone();
-                    move || {
-                        let raw = st.controls.new_palette_name.get_untracked();
-                        let col = st.controls.new_palette_swatch.color();
-                        if !raw.trim().is_empty() {
-                            st.edit_doc(|d, _| {
-                                d.set_palette_entry(&raw, col);
-                            });
-                            st.controls.new_palette_name.set("");
-                        }
-                    }
-                }),
+                .on_click(add_palette_entry),
         ])
         .gap(Space::Xs)
         .align(AlignItems::Center)
@@ -3828,7 +3884,7 @@ impl ThemeViewState {
                     .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
                     widgets::icon_button(
                         lumina_ui::WidgetIcons::builtin().close,
-                        "Dismiss contrast detail",
+                        "Dismiss token provenance",
                     )
                     .size(12.0)
                     .color(tc.text_secondary)

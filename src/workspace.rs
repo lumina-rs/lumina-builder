@@ -3204,6 +3204,8 @@ impl Workspace {
                 let canvas_paste = self.canvas.clone();
                 let canvas_dup = self.canvas.clone();
                 let canvas_del = self.canvas.clone();
+                let canvas_wrap = self.canvas.clone();
+                let canvas_unwrap = self.canvas.clone();
                 vec![
                     menu_item("Undo")
                         .shortcut_opt(actions.shortcut(keybindings::EDIT_UNDO))
@@ -3240,6 +3242,17 @@ impl Workspace {
                         .shortcut_opt(actions.shortcut(keybindings::EDIT_DELETE))
                         .disabled(!has_selection)
                         .action(move || canvas_del.delete_selected())
+                        .into(),
+                    menu_separator(),
+                    menu_item("Wrap in VStack")
+                        .shortcut_opt(actions.shortcut(keybindings::CANVAS_WRAP))
+                        .disabled(!has_selection)
+                        .action(move || canvas_wrap.wrap_selected())
+                        .into(),
+                    menu_item("Unwrap")
+                        .shortcut_opt(actions.shortcut(keybindings::CANVAS_UNWRAP))
+                        .disabled(!has_selection)
+                        .action(move || canvas_unwrap.unwrap_selected())
                         .into(),
                     menu_separator(),
                     menu_item("Find\u{2026}")

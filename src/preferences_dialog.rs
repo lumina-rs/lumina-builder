@@ -22,7 +22,7 @@ use lumina_ui::layout::{Divider, columns, hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::widgets::{self, ColorSwatchState, NumberInputState, TextFieldState, dialog_shell};
-use lumina_ui::{Modal, Radius, ScrollState, scroll_view};
+use lumina_ui::{Modal, ModalBackdrop, Radius, ScrollState, scroll_view};
 
 use crate::preferences::{
     BuilderTheme, CanvasBackground, LiveAppearance, MAX_AUTOSAVE_INTERVAL_SECS,
@@ -282,6 +282,11 @@ impl PreferencesState {
         let dismiss_state = self.clone();
         Modal::new(&self.visible)
             .key("preferences-modal")
+            .backdrop(ModalBackdrop::Blur {
+                radius: 4.0,
+                tint: Some(Color::BLACK.with_alpha(0.45)),
+            })
+            .dismiss_on_outside(false)
             .on_cancel(move || {
                 dismiss_state.cancel();
             })
@@ -307,6 +312,7 @@ impl PreferencesState {
         let body = theme.text_style(TextTier::Body);
 
         // ── Category sidebar ────────────────────────────────────────────
+        let focus = theme.focus_ring();
         let categories = ["Appearance", "Projects", "Editor"];
         let cat_count = categories.len();
         let sidebar_items: Vec<View> = categories
@@ -333,6 +339,12 @@ impl PreferencesState {
                             .cursor(CursorStyle::Pointer)
                     })
                     .hover_style(StyleOverride::new().background(hover_bg))
+                    .focused_style(
+                        StyleOverride::new()
+                            .outline(focus.width, tc.focus_ring)
+                            .outline_offset(focus.offset),
+                    )
+                    .focusable(true)
                     .role(Role::Tab)
                     .label(*name)
                     .on_click({
@@ -430,10 +442,13 @@ impl PreferencesState {
                 }
             });
 
+        let density = theme.density().scale;
+        let dlg_w = 600.0_f32.min(820.0 / density);
+        let dlg_h = 460.0_f32.min(580.0 / density);
         let cancel_state = self.clone();
         let save_state = self.clone();
         dialog_shell("Preferences", body_row)
-            .size(600.0, 460.0)
+            .size(dlg_w, dlg_h)
             .footer_leading(reset_btn)
             .cancel_label("Cancel")
             .on_cancel(move || cancel_state.cancel())

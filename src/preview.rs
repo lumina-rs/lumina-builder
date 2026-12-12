@@ -678,7 +678,9 @@ impl PreviewState {
             .typography(studio.text_style(TextTier::Body))
             .color(stc.text)
             .weight(FontWeight::SemiBold)
-            .build(),
+            .truncate()
+            .build()
+            .with_style(|s| s.flex_shrink(1.0).min_width(0.0)),
             label(format!(
                 "{}\u{00D7}{} \u{00B7} {} \u{00B7} Default: {}",
                 artboard_w.round() as i32,
@@ -688,9 +690,27 @@ impl PreviewState {
             ))
             .typography(studio.text_style(TextTier::Caption))
             .color(stc.text_secondary)
-            .build(),
+            .build()
+            .with_style(|s| s.flex_shrink(0.0)),
             spacer().into(),
         ];
+
+        // Adaptive Light/Dark appearance toggle in Preview HUD
+        if proj.is_adaptive() {
+            let dm = self.dark_mode.clone();
+            hud_items.push(
+                widgets::segmented_control_controlled(
+                    &["Light", "Dark"],
+                    Some(usize::from(dark)),
+                    move |idx| dm.set(idx == 1),
+                )
+                .key("preview-appearance-pole")
+                .label("Preview appearance")
+                .size(ControlSize::Small)
+                .theme(&*studio)
+                .build(),
+            );
+        }
 
         // Live responsive viewport preset buttons + orientation flip (§1.10)
         {
@@ -757,9 +777,14 @@ impl PreviewState {
         }
 
         let active_node_states = self.node_states.get();
+        let active_overlays_for_val = self.overlay_stack.get();
+        let validation_target_idx = active_overlays_for_val
+            .last()
+            .map(|ov| ov.screen_idx)
+            .unwrap_or(current_idx);
         let current_has_validation = proj
             .screens
-            .get(current_idx)
+            .get(validation_target_idx)
             .is_some_and(|s| subtree_has_validation(&s.root, &active_node_states));
 
         if current_has_validation {
@@ -835,7 +860,7 @@ impl PreviewState {
         );
         hud_items.push(
             widgets::button("Exit Preview")
-                .variant(UiButtonVariant::Primary)
+                .variant(UiButtonVariant::Secondary)
                 .size(ControlSize::Small)
                 .build()
                 .on_click({
@@ -1521,10 +1546,16 @@ impl PreviewState {
     }
 
     /// Runs all validation rules across visible input widgets on the active
-    /// preview screen. Returns `(all_valid, error_count)`.
+    /// preview screen (or topmost open overlay screen). Returns `(all_valid, error_count)`.
     pub fn validate_current_screen(&self) -> (bool, usize) {
         let proj = self.project.get_untracked();
-        let Some(screen_idx) = self.nav.top() else {
+        let screen_idx = self
+            .overlay_stack
+            .get_untracked()
+            .last()
+            .map(|ov| ov.screen_idx)
+            .or_else(|| self.nav.top());
+        let Some(screen_idx) = screen_idx else {
             return (true, 0);
         };
         let Some(screen) = proj.screens.get(screen_idx) else {

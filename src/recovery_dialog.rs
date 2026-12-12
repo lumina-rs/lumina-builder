@@ -229,9 +229,13 @@ fn build_dialog(
     let recover_fn = actions.recover.clone();
     let recover_state = state.clone();
 
+    let density = theme.density().scale;
+    let dlg_w = 680.0_f32.min(820.0 / density);
+    let dlg_h = 460.0_f32.min(580.0 / density);
+
     dialog_shell("Recover Unsaved Work", body_view)
         .subtitle(subtitle_text)
-        .size(680.0, 460.0)
+        .size(dlg_w, dlg_h)
         .footer_leading(discard_all_btn)
         .cancel_label("Later")
         .on_cancel(move || {
@@ -324,6 +328,8 @@ fn draft_row(
     .color(tc.text_tertiary)
     .build();
 
+    let current_theme = ThemeContext::current_theme();
+    let focus = current_theme.focus_ring();
     vstack(vec![header, location_lbl, counts])
         .gap(Space::Px(2.0))
         .build()
@@ -336,6 +342,12 @@ fn draft_row(
                 .cursor(CursorStyle::Pointer)
         })
         .hover_style(StyleOverride::new().background(hover_bg))
+        .focused_style(
+            StyleOverride::new()
+                .outline(focus.width, tc.focus_ring)
+                .outline_offset(focus.offset),
+        )
+        .focusable(true)
         .role(Role::Button)
         .label(format!("Select recovery draft {}", entry.project_name))
         .on_click(move || selected.set(Some(idx)))

@@ -2910,8 +2910,8 @@ fn build_text_document_backdrop() -> View {
 
 fn build_checkerboard_backdrop() -> View {
     const CELL: f32 = 24.0;
-    const COLS: usize = 24;
-    const ROWS: usize = 18;
+    const COLS: usize = 48;
+    const ROWS: usize = 32;
     let mut cells = Vec::with_capacity(COLS * ROWS / 2);
     for r in 0..ROWS {
         for c in 0..COLS {
@@ -2977,8 +2977,8 @@ fn install_card_move(
             state.active = true;
         }
         if state.active {
-            x_move.set((state.start_pos[0] + dx).round());
-            y_move.set((state.start_pos[1] + dy).round());
+            x_move.set((state.start_pos[0] + dx).round().clamp(16.0, 960.0));
+            y_move.set((state.start_pos[1] + dy).round().clamp(16.0, 640.0));
             return EventResult::Consume;
         }
         EventResult::Propagate

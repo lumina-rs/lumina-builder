@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use lumina::{
     AlignItems, CursorStyle, EventResult, FontWeight, Key, KeyEvent, Modifiers, PointerEvent, Role,
-    Shortcut, Signal, Style, View,
+    Shortcut, Signal, Style, StyleOverride, View,
 };
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::overlay::{
@@ -728,6 +728,8 @@ fn shortcut_row(
             let ctx_target = state.ctx_target.clone();
             let can_context = is_custom || binding.current_shortcut.is_some();
 
+            let current_theme = ThemeContext::current_theme();
+            let focus = current_theme.focus_ring();
             let mut badge = View::new()
                 .key(format!("kbd-badge-{}", action_id.0))
                 .style(
@@ -739,6 +741,17 @@ fn shortcut_row(
                         .flex_shrink(0.0)
                         .cursor(CursorStyle::Pointer),
                 )
+                .hover_style(StyleOverride::new().background(if is_capturing {
+                    bg
+                } else {
+                    tc.hover_overlay
+                }))
+                .focused_style(
+                    StyleOverride::new()
+                        .outline(focus.width, tc.focus_ring)
+                        .outline_offset(focus.offset),
+                )
+                .focusable(true)
                 .role(Role::Button)
                 .label(format!("Remap {} ({badge_text})", binding.display_name))
                 .child(

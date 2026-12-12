@@ -119,7 +119,14 @@ fn build_dialog(
     };
 
     // ── Snapshot list ───────────────────────────────────────────────────
-    let selected_idx = state.selected.get();
+    let selected_idx = state
+        .selected
+        .get()
+        .filter(|&i| i < snapshots.len())
+        .or_else(|| (!snapshots.is_empty()).then_some(0));
+    let selected_loaded = selected_idx
+        .and_then(|i| snapshots.get(i))
+        .map(|snap| snap.load());
 
     let body_view: View = if snapshots.is_empty() {
         empty_state(tc, &*theme)
@@ -133,7 +140,7 @@ fn build_dialog(
                     snap,
                     selected_idx == Some(i),
                     state.selected.clone(),
-                    tc,
+                    &*theme,
                     body,
                     small,
                 )
@@ -161,7 +168,14 @@ fn build_dialog(
             )
             .child(scrollable);
 
-        let details = build_details(snapshots, selected_idx, tc, body, small);
+        let details = build_details(
+            snapshots,
+            selected_idx,
+            selected_loaded.as_ref(),
+            tc,
+            body,
+            small,
+        );
 
         columns(vec![list_pane, details])
             .gap(Space::Lg)
@@ -175,24 +189,30 @@ fn build_dialog(
             })
     };
 
-    let restore_enabled =
-        selected_idx.is_some() && selected_idx.and_then(|i| snapshots.get(i)).is_some();
+    let restore_enabled = matches!(selected_loaded, Some(Ok(_)));
 
     let visible_cancel = state.visible.clone();
     let visible_restore = state.visible.clone();
     let selected = state.selected.clone();
     let snaps = snapshots.to_vec();
     let restore = actions.restore.clone();
+    let density = theme.density().scale;
+    let dlg_w = 640.0_f32.min(820.0 / density);
+    let dlg_h = 480.0_f32.min(580.0 / density);
 
     dialog_shell("Version History", body_view)
         .subtitle(subtitle_text)
-        .size(640.0, 480.0)
+        .size(dlg_w, dlg_h)
         .cancel_label("Cancel")
         .on_cancel(move || visible_cancel.set(false))
         .confirm_label("Restore Selected")
         .confirm_disabled(!restore_enabled)
         .on_confirm(move || {
-            let Some(idx) = selected.get_untracked() else {
+            let idx = selected
+                .get_untracked()
+                .filter(|&i| i < snaps.len())
+                .or_else(|| (!snaps.is_empty()).then_some(0));
+            let Some(idx) = idx else {
                 return;
             };
             let Some(snap) = snaps.get(idx) else {
@@ -221,17 +241,23 @@ fn snapshot_row(
     snap: &SnapshotEntry,
     is_selected: bool,
     selected_signal: Signal<Option<usize>>,
-    tc: &ThemeColors,
+    theme: &dyn lumina_ui::theme::Theme,
     body: TextMetrics,
     small: TextMetrics,
 ) -> View {
-    let label_text = version_history::format_timestamp_label(&snap.timestamp);
+    let tc = theme.colors();
+    let focus = theme.focus_ring();
+    let label_text = format!(
+        "{} UTC",
+        version_history::format_timestamp_label(&snap.timestamp)
+    );
     let size_text = format_bytes(snap.size_bytes);
 
     let title_view = label(&label_text)
         .typography(body)
         .color(tc.text)
         .weight(FontWeight::SemiBold)
+        .truncate()
         .build();
 
     let size_view = label(&size_text)
@@ -264,6 +290,12 @@ fn snapshot_row(
         } else {
             tc.hover_overlay
         }))
+        .focused_style(
+            StyleOverride::new()
+                .outline(focus.width, tc.focus_ring)
+                .outline_offset(focus.offset),
+        )
+        .focusable(true)
         .role(Role::ListItem)
         .label(&label_text)
         .on_click(move || selected_signal.set(Some(index)))
@@ -272,6 +304,7 @@ fn snapshot_row(
 fn build_details(
     snapshots: &[SnapshotEntry],
     selected: Option<usize>,
+    loaded: Option<&Result<Project, crate::project_file::ProjectFileError>>,
     tc: &ThemeColors,
     body: TextMetrics,
     small: TextMetrics,
@@ -299,17 +332,19 @@ fn build_details(
         }
     };
 
-    // Try to load it for the metadata; if it fails, show a graceful fallback.
-    let header = label(version_history::format_timestamp_label(&entry.timestamp))
-        .typography(body)
-        .color(tc.text)
-        .weight(FontWeight::SemiBold)
-        .build();
+    let header = label(format!(
+        "{} UTC",
+        version_history::format_timestamp_label(&entry.timestamp)
+    ))
+    .typography(body)
+    .color(tc.text)
+    .weight(FontWeight::SemiBold)
+    .build();
 
     let mut items: Vec<View> = vec![header];
 
-    match entry.load() {
-        Ok(project) => {
+    match loaded {
+        Some(Ok(project)) => {
             items.push(detail_row("Project", &project.metadata.name, tc, small));
             items.push(detail_row(
                 "Screens",
@@ -330,7 +365,7 @@ fn build_details(
                 small,
             ));
         }
-        Err(e) => {
+        Some(Err(e)) => {
             items.push(
                 label("Couldn't read this snapshot")
                     .typography(small)
@@ -344,6 +379,7 @@ fn build_details(
                     .build(),
             );
         }
+        None => {}
     }
 
     View::new()

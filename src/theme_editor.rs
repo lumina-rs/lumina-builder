@@ -846,6 +846,22 @@ impl DiffTarget {
             _ => Self::Base,
         }
     }
+
+    /// Converts a [`DiffTarget`] back to its dropdown index, when represented.
+    pub fn to_index(&self) -> Option<usize> {
+        match self {
+            Self::Base => Some(0),
+            Self::PairedPole => Some(1),
+            Self::InvertedPolarity => Some(2),
+            Self::Builtin(slug) => match slug.as_str() {
+                "frosted" => Some(3),
+                "obsidian" => Some(4),
+                "high_contrast" => Some(5),
+                "high_contrast_dark" => Some(6),
+                _ => None,
+            },
+        }
+    }
 }
 
 /// Grouping category for widget sub-theme sections.

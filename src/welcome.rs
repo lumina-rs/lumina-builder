@@ -426,6 +426,7 @@ fn action_card<F: Fn() + 'static>(
         .color(subtitle_color)
         .build();
 
+    let focus = theme.focus_ring();
     vstack(vec![title_view, subtitle_view])
         .gap(Space::Px(2.0))
         .build()
@@ -438,6 +439,13 @@ fn action_card<F: Fn() + 'static>(
                 .cursor(CursorStyle::Pointer)
         })
         .hover_style(StyleOverride::new().background(hover_bg))
+        .pressed_style(StyleOverride::new().scale(0.985))
+        .focused_style(
+            StyleOverride::new()
+                .outline(focus.width, tc.focus_ring)
+                .outline_offset(focus.offset),
+        )
+        .focusable(true)
         .role(Role::Button)
         .label(title)
         .on_click(on_click)
@@ -488,6 +496,7 @@ fn recent_row(
         .typography(body)
         .color(title_color)
         .weight(FontWeight::SemiBold)
+        .truncate()
         .build();
 
     let path_text = if exists {
@@ -497,7 +506,8 @@ fn recent_row(
     };
     let path_view = label(&path_text)
         .typography(small)
-        .color(tc.text_tertiary)
+        .color(if exists { tc.text_tertiary } else { tc.warning })
+        .truncate()
         .build();
 
     let time_view = label(&relative)

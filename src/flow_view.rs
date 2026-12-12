@@ -242,8 +242,37 @@ impl FlowViewState {
     }
 
     fn fit_view(&self) {
-        self.zoom.set(1.0);
-        self.pan.set((24.0, 24.0));
+        let proj = self.project.get_untracked();
+        let edges = proj.nav_edges();
+        let positions = compute_card_positions(&proj, &edges);
+        if positions.is_empty() {
+            self.zoom.set(1.0);
+            self.pan.set((24.0, 24.0));
+            return;
+        }
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for pos in &positions {
+            min_x = min_x.min(pos[0]);
+            min_y = min_y.min(pos[1]);
+            max_x = max_x.max(pos[0] + CARD_W);
+            max_y = max_y.max(pos[1] + CARD_H);
+        }
+        let content_w = (max_x - min_x).max(CARD_W);
+        let content_h = (max_y - min_y).max(CARD_H);
+        // Fit comfortably inside a typical desktop flow canvas area with margin.
+        let target_w = 780.0;
+        let target_h = 520.0;
+        let pad = 32.0;
+        let zx = (target_w - pad * 2.0) / content_w;
+        let zy = (target_h - pad * 2.0) / content_h;
+        let zoom = zx.min(zy).clamp(MIN_ZOOM, 1.0);
+        let pan_x = (pad - min_x * zoom).max(pad);
+        let pan_y = (pad - min_y * zoom).max(pad);
+        self.zoom.set(zoom);
+        self.pan.set((pan_x, pan_y));
     }
 
     fn reset_layout(&self) {
@@ -826,17 +855,17 @@ impl FlowViewState {
             } else {
                 tc.secondary.with_alpha(0.75)
             };
-            let to_screen = |wx: f32, wy: f32| (wx * zoom + pan.0, wy * zoom + pan.1);
             let (p0, p1, mid) = if let Some(dst_pos) = target_pos {
-                let (sx, sy, ex, ey) = edge_anchors(src_pos, dst_pos, 18.0);
-                let s0 = to_screen(sx, sy);
-                let s1 = to_screen(ex, ey);
+                let (s0, s1) = screen_edge_anchors(src_pos, dst_pos, 18.0, pan, zoom);
                 (s0, s1, ((s0.0 + s1.0) * 0.5, (s0.1 + s1.1) * 0.5))
             } else {
-                let sx = src_pos[0] + CARD_W;
-                let sy = src_pos[1] + CARD_H * 0.5 + 18.0;
-                let s0 = to_screen(sx, sy);
-                let s1 = to_screen(sx + 96.0, sy);
+                let card_w = (CARD_W * zoom).max(120.0);
+                let card_h = (CARD_H * zoom).max(88.0);
+                let s0 = (
+                    src_pos[0] * zoom + pan.0 + card_w,
+                    src_pos[1] * zoom + pan.1 + card_h * 0.5 + 18.0 * zoom,
+                );
+                let s1 = (s0.0 + 96.0 * zoom, s0.1);
                 (s0, s1, s1)
             };
             world_children.push(line_segment_view(p0, p1, 1.75, line_color, true));
@@ -993,9 +1022,20 @@ impl FlowViewState {
                 EventResult::Consume
             })
             .on_scroll(move |e| {
-                let factor = if e.delta_y > 0.0 { 1.08 } else { 1.0 / 1.08 };
-                let next = (st_wheel.zoom.get_untracked() * factor).clamp(MIN_ZOOM, MAX_ZOOM);
-                st_wheel.zoom.set(next);
+                if e.modifiers.meta || e.modifiers.ctrl {
+                    let old_z = st_wheel.zoom.get_untracked().max(MIN_ZOOM);
+                    let factor = if e.delta_y > 0.0 { 1.08 } else { 1.0 / 1.08 };
+                    let next_z = (old_z * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+                    let (px, py) = st_wheel.pan.get_untracked();
+                    // Zoom around cursor position (matching Design canvas).
+                    let wx = (e.x - px) / old_z;
+                    let wy = (e.y - py) / old_z;
+                    st_wheel.zoom.set(next_z);
+                    st_wheel.pan.set((e.x - wx * next_z, e.y - wy * next_z));
+                } else {
+                    let (px, py) = st_wheel.pan.get_untracked();
+                    st_wheel.pan.set((px + e.delta_x, py + e.delta_y));
+                }
                 EventResult::Consume
             })
             .children(world_children)
@@ -1032,29 +1072,29 @@ impl FlowViewState {
         let fan_offset = (index_in_pair as f32 - (total_in_pair.saturating_sub(1) as f32) * 0.5)
             * PARALLEL_FAN_STEP;
 
-        let to_screen = |wx: f32, wy: f32| (wx * zoom + pan.0, wy * zoom + pan.1);
-
+        let card_w = (CARD_W * zoom).max(120.0);
+        let card_h = (CARD_H * zoom).max(88.0);
         let (p0, p1, label_pos) = if is_self_loop {
-            let x0 = src_pos[0] + CARD_W * 0.35;
-            let x1 = src_pos[0] + CARD_W * 0.65;
-            let y_top = src_pos[1] - 36.0 - index_in_pair as f32 * 26.0;
-            let s0 = to_screen(x0, src_pos[1]);
-            let s1 = to_screen(x1, src_pos[1]);
-            let mid = to_screen((x0 + x1) * 0.5, y_top);
+            let sx = src_pos[0] * zoom + pan.0;
+            let sy = src_pos[1] * zoom + pan.1;
+            let s0 = (sx + card_w * 0.35, sy);
+            let s1 = (sx + card_w * 0.65, sy);
+            let mid = (
+                sx + card_w * 0.5,
+                sy - (36.0 + index_in_pair as f32 * 26.0) * zoom,
+            );
             (s0, s1, mid)
         } else if let Some(dst_pos) = target_pos {
-            let (sx, sy, ex, ey) = edge_anchors(src_pos, dst_pos, fan_offset);
-            let s0 = to_screen(sx, sy);
-            let s1 = to_screen(ex, ey);
+            let (s0, s1) = screen_edge_anchors(src_pos, dst_pos, fan_offset, pan, zoom);
             let mid = ((s0.0 + s1.0) * 0.5, (s0.1 + s1.1) * 0.5);
             (s0, s1, mid)
         } else {
             // Broken target stub extending to the right of the source card.
-            let sx = src_pos[0] + CARD_W;
-            let sy = src_pos[1] + CARD_H * 0.5 + fan_offset;
-            let ex = sx + 96.0;
-            let s0 = to_screen(sx, sy);
-            let s1 = to_screen(ex, sy);
+            let s0 = (
+                src_pos[0] * zoom + pan.0 + card_w,
+                src_pos[1] * zoom + pan.1 + card_h * 0.5 + fan_offset * zoom,
+            );
+            let s1 = (s0.0 + 96.0 * zoom, s0.1);
             (s0, s1, s1)
         };
 
@@ -1095,8 +1135,14 @@ impl FlowViewState {
         } else {
             tc.surface
         };
-        let pill_fg = if is_selected {
+        let primary_lum = 0.2126 * tc.primary.r + 0.7152 * tc.primary.g + 0.0722 * tc.primary.b;
+        let selected_fg = if primary_lum > 0.42 {
+            Color::srgb(0.08, 0.08, 0.09)
+        } else {
             Color::WHITE
+        };
+        let pill_fg = if is_selected {
+            selected_fg
         } else if is_broken {
             tc.error
         } else {
@@ -2152,29 +2198,42 @@ pub fn compute_card_positions(project: &Project, edges: &[NavEdge]) -> Vec<[f32;
     out
 }
 
-/// Computes source and target anchor points on the facing card edges, offset
-/// orthogonally by `fan_offset` so parallel connectors never stack on top of
-/// each other.
-fn edge_anchors(src: [f32; 2], dst: [f32; 2], fan_offset: f32) -> (f32, f32, f32, f32) {
-    let scx = src[0] + CARD_W * 0.5;
-    let scy = src[1] + CARD_H * 0.5;
-    let dcx = dst[0] + CARD_W * 0.5;
-    let dcy = dst[1] + CARD_H * 0.5;
+/// Computes screen-space source and target anchor points on the rendered facing
+/// card edges (accounting for the minimum rendered card clamp so arrowheads
+/// never poke inside cards below 55% zoom).
+fn screen_edge_anchors(
+    src: [f32; 2],
+    dst: [f32; 2],
+    fan_offset: f32,
+    pan: (f32, f32),
+    zoom: f32,
+) -> ((f32, f32), (f32, f32)) {
+    let w = (CARD_W * zoom).max(120.0);
+    let h = (CARD_H * zoom).max(88.0);
+    let sx = src[0] * zoom + pan.0;
+    let sy = src[1] * zoom + pan.1;
+    let dx_pos = dst[0] * zoom + pan.0;
+    let dy_pos = dst[1] * zoom + pan.1;
+    let scx = sx + w * 0.5;
+    let scy = sy + h * 0.5;
+    let dcx = dx_pos + w * 0.5;
+    let dcy = dy_pos + h * 0.5;
     let dx = dcx - scx;
     let dy = dcy - scy;
-    let clamp_v = fan_offset.clamp(-CARD_H * 0.35, CARD_H * 0.35);
-    let clamp_h = fan_offset.clamp(-CARD_W * 0.35, CARD_W * 0.35);
+    let fan = fan_offset * zoom;
+    let clamp_v = fan.clamp(-h * 0.35, h * 0.35);
+    let clamp_h = fan.clamp(-w * 0.35, w * 0.35);
 
     if dx.abs() >= dy.abs() {
         if dx >= 0.0 {
-            (src[0] + CARD_W, scy + clamp_v, dst[0], dcy + clamp_v)
+            ((sx + w, scy + clamp_v), (dx_pos, dcy + clamp_v))
         } else {
-            (src[0], scy + clamp_v, dst[0] + CARD_W, dcy + clamp_v)
+            ((sx, scy + clamp_v), (dx_pos + w, dcy + clamp_v))
         }
     } else if dy >= 0.0 {
-        (scx + clamp_h, src[1] + CARD_H, dcx + clamp_h, dst[1])
+        ((scx + clamp_h, sy + h), (dcx + clamp_h, dy_pos))
     } else {
-        (scx + clamp_h, src[1], dcx + clamp_h, dst[1] + CARD_H)
+        ((scx + clamp_h, sy), (dcx + clamp_h, dy_pos + h))
     }
 }
 

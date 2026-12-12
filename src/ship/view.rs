@@ -955,6 +955,14 @@ impl DistributeViewState {
                     .role(Role::Checkbox)
                     .label(format!("Format {}", format_display_label(fmt)))
                     .on_click(move || {
+                        let unchanged = {
+                            let proj = project_sig.get_untracked();
+                            let current = selected_formats(&proj, platform);
+                            current.len() == 1 && current[0].eq_ignore_ascii_case(&fmt_str)
+                        };
+                        if unchanged {
+                            return;
+                        }
                         edit::commit(&project_sig, &undo, &toasts, |p| {
                             let mut current = selected_formats(p, platform);
                             if let Some(pos) = current
@@ -1729,6 +1737,13 @@ impl DistributeViewState {
             format!("Exports & builds in {}", raw_dir.trim())
         };
 
+        let subtitle_color =
+            if !is_buildable || !id_valid || icon_status.blocker_message().is_some() {
+                tc.warning
+            } else {
+                tc.text_secondary
+            };
+
         let header = hstack(vec![
             vstack(vec![
                 label("Build & Distribute")
@@ -1738,7 +1753,7 @@ impl DistributeViewState {
                     .build(),
                 label(subtitle)
                     .typography(small)
-                    .color(tc.text_secondary)
+                    .color(subtitle_color)
                     .build(),
             ])
             .gap(Space::Px(2.0))
@@ -1754,7 +1769,24 @@ impl DistributeViewState {
         let mut items: Vec<View> = vec![header, divider().build()];
 
         // ── Status / Results / Dry-run card ─────────────────────────────
-        match build_state {
+        // Show the dry-run pipeline preview when idle OR when viewing a
+        // different target platform than a previously finished build.
+        let build_matches_platform = match build_state {
+            BuildState::Idle => false,
+            BuildState::Running { platform: bp, .. }
+            | BuildState::Cancelling { platform: bp, .. }
+            | BuildState::Done { platform: bp, .. }
+            | BuildState::Failed { platform: bp, .. }
+            | BuildState::Cancelled { platform: bp, .. } => *bp == platform,
+        };
+        let show_dry_run =
+            matches!(build_state, BuildState::Idle) || (!is_active && !build_matches_platform);
+
+        match if show_dry_run {
+            &BuildState::Idle
+        } else {
+            build_state
+        } {
             BuildState::Idle => {
                 let preview_cfg = build_ship_config(proj, None, platform, proj_dir);
                 let steps = ShipPipeline::new(preview_cfg).dry_run(platform);
@@ -1908,6 +1940,7 @@ impl DistributeViewState {
 
                     let copy_btn = widgets::button("Copy Path")
                         .variant(ButtonVariant::Secondary)
+                        .size(ControlSize::Small)
                         .build()
                         .on_click(move || {
                             match lumina::Clipboard::new()
@@ -1931,7 +1964,8 @@ impl DistributeViewState {
                         });
 
                     let reveal_btn = widgets::button("Reveal")
-                        .variant(ButtonVariant::Primary)
+                        .variant(ButtonVariant::Secondary)
+                        .size(ControlSize::Small)
                         .build()
                         .on_click(move || {
                             if let Err(e) = lumina::reveal_in_file_manager(&reveal_path) {
@@ -2092,24 +2126,41 @@ impl DistributeViewState {
                     }
                 });
 
-            let log_header = hstack(vec![
+            let first_err = self.runner.first_error_line();
+            let mut log_header_items = vec![
                 label(format!("Build Log ({} lines)", log_lines.len()))
                     .typography(heading)
                     .color(tc.text)
                     .weight(FontWeight::SemiBold)
                     .build()
                     .with_style(|s| s.flex_grow(1.0)),
-                copy_log_btn,
-                toggle_btn,
-            ])
-            .gap(Space::Xs)
-            .align(AlignItems::Center)
-            .build()
-            .with_style(|s| s.width_percent(100.0));
+            ];
+            if let Some(err_idx) = first_err {
+                let log_scroll_sig = self.log_scroll.clone();
+                let exp_sig = self.log_expanded.clone();
+                let target_y = (err_idx as f32) * (small.line_height + 2.0);
+                log_header_items.push(
+                    widgets::button("Jump to Error")
+                        .variant(ButtonVariant::Secondary)
+                        .size(ControlSize::Small)
+                        .build()
+                        .on_click(move || {
+                            exp_sig.set(true);
+                            log_scroll_sig.update(|s| s.set_offset(target_y));
+                        }),
+                );
+            }
+            log_header_items.push(copy_log_btn);
+            log_header_items.push(toggle_btn);
+
+            let log_header = hstack(log_header_items)
+                .gap(Space::Xs)
+                .align(AlignItems::Center)
+                .build()
+                .with_style(|s| s.width_percent(100.0));
 
             let mut log_section = vec![log_header];
             if expanded {
-                let first_err = self.runner.first_error_line();
                 let line_views: Vec<View> = if log_lines.is_empty() {
                     vec![
                         label("Waiting for build output\u{2026}")
@@ -2140,6 +2191,7 @@ impl DistributeViewState {
                             let st_ctx = self.clone();
                             label(&line.text)
                                 .typography(small)
+                                .font_family("monospace")
                                 .color(color)
                                 .weight(if line.kind == LogKind::Stage {
                                     FontWeight::SemiBold

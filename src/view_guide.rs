@@ -787,6 +787,12 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
 
     let spacer = View::new().style(Style::new().flex_grow(1.0));
 
+    let prev_mode = WorkspaceMode::ALL
+        .iter()
+        .position(|&m| m == spec.mode)
+        .and_then(|i| i.checked_sub(1))
+        .map(|i| WorkspaceMode::ALL[i]);
+
     // Share one stable key across Next and Done so advancing views keeps focus
     // on the primary footer action instead of stranding it on a removed label key.
     let trailing = if let Some(next) = spec.next_mode {
@@ -811,7 +817,28 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
             .on_click(move || done_state.close())
     };
 
-    hstack([shortcuts_btn, docs_btn, spacer, trailing])
+    let mut footer_items = vec![shortcuts_btn, docs_btn, spacer];
+    if let Some(prev) = prev_mode {
+        let prev_state = state.clone();
+        let switch_mode = actions.switch_mode.clone();
+        footer_items.push(
+            icon_button(
+                WidgetIcons::builtin().chevron_left,
+                format!("Previous: {}", prev.label()),
+            )
+            .tooltip(format!("Previous: {}", prev.label()))
+            .size(14.0)
+            .build()
+            .key("view-guide-prev")
+            .on_click(move || {
+                prev_state.advance_to(prev);
+                switch_mode(prev);
+            }),
+        );
+    }
+    footer_items.push(trailing);
+
+    hstack(footer_items)
         .gap(Space::Xs)
         .align(AlignItems::Center)
         .build()
