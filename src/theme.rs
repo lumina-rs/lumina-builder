@@ -18,13 +18,13 @@ use lumina::Color;
 use std::time::Duration;
 
 use lumina_ui::theme::{
-    BadgeTheme, BreadcrumbTheme, ButtonTheme, CheckboxTheme, ControlPlacement, DialogTheme,
-    DragTheme, FocusIndicatorStyle, FocusRingTheme, IconButtonMetrics, InteractionStates,
-    LabelTheme, ListTheme, MenuBarTheme, MenuTheme, PanelTheme, ProgressTheme, RadioTheme,
-    RadiusScale, ScrollViewTheme, SelectTheme, ShadowLevel, ShadowPreset, ShortcutTheme,
-    SliderTheme, SpacingScale, SplitViewTheme, StatusBarTheme, TableTheme, TabsTheme,
-    TextInputTheme, TextTier, Theme, ThemeColors, ThemeTiming, ThumbMaterial, ThumbVisuals,
-    ToastTheme, ToggleTheme, ToolbarTheme, TooltipTheme, TypeRamp, TypeScale,
+    BadgeTheme, BreadcrumbTheme, ButtonTheme, CheckboxTheme, ControlPlacement, ControlShape,
+    DialogTheme, DragTheme, FocusIndicatorStyle, FocusRingTheme, IconButtonMetrics,
+    InteractionStates, LabelTheme, ListTheme, MenuBarTheme, MenuTheme, PanelTheme, ProgressTheme,
+    RadioTheme, RadiusScale, ScrollViewTheme, SelectTheme, ShadowLevel, ShadowPreset,
+    ShortcutTheme, SliderTheme, SpacingScale, SplitViewTheme, StatusBarTheme, TableTheme,
+    TabsTheme, TextInputTheme, TextTier, Theme, ThemeColors, ThemeTiming, ThumbMaterial,
+    ThumbVisuals, ToastTheme, ToggleTheme, ToolbarTheme, TooltipTheme, TypeRamp, TypeScale,
 };
 
 // =============================================================================
@@ -938,10 +938,12 @@ impl StudioTheme {
                 row_stripe: pal!(SURFACE_2),
             },
 
+            // Aligned with DESIGN_SYSTEM.md's 4px base grid (4 / 8 / 12 / 16 / 24 / 32)
+            // so DisclosureGroup, field labels, and sibling rows have distinct visual rhythm.
             spacing: SpacingScale {
-                xs: 2.0,
-                sm: 4.0,
-                md: 8.0,
+                xs: 4.0,
+                sm: 8.0,
+                md: 12.0,
                 lg: 16.0,
                 xl: 24.0,
                 xxl: 32.0,
@@ -980,15 +982,18 @@ impl StudioTheme {
                 height: m.control_height,
                 padding_horizontal: m.control_padding_h,
                 padding_vertical: m.control_padding_v,
-                corner_radius: 6.0,
+                corner_radius: 4.0,
                 border_width: 1.0,
                 primary_background: Some(accent),
                 primary_hover: Some(accent_hover),
                 primary_pressed: Some(accent_pressed),
                 primary_text: Some(accent_text),
-                secondary_background: Some(Color::TRANSPARENT),
-                secondary_text: Some(pal!(TEXT_SECONDARY)),
-                ghost_text_color: None,
+                secondary_background: Some(pal!(SURFACE_2)),
+                secondary_hover: Some(pal!(SURFACE_3)),
+                secondary_pressed: Some(pal!(SURFACE_1)),
+                secondary_text: Some(pal!(TEXT_PRIMARY)),
+                secondary_border: Some((1.0, pal!(BORDER))),
+                ghost_text_color: Some(pal!(TEXT_SECONDARY)),
                 ghost_hover_background: Some(pal!(SURFACE_3)),
                 ghost_border_color: None,
                 disabled_background: Some(pal!(DISABLED_BG)),
@@ -1005,7 +1010,7 @@ impl StudioTheme {
                 height: m.control_height,
                 padding_horizontal: m.input_padding_h,
                 padding_vertical: m.control_padding_v,
-                corner_radius: 6.0,
+                corner_radius: 4.0,
                 border_width: 1.0,
                 background: Some(pal!(SURFACE_2)),
                 border_color: Some(pal!(BORDER)),
@@ -1615,6 +1620,12 @@ impl Theme for StudioTheme {
         }
     }
 
+    fn control_shape(&self) -> ControlShape {
+        ControlShape::Rounded {
+            radius: self.radii.sm,
+        }
+    }
+
     fn type_scale(&self) -> TypeScale {
         TypeScale {
             body_weight: 400,
@@ -2206,5 +2217,35 @@ mod tests {
         assert_eq!(row_text, Some(dark::TEXT_PRIMARY));
         assert_eq!(label_color, Some(dark::TEXT_PRIMARY));
         assert_eq!(shortcut_color, Some(dark::TEXT_SECONDARY));
+    }
+
+    #[test]
+    fn studio_button_hierarchy_and_control_shape_match_design_system() {
+        for &scheme in &ALL_SCHEMES {
+            let t = StudioTheme::from_scheme(scheme, SizePreset::Compact);
+            assert_eq!(
+                t.control_shape(),
+                ControlShape::Rounded { radius: 4.0 },
+                "Studio controls use radius-sm (4px) for {scheme:?}"
+            );
+            let sp = t.spacing();
+            assert_eq!((sp.xs, sp.sm, sp.md, sp.lg), (4.0, 8.0, 12.0, 16.0));
+            let btn = t.button();
+            assert_eq!(
+                btn.secondary_border,
+                Some((1.0, t.colors().border)),
+                "Secondary button uses neutral border, not accent, for {scheme:?}"
+            );
+            assert_eq!(
+                btn.secondary_text,
+                Some(t.colors().text),
+                "Secondary button text uses primary ink for {scheme:?}"
+            );
+            assert_eq!(
+                btn.ghost_text_color,
+                Some(t.colors().text_secondary),
+                "Ghost button text uses secondary ink for {scheme:?}"
+            );
+        }
     }
 }
