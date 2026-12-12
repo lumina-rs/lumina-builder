@@ -743,8 +743,11 @@ impl InspectorState {
             cache.ensure_for(&cache_key);
             if node_changed && !same_node_scope_switch {
                 self.scroll.scroll_signal().set(ScrollState::new());
-                self.expanded_style_sections
-                    .set_quiet(initial_expanded_style_sections(&inspected_style));
+                let mut init_sections = initial_expanded_style_sections(&inspected_style);
+                if scope.is_some() {
+                    init_sections.insert("Responsive Layout");
+                }
+                self.expanded_style_sections.set_quiet(init_sections);
                 self.sec_tooltip.set_quiet(node.has_tooltip());
                 self.sec_validation.set_quiet(node.has_validation());
                 self.sec_states.set_quiet(states_owner.has_states());
@@ -753,7 +756,10 @@ impl InspectorState {
                 self.renaming_state.set_quiet(None);
                 self.rename_state_error.set_quiet(None);
             } else if node_changed {
-                let extra = initial_expanded_style_sections(&inspected_style);
+                let mut extra = initial_expanded_style_sections(&inspected_style);
+                if scope.is_some() {
+                    extra.insert("Responsive Layout");
+                }
                 if !extra.is_empty() {
                     self.expanded_style_sections.update(|set| set.extend(extra));
                 }
@@ -951,8 +957,11 @@ impl InspectorState {
             sections.extend(primary_groups);
         }
 
-        // Responsive overrides scope bar + per-size-class layout/visibility controls (§1.10)
-        sections.push(divider().build());
+        // Unified Style & Layout section with integrated breakpoint scope bar (§1.10)
+        #[cfg(feature = "profiler")]
+        let style_start = Instant::now();
+
+        let expanded = self.expanded_style_sections.get();
         let active_ab_class = {
             let abs = proj.effective_artboards(idx);
             let ab_i = self.active_artboard.get().min(abs.len().saturating_sub(1));
@@ -960,6 +969,7 @@ impl InspectorState {
                 .map(|a| proj.breakpoints.classify(a.width))
                 .unwrap_or(ResponsiveSizeClass::Regular)
         };
+        sections.push(divider().build());
         sections.extend(build_responsive_scope_controls(
             &edits,
             &self.cache,
@@ -968,14 +978,11 @@ impl InspectorState {
             scope,
             active_ab_class,
             &self.active_breakpoint_scope,
+            &expanded,
+            &self.expanded_style_sections,
             &*theme,
         ));
 
-        // Style overrides section (collapsible, context-aware subsections)
-        #[cfg(feature = "profiler")]
-        let style_start = Instant::now();
-
-        let expanded = self.expanded_style_sections.get();
         let style_editors = build_style_editors(
             &edits,
             &self.cache,
@@ -988,22 +995,6 @@ impl InspectorState {
             &self.expanded_style_sections,
             self.on_edit_material.as_ref(),
             &*theme,
-        );
-        let style_heading = match scope {
-            None => "STYLE OVERRIDES".to_string(),
-            Some(c) => format!("{} STYLE OVERRIDES", c.label().to_ascii_uppercase()),
-        };
-        sections.push(
-            label(style_heading)
-                .typography(small)
-                .color(if scope.is_some() {
-                    tc.primary
-                } else {
-                    tc.text_secondary
-                })
-                .build()
-                .with_style(|s| s.padding_left(Space::Xs))
-                .role(Role::Heading { level: 3 }),
         );
         sections.extend(style_editors);
 
@@ -2283,8 +2274,9 @@ fn build_breakpoints_section(
     items
 }
 
-/// Widget-level responsive breakpoint scope selector (`All` | `Compact` | `Regular` | `Expanded`)
-/// plus per-size-class layout & visibility override controls (§1.10).
+/// Unified `STYLE & LAYOUT` header + segmented breakpoint scope bar (`All` |
+/// `Compact` | `Regular` | `Expanded`) + collapsible `Responsive Layout`
+/// subsection for per-size-class visibility/direction/gap/split overrides (§1.10).
 #[allow(clippy::too_many_arguments)]
 fn build_responsive_scope_controls(
     doc: &DocRef,
@@ -2294,6 +2286,8 @@ fn build_responsive_scope_controls(
     active_scope: Option<ResponsiveSizeClass>,
     active_artboard_class: ResponsiveSizeClass,
     scope_sig: &Signal<Option<ResponsiveSizeClass>>,
+    expanded: &HashSet<&'static str>,
+    expanded_signal: &Signal<HashSet<&'static str>>,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
     let tc = theme.colors();
@@ -2328,6 +2322,7 @@ fn build_responsive_scope_controls(
                 .variant(variant)
                 .size(ControlSize::Small)
                 .build()
+                .with_style(|s| s.flex_grow(1.0).min_width(0.0))
                 .on_click_event(move |_| {
                     sig.set(opt);
                     EventResult::Consume
@@ -2335,25 +2330,79 @@ fn build_responsive_scope_controls(
         })
         .collect();
 
-    let mut out = vec![
-        hstack(vec![
-            label("RESPONSIVE BREAKPOINT")
-                .typography(small)
-                .color(tc.text_secondary)
-                .build(),
-            spacer().into(),
-            label(format!("Canvas: {}", active_artboard_class.label()))
-                .typography(small)
-                .color(tc.text_secondary)
-                .build(),
-        ])
-        .align(LuminaAlignItems::Center)
-        .build()
-        .with_style(|s| s.width_percent(100.0).padding_left(Space::Xs)),
-        hstack(pills)
-            .gap(Space::Px(3.0))
+    // Single unified heading row: "STYLE & LAYOUT" + right-aligned context & Clear action
+    let mut heading_row = vec![
+        label("STYLE & LAYOUT")
+            .typography(small)
+            .color(if active_scope.is_some() {
+                tc.primary
+            } else {
+                tc.text_secondary
+            })
+            .weight(if active_scope.is_some() {
+                FontWeight::SemiBold
+            } else {
+                FontWeight::Normal
+            })
             .build()
-            .with_style(|s| s.width_percent(100.0)),
+            .role(Role::Heading { level: 3 }),
+        spacer().into(),
+    ];
+    match active_scope {
+        None => {
+            heading_row.push(
+                label(format!("Canvas: {}", active_artboard_class.label()))
+                    .typography(small)
+                    .color(tc.text_secondary)
+                    .build(),
+            );
+        }
+        Some(class) => {
+            heading_row.push(
+                label(breakpoints.range_label(class))
+                    .typography(small)
+                    .color(tc.primary)
+                    .build(),
+            );
+            if node.has_override_for(class) {
+                let doc_c = doc.clone();
+                let id = node_id.clone();
+                heading_row.push(
+                    widgets::button("Clear")
+                        .key("inspector-bp-clear-override")
+                        .variant(widgets::ButtonVariant::Ghost)
+                        .size(ControlSize::Small)
+                        .build()
+                        .on_click_event(move |_| {
+                            doc_c.update_node(&id, move |n| n.clear_responsive_override(class));
+                            EventResult::Consume
+                        }),
+                );
+            }
+        }
+    }
+
+    let segmented_bar = View::new()
+        .key("inspector-bp-segmented-bar")
+        .style(
+            Style::new()
+                .row()
+                .width_percent(100.0)
+                .gap(Space::Px(2.0))
+                .padding(Space::Px(2.0))
+                .corner_radius(Radius::Md)
+                .background(tc.surface)
+                .border(1.0, tc.border.with_alpha(0.5)),
+        )
+        .children(pills);
+
+    let mut out = vec![
+        hstack(heading_row)
+            .gap(Space::Xs)
+            .align(LuminaAlignItems::Center)
+            .build()
+            .with_style(|s| s.width_percent(100.0).padding_left(Space::Xs)),
+        segmented_bar,
     ];
 
     let Some(class) = active_scope else {
@@ -2361,234 +2410,216 @@ fn build_responsive_scope_controls(
     };
 
     let ov = node.responsive_override(class);
-    let has_ov = ov.is_some();
+    let layout_ov_count = ov.map_or(0, |o| {
+        usize::from(o.hidden.is_some())
+            + usize::from(o.direction.is_some())
+            + usize::from(o.gap.is_some())
+            + usize::from(o.split_ratio.is_some())
+    });
 
-    let mut banner_children = vec![
-        label(format!(
-            "{} ({})",
-            class.label(),
-            breakpoints.range_label(class)
-        ))
-        .typography(small)
-        .color(tc.primary)
-        .weight(FontWeight::SemiBold)
-        .build(),
-        spacer().into(),
-    ];
-    if has_ov {
-        let doc_c = doc.clone();
-        let id = node_id.clone();
-        banner_children.push(
-            widgets::button("Clear")
-                .key("inspector-bp-clear-override")
-                .variant(widgets::ButtonVariant::Ghost)
-                .size(ControlSize::Small)
-                .build()
-                .on_click_event(move |_| {
-                    doc_c.update_node(&id, move |n| n.clear_responsive_override(class));
-                    EventResult::Consume
-                }),
-        );
-    }
-    out.push(
-        hstack(banner_children)
-            .gap(Space::Xs)
-            .align(LuminaAlignItems::Center)
-            .build()
-            .with_style(|s| {
-                s.width_percent(100.0)
-                    .padding_vh(Space::Px(4.0), Space::Px(8.0))
-                    .corner_radius(Radius::Px(4.0))
-                    .background(tc.primary.with_alpha(0.10))
-            }),
-    );
+    out.push(collapsible_style_section(
+        "Responsive Layout",
+        layout_ov_count,
+        expanded.contains("Responsive Layout"),
+        expanded_signal,
+        theme,
+        || {
+            let mut body = Vec::new();
 
-    // Visibility override at `class`: Inherit / Show / Hide
-    let vis_ov = ov.and_then(|o| o.hidden);
-    let vis_btns: Vec<View> = [
-        (None, "Inherit"),
-        (Some(false), "Show"),
-        (Some(true), "Hide"),
-    ]
-    .into_iter()
-    .map(|(val, lbl)| {
-        let doc_c = doc.clone();
-        let id = node_id.clone();
-        widgets::button(lbl)
-            .key(format!("inspector-bp-vis-{}", lbl.to_ascii_lowercase()))
-            .variant(if vis_ov == val {
-                widgets::ButtonVariant::Secondary
-            } else {
-                widgets::ButtonVariant::Ghost
-            })
-            .size(ControlSize::Small)
-            .build()
-            .on_click_event(move |_| {
-                doc_c.update_node(&id, move |n| {
-                    n.edit_responsive_override(class, |o| o.hidden = val);
-                });
-                EventResult::Consume
-            })
-    })
-    .collect();
-    out.push(
-        hstack(vec![
-            label("Visibility")
-                .typography(small)
-                .color(tc.text_secondary)
-                .build(),
-            spacer().into(),
-            hstack(vis_btns).gap(Space::Px(2.0)).build(),
-        ])
-        .gap(Space::Xs)
-        .align(LuminaAlignItems::Center)
-        .build()
-        .with_style(|s| s.width_percent(100.0)),
-    );
-
-    // Layout axis override (VStack ↔ HStack, SplitView / Divider orientation)
-    if node.supports_direction_override() {
-        let dir_ov = ov.and_then(|o| o.direction);
-        let dir_btns: Vec<View> = [
-            (None, "Inherit"),
-            (Some(StackDirection::Vertical), "Vertical"),
-            (Some(StackDirection::Horizontal), "Horizontal"),
-        ]
-        .into_iter()
-        .map(|(val, lbl)| {
-            let doc_c = doc.clone();
-            let id = node_id.clone();
-            widgets::button(lbl)
-                .key(format!("inspector-bp-dir-{}", lbl.to_ascii_lowercase()))
-                .variant(if dir_ov == val {
-                    widgets::ButtonVariant::Secondary
-                } else {
-                    widgets::ButtonVariant::Ghost
-                })
-                .size(ControlSize::Small)
-                .build()
-                .on_click_event(move |_| {
-                    doc_c.update_node(&id, move |n| {
-                        n.edit_responsive_override(class, |o| o.direction = val);
-                    });
-                    EventResult::Consume
-                })
-        })
-        .collect();
-        out.push(
-            hstack(vec![
-                label("Direction")
-                    .typography(small)
-                    .color(tc.text_secondary)
-                    .build(),
-                spacer().into(),
-                hstack(dir_btns).gap(Space::Px(2.0)).build(),
-            ])
-            .gap(Space::Xs)
-            .align(LuminaAlignItems::Center)
-            .build()
-            .with_style(|s| s.width_percent(100.0)),
-        );
-    }
-
-    // Stack gap override (VStack / HStack)
-    if node.supports_gap_override() {
-        let gap_ov = ov.and_then(|o| o.gap);
-        let eff_gap = node.effective_gap(class).unwrap_or(8.0);
-        let gap_num = cache.borrow_mut().number_state("__bp_gap__", eff_gap);
-        let mut gap_row = vec![
-            label("Gap")
-                .typography(small)
-                .color(tc.text_secondary)
-                .build(),
-            spacer().into(),
-            widgets::number_input(&gap_num)
-                .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
-                .step(2.0)
-                .on_change({
-                    let doc_c = doc.clone();
-                    let id = node_id.clone();
-                    move |val: f32| {
+            // Visibility override at `class`: Inherit / Show / Hide
+            let vis_ov = ov.and_then(|o| o.hidden);
+            let vis_btns: Vec<View> = [
+                (None, "Inherit"),
+                (Some(false), "Show"),
+                (Some(true), "Hide"),
+            ]
+            .into_iter()
+            .map(|(val, lbl)| {
+                let doc_c = doc.clone();
+                let id = node_id.clone();
+                widgets::button(lbl)
+                    .key(format!("inspector-bp-vis-{}", lbl.to_ascii_lowercase()))
+                    .variant(if vis_ov == val {
+                        widgets::ButtonVariant::Secondary
+                    } else {
+                        widgets::ButtonVariant::Ghost
+                    })
+                    .size(ControlSize::Small)
+                    .build()
+                    .on_click_event(move |_| {
                         doc_c.update_node(&id, move |n| {
-                            n.edit_responsive_override(class, |o| o.gap = Some(val.max(0.0)));
+                            n.edit_responsive_override(class, |o| o.hidden = val);
                         });
-                    }
-                })
-                .build()
-                .with_style(|s| s.width(76.0)),
-        ];
-        if gap_ov.is_some() {
-            let doc_c = doc.clone();
-            let id = node_id.clone();
-            gap_row.push(
-                close_icon_btn("Clear responsive gap", theme).on_click_event(move |_| {
-                    doc_c.update_node(&id, move |n| {
-                        n.edit_responsive_override(class, |o| o.gap = None);
-                    });
-                    EventResult::Consume
-                }),
-            );
-        }
-        out.push(
-            hstack(gap_row)
+                        EventResult::Consume
+                    })
+            })
+            .collect();
+            body.push(
+                hstack(vec![
+                    label("Visibility")
+                        .typography(small)
+                        .color(tc.text_secondary)
+                        .build(),
+                    spacer().into(),
+                    hstack(vis_btns).gap(Space::Px(2.0)).build(),
+                ])
                 .gap(Space::Xs)
                 .align(LuminaAlignItems::Center)
                 .build()
                 .with_style(|s| s.width_percent(100.0)),
-        );
-    }
+            );
 
-    // SplitView ratio override
-    if node.supports_split_ratio_override() {
-        let ratio_ov = ov.and_then(|o| o.split_ratio);
-        let eff_ratio = node.effective_split_ratio(class).unwrap_or(0.5);
-        let ratio_num = cache
-            .borrow_mut()
-            .number_state("__bp_split_ratio__", eff_ratio);
-        let mut ratio_row = vec![
-            label("Split Ratio")
-                .typography(small)
-                .color(tc.text_secondary)
-                .build(),
-            spacer().into(),
-            widgets::number_input(&ratio_num)
-                .range(0.05, 0.95)
-                .step(0.05)
-                .precision(2)
-                .on_change({
+            // Layout axis override (VStack ↔ HStack, SplitView / Divider orientation)
+            if node.supports_direction_override() {
+                let dir_ov = ov.and_then(|o| o.direction);
+                let dir_btns: Vec<View> = [
+                    (None, "Inherit"),
+                    (Some(StackDirection::Vertical), "Vertical"),
+                    (Some(StackDirection::Horizontal), "Horizontal"),
+                ]
+                .into_iter()
+                .map(|(val, lbl)| {
                     let doc_c = doc.clone();
                     let id = node_id.clone();
-                    move |val: f32| {
-                        doc_c.update_node(&id, move |n| {
-                            n.edit_responsive_override(class, |o| {
-                                o.split_ratio = Some(val.clamp(0.05, 0.95));
+                    widgets::button(lbl)
+                        .key(format!("inspector-bp-dir-{}", lbl.to_ascii_lowercase()))
+                        .variant(if dir_ov == val {
+                            widgets::ButtonVariant::Secondary
+                        } else {
+                            widgets::ButtonVariant::Ghost
+                        })
+                        .size(ControlSize::Small)
+                        .build()
+                        .on_click_event(move |_| {
+                            doc_c.update_node(&id, move |n| {
+                                n.edit_responsive_override(class, |o| o.direction = val);
                             });
-                        });
-                    }
+                            EventResult::Consume
+                        })
                 })
-                .build()
-                .with_style(|s| s.width(76.0)),
-        ];
-        if ratio_ov.is_some() {
-            let doc_c = doc.clone();
-            let id = node_id.clone();
-            ratio_row.push(
-                close_icon_btn("Clear responsive split ratio", theme).on_click_event(move |_| {
-                    doc_c.update_node(&id, move |n| {
-                        n.edit_responsive_override(class, |o| o.split_ratio = None);
-                    });
-                    EventResult::Consume
-                }),
-            );
-        }
-        out.push(
-            hstack(ratio_row)
-                .gap(Space::Xs)
-                .align(LuminaAlignItems::Center)
-                .build()
-                .with_style(|s| s.width_percent(100.0)),
-        );
-    }
+                .collect();
+                body.push(
+                    hstack(vec![
+                        label("Direction")
+                            .typography(small)
+                            .color(tc.text_secondary)
+                            .build(),
+                        spacer().into(),
+                        hstack(dir_btns).gap(Space::Px(2.0)).build(),
+                    ])
+                    .gap(Space::Xs)
+                    .align(LuminaAlignItems::Center)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0)),
+                );
+            }
+
+            // Stack gap override (VStack / HStack)
+            if node.supports_gap_override() {
+                let gap_ov = ov.and_then(|o| o.gap);
+                let eff_gap = node.effective_gap(class).unwrap_or(8.0);
+                let gap_num = cache.borrow_mut().number_state("__bp_gap__", eff_gap);
+                let mut gap_row = vec![
+                    label("Gap")
+                        .typography(small)
+                        .color(tc.text_secondary)
+                        .build(),
+                    spacer().into(),
+                    widgets::number_input(&gap_num)
+                        .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
+                        .step(2.0)
+                        .on_change({
+                            let doc_c = doc.clone();
+                            let id = node_id.clone();
+                            move |val: f32| {
+                                doc_c.update_node(&id, move |n| {
+                                    n.edit_responsive_override(class, |o| {
+                                        o.gap = Some(val.max(0.0))
+                                    });
+                                });
+                            }
+                        })
+                        .build()
+                        .with_style(|s| s.width(76.0)),
+                ];
+                if gap_ov.is_some() {
+                    let doc_c = doc.clone();
+                    let id = node_id.clone();
+                    gap_row.push(
+                        close_icon_btn("Clear responsive gap", theme).on_click_event(move |_| {
+                            doc_c.update_node(&id, move |n| {
+                                n.edit_responsive_override(class, |o| o.gap = None);
+                            });
+                            EventResult::Consume
+                        }),
+                    );
+                }
+                body.push(
+                    hstack(gap_row)
+                        .gap(Space::Xs)
+                        .align(LuminaAlignItems::Center)
+                        .build()
+                        .with_style(|s| s.width_percent(100.0)),
+                );
+            }
+
+            // SplitView ratio override
+            if node.supports_split_ratio_override() {
+                let ratio_ov = ov.and_then(|o| o.split_ratio);
+                let eff_ratio = node.effective_split_ratio(class).unwrap_or(0.5);
+                let ratio_num = cache
+                    .borrow_mut()
+                    .number_state("__bp_split_ratio__", eff_ratio);
+                let mut ratio_row = vec![
+                    label("Split Ratio")
+                        .typography(small)
+                        .color(tc.text_secondary)
+                        .build(),
+                    spacer().into(),
+                    widgets::number_input(&ratio_num)
+                        .range(0.05, 0.95)
+                        .step(0.05)
+                        .precision(2)
+                        .on_change({
+                            let doc_c = doc.clone();
+                            let id = node_id.clone();
+                            move |val: f32| {
+                                doc_c.update_node(&id, move |n| {
+                                    n.edit_responsive_override(class, |o| {
+                                        o.split_ratio = Some(val.clamp(0.05, 0.95));
+                                    });
+                                });
+                            }
+                        })
+                        .build()
+                        .with_style(|s| s.width(76.0)),
+                ];
+                if ratio_ov.is_some() {
+                    let doc_c = doc.clone();
+                    let id = node_id.clone();
+                    ratio_row.push(
+                        close_icon_btn("Clear responsive split ratio", theme).on_click_event(
+                            move |_| {
+                                doc_c.update_node(&id, move |n| {
+                                    n.edit_responsive_override(class, |o| o.split_ratio = None);
+                                });
+                                EventResult::Consume
+                            },
+                        ),
+                    );
+                }
+                body.push(
+                    hstack(ratio_row)
+                        .gap(Space::Xs)
+                        .align(LuminaAlignItems::Center)
+                        .build()
+                        .with_style(|s| s.width_percent(100.0)),
+                );
+            }
+
+            body
+        },
+    ));
 
     out
 }

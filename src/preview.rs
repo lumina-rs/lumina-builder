@@ -673,22 +673,50 @@ impl PreviewState {
                 })
                 .collect();
             let vp_flip = self.viewport_size.clone();
+            let next_orient = if artboard_w > artboard_h {
+                "Portrait"
+            } else {
+                "Landscape"
+            };
+            let flip_tip = format!(
+                "Rotate to {next_orient} ({}\u{00D7}{})",
+                artboard_h.round() as i32,
+                artboard_w.round() as i32
+            );
             vp_btns.push(
-                widgets::button("\u{21C4}")
-                    .key("preview-vp-flip")
-                    .variant(UiButtonVariant::Ghost)
-                    .size(ControlSize::Small)
-                    .build()
-                    .on_click(move || {
-                        let (w, h) = vp_flip.get_untracked();
-                        vp_flip.set((h, w));
-                    }),
+                Tooltip::new(flip_tip)
+                    .key("preview-vp-flip-tooltip")
+                    .placement(lumina_ui::overlay::Alignment::Bottom)
+                    .trigger(
+                        widgets::icon_button(
+                            crate::icons::ROTATE_ORIENTATION_ICON,
+                            format!("Rotate viewport to {next_orient}"),
+                        )
+                        .size(15.0)
+                        .build()
+                        .key("preview-vp-flip")
+                        .on_click(move || {
+                            let (w, h) = vp_flip.get_untracked();
+                            vp_flip.set((h, w));
+                        }),
+                    )
+                    .build(),
             );
             hud_items.push(
                 hstack(vp_btns)
                     .gap(Space::Px(2.0))
                     .align(AlignItems::Center)
                     .build(),
+            );
+            // Visual separator between viewport controls and preview session actions.
+            hud_items.push(
+                View::new().style(
+                    Style::new()
+                        .width(1.0)
+                        .height(18.0)
+                        .background(stc.border)
+                        .flex_shrink(0.0),
+                ),
             );
         }
 
@@ -2846,7 +2874,14 @@ mod tests {
         let tt_reg = tree
             .query_user_data::<lumina_ui::overlay::OverlayRegistration>()
             .find_map(|(_, _, r, _)| match r {
-                lumina_ui::overlay::OverlayRegistration::Tooltip(t) => Some(t.clone()),
+                lumina_ui::overlay::OverlayRegistration::Tooltip(t)
+                    if matches!(
+                        &t.content,
+                        lumina_ui::overlay::TooltipContent::Text(s) if s == "Work email"
+                    ) =>
+                {
+                    Some(t.clone())
+                }
                 _ => None,
             })
             .expect("tooltip registration should be present in preview");
