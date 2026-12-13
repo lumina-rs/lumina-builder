@@ -6816,7 +6816,6 @@ fn color_editor(
 /// color pickers in the Inspector (§1.8).
 fn inline_contrast_badge(
     doc: &DocRef,
-    node_id: &str,
     info: &crate::design_lint::InlineContrastInfo,
     offer_fix: bool,
     theme: &dyn lumina_ui::theme::Theme,
@@ -6871,23 +6870,24 @@ fn inline_contrast_badge(
     row_items.push(spacer().into());
 
     if offer_fix
-        && !info.passes_aa
-        && let Some(ref suggested) = info.suggested_fg
+        && (!info.passes_aa || info.other_pole_fail.is_some())
+        && let Some(ref fix) = info.fix
     {
-        let fix_cv = suggested.clone();
-        let doc_fix = doc.clone();
-        let id_fix = node_id.to_string();
+        let fix_clone = fix.clone();
+        let proj = doc.project.clone();
+        let undo = doc.undo.clone();
+        let toasts = doc.toasts.clone();
+        let btn_label = fix.label();
         row_items.push(
-            widgets::button("Fix")
+            widgets::button(btn_label)
                 .key("inspector-contrast-fix")
                 .variant(lumina_ui::widgets::ButtonVariant::Ghost)
                 .size(ControlSize::Small)
                 .theme(theme)
                 .build()
                 .on_click_event(move |_| {
-                    let cv = fix_cv.clone();
-                    doc_fix.update_style(&id_fix, move |style| {
-                        style.text_color = Some(cv.clone());
+                    crate::edit::commit(&proj, &undo, &toasts, |p| {
+                        fix_clone.apply(p);
                     });
                     EventResult::Consume
                 }),
@@ -6908,6 +6908,7 @@ fn border_editor(
     cache: &Rc<RefCell<EditorCache>>,
     node_id: &str,
     style: &NodeStyle,
+    default_border_color: Color,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> View {
     let small = theme.text_style(TextTier::Caption);
@@ -7042,7 +7043,7 @@ fn border_editor(
                 .as_ref()
                 .and_then(|bc| bc.edge(i))
                 .and_then(ColorValue::to_color)
-                .unwrap_or(tc.border);
+                .unwrap_or(default_border_color);
             let sw_key = format!("__style_border_c_{i}__");
             let sw_state = cache.borrow_mut().swatch_state(&sw_key, edge_color);
             let sw = widgets::color_swatch(&sw_state)
@@ -7117,7 +7118,7 @@ fn border_editor(
             node_id,
             "Border Color",
             &uniform_c,
-            tc.border,
+            default_border_color,
             theme,
             |s, v| s.border_color = v.map(BorderColors::Uniform),
         ));
@@ -7544,6 +7545,7 @@ fn build_style_editors(
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
     let tc = theme.colors();
+    let app_tc = crate::design_lint::project_active_theme_colors(project, active_pole);
     let contrast_info =
         crate::design_lint::evaluate_node_contrast(project, screen_idx, node_id, active_pole);
     let counts = style_override_counts(style);
@@ -7741,7 +7743,7 @@ fn build_style_editors(
                     node_id,
                     "Background",
                     &style.background,
-                    tc.surface,
+                    app_tc.surface,
                     theme,
                     |s, v| s.background = v,
                 ),
@@ -7749,9 +7751,16 @@ fn build_style_editors(
             if style.background.is_some()
                 && let Some(ref info) = contrast_info
             {
-                visual_rows.push(inline_contrast_badge(doc, node_id, info, true, theme));
+                visual_rows.push(inline_contrast_badge(doc, info, true, theme));
             }
-            visual_rows.push(border_editor(doc, cache, node_id, style, theme));
+            visual_rows.push(border_editor(
+                doc,
+                cache,
+                node_id,
+                style,
+                app_tc.border,
+                theme,
+            ));
             visual_rows.push(material_picker_row(
                 doc,
                 cache,
@@ -7847,7 +7856,7 @@ fn build_style_editors(
                     node_id,
                     "Text Color",
                     &style.text_color,
-                    tc.text,
+                    app_tc.text,
                     theme,
                     |s, v| s.text_color = v,
                 );
@@ -7872,7 +7881,7 @@ fn build_style_editors(
                 );
                 let mut text_rows = vec![tier_select, font_size, text_color];
                 if let Some(ref info) = contrast_info {
-                    text_rows.push(inline_contrast_badge(doc, node_id, info, true, theme));
+                    text_rows.push(inline_contrast_badge(doc, info, true, theme));
                 }
                 text_rows.push(font_weight);
                 text_rows
