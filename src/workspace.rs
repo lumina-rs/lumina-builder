@@ -2758,6 +2758,23 @@ impl Workspace {
         self.file.borrow().is_dirty(&project)
     }
 
+    /// Returns `true` if the project differs from the last saved/opened state
+    /// without subscribing to reactive signals (safe inside DOM callbacks).
+    pub fn is_dirty_untracked(&self) -> bool {
+        let project = self.project.get_untracked();
+        self.file.borrow().is_dirty(&project)
+    }
+
+    /// Browser `beforeunload` decision: prompts while unsaved edits exist
+    /// without mutating state (the browser never reports Stay vs. Leave).
+    pub fn before_unload_decision(&self) -> lumina_ui::UnloadDecision {
+        if self.is_dirty_untracked() {
+            lumina_ui::UnloadDecision::Prompt
+        } else {
+            lumina_ui::UnloadDecision::Allow
+        }
+    }
+
     /// Returns the title that should appear in the window title bar:
     /// `"Project Name • Lumina Builder"` (with `•` prefix when dirty).
     ///
@@ -6481,6 +6498,33 @@ mod tests {
 
         assert!(!ws.is_dirty());
         assert!(ws.confirm_quit());
+    }
+
+    #[test]
+    fn before_unload_prompts_only_when_dirty_and_does_not_mutate_state() {
+        let ws = test_workspace();
+
+        assert_eq!(
+            ws.before_unload_decision(),
+            lumina_ui::UnloadDecision::Allow
+        );
+
+        ws.do_action(|p| {
+            p.metadata.name = "Edited".to_string();
+        });
+        assert_eq!(
+            ws.before_unload_decision(),
+            lumina_ui::UnloadDecision::Prompt
+        );
+        // Repeated checks remain dirty: the browser does not report whether the
+        // user clicked Stay or Leave, so beforeunload must never clear state.
+        assert!(ws.is_dirty_untracked());
+
+        ws.undo();
+        assert_eq!(
+            ws.before_unload_decision(),
+            lumina_ui::UnloadDecision::Allow
+        );
     }
 
     /// The left sidebar is a shrink contest between the screen list, the

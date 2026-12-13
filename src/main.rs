@@ -1019,10 +1019,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         move || ws.tick_autosave()
     });
 
-    // Quit asks for the same close the window's close button does, so this
-    // one handler stands between either of them and unsaved work.
+    // Quit (including macOS ⌘Q and App Menu → Quit) asks for the same close the
+    // window's close button does, so this one handler stands between any of
+    // them and unsaved work.
     #[cfg(not(target_arch = "wasm32"))]
-    let app = app.on_close(move || ws.confirm_quit());
+    let app = app.on_close({
+        let ws = ws.clone();
+        move || ws.confirm_quit()
+    });
+
+    // On web, guard tab close / navigation with the browser's native
+    // `beforeunload` prompt whenever unsaved edits exist (no-op on native).
+    let app = app.on_before_unload(move || ws.before_unload_decision());
 
     app.run()?;
 
