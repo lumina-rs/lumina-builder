@@ -72,6 +72,7 @@ pub struct PreferencesState {
 
     // ── Editor signals ──────────────────────────────────────────────────
     default_zoom: NumberInputState,
+    lint_badges_visible: Signal<bool>,
 
     /// Scroll state for the content panel.
     pub scroll: Signal<ScrollState>,
@@ -150,6 +151,7 @@ impl PreferencesState {
                 settings.project.effective_autosave_interval_secs() as f32,
             ),
             default_zoom: NumberInputState::new(settings.editor.default_zoom * 100.0),
+            lint_badges_visible: Signal::new(settings.editor.lint_badges_visible),
             scroll: Signal::new(ScrollState::new()),
             open_snapshot: Signal::new(None),
             live,
@@ -225,6 +227,7 @@ impl PreferencesState {
 
         target.editor.default_zoom = (self.default_zoom.get_untracked() / 100.0)
             .clamp(crate::canvas::MIN_ZOOM, crate::canvas::MAX_ZOOM);
+        target.editor.lint_badges_visible = self.lint_badges_visible.get_untracked();
     }
 
     /// Take a snapshot of current state (call when dialog opens).
@@ -954,6 +957,18 @@ impl PreferencesState {
                 .typography(small)
                 .color(tc.text_tertiary)
                 .build(),
+            section_heading("Design Lint", tc.text, body),
+            widgets::toggle(&self.lint_badges_visible, "Show canvas lint badges")
+                .on_change({
+                    let live = self.live.clone();
+                    move |visible: bool| live.set_lint_badges_visible(visible)
+                })
+                .build(),
+            label("Overlay warning and error badges on flagged widgets in the canvas. Disabling hides only the canvas overlay; the Design Lint panel, status bar, and export checks stay active.")
+                .typography(small)
+                .color(tc.text_tertiary)
+                .wrap()
+                .build(),
             section_heading("View Guides", tc.text, body),
             guides_row,
             label("Per-view guides open on demand via F1 or the toolbar Guide button. Unviewed guides show an accent dot on the button.")
@@ -1027,6 +1042,9 @@ impl PreferencesState {
 
         self.default_zoom.set(s.editor.default_zoom * 100.0);
         self.live.set_default_zoom(s.editor.default_zoom);
+        self.lint_badges_visible.set(s.editor.lint_badges_visible);
+        self.live
+            .set_lint_badges_visible(s.editor.lint_badges_visible);
     }
 }
 
@@ -1173,6 +1191,7 @@ mod tests {
         live.set_accent_color(Some(Color::hex(0x3B82F6)));
         live.set_canvas_background(CanvasBackground::SystemWindow);
         live.set_default_zoom(1.5);
+        live.set_lint_badges_visible(false);
 
         state.cancel();
 
@@ -1185,6 +1204,7 @@ mod tests {
             CanvasBackground::ThemeDefault
         );
         assert!((live.default_zoom.get_untracked() - 1.0).abs() < f32::EPSILON);
+        assert!(live.lint_badges_visible.get_untracked());
     }
 
     /// Applying preferences preserves unmanaged fields like `recent_projects`
@@ -1201,6 +1221,7 @@ mod tests {
         state.autosave_enabled.set(false);
         state.autosave_interval_secs.set(30.0);
         state.default_zoom.set(125.0);
+        state.lint_badges_visible.set(false);
         state.apply_to(&mut target);
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -1209,6 +1230,7 @@ mod tests {
         assert!(!target.project.autosave_enabled);
         assert_eq!(target.project.autosave_interval_secs, 30);
         assert!((target.editor.default_zoom - 1.25).abs() < f32::EPSILON);
+        assert!(!target.editor.lint_badges_visible);
         assert!(!target.editor.grid_visible);
 
         // Default zoom matches the canvas's full 25%..500% range.

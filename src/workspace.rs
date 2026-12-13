@@ -4017,6 +4017,17 @@ impl Workspace {
                         move || lp.toggle()
                     })
                     .into(),
+                    menu_item(if self.canvas.lint_badges_visible.get() {
+                        "Hide Canvas Lint Badges"
+                    } else {
+                        "Show Canvas Lint Badges"
+                    })
+                    .disabled(not_screens)
+                    .action({
+                        let ws_badges = self.clone();
+                        move || ws_badges.toggle_lint_badges()
+                    })
+                    .into(),
                     menu_separator(),
                     menu_item("Zoom In")
                         .shortcut_opt(actions.shortcut(keybindings::VIEW_ZOOM_IN))
@@ -4120,6 +4131,23 @@ impl Workspace {
     pub fn toggle_active_view_guide(&self) {
         let active = self.mode.get_untracked();
         self.view_guide.toggle(active);
+    }
+
+    /// Toggles on-canvas Design Lint badges and persists the preference.
+    pub fn toggle_lint_badges(&self) {
+        let next = !self.canvas.lint_badges_visible.get_untracked();
+        self.canvas.lint_badges_visible.set(next);
+        {
+            let shared = self.prefs.shared_settings();
+            let mut settings = shared.borrow_mut();
+            settings.editor.lint_badges_visible = next;
+            if let Err(e) = settings.save() {
+                eprintln!("Failed to save preferences: {e}");
+            }
+        }
+        self.prefs
+            .settings_revision()
+            .update(|r| *r = r.wrapping_add(1));
     }
 
     /// Opens the hosted Lumina Builder Manual (either the chapter for `mode` or

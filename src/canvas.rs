@@ -694,6 +694,9 @@ pub struct CanvasState {
     /// Revision bumped whenever laid-out design bounds change meaningfully.
     pub layout_bounds_revision: Signal<u64>,
 
+    /// Whether on-canvas Design Lint badges are visible over flagged widgets.
+    pub lint_badges_visible: Signal<bool>,
+
     /// Last rendered design lint badge overlay snapshot.
     lint_overlay_cache: Rc<RefCell<Option<LintOverlaySnapshot>>>,
 
@@ -755,6 +758,7 @@ impl CanvasState {
             last_design_bounds: Rc::new(RefCell::new(std::collections::HashMap::new())),
             last_design_bounds_quantized: Rc::new(RefCell::new(std::collections::HashMap::new())),
             layout_bounds_revision: Signal::new(0),
+            lint_badges_visible: Signal::new(true),
             lint_overlay_cache: Rc::new(RefCell::new(None)),
             on_lint_badge_click: None,
         }
@@ -819,6 +823,7 @@ impl CanvasState {
     pub fn with_live_appearance(mut self, live: &LiveAppearance) -> Self {
         self.canvas_background = live.canvas_background.clone();
         self.default_zoom = live.default_zoom.clone();
+        self.lint_badges_visible = live.lint_badges_visible.clone();
         self.zoom
             .set(live.default_zoom.get_untracked().clamp(MIN_ZOOM, MAX_ZOOM));
         self
@@ -4228,6 +4233,10 @@ impl CanvasState {
     /// active Design Lint findings (§1.8). Clicking a badge selects the widget
     /// and opens the Design Lint panel focused on it.
     pub fn sync_lint_overlay(&self, tree: &mut ViewTree) {
+        if !self.lint_badges_visible.get_untracked() {
+            self.clear_lint_overlay(tree);
+            return;
+        }
         let Some(vp_id) = tree.find_view_by_key("canvas-viewport").or_else(|| {
             tree.find_view_by_key("canvas-surface")
                 .and_then(|surface| tree.find_parent(surface))
@@ -9332,6 +9341,53 @@ mod tests {
         assert!(
             tree.overlay(LINT_OVERLAY_KEY).is_none(),
             "lint overlay should clear once all issues are fixed"
+        );
+    }
+
+    #[test]
+    fn lint_overlay_hides_when_lint_badges_visible_is_disabled() {
+        use crate::description::ColorValue;
+        let mut proj = Project::new("Lint Overlay Pref Test");
+        proj.appearance_mode = crate::description::AppearanceMode::Single;
+        let bad = WidgetNode::new(Widget::Label {
+            text: "Faint".into(),
+        })
+        .with_style(NodeStyle {
+            text_color: Some(ColorValue("#F2F2F2".into())),
+            background: Some(ColorValue("#FFFFFF".into())),
+            ..Default::default()
+        });
+        proj.screens[0].root.children.push(bad);
+
+        let project = Signal::new(proj);
+        let canvas = CanvasState::new(
+            project,
+            Signal::new(0),
+            Rc::new(RefCell::new(UndoStack::new())),
+            ToastHost::new(),
+        );
+
+        let view = View::new()
+            .style(Style::new().width(900.0).height(640.0).column())
+            .child(canvas.build_active());
+        let mut tree = ViewTree::new(view).expect("canvas tree");
+        tree.compute_layout(900.0, 640.0).expect("layout");
+        canvas.sync_selection_overlay(&mut tree);
+        canvas.sync_lint_overlay(&mut tree);
+        assert!(tree.overlay(LINT_OVERLAY_KEY).is_some());
+
+        canvas.lint_badges_visible.set(false);
+        canvas.sync_lint_overlay(&mut tree);
+        assert!(
+            tree.overlay(LINT_OVERLAY_KEY).is_none(),
+            "lint overlay must clear when lint_badges_visible is false"
+        );
+
+        canvas.lint_badges_visible.set(true);
+        canvas.sync_lint_overlay(&mut tree);
+        assert!(
+            tree.overlay(LINT_OVERLAY_KEY).is_some(),
+            "lint overlay must restore when lint_badges_visible is re-enabled"
         );
     }
 }

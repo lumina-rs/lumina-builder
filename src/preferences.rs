@@ -254,6 +254,8 @@ pub struct LiveAppearance {
     pub canvas_background: Signal<CanvasBackground>,
     /// Default canvas zoom factor (1.0 = 100%).
     pub default_zoom: Signal<f32>,
+    /// Whether on-canvas Design Lint badges are shown over flagged widgets.
+    pub lint_badges_visible: Signal<bool>,
 }
 
 impl LiveAppearance {
@@ -282,6 +284,7 @@ impl LiveAppearance {
                     .default_zoom
                     .clamp(crate::canvas::MIN_ZOOM, crate::canvas::MAX_ZOOM),
             ),
+            lint_badges_visible: Signal::new(settings.editor.lint_badges_visible),
         };
         if let BuilderTheme::File(ref path) = settings.appearance.builder_theme
             && !path.trim().is_empty()
@@ -429,6 +432,11 @@ impl LiveAppearance {
     pub fn set_default_zoom(&self, zoom: f32) {
         self.default_zoom
             .set(zoom.clamp(crate::canvas::MIN_ZOOM, crate::canvas::MAX_ZOOM));
+    }
+
+    /// Show or hide on-canvas Design Lint badges.
+    pub fn set_lint_badges_visible(&self, visible: bool) {
+        self.lint_badges_visible.set(visible);
     }
 
     /// The scheme preference this live state represents, for persisting.
@@ -642,6 +650,13 @@ pub struct EditorSettings {
     #[serde(default = "default_true")]
     pub pan_inertia: bool,
 
+    /// Whether on-canvas Design Lint warning/error badges are overlaid on
+    /// flagged widgets. Disabling hides only the canvas overlay — the Design
+    /// Lint drawer, status-bar pill, Inspector contrast readout, and Export
+    /// Gate stay active.
+    #[serde(default = "default_true")]
+    pub lint_badges_visible: bool,
+
     /// Workspace views whose on-demand guide popover has been opened at least
     /// once (canonical keys from [`WorkspaceMode::key`]). Empty by default so
     /// the toolbar `Guide` button shows an unread indicator dot until each
@@ -702,6 +717,7 @@ impl Default for EditorSettings {
             rulers_visible: true,
             default_zoom: 1.0,
             pan_inertia: true,
+            lint_badges_visible: true,
             seen_view_guides: Vec::new(),
         }
     }
@@ -906,6 +922,10 @@ mod tests {
 
         live.set_default_zoom(1.5);
         assert!((live.default_zoom.get_untracked() - 1.5).abs() < f32::EPSILON);
+
+        assert!(live.lint_badges_visible.get_untracked());
+        live.set_lint_badges_visible(false);
+        assert!(!live.lint_badges_visible.get_untracked());
     }
 
     #[test]
@@ -1009,6 +1029,7 @@ mod tests {
                 rulers_visible: false,
                 default_zoom: 1.5,
                 pan_inertia: false,
+                lint_badges_visible: false,
                 seen_view_guides: vec!["theme".to_string()],
             },
             ..Default::default()
@@ -1021,6 +1042,7 @@ mod tests {
         assert!(!restored.editor.rulers_visible);
         assert!((restored.editor.default_zoom - 1.5).abs() < f32::EPSILON);
         assert!(!restored.editor.pan_inertia);
+        assert!(!restored.editor.lint_badges_visible);
     }
 
     #[test]
