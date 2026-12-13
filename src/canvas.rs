@@ -551,6 +551,23 @@ pub(crate) fn compute_artboard_layout(artboards: &[Artboard], gap: f32) -> Artbo
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BoundsSyncKey {
+    project_version: u64,
+    screen_idx: usize,
+    active_states_version: u64,
+    rebuild_counter: u64,
+    viewport_bits: [u32; 4],
+    zoom_bits: u32,
+    pan_x_bits: u32,
+    pan_y_bits: u32,
+}
+
+struct CachedLintBadges {
+    key: (u64, usize, u64),
+    badges: std::collections::HashMap<String, (crate::design_lint::LintSeverity, usize)>,
+}
+
 /// State for the canvas workspace.
 #[derive(Clone)]
 pub struct CanvasState {
@@ -700,6 +717,16 @@ pub struct CanvasState {
     /// Last rendered design lint badge overlay snapshot.
     lint_overlay_cache: Rc<RefCell<Option<LintOverlaySnapshot>>>,
 
+    /// Cache key for skipping redundant per-frame `last_node_bounds` /
+    /// `last_design_bounds` tree walks when canvas geometry and project state
+    /// are unchanged.
+    bounds_sync_key: Rc<RefCell<Option<BoundsSyncKey>>>,
+
+    /// Cached per-screen Design Lint badge map keyed by
+    /// `(project_version, active_screen, layout_bounds_revision)` so
+    /// `sync_lint_overlay` does not re-run `evaluate_project` every frame.
+    lint_badges_cache: Rc<RefCell<Option<CachedLintBadges>>>,
+
     /// Optional callback invoked when the user clicks a canvas lint badge (`node_id`).
     on_lint_badge_click: Option<Rc<dyn Fn(String)>>,
 }
@@ -760,6 +787,8 @@ impl CanvasState {
             layout_bounds_revision: Signal::new(0),
             lint_badges_visible: Signal::new(true),
             lint_overlay_cache: Rc::new(RefCell::new(None)),
+            bounds_sync_key: Rc::new(RefCell::new(None)),
+            lint_badges_cache: Rc::new(RefCell::new(None)),
             on_lint_badge_click: None,
         }
     }
@@ -4081,57 +4110,78 @@ impl CanvasState {
             }
         }
 
-        let proj = self.project.get_untracked();
+        let project_version = self.project.version();
         let screen_idx = self.active_screen.get_untracked();
-        let active_states = self.active_states.get_untracked();
-        let screen_root = proj.screens.get(screen_idx).map(|s| &s.root);
+        let active_states_version = self.active_states.version();
+        let zoom = self.zoom.get_untracked().max(0.05);
+        let pan_x = self.pan_x.get_untracked();
+        let pan_y = self.pan_y.get_untracked();
+        let sync_key = BoundsSyncKey {
+            project_version,
+            screen_idx,
+            active_states_version,
+            rebuild_counter: tree.rebuild_counter(),
+            viewport_bits: [
+                viewport.x.to_bits(),
+                viewport.y.to_bits(),
+                viewport.width.to_bits(),
+                viewport.height.to_bits(),
+            ],
+            zoom_bits: zoom.to_bits(),
+            pan_x_bits: pan_x.to_bits(),
+            pan_y_bits: pan_y.to_bits(),
+        };
 
         // Cache viewport-local rendered bounds and unzoomed logical design bounds
-        // for all visible nodes on the active screen.
-        {
-            let zoom = self.zoom.get_untracked().max(0.05);
+        // for all visible nodes on the active screen only when inputs changed.
+        if *self.bounds_sync_key.borrow() != Some(sync_key) {
             let mut map = self.last_node_bounds.borrow_mut();
             let mut design_map = self.last_design_bounds.borrow_mut();
             let mut quantized = std::collections::HashMap::new();
             map.clear();
             design_map.clear();
-            if let Some(root) = screen_root {
-                let mut all_ids = vec![root.id.0.clone()];
-                collect_selectable_ids(root, &active_states, &mut all_ids);
-                for id in all_ids {
-                    let key = canvas_node_key(&id);
-                    if let Some(view_id) = tree.find_view_by_key(&key)
-                        && let Some(b) = tree.get_rendered_bounds(view_id)
-                        && (b.width > 0.0 || b.height > 0.0)
-                    {
-                        let local = Rect {
-                            x: b.x - viewport.x,
-                            y: b.y - viewport.y,
-                            width: b.width,
-                            height: b.height,
-                        };
-                        let logical = Rect {
-                            x: local.x / zoom,
-                            y: local.y / zoom,
-                            width: local.width / zoom,
-                            height: local.height / zoom,
-                        };
-                        quantized.insert(
-                            id.clone(),
-                            [
-                                logical.x.round() as i32,
-                                logical.y.round() as i32,
-                                logical.width.round() as i32,
-                                logical.height.round() as i32,
-                            ],
-                        );
-                        map.insert(id.clone(), local);
-                        design_map.insert(id, logical);
+            self.project.with_untracked(|proj| {
+                if let Some(root) = proj.screens.get(screen_idx).map(|s| &s.root) {
+                    let mut all_ids = vec![root.id.0.clone()];
+                    self.active_states.with_untracked(|active_states| {
+                        collect_selectable_ids(root, active_states, &mut all_ids);
+                    });
+                    for id in all_ids {
+                        let key = canvas_node_key(&id);
+                        if let Some(view_id) = tree.find_view_by_key(&key)
+                            && let Some(b) = tree.get_rendered_bounds(view_id)
+                            && (b.width > 0.0 || b.height > 0.0)
+                        {
+                            let local = Rect {
+                                x: b.x - viewport.x,
+                                y: b.y - viewport.y,
+                                width: b.width,
+                                height: b.height,
+                            };
+                            let logical = Rect {
+                                x: local.x / zoom,
+                                y: local.y / zoom,
+                                width: local.width / zoom,
+                                height: local.height / zoom,
+                            };
+                            quantized.insert(
+                                id.clone(),
+                                [
+                                    logical.x.round() as i32,
+                                    logical.y.round() as i32,
+                                    logical.width.round() as i32,
+                                    logical.height.round() as i32,
+                                ],
+                            );
+                            map.insert(id.clone(), local);
+                            design_map.insert(id, logical);
+                        }
                     }
                 }
-            }
+            });
             drop(map);
             drop(design_map);
+            *self.bounds_sync_key.borrow_mut() = Some(sync_key);
             let mut prev_q = self.last_design_bounds_quantized.borrow_mut();
             if *prev_q != quantized {
                 *prev_q = quantized;
@@ -4141,36 +4191,40 @@ impl CanvasState {
             }
         }
 
-        let sel = self.selection.get_untracked();
-        if sel.is_empty() {
+        let ids: Vec<String> = self.selection.with_untracked(|sel| {
+            let mut ids: Vec<String> = sel.iter().cloned().collect();
+            ids.sort_unstable();
+            ids
+        });
+        if ids.is_empty() {
             self.clear_selection_overlay(tree);
             return;
         }
 
-        let mut ids: Vec<&String> = sel.iter().collect();
-        ids.sort_unstable();
-
         let mut items = Vec::with_capacity(ids.len());
-        for id in ids {
-            let key = canvas_node_key(id);
-            if let Some(view_id) = tree.find_view_by_key(&key)
-                && let Some(bounds) = tree.get_rendered_bounds(view_id)
-                && (bounds.width > 0.0 || bounds.height > 0.0)
-            {
-                let node = screen_root.and_then(|r| r.find_node(id));
-                let is_state_root =
-                    screen_root.is_some_and(|r| r.find_state_root_owner(id).is_some());
-                items.push(SelectionFrameItem {
-                    rect: bounds,
-                    has_tooltip: node.is_some_and(WidgetNode::has_tooltip),
-                    has_validation: node.is_some_and(WidgetNode::has_validation),
-                    has_states: is_state_root || node.is_some_and(WidgetNode::has_states),
-                    repeater_count: node
-                        .and_then(|n| n.repeater.as_ref())
-                        .map(RepeaterBinding::preview_len),
-                });
+        self.project.with_untracked(|proj| {
+            let screen_root = proj.screens.get(screen_idx).map(|s| &s.root);
+            for id in &ids {
+                let key = canvas_node_key(id);
+                if let Some(view_id) = tree.find_view_by_key(&key)
+                    && let Some(bounds) = tree.get_rendered_bounds(view_id)
+                    && (bounds.width > 0.0 || bounds.height > 0.0)
+                {
+                    let node = screen_root.and_then(|r| r.find_node(id));
+                    let is_state_root =
+                        screen_root.is_some_and(|r| r.find_state_root_owner(id).is_some());
+                    items.push(SelectionFrameItem {
+                        rect: bounds,
+                        has_tooltip: node.is_some_and(WidgetNode::has_tooltip),
+                        has_validation: node.is_some_and(WidgetNode::has_validation),
+                        has_states: is_state_root || node.is_some_and(WidgetNode::has_states),
+                        repeater_count: node
+                            .and_then(|n| n.repeater.as_ref())
+                            .map(RepeaterBinding::preview_len),
+                    });
+                }
             }
-        }
+        });
 
         if items.is_empty() {
             self.clear_selection_overlay(tree);
@@ -4253,20 +4307,43 @@ impl CanvasState {
             return;
         }
 
-        let proj = self.project.get_untracked();
         let screen_idx = self.active_screen.get_untracked();
-        let design_bounds = self.last_design_bounds.borrow();
-        let report = crate::design_lint::evaluate_project(
-            &proj,
-            Some(crate::design_lint::LayoutGeometry {
-                active_screen: screen_idx,
-                design_bounds: &design_bounds,
-            }),
+        let lint_cache_key = (
+            self.project.version(),
+            screen_idx,
+            self.layout_bounds_revision.get_untracked(),
         );
-        drop(design_bounds);
+        let needs_eval = self
+            .lint_badges_cache
+            .borrow()
+            .as_ref()
+            .is_none_or(|c| c.key != lint_cache_key);
+        if needs_eval {
+            let badges = self.project.with_untracked(|proj| {
+                let design_bounds = self.last_design_bounds.borrow();
+                let report = crate::design_lint::evaluate_project(
+                    proj,
+                    Some(crate::design_lint::LayoutGeometry {
+                        active_screen: screen_idx,
+                        design_bounds: &design_bounds,
+                    }),
+                );
+                report.canvas_badges_for_screen(screen_idx)
+            });
+            *self.lint_badges_cache.borrow_mut() = Some(CachedLintBadges {
+                key: lint_cache_key,
+                badges,
+            });
+        }
 
-        let badges = report.canvas_badges_for_screen(screen_idx);
+        let cached_borrow = self.lint_badges_cache.borrow();
+        let Some(cached) = cached_borrow.as_ref() else {
+            self.clear_lint_overlay(tree);
+            return;
+        };
+        let badges = &cached.badges;
         if badges.is_empty() {
+            drop(cached_borrow);
             self.clear_lint_overlay(tree);
             return;
         }
@@ -4292,6 +4369,7 @@ impl CanvasState {
                 });
             }
         }
+        drop(cached_borrow);
 
         if items.is_empty() {
             self.clear_lint_overlay(tree);
