@@ -1786,6 +1786,39 @@ enum ContrastFixTarget {
     },
 }
 
+/// Returns `true` when two colors are effectively identical in linear RGBA.
+fn colors_match(a: Color, b: Color) -> bool {
+    (a.r - b.r).abs() < 1e-3
+        && (a.g - b.g).abs() < 1e-3
+        && (a.b - b.b).abs() < 1e-3
+        && (a.a - b.a).abs() < 1e-3
+}
+
+/// Human-readable token label for [`ThemeColorRole`] in Fix button tooltips.
+fn color_role_display_name(role: ThemeColorRole) -> &'static str {
+    match role {
+        ThemeColorRole::Primary => "Primary accent",
+        ThemeColorRole::Secondary => "Secondary color",
+        ThemeColorRole::Background => "Background",
+        ThemeColorRole::Surface => "Surface",
+        ThemeColorRole::SurfaceElevated => "Elevated surface",
+        ThemeColorRole::Text => "Primary text",
+        ThemeColorRole::TextSecondary => "Secondary text",
+        ThemeColorRole::TextTertiary => "Tertiary text",
+        ThemeColorRole::Disabled => "Disabled fill",
+        ThemeColorRole::Error => "Error color",
+        ThemeColorRole::Success => "Success color",
+        ThemeColorRole::Warning => "Warning color",
+        ThemeColorRole::Border => "Border",
+        ThemeColorRole::Divider => "Divider",
+        ThemeColorRole::FocusRing => "Focus Ring",
+        ThemeColorRole::Selection => "Selection",
+        ThemeColorRole::HoverOverlay => "Hover overlay",
+        ThemeColorRole::PressOverlay => "Press overlay",
+        ThemeColorRole::RowStripe => "Row stripe",
+    }
+}
+
 /// Samples a `ButtonSurface::fill` gradient at its vertical midpoint (`t = 0.5`)
 /// and composites translucent stops over `backdrop`.
 fn surface_mid_fill(stops: &[(Color, f32)], backdrop: Color) -> Option<Color> {
@@ -1879,6 +1912,36 @@ impl ContrastCheck {
             "OK"
         }
     }
+
+    /// Plain-language explanation of which token [`ContrastAudit::auto_fix`]
+    /// will modify for this check (shown as the `Fix` button tooltip).
+    pub fn fix_summary(&self) -> String {
+        match self.fix_target {
+            ContrastFixTarget::ForegroundRole(role) => {
+                let name = color_role_display_name(role);
+                if self.fg.a < 0.9999
+                    && contrast_ratio(self.fg.with_alpha(1.0), self.bg) >= self.target
+                {
+                    format!("Raises {name} opacity to reach {:.1}:1", self.target)
+                } else {
+                    format!("Adjusts {name} lightness to reach {:.1}:1", self.target)
+                }
+            }
+            ContrastFixTarget::AccentBackground { .. } => format!(
+                "Adjusts Primary accent to reach {:.1}:1 (updates accent-backed controls)",
+                self.target
+            ),
+            ContrastFixTarget::WidgetText {
+                section: "button", ..
+            } => format!("Adjusts Button primary text to reach {:.1}:1", self.target),
+            ContrastFixTarget::WidgetText {
+                section: "list", ..
+            } => format!("Adjusts Selected list text to reach {:.1}:1", self.target),
+            ContrastFixTarget::WidgetText { .. } => {
+                format!("Adjusts control text to reach {:.1}:1", self.target)
+            }
+        }
+    }
 }
 
 /// Complete 8-pair contrast health report for a resolved [`ThemeConfig`].
@@ -1906,19 +1969,34 @@ impl ContrastAudit {
             .or(btn_surface_bg)
             .unwrap_or(c.primary);
         let btn_fg = cfg.button.primary_text.unwrap_or_else(|| best_ink(btn_bg));
-        let btn_fix = if btn_surface_bg.is_some() {
-            ContrastFixTarget::WidgetText {
-                section: "button",
-                text_field: "primary_text",
-            }
-        } else {
+        // Only target the global `colors.primary` token when the button fill
+        // actually matches `colors.primary`. Non-solid faces (e.g. Breeze's
+        // lightly tinted default button or Aqua/Vista gradient surfaces) keep
+        // their fill and adjust `button.primary_text` instead.
+        let btn_fix = if btn_surface_bg.is_none() && colors_match(btn_bg, c.primary) {
             ContrastFixTarget::AccentBackground {
                 section: "button",
                 bg_field: "primary_background",
             }
+        } else {
+            ContrastFixTarget::WidgetText {
+                section: "button",
+                text_field: "primary_text",
+            }
         };
         let sel_bg = cfg.list.selected_background.unwrap_or(c.primary);
         let sel_fg = cfg.list.selected_text.unwrap_or_else(|| best_ink(sel_bg));
+        let sel_fix = if colors_match(sel_bg, c.primary) {
+            ContrastFixTarget::AccentBackground {
+                section: "list",
+                bg_field: "selected_background",
+            }
+        } else {
+            ContrastFixTarget::WidgetText {
+                section: "list",
+                text_field: "selected_text",
+            }
+        };
 
         let make = |label: &'static str,
                     fg_role: Option<ThemeColorRole>,
@@ -1976,17 +2054,7 @@ impl ContrastAudit {
                     ContrastFixTarget::ForegroundRole(ThemeColorRole::TextTertiary),
                 ),
                 make("Primary Button Ink", None, btn_fg, btn_bg, 4.5, btn_fix),
-                make(
-                    "Selected List Ink",
-                    None,
-                    sel_fg,
-                    sel_bg,
-                    4.5,
-                    ContrastFixTarget::AccentBackground {
-                        section: "list",
-                        bg_field: "selected_background",
-                    },
-                ),
+                make("Selected List Ink", None, sel_fg, sel_bg, 4.5, sel_fix),
                 // Decorative card/panel hairlines are exempt from WCAG 1.4.11's
                 // 3:1 control-boundary rule, and light-mode hairlines in linear
                 // blending naturally sit around 1.13–1.25:1; 1.12:1 catches
@@ -2464,6 +2532,78 @@ mod tests {
                 .filter(|c| !c.passes)
                 .map(|c| (c.label, c.ratio, c.target))
                 .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn breeze_light_primary_button_fix_adjusts_button_text_without_corrupting_primary() {
+        let mut doc = ThemeDocument::from_builtin("breeze_light");
+        let base_cfg = doc.resolve().expect("resolves");
+        let before = ContrastAudit::evaluate(&base_cfg);
+        let btn_idx = before
+            .checks
+            .iter()
+            .position(|c| c.label == "Primary Button Ink")
+            .expect("primary button check");
+        let sel_idx = before
+            .checks
+            .iter()
+            .position(|c| c.label == "Selected List Ink")
+            .expect("selected list check");
+        assert!(!before.checks[btn_idx].passes);
+        assert!(!before.checks[sel_idx].passes);
+        assert!(
+            before.checks[btn_idx]
+                .fix_summary()
+                .contains("Button primary text"),
+            "unexpected tooltip: {}",
+            before.checks[btn_idx].fix_summary()
+        );
+        assert!(
+            before.checks[sel_idx]
+                .fix_summary()
+                .contains("Primary accent"),
+            "unexpected tooltip: {}",
+            before.checks[sel_idx].fix_summary()
+        );
+
+        // Fixing Primary Button Ink adjusts `button.primary_text` only — leaving
+        // Breeze's pale tinted button face and `colors.primary` intact.
+        assert!(before.auto_fix(&mut doc, btn_idx));
+        let after_btn_cfg = doc.resolve().expect("resolves after button fix");
+        let after_btn = ContrastAudit::evaluate(&after_btn_cfg);
+        assert!(
+            after_btn.checks[btn_idx].passes,
+            "button ink should pass after fix, got {:.2}:1",
+            after_btn.checks[btn_idx].ratio
+        );
+        assert!(
+            after_btn_cfg.button.primary_background.unwrap().luminance() > 0.65,
+            "Breeze tinted primary button fill must stay light"
+        );
+        assert!(
+            colors_match(after_btn_cfg.colors.primary, base_cfg.colors.primary),
+            "fixing tinted button ink must not rewrite global colors.primary"
+        );
+        assert!(
+            !after_btn.checks[sel_idx].passes,
+            "Selected List Ink remains independent until fixed"
+        );
+
+        // Independently, fixing Selected List Ink darkens `colors.primary` while
+        // preserving Breeze's pale tinted button face (no solid-block clobber).
+        let mut doc2 = ThemeDocument::from_builtin("breeze_light");
+        assert!(before.auto_fix(&mut doc2, sel_idx));
+        let after_sel_cfg = doc2.resolve().expect("resolves after list fix");
+        let after_sel = ContrastAudit::evaluate(&after_sel_cfg);
+        assert!(
+            after_sel.checks[sel_idx].passes,
+            "selected list ink should pass after fix, got {:.2}:1",
+            after_sel.checks[sel_idx].ratio
+        );
+        assert!(
+            after_sel_cfg.button.primary_background.unwrap().luminance() > 0.65,
+            "fixing Primary accent must not clobber Breeze's light tinted button face"
         );
     }
 }

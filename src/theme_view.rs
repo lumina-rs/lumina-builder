@@ -18,7 +18,7 @@ use lumina::{
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::overlay::{
-    Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration,
+    Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration, Tooltip,
 };
 use lumina_ui::theme::{StyledText, TextTier, Theme, ThemeContext};
 use lumina_ui::widgets::{
@@ -4015,16 +4015,17 @@ impl ThemeViewState {
             if !check.passes {
                 let st_fix = self.clone();
                 let audit_clone = audit.clone();
-                row_items.push(
-                    widgets::button("Fix")
-                        .variant(ButtonVariant::Secondary)
-                        .build()
-                        .on_click(move || {
-                            st_fix.edit_doc(|doc, _| {
-                                audit_clone.auto_fix(doc, idx);
-                            });
-                        }),
-                );
+                let fix_tip = check.fix_summary();
+                let fix_btn = widgets::button("Fix")
+                    .variant(ButtonVariant::Secondary)
+                    .build()
+                    .label(&fix_tip)
+                    .on_click(move || {
+                        st_fix.edit_doc(|doc, _| {
+                            audit_clone.auto_fix(doc, idx);
+                        });
+                    });
+                row_items.push(Tooltip::new(fix_tip).trigger(fix_btn).build());
             }
 
             audit_rows.push(
