@@ -36,9 +36,9 @@ Lumina Builder separates **visual design** from **behavioral logic**:
 
 1. **Design** — arrange widgets on the canvas, configure themes, optical materials, responsive overrides, and states
 2. **Name & Wire** — wire navigation and overlays directly, or name events (`SaveClicked`, `FilenameSubmitted`) with optional toast reactions and confirmation guards
-3. **Export** — generate `src/ui.rs` and `src/main.rs` (regenerated every export) alongside user-owned `src/app.rs`, `src/slots.rs`, and `Cargo.toml` (scaffolded once, never overwritten)
-4. **Implement** — fill in the scaffolded handlers in `src/app.rs`: read or mutate `Signal`s on `AppState` / `UiState` and the view rebuilds reactively
-5. **Iterate & Ship** — modify the design, re-export safely with `.lumina-export-manifest.json` drift reporting, and package native installers in **Distribute**
+3. **Export** — generate `src/ui.rs` and `src/main.rs` (regenerated every export) alongside user-owned `src/app.rs`, `src/slots.rs`, and `Cargo.toml` (scaffolded once, never overwritten), co-locating `<crate-slug>.lumina` in the crate folder for unsaved projects
+4. **Implement** — fill in the scaffolded handlers in `src/app.rs`: read or mutate `Signal`s on `AppState` (including signal-native repeater collections `Signal<Vec<Item>>`) and `UiState`, and the view rebuilds reactively
+5. **Iterate & Ship** — reopen the `.lumina` file or crate folder (**File → Open Folder…** or CLI path), re-export safely with `.lumina-export-manifest.json` drift reporting, and package native installers in **Distribute**
 
 ## Architecture
 

@@ -2279,7 +2279,9 @@ impl ChildrenExpr {
     }
 }
 
-/// Builds `{collection}.iter().map(|{item_var}| ...).collect::<Vec<_>>()` (or
+/// Builds `{collection}.get().iter().map(|{item_var}| ...).collect::<Vec<_>>()`
+/// for scaffolded `state.<field>` (`Signal<Vec<Item>>`) repeaters, or
+/// `{collection}.iter()...` for arbitrary iterable expressions (using
 /// `flat_map` when the template has multiple direct children).
 fn build_repeater_iter(
     collection: &str,
@@ -2297,7 +2299,11 @@ fn build_repeater_iter(
     if children.is_empty() {
         return Expr::Vector(Vec::new());
     }
-    let head = Expr::path_chain(collection).method0("iter");
+    let head = if super::idents::state_repeater_field(collection).is_some() {
+        Expr::path_chain(collection).method0("get").method0("iter")
+    } else {
+        Expr::path_chain(collection).method0("iter")
+    };
     if children.len() == 1 {
         let body = children.remove(0);
         head.method(

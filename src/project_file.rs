@@ -150,6 +150,26 @@ pub fn write_project(path: &Path, project: &Project) -> Result<(), ProjectFileEr
     Ok(())
 }
 
+/// Finds `.lumina` project files directly inside `dir`, sorted by path.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn find_projects_in_dir(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_file()
+            && path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(FILE_EXTENSION))
+        {
+            found.push(path);
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
 /// Returns a sibling path with `.tmp` appended for atomic-write staging.
 #[cfg(not(target_arch = "wasm32"))]
 fn tmp_sibling(path: &Path) -> PathBuf {
@@ -577,5 +597,26 @@ mod tests {
         );
         assert!(file.is_dirty(&draft));
         assert!(!file.is_dirty(&on_disk));
+    }
+
+    #[test]
+    fn find_projects_in_dir_returns_sorted_lumina_files_only() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("lumina-find-dir-{nanos}"));
+        std::fs::create_dir_all(dir.join("app.lumina.history")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]").unwrap();
+        std::fs::write(dir.join("z_design.lumina"), "{}").unwrap();
+        std::fs::write(dir.join("a_design.lumina"), "{}").unwrap();
+
+        let found = find_projects_in_dir(&dir).unwrap();
+        assert_eq!(
+            found,
+            vec![dir.join("a_design.lumina"), dir.join("z_design.lumina")]
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

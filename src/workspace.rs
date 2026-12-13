@@ -339,7 +339,7 @@ fn dashboard_task_row(
                 label: title.into(),
                 checked,
             })
-            .with_event("on_change", "toggle_task"),
+            .with_event("on_change", "toggle_dashboard_task"),
         )
         .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
         .with_child(WidgetNode::new(Widget::Badge {
@@ -960,15 +960,22 @@ fn tasks_screen() -> WidgetNode {
                                                 ..Default::default()
                                             },
                                         )
-                                        .with_child(
-                                            WidgetNode::new(Widget::Checkbox {
+                                        .with_child({
+                                            let mut cb = WidgetNode::new(Widget::Checkbox {
                                                 label: "Finalize design tokens".into(),
                                                 checked: false,
                                             })
                                             .with_binding("label", "task.title")
-                                            .with_binding("checked", "task.done")
-                                            .with_event("on_change", "toggle_task"),
-                                        )
+                                            .with_binding("checked", "task.done");
+                                            cb.events.insert(
+                                                "on_change".into(),
+                                                EventAction::handler_with_args(
+                                                    "toggle_task",
+                                                    vec!["task.id".into()],
+                                                ),
+                                            );
+                                            cb
+                                        })
                                         .with_child(
                                             WidgetNode::new(Widget::Spacer { min_size: None })
                                                 .with_responsive(
@@ -1581,6 +1588,7 @@ fn new_task_overlay_screen() -> WidgetNode {
                         placeholder: "e.g. Ship responsive layouts".into(),
                         value: String::new(),
                     })
+                    .with_name("Title")
                     .with_style(NodeStyle {
                         width: Some(Dimension::Percent(100.0)),
                         ..Default::default()
@@ -1620,6 +1628,7 @@ fn new_task_overlay_screen() -> WidgetNode {
                         value: String::new(),
                         rows: Some(3),
                     })
+                    .with_name("Notes")
                     .with_style(NodeStyle {
                         width: Some(Dimension::Percent(100.0)),
                         ..Default::default()
@@ -1672,6 +1681,7 @@ fn new_task_overlay_screen() -> WidgetNode {
                                 selected: Some(1),
                                 placeholder: "Priority".into(),
                             })
+                            .with_name("Priority")
                             .with_style(NodeStyle {
                                 width: Some(Dimension::Percent(100.0)),
                                 ..Default::default()
@@ -1708,6 +1718,7 @@ fn new_task_overlay_screen() -> WidgetNode {
                                 selected: Some(0),
                                 placeholder: "Tag".into(),
                             })
+                            .with_name("Tag")
                             .with_style(NodeStyle {
                                 width: Some(Dimension::Percent(100.0)),
                                 ..Default::default()
@@ -2987,6 +2998,72 @@ impl Workspace {
         false
     }
 
+    /// Opens a `.lumina` project by selecting a folder (for example, an exported
+    /// Cargo crate directory containing `<name>.lumina`). If the folder holds
+    /// exactly one `.lumina` file it opens directly; if it holds several, opens
+    /// a file picker in that folder; if it holds none, reports an error.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open_folder(&self) -> bool {
+        if !self.confirm_discard_unsaved("Open Project Folder") {
+            return false;
+        }
+        let mut config = FileDialogConfig::new().title("Open Project Folder");
+        if let Some(dir) = self.last_used_directory() {
+            config = config.directory(dir);
+        }
+        let Some(dir) = FileDialog::open_directory(config) else {
+            return false;
+        };
+        self.open_folder_confirmed(&dir)
+    }
+
+    /// Opens either a `.lumina` file or a directory containing one (used by CLI
+    /// startup arguments). Confirms discarding unsaved changes first.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open_path_or_folder(&self, path: &std::path::Path) -> bool {
+        if path.is_dir() {
+            if !self.confirm_discard_unsaved("Open Project Folder") {
+                return false;
+            }
+            self.open_folder_confirmed(path)
+        } else {
+            self.open_path(path)
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn open_folder_confirmed(&self, dir: &std::path::Path) -> bool {
+        match project_file::find_projects_in_dir(dir) {
+            Ok(mut files) if files.len() == 1 => self.open_path_confirmed(&files.remove(0)),
+            Ok(files) if files.len() > 1 => {
+                let config = FileDialogConfig::new()
+                    .title("Choose Lumina Project")
+                    .directory(dir.to_path_buf())
+                    .filter(FILE_FILTER);
+                let Some(chosen) = FileDialog::open_file(config) else {
+                    return false;
+                };
+                self.open_path_confirmed(&chosen)
+            }
+            Ok(_) => {
+                FileDialog::error(
+                    "No Lumina Project Found",
+                    &format!(
+                        "\"{}\" does not contain a .lumina project file.\n\n\
+                         Lumina Builder opens .lumina design files (exported crates cannot be \
+                         reverse-engineered from Rust source alone).",
+                        dir.display()
+                    ),
+                );
+                false
+            }
+            Err(e) => {
+                FileDialog::error("Failed to Open Folder", &e.to_string());
+                false
+            }
+        }
+    }
+
     /// Opens a project at the given path. Used by both the welcome screen's
     /// recent-projects list and File > Open Recent. Confirms discarding
     /// unsaved changes first.
@@ -3350,7 +3427,13 @@ impl Workspace {
                         .path
                         .as_ref()
                         .and_then(|p| p.parent())
-                        .map(|parent| parent.join(stored_path))
+                        .map(|parent| {
+                            if stored_path == std::path::Path::new(".") {
+                                parent.to_path_buf()
+                            } else {
+                                parent.join(stored_path)
+                            }
+                        })
                         .unwrap_or_else(|| stored_path.to_path_buf())
                 } else {
                     stored_path.to_path_buf()
@@ -3669,37 +3752,13 @@ impl Workspace {
     /// project's directory (or configured default save directory) plus the
     /// crate slug.
     pub fn open_export(&self) {
-        #[cfg(not(target_arch = "wasm32"))]
-        let default_dir = {
-            let project = self.project.get_untracked();
-            if let Some(stored) = project.export.directory.as_deref() {
-                let stored_path = std::path::Path::new(stored);
-                let resolved = if stored_path.is_relative() {
-                    self.file
-                        .borrow()
-                        .path
-                        .as_ref()
-                        .and_then(|p| p.parent())
-                        .map(|parent| parent.join(stored_path))
-                        .unwrap_or_else(|| stored_path.to_path_buf())
-                } else {
-                    stored_path.to_path_buf()
-                };
-                Some(resolved.to_string_lossy().into_owned())
-            } else {
-                let slug = crate::export::crate_slug(&project.metadata.name);
-                self.last_used_directory()
-                    .map(|base| base.join(&slug).to_string_lossy().into_owned())
-            }
-        };
-        #[cfg(target_arch = "wasm32")]
-        let default_dir: Option<String> = None;
-
+        let default_dir = self.resolve_export_directory_string();
         self.export_dialog.open(default_dir.as_deref());
     }
 
-    /// Persists the last exported crate directory on the project (relative to
-    /// the `.lumina` file's parent when underneath it, absolute otherwise).
+    /// Persists the last exported crate directory on the project (`"."` when
+    /// co-located with the `.lumina` file, relative when underneath its parent,
+    /// absolute otherwise).
     #[cfg(not(target_arch = "wasm32"))]
     fn remember_export_directory(&self, exported_dir: &str) {
         let exported_path = std::path::Path::new(exported_dir);
@@ -3710,8 +3769,13 @@ impl Workspace {
             .as_ref()
             .and_then(|p| p.parent())
             .and_then(|parent| exported_path.strip_prefix(parent).ok())
-            .filter(|rel| !rel.as_os_str().is_empty())
-            .map(|rel| rel.to_string_lossy().into_owned())
+            .map(|rel| {
+                if rel.as_os_str().is_empty() {
+                    ".".to_string()
+                } else {
+                    rel.to_string_lossy().into_owned()
+                }
+            })
             .unwrap_or_else(|| exported_dir.to_string());
 
         let unchanged =
@@ -3723,6 +3787,31 @@ impl Workspace {
             self.file_revision.update(|r| *r += 1);
             self.bump_assets();
         }
+    }
+
+    /// Finalizes a crate export into `exported_dir`. When `save_project_in_dir`
+    /// is true and the project has never been saved, writes `<crate-slug>.lumina`
+    /// into `exported_dir` with `export.directory = "."` so the exported repo is
+    /// self-contained and immediately reopenable in Builder.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn complete_export(
+        &self,
+        exported_dir: &str,
+        save_project_in_dir: bool,
+    ) -> Option<std::path::PathBuf> {
+        if save_project_in_dir && self.file.borrow().path.is_none() {
+            let slug = crate::export::crate_slug(&self.project.get_untracked().metadata.name);
+            let lumina_path =
+                std::path::Path::new(exported_dir).join(format!("{slug}.{FILE_EXTENSION}"));
+            self.project.update(|p| {
+                p.export.directory = Some(".".to_string());
+            });
+            if self.write_to(&lumina_path) {
+                return Some(lumina_path);
+            }
+        }
+        self.remember_export_directory(exported_dir);
+        None
     }
 
     /// Builds the Export Crate modal overlay.
@@ -3743,10 +3832,10 @@ impl Workspace {
                     .and_then(|p| p.parent())
                     .map(|p| p.to_path_buf())
             }),
+            #[cfg(not(target_arch = "wasm32"))]
+            Rc::new(move |dir, save_in_dir| ws.complete_export(dir, save_in_dir)),
+            #[cfg(target_arch = "wasm32")]
             Rc::new(move |dir| {
-                #[cfg(not(target_arch = "wasm32"))]
-                ws.remember_export_directory(dir);
-                #[cfg(target_arch = "wasm32")]
                 let _ = (&ws, dir);
             }),
             Rc::new(move |errors_only| {
@@ -3780,6 +3869,8 @@ impl Workspace {
             menu_bar_item("File", {
                 let ws_new = self.clone();
                 let ws_open = self.clone();
+                #[cfg(not(target_arch = "wasm32"))]
+                let ws_open_folder = self.clone();
                 let ws_save = self.clone();
                 let ws_save_as = self.clone();
                 let ws_export = self.clone();
@@ -3815,7 +3906,8 @@ impl Workspace {
                     }
                 };
 
-                vec![
+                #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+                let mut file_entries = vec![
                     menu_item("New")
                         .shortcut_opt(actions.shortcut(keybindings::FILE_NEW))
                         .action(move || {
@@ -3828,6 +3920,16 @@ impl Workspace {
                             ws_open.open_project();
                         })
                         .into(),
+                ];
+                #[cfg(not(target_arch = "wasm32"))]
+                file_entries.push(
+                    menu_item("Open Folder\u{2026}")
+                        .action(move || {
+                            ws_open_folder.open_folder();
+                        })
+                        .into(),
+                );
+                file_entries.extend([
                     menu_item("Open Recent").submenu(recent_entries).into(),
                     menu_separator(),
                     menu_item("Save")
@@ -3898,7 +4000,8 @@ impl Workspace {
                         .shortcut_opt(actions.shortcut(keybindings::FILE_EXPORT))
                         .action(move || ws_export.open_export())
                         .into(),
-                ]
+                ]);
+                file_entries
             }),
             menu_bar_item("Edit", {
                 let can_undo = self.undo.borrow().can_undo();
@@ -4296,7 +4399,17 @@ impl Workspace {
                     #[cfg(not(target_arch = "wasm32"))]
                     remember_export_dir: {
                         let ws = self.clone();
-                        Rc::new(move |dir: &str| ws.remember_export_directory(dir))
+                        Rc::new(move |dir: &str| {
+                            let slug = crate::export::crate_slug(
+                                &ws.project.get_untracked().metadata.name,
+                            );
+                            let lumina_path =
+                                std::path::Path::new(dir).join(format!("{slug}.{FILE_EXTENSION}"));
+                            // Co-locate `<slug>.lumina` when shipping an unsaved
+                            // project into a folder that doesn't already have one.
+                            let save_in_dir = !lumina_path.exists();
+                            ws.complete_export(dir, save_in_dir);
+                        })
                     },
                     #[cfg(not(target_arch = "wasm32"))]
                     resolve_export_dir: {
@@ -6886,8 +6999,48 @@ mod tests {
         assert!(
             generated.app_rs.contains("pub fn create_task(")
                 && generated.app_rs.contains("pub fn save_settings(")
-                && generated.app_rs.contains("pub fn reset_preferences("),
-            "wired handlers should generate stubs in app.rs"
+                && generated.app_rs.contains("pub fn reset_preferences(")
+                && generated
+                    .app_rs
+                    .contains("pub fn toggle_task(_state: &AppState, _id: String)")
+                && generated
+                    .app_rs
+                    .contains("pub fn toggle_dashboard_task(_state: &AppState)"),
+            "wired handlers should generate typed stubs in app.rs"
+        );
+        assert!(
+            generated
+                .app_rs
+                .contains("#[derive(Clone, PartialEq)]\npub struct TaskItem")
+                && generated
+                    .app_rs
+                    .contains("pub tasks: Signal<Vec<TaskItem>>")
+                && generated.app_rs.contains("tasks: Signal::new(Vec::new())"),
+            "Taskflow repeater collection should be signal-native with PartialEq item struct"
+        );
+        let normalized_ui: String = generated
+            .ui_rs
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert!(
+            normalized_ui.contains("state.tasks.get().iter()"),
+            "Taskflow repeater should read state.tasks reactively"
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("pub new_task_title: TextFieldState")
+                && generated
+                    .ui_rs
+                    .contains("pub new_task_notes: TextFieldState")
+                && generated
+                    .ui_rs
+                    .contains("pub new_task_priority: Signal<Option<usize>>")
+                && generated
+                    .ui_rs
+                    .contains("pub new_task_tag: Signal<Option<usize>>"),
+            "New Task modal inputs should expose readable UiState field names"
         );
         assert_eq!(generated.crate_name, "taskflow");
         assert!(generated.cargo_toml.contains("name = \"taskflow\""));
@@ -6895,7 +7048,7 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn export_directory_remembers_relative_and_absolute_paths() {
+    fn export_directory_remembers_colocated_relative_and_absolute_paths() {
         let ws = test_workspace();
         let project = Project::new("Order History");
         let file = ProjectFile::loaded(
@@ -6903,6 +7056,17 @@ mod tests {
             &project,
         );
         ws.replace_project(project, file);
+
+        // Exporting into the same directory as the `.lumina` file stores `"."`
+        // and resolves back to the clean directory path (no trailing `/.`).
+        ws.remember_export_directory("/tmp/studio");
+        assert_eq!(
+            ws.project.get_untracked().export.directory.as_deref(),
+            Some(".")
+        );
+        ws.export_dialog.reset_for_project();
+        ws.open_export();
+        assert_eq!(ws.export_dialog.output_dir.get_untracked(), "/tmp/studio");
 
         // Exporting underneath the project file's parent stores a relative path.
         ws.remember_export_directory("/tmp/studio/crates/order-history");
@@ -6929,6 +7093,50 @@ mod tests {
             ws.export_dialog.output_dir.get_untracked(),
             "/tmp/other-root/order-history"
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn complete_export_colocates_unsaved_project_and_reopens_by_folder() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("lumina-colocate-test-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let ws = test_workspace();
+        let sample = sample_project();
+        ws.replace_project(sample.clone(), ProjectFile::untitled(&sample));
+        assert!(ws.file.borrow().path.is_none());
+
+        let saved = ws
+            .complete_export(&dir.to_string_lossy(), true)
+            .expect("unsaved project should be saved into crate folder");
+        assert_eq!(saved, dir.join("taskflow.lumina"));
+        assert!(saved.is_file());
+        assert!(
+            !ws.is_dirty(),
+            "co-located save should leave workspace clean"
+        );
+        assert_eq!(
+            ws.project.get_untracked().export.directory.as_deref(),
+            Some(".")
+        );
+
+        // A fresh workspace can reopen the crate folder directly and remembers
+        // the crate folder as its export target.
+        let ws2 = test_workspace();
+        assert!(ws2.open_path_or_folder(&dir));
+        assert_eq!(ws2.project.get_untracked().metadata.name, "Taskflow");
+        assert_eq!(ws2.file.borrow().path.as_deref(), Some(saved.as_path()));
+        ws2.open_export();
+        assert_eq!(
+            ws2.export_dialog.output_dir.get_untracked(),
+            dir.to_string_lossy()
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

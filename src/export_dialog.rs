@@ -21,15 +21,13 @@ use lumina::{
 use lumina::{FileDialog, FileDialogConfig};
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeColors, ThemeContext};
-#[cfg(not(target_arch = "wasm32"))]
-use lumina_ui::widgets::{self, ButtonVariant};
-use lumina_ui::widgets::{TextFieldState, dialog_shell, scroll_view};
+use lumina_ui::widgets::{self, ButtonVariant, TextFieldState, dialog_shell, scroll_view};
 use lumina_ui::{Modal, ModalBackdrop, Radius, ScrollState};
 
 use crate::description::Project;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::export::{
-    ExportChange, ExportWriteReport, diff, ensure_custom_theme_serde_feature,
+    ExportChange, ExportWriteReport, crate_slug, diff, ensure_custom_theme_serde_feature,
     needs_overwrite_confirmation, read_manifest, write_to_dir,
 };
 use crate::export::{GeneratedProject, generate_with_assets};
@@ -60,6 +58,13 @@ pub struct ExportDialogState {
     /// Last filesystem I/O error, if writing failed.
     #[cfg(not(target_arch = "wasm32"))]
     last_io_error: Signal<Option<String>>,
+    /// Whether to save `<crate-slug>.lumina` in the crate folder when exporting
+    /// a project that has not yet been saved to disk.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub save_project_in_crate: Signal<bool>,
+    /// Path of the `.lumina` file co-located during the most recent export.
+    #[cfg(not(target_arch = "wasm32"))]
+    last_saved_project_file: Signal<Option<PathBuf>>,
     /// Design lint summary captured at the time of the most recent export (§1.8).
     #[cfg(not(target_arch = "wasm32"))]
     last_lint_summary: Signal<Option<crate::design_lint::ExportLintSummary>>,
@@ -79,6 +84,10 @@ impl ExportDialogState {
             #[cfg(not(target_arch = "wasm32"))]
             last_io_error: Signal::new(None),
             #[cfg(not(target_arch = "wasm32"))]
+            save_project_in_crate: Signal::new(true),
+            #[cfg(not(target_arch = "wasm32"))]
+            last_saved_project_file: Signal::new(None),
+            #[cfg(not(target_arch = "wasm32"))]
             last_lint_summary: Signal::new(None),
         }
     }
@@ -96,6 +105,7 @@ impl ExportDialogState {
             self.last_report.set(None);
             self.last_cargo_serde_added.set(false);
             self.last_io_error.set(None);
+            self.last_saved_project_file.set(None);
             self.last_lint_summary.set(None);
         }
         self.visible.set(true);
@@ -112,6 +122,8 @@ impl ExportDialogState {
             self.last_report.set(None);
             self.last_cargo_serde_added.set(false);
             self.last_io_error.set(None);
+            self.save_project_in_crate.set(true);
+            self.last_saved_project_file.set(None);
             self.last_lint_summary.set(None);
         }
     }
@@ -127,15 +139,23 @@ impl Default for ExportDialogState {
 // Build
 // =============================================================================
 
+/// Callback invoked after a successful crate export. On desktop it receives
+/// `(crate_dir, save_project_in_dir)` and returns the path of the `.lumina`
+/// file if co-located into `crate_dir`.
+#[cfg(not(target_arch = "wasm32"))]
+pub type OnExportedCallback = Rc<dyn Fn(&str, bool) -> Option<PathBuf>>;
+
+/// Callback invoked after a successful crate export on web.
+#[cfg(target_arch = "wasm32")]
+pub type OnExportedCallback = Rc<dyn Fn(&str)>;
+
 /// Builds the Export to Rust modal overlay. Reads the current project live via
-/// `get_project` whenever the modal opens or rebuilds. `on_exported` receives
-/// the written crate directory path after a successful export so the workspace
-/// can remember it on the project.
+/// `get_project` whenever the modal opens or rebuilds.
 pub fn build_export_dialog(
     state: &ExportDialogState,
     get_project: Rc<dyn Fn() -> Project>,
     #[cfg(not(target_arch = "wasm32"))] get_project_dir: Rc<dyn Fn() -> Option<std::path::PathBuf>>,
-    on_exported: Rc<dyn Fn(&str)>,
+    on_exported: OnExportedCallback,
     on_open_lint: Rc<dyn Fn(bool)>,
 ) -> View {
     let state = state.clone();
@@ -167,7 +187,7 @@ fn build_dialog(
     state: &ExportDialogState,
     project: &Project,
     #[cfg(not(target_arch = "wasm32"))] project_dir: Option<&std::path::Path>,
-    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] on_exported: Rc<dyn Fn(&str)>,
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] on_exported: OnExportedCallback,
     on_open_lint: Rc<dyn Fn(bool)>,
 ) -> View {
     let theme = ThemeContext::current_theme();
@@ -234,9 +254,11 @@ fn build_dialog(
             .on_change({
                 let report = state.last_report.clone();
                 let err = state.last_io_error.clone();
+                let saved = state.last_saved_project_file.clone();
                 move |_| {
                     report.set(None);
                     err.set(None);
+                    saved.set(None);
                 }
             })
             .build()
@@ -249,6 +271,7 @@ fn build_dialog(
                 let output_dir = state.output_dir.clone();
                 let report = state.last_report.clone();
                 let err = state.last_io_error.clone();
+                let saved = state.last_saved_project_file.clone();
                 move || {
                     let mut config = FileDialogConfig::new().title("Choose Export Crate Directory");
                     let cur = expand_tilde_path(&output_dir.get_untracked());
@@ -259,6 +282,7 @@ fn build_dialog(
                         output_dir.set(&chosen.to_string_lossy());
                         report.set(None);
                         err.set(None);
+                        saved.set(None);
                     }
                 }
             });
@@ -269,15 +293,30 @@ fn build_dialog(
             .build()
             .with_style(|s| s.width_percent(100.0));
 
-        let path_note = label(
-            "Writes Cargo.toml, index.html, .gitignore, and src/. Resolves local lumina and lumina-ui paths automatically.",
-        )
-        .typography(small)
-        .color(tc.text_tertiary)
-        .build();
+        let dir_footer = if project_dir.is_none() {
+            let slug = generation
+                .as_ref()
+                .map(|g| g.crate_name.clone())
+                .unwrap_or_else(|_| crate_slug(&project.metadata.name));
+            let save_sig = state.save_project_in_crate.clone();
+            widgets::checkbox(
+                state.save_project_in_crate.get(),
+                format!("Save {slug}.lumina in crate folder so you can reopen & re-export"),
+            )
+            .build()
+            .key("export-save-project-checkbox")
+            .on_click(move || save_sig.update(|v| *v = !*v))
+        } else {
+            label(
+                "Writes Cargo.toml, index.html, .gitignore, and src/. Resolves local lumina and lumina-ui paths automatically.",
+            )
+            .typography(small)
+            .color(tc.text_tertiary)
+            .build()
+        };
 
         body_items.push(
-            vstack(vec![dir_label, dir_row, path_note])
+            vstack(vec![dir_label, dir_row, dir_footer])
                 .gap(Space::Xs)
                 .build()
                 .with_style(|s| s.width_percent(100.0).flex_shrink(0.0)),
@@ -499,6 +538,7 @@ fn build_dialog(
                         &report,
                         &generated.crate_name,
                         state.last_cargo_serde_added.get(),
+                        state.last_saved_project_file.get().as_deref(),
                         state.last_lint_summary.get().as_ref(),
                         tc,
                         small,
@@ -571,10 +611,15 @@ fn build_dialog(
             let last_report = state.last_report.clone();
             let last_cargo_serde_added = state.last_cargo_serde_added.clone();
             let last_io_error = state.last_io_error.clone();
+            let last_saved_project_file = state.last_saved_project_file.clone();
+            let save_project_in_crate = state.save_project_in_crate.clone();
+            let is_unsaved_project = project_dir.is_none();
             let last_lint_summary = state.last_lint_summary.clone();
             let export_lint = lint_report.export_summary();
             shell = shell.on_confirm(move || {
                 let dir = expand_tilde_path(&output_dir.get_untracked());
+                let save_lumina = is_unsaved_project && save_project_in_crate.get_untracked();
+                let lumina_path = dir.join(format!("{}.lumina", generated.crate_name));
                 if needs_overwrite_confirmation(&dir) {
                     let confirmed = FileDialog::yes_no(
                         "Export into Existing Directory?",
@@ -590,19 +635,33 @@ fn build_dialog(
                         return;
                     }
                 }
+                if save_lumina && lumina_path.exists() {
+                    let confirmed = FileDialog::yes_no(
+                        "Overwrite Existing Project File?",
+                        &format!(
+                            "\"{}\" already exists.\n\nOverwrite it with the current design?",
+                            lumina_path.display()
+                        ),
+                    );
+                    if !confirmed {
+                        return;
+                    }
+                }
                 match write_to_dir(&dir, &generated) {
                     Ok(report) => {
                         let serde_added =
                             ensure_custom_theme_serde_feature(&dir, &generated).unwrap_or(false);
-                        on_exported(&dir.to_string_lossy());
+                        let saved_project = on_exported(&dir.to_string_lossy(), save_lumina);
                         last_io_error.set(None);
                         last_cargo_serde_added.set(serde_added);
+                        last_saved_project_file.set(saved_project);
                         last_lint_summary.set(Some(export_lint.clone()));
                         last_report.set(Some(report));
                     }
                     Err(e) => {
                         last_report.set(None);
                         last_cargo_serde_added.set(false);
+                        last_saved_project_file.set(None);
                         last_lint_summary.set(None);
                         last_io_error.set(Some(e.to_string()));
                     }
@@ -808,6 +867,7 @@ fn build_report_banner(
     report: &ExportWriteReport,
     crate_name: &str,
     cargo_serde_added: bool,
+    saved_project_file: Option<&std::path::Path>,
     lint_summary: Option<&crate::design_lint::ExportLintSummary>,
     tc: &ThemeColors,
     small: lumina_ui::theme::TextMetrics,
@@ -848,6 +908,20 @@ fn build_report_banner(
             .color(tc.text_secondary)
             .build(),
     ];
+    if let Some(lumina_path) = saved_project_file {
+        let name = lumina_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("project.lumina");
+        rows.push(
+            label(format!(
+                "\u{2022} Saved design file {name} in crate folder — reopen this folder or file in Builder anytime."
+            ))
+            .typography(small)
+            .color(tc.text_secondary)
+            .build(),
+        );
+    }
     if cargo_serde_added {
         rows.push(
             label("\u{2022} Enabled lumina-ui `serde` feature in Cargo.toml for custom theme.")
@@ -1207,7 +1281,7 @@ mod tests {
             &state,
             &project,
             None,
-            Rc::new(|_| {}),
+            Rc::new(|_, _| None),
             Rc::new(|_| {}),
         ))
         .expect("dialog");
@@ -1274,7 +1348,7 @@ mod tests {
             &state,
             &project,
             None,
-            Rc::new(|_| {}),
+            Rc::new(|_, _| None),
             Rc::new(|_| {}),
         ))
         .expect("dialog");
@@ -1308,7 +1382,7 @@ mod tests {
             &state,
             &project,
             None,
-            Rc::new(|_| {}),
+            Rc::new(|_, _| None),
             Rc::new(move |errors_only| opened_cb.set(Some(errors_only))),
         ))
         .expect("dialog");
@@ -1360,7 +1434,7 @@ mod tests {
             &state,
             &project,
             None,
-            Rc::new(|_| {}),
+            Rc::new(|_, _| None),
             Rc::new(|_| {}),
         ))
         .expect("dialog");
@@ -1394,7 +1468,7 @@ mod tests {
             &state,
             &project,
             None,
-            Rc::new(|_| {}),
+            Rc::new(|_, _| None),
             Rc::new(|_| {}),
         ))
         .expect("blocked dialog");
@@ -1405,6 +1479,72 @@ mod tests {
         assert!(
             blocked_preview.height >= 150.0,
             "code preview viewport got crushed with blocking lint errors: {blocked_preview:?}"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn export_dialog_shows_colocate_checkbox_only_when_unsaved_and_keeps_report_layout_spacious() {
+        let state = ExportDialogState::new();
+        state.open(Some("/tmp/lumina-export-colocate"));
+        let project = Project::new("Taskflow");
+
+        // Unsaved project (`project_dir = None`) shows the co-location checkbox checked by default.
+        assert!(state.save_project_in_crate.get_untracked());
+        let unsaved_tree = ViewTree::new(build_dialog(
+            &state,
+            &project,
+            None,
+            Rc::new(|_, _| None),
+            Rc::new(|_| {}),
+        ))
+        .expect("unsaved dialog");
+        assert!(
+            unsaved_tree
+                .find_view_by_key("export-save-project-checkbox")
+                .is_some(),
+            "unsaved project should show co-locate .lumina checkbox"
+        );
+
+        // Saved project (`project_dir = Some(...)`) hides the checkbox and keeps the report banner spacious.
+        state.last_saved_project_file.set(Some(PathBuf::from(
+            "/tmp/lumina-export-colocate/taskflow.lumina",
+        )));
+        state.last_cargo_serde_added.set(true);
+        state.last_report.set(Some(ExportWriteReport {
+            output_dir: PathBuf::from("/tmp/lumina-export-colocate"),
+            files: Vec::new(),
+            is_reexport: false,
+            changes: Vec::new(),
+        }));
+        let mut saved_tree = ViewTree::new(build_dialog(
+            &state,
+            &project,
+            Some(std::path::Path::new("/tmp/lumina-export-colocate")),
+            Rc::new(|_, _| None),
+            Rc::new(|_| {}),
+        ))
+        .expect("saved dialog");
+        assert!(
+            saved_tree
+                .find_view_by_key("export-save-project-checkbox")
+                .is_none(),
+            "already-saved project should not show co-locate checkbox"
+        );
+        saved_tree.compute_layout(1400.0, 900.0).expect("layout");
+        let (_, footer) = saved_tree
+            .view_by_key("dialog-shell-footer")
+            .expect("footer");
+        let (_, preview) = saved_tree
+            .view_by_key("export-preview-scroll-viewport")
+            .expect("preview scroller");
+        assert!(
+            preview.height >= 150.0,
+            "code preview viewport got crushed with post-export report banner: {preview:?}"
+        );
+        assert!(
+            preview.y + preview.height <= footer.y + 0.5,
+            "preview overlapped footer: preview={preview:?}, footer={footer:?}"
         );
     }
 }

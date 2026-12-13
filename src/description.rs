@@ -4778,8 +4778,9 @@ impl ShipSettings {
 /// Persisted export configuration stored on a `.lumina` project file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportSettings {
-    /// Last exported Cargo crate directory. Stored relative to the `.lumina`
-    /// file's parent directory when underneath it, or absolute otherwise.
+    /// Last exported Cargo crate directory. Stored as `"."` when co-located
+    /// with the `.lumina` file, relative when underneath its parent directory,
+    /// or absolute otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directory: Option<String>,
 }

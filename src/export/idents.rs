@@ -504,8 +504,16 @@ fn infer_expr_type_from_sample(expr: &str, repeater: Option<&RepeaterBinding>) -
     })
 }
 
+/// Extracts `<field>` when a repeater collection targets `state.<field>` with
+/// a plain Rust identifier — the exact shape `app.rs` scaffolds as
+/// `Signal<Vec<Item>>` and `ui.rs` reads via `.get().iter()`.
+pub(super) fn state_repeater_field(collection: &str) -> Option<&str> {
+    let field = collection.trim().strip_prefix("state.")?;
+    is_simple_rust_ident(field).then_some(field)
+}
+
 /// Collects `state.<field>` repeaters across visible trees so `app.rs` can
-/// scaffold compiling item structs and `Vec<Item>` fields on `AppState`.
+/// scaffold compiling item structs and `Signal<Vec<Item>>` fields on `AppState`.
 fn collect_repeater_scaffolds(project: &Project) -> Vec<RepeaterCollectionScaffold> {
     let mut order: Vec<String> = Vec::new();
     let mut fields_by_coll: HashMap<String, (String, BTreeMap<String, String>)> = HashMap::new();
@@ -558,33 +566,30 @@ fn collect_repeater_scaffolds_node(
     if node.hidden {
         return;
     }
-    if let Some(rep) = &node.repeater {
-        let coll = rep.collection.trim();
-        if let Some(field_name) = coll.strip_prefix("state.")
-            && is_simple_rust_ident(field_name)
-        {
-            if !fields_by_coll.contains_key(field_name) {
-                order.push(field_name.to_string());
-                fields_by_coll.insert(
-                    field_name.to_string(),
-                    (rep.item_var.clone(), BTreeMap::new()),
-                );
+    if let Some(rep) = &node.repeater
+        && let Some(field_name) = state_repeater_field(&rep.collection)
+    {
+        if !fields_by_coll.contains_key(field_name) {
+            order.push(field_name.to_string());
+            fields_by_coll.insert(
+                field_name.to_string(),
+                (rep.item_var.clone(), BTreeMap::new()),
+            );
+        }
+        if let Some((_, field_map)) = fields_by_coll.get_mut(field_name) {
+            if let Some(key) = rep
+                .key
+                .as_deref()
+                .map(str::trim)
+                .filter(|k| is_simple_rust_ident(k))
+            {
+                let key_ty = infer_expr_type_from_sample(key, Some(rep))
+                    .unwrap_or_else(|| "String".to_string());
+                field_map.entry(key.to_string()).or_insert(key_ty);
             }
-            if let Some((_, field_map)) = fields_by_coll.get_mut(field_name) {
-                if let Some(key) = rep
-                    .key
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|k| is_simple_rust_ident(k))
-                {
-                    let key_ty = infer_expr_type_from_sample(key, Some(rep))
-                        .unwrap_or_else(|| "String".to_string());
-                    field_map.entry(key.to_string()).or_insert(key_ty);
-                }
-                for child in &node.children {
-                    if !child.hidden {
-                        collect_template_item_fields(child, rep, field_map);
-                    }
+            for child in &node.children {
+                if !child.hidden {
+                    collect_template_item_fields(child, rep, field_map);
                 }
             }
         }

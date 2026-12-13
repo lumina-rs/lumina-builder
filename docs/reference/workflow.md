@@ -29,9 +29,10 @@ Press `Cmd+Shift+E` (`Ctrl+Shift+E`) or open **File → Export** to generate or 
 
 ```text
 my-app/
+├── my-app.lumina                # DESIGN SOURCE — saved here on first export of an unsaved project
 ├── Cargo.toml                   # USER-OWNED — scaffolded once
 ├── index.html                   # USER-OWNED — Trunk web shell, scaffolded once
-├── .gitignore                   # USER-OWNED — scaffolded once
+├── .gitignore                   # USER-OWNED — scaffolded once (/target, /dist, *.lumina.history/)
 ├── .lumina-export-manifest.json # GENERATED — structural baseline for re-export diffs
 ├── assets/                      # Copied project image/SVG assets
 └── src/
@@ -45,21 +46,37 @@ my-app/
     └── slots.rs                 # USER-OWNED — scaffolded once when custom slots exist
 ```
 
+When exporting an unsaved project (including the built-in Taskflow sample), Builder defaults to saving `<crate-slug>.lumina` in the crate folder with `export.directory = "."` so one repository holds both your visual design and Rust code. Already-saved `.lumina` files stay where you put them (`export.directory` stores `"."` when co-located, a relative path underneath the `.lumina` folder, or an absolute path otherwise).
+
 ### 4. Implement Logic
 
-Open `src/app.rs` and fill in each scaffolded handler. Handlers take `&AppState` (plus value or repeater arguments) and read/write signals on `state.ui` or your own fields:
+Open `src/app.rs` and fill in each scaffolded handler. Handlers take `&AppState` (plus value or repeater `item_args` arguments) and read/write signals on `state.ui`, scaffolded repeater collections (`pub tasks: Signal<Vec<TaskItem>>`), or your own fields:
 
 ```rust
-pub fn save_clicked(state: &AppState) {
-    let name = state.ui.filename.get();
-    state.status.set(format!("Saved {name}"));
-    state.nav.push(Screen::Confirmation);
+pub fn create_task(state: &AppState) {
+    let title = state.ui.new_task_title.get();
+    if title.trim().is_empty() {
+        return;
+    }
+    state.tasks.update(|tasks| {
+        tasks.push(TaskItem {
+            id: format!("t{}", tasks.len() + 1),
+            title,
+            done: false,
+            assignee: "You".into(),
+            status: "Queued".into(),
+            tag: "Design".into(),
+        });
+    });
+    state.nav.dismiss_overlay();
 }
 ```
 
-### 5. Iterate & Distribute
+### 5. Reopen, Iterate & Distribute
 
-Modify your design in Builder and re-export. `src/ui.rs` and `src/main.rs` regenerate cleanly while `src/app.rs`, `src/slots.rs`, and `Cargo.toml` remain untouched. Builder diffs against `.lumina-export-manifest.json` and reports any added/removed handlers, changed start screen, updated Node State enums, added/removed slots, or orphaned reactions.
+Codegen is one-way (`.lumina` → Rust); Builder reopens `.lumina` design files rather than parsing Rust sources back in. To revisit your design, open `<my-app>.lumina` via **File → Open…**, point **File → Open Folder…** at the exported crate directory, or pass the file or crate folder path on the CLI (`cargo run -- ./my-app`).
+
+When you re-export, `src/ui.rs` and `src/main.rs` regenerate cleanly while `src/app.rs`, `src/slots.rs`, and `Cargo.toml` remain untouched. Builder diffs against `.lumina-export-manifest.json` and reports any added/removed handlers, changed start screen, updated Node State enums, added/removed slots, or orphaned reactions.
 
 When ready to ship native installers (`.app`/`.dmg`, `.deb`/AppImage/pacman, NSIS/WiX) or Web/PWA bundles, switch to the **Distribute** workspace (`cargo-ship`).
 

@@ -1829,10 +1829,11 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
     let start_variant = idents.start().map(|s| s.variant.as_str()).unwrap_or("");
     let repeaters = idents.repeater_scaffolds();
     let needs_prelude = repeaters.iter().any(|r| {
-        r.fields.iter().any(|f| {
-            f.ty.starts_with("Signal<") || f.ty == "TextFieldState" || f.ty == "NumberInputState"
-        })
+        r.fields
+            .iter()
+            .any(|f| f.ty == "TextFieldState" || f.ty == "NumberInputState")
     });
+    let needs_signal = !repeaters.is_empty();
 
     let mut out = String::new();
     out.push_str("//! Application state and event handlers - scaffolded once, yours to edit.\n");
@@ -1845,6 +1846,9 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
     if needs_prelude {
         out.push_str("use lumina_ui::NavPath;\n");
         out.push_str("use lumina_ui::prelude::*;\n\n");
+    } else if needs_signal {
+        out.push_str("use lumina::Signal;\n");
+        out.push_str("use lumina_ui::NavPath;\n\n");
     } else {
         out.push_str("use lumina_ui::NavPath;\n\n");
     }
@@ -1856,7 +1860,16 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
 
     for rep in repeaters {
         let _ = writeln!(out, "/// One item in `AppState::{}`.", rep.field_name);
-        out.push_str("#[derive(Clone)]\n");
+        // Derive `PartialEq` whenever all fields are plain values so handlers can
+        // call `state.<collection>.update(...)` and `.set(...)` directly.
+        let derives_partial_eq = !rep.fields.iter().any(|f| {
+            f.ty.starts_with("Signal<") || f.ty == "TextFieldState" || f.ty == "NumberInputState"
+        });
+        if derives_partial_eq {
+            out.push_str("#[derive(Clone, PartialEq)]\n");
+        } else {
+            out.push_str("#[derive(Clone)]\n");
+        }
         let _ = writeln!(out, "pub struct {} {{", rep.struct_name);
         for f in &rep.fields {
             let _ = writeln!(out, "    pub {}: {},", f.name, f.ty);
@@ -1880,10 +1893,14 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
     for rep in repeaters {
         let _ = writeln!(
             out,
-            "    /// Collection backing the `{}` repeater.",
+            "    /// Reactive collection backing the `{}` repeater.",
             rep.field_name
         );
-        let _ = writeln!(out, "    pub {}: Vec<{}>,", rep.field_name, rep.struct_name);
+        let _ = writeln!(
+            out,
+            "    pub {}: Signal<Vec<{}>>,",
+            rep.field_name, rep.struct_name
+        );
     }
     out.push_str("    // Your fields go below (use `Signal<T>` for reactive state); re-export\n");
     out.push_str("    // never touches them.\n");
@@ -1901,7 +1918,11 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
         out.push_str("            ui: UiState::new(),\n");
     }
     for rep in repeaters {
-        let _ = writeln!(out, "            {}: Vec::new(),", rep.field_name);
+        let _ = writeln!(
+            out,
+            "            {}: Signal::new(Vec::new()),",
+            rep.field_name
+        );
     }
     out.push_str("        }\n");
     out.push_str("    }\n");
@@ -2419,7 +2440,7 @@ fn index_html(project: &Project, fallback_title: &str) -> String {
 
 /// Emits `.gitignore` for the exported crate.
 fn gitignore() -> String {
-    "/target\n/dist\n".to_string()
+    "/target\n/dist\n*.lumina.history/\n".to_string()
 }
 
 #[cfg(test)]

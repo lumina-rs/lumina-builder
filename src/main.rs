@@ -134,6 +134,34 @@ fn cli_theme_override() -> Option<String> {
     None
 }
 
+/// Optional positional CLI path (`.lumina` file or crate folder containing
+/// one) to open immediately on startup.
+#[cfg(not(target_arch = "wasm32"))]
+fn cli_startup_path() -> Option<std::path::PathBuf> {
+    cli_startup_path_from(std::env::args().skip(1))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn cli_startup_path_from<I>(args: I) -> Option<std::path::PathBuf>
+where
+    I: IntoIterator<Item = String>,
+{
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--theme" {
+            let _ = iter.next();
+            continue;
+        }
+        if arg.starts_with("--") {
+            continue;
+        }
+        if !arg.is_empty() {
+            return Some(std::path::PathBuf::from(arg));
+        }
+    }
+    None
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn file_stamp(path: &std::path::Path) -> Option<(std::time::SystemTime, u64)> {
     let meta = std::fs::metadata(path).ok()?;
@@ -203,6 +231,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         kbd_state.clone(),
         settings,
     );
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(startup_path) = cli_startup_path()
+        && ws.open_path_or_folder(&startup_path)
+    {
+        ws.welcome.visible.set(false);
+    }
 
     // ── App ─────────────────────────────────────────────────────────────
     let app = lumina_ui::app("Lumina Builder")
@@ -992,4 +1027,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.run()?;
 
     Ok(())
+}
+
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod tests {
+    use super::cli_startup_path_from;
+    use std::path::PathBuf;
+
+    #[test]
+    fn cli_startup_path_ignores_theme_flag_and_takes_positional_path() {
+        assert_eq!(cli_startup_path_from(Vec::<String>::new()), None);
+        assert_eq!(
+            cli_startup_path_from(["--theme".into(), "studio.toml".into()]),
+            None
+        );
+        assert_eq!(
+            cli_startup_path_from(["--theme".into(), "studio.toml".into(), "./my-app".into(),]),
+            Some(PathBuf::from("./my-app"))
+        );
+        assert_eq!(
+            cli_startup_path_from([
+                "--theme=studio.toml".into(),
+                "./my-app/my-app.lumina".into(),
+            ]),
+            Some(PathBuf::from("./my-app/my-app.lumina"))
+        );
+    }
 }

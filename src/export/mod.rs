@@ -8,7 +8,7 @@
 //! - **`Cargo.toml`** — user-owned, scaffolded once: standalone `[workspace]`
 //!   crate declaring `lumina` (`lumina-engine`) and `lumina-ui`.
 //! - **`index.html`** — user-owned, scaffolded once: Trunk shell for web builds.
-//! - **`.gitignore`** — user-owned, scaffolded once (`/target`, `/dist`).
+//! - **`.gitignore`** — user-owned, scaffolded once (`/target`, `/dist`, `*.lumina.history/`).
 //! - **`src/ui.rs`** — generated, overwritten every export: the `Screen` route
 //!   enum, the `UiState` holding the designed controls' values, and the `view` /
 //!   `screen_label` / per-screen functions, each a screen's widget tree.
@@ -3821,6 +3821,7 @@ mod tests {
 
         let generated = generate(&project).unwrap();
         assert!(generated.ui_rs.contains(".parameters"));
+        assert!(generated.ui_rs.contains(".get()"));
         assert!(generated.ui_rs.contains(".iter()"));
         assert!(generated.ui_rs.contains(".map(|param|"));
         assert!(generated.ui_rs.contains(".collect::<Vec<_>>()"));
@@ -3840,7 +3841,16 @@ mod tests {
                 .contains("fire_delete_param(&state, id.clone())")
         );
         assert!(generated.app_rs.contains("pub struct ParamItem"));
-        assert!(generated.app_rs.contains("pub parameters: Vec<ParamItem>"));
+        assert!(
+            generated
+                .app_rs
+                .contains("pub parameters: Signal<Vec<ParamItem>>")
+        );
+        assert!(
+            generated
+                .app_rs
+                .contains("parameters: Signal::new(Vec::new())")
+        );
         assert!(
             generated
                 .app_rs
