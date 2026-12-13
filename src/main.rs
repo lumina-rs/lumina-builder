@@ -11,6 +11,7 @@ mod autosave;
 mod canvas;
 mod custom_widgets;
 mod description;
+mod design_lint;
 mod docs_links;
 mod edit;
 mod export;
@@ -22,6 +23,7 @@ mod icons;
 mod inspector;
 mod keybindings;
 mod keyboard_directory;
+mod lint_panel;
 mod materials;
 mod materials_view;
 mod palette;
@@ -694,6 +696,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         })
+        .action(keybindings::spec_for(keybindings::VIEW_DESIGN_LINT), {
+            let ws = ws.clone();
+            move || {
+                if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
+                    ws.lint_panel.toggle();
+                }
+            }
+        })
         // ── Escape (global — fires even when a text input has focus) ──
         // Priority: keybinding capture > inspector shortcut record > search palette >
         // live preview > screen rename > tree panel rename > focus overlay >
@@ -889,6 +899,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let canvas = ws.canvas.clone();
             move |tree| {
                 canvas.sync_selection_overlay(tree);
+                canvas.sync_lint_overlay(tree);
                 canvas.sync_focus_overlay(tree);
             }
         });

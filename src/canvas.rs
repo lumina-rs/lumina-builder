@@ -62,10 +62,16 @@ const SELECTION_COLOR: Color = Color::hex(0x3B82F6);
 /// Key for the canvas selection overlay layer.
 pub(crate) const SELECTION_OVERLAY_KEY: &str = "canvas-selection";
 
+/// Key for the canvas design lint badge overlay layer (§1.8).
+pub(crate) const LINT_OVERLAY_KEY: &str = "canvas-design-lint";
+
 /// Renders above the main tree so padded selection frames are never clipped by
 /// the artboard or scroll containers, and below standard overlays (`z_index = 0`:
 /// menus, popovers, modals) so chrome always paints above canvas selection.
 const SELECTION_OVERLAY_Z: i32 = -10;
+
+/// Renders just above selection frames and beneath the focus order overlay.
+const LINT_OVERLAY_Z: i32 = -9;
 
 /// Clear gap in logical pixels between a selected widget's bounds and the inner
 /// edge of the selection border.
@@ -429,6 +435,21 @@ struct SelectionOverlaySnapshot {
     items: Vec<SelectionFrameItem>,
 }
 
+#[derive(Clone, PartialEq)]
+struct LintBadgeItem {
+    node_id: String,
+    rect: Rect,
+    severity: crate::design_lint::LintSeverity,
+    count: usize,
+}
+
+#[derive(Clone, PartialEq)]
+struct LintOverlaySnapshot {
+    window_size: (f32, f32),
+    viewport: Rect,
+    items: Vec<LintBadgeItem>,
+}
+
 #[derive(Clone, Copy, Debug)]
 enum OverlayResizeKind {
     ModalWidth,
@@ -661,6 +682,23 @@ pub struct CanvasState {
     /// refreshed in `sync_selection_overlay` for true marquee intersection and
     /// `zoom_to_selection`.
     last_node_bounds: Rc<RefCell<std::collections::HashMap<String, Rect>>>,
+
+    /// Unzoomed logical-pixel bounds of laid-out nodes on the active screen,
+    /// refreshed in `sync_selection_overlay` for Design Lint geometry rules (§1.8).
+    pub last_design_bounds: Rc<RefCell<std::collections::HashMap<String, Rect>>>,
+
+    /// Quantized snapshot of `last_design_bounds` so `layout_bounds_revision`
+    /// only bumps when laid-out geometry actually changes.
+    last_design_bounds_quantized: Rc<RefCell<std::collections::HashMap<String, [i32; 4]>>>,
+
+    /// Revision bumped whenever laid-out design bounds change meaningfully.
+    pub layout_bounds_revision: Signal<u64>,
+
+    /// Last rendered design lint badge overlay snapshot.
+    lint_overlay_cache: Rc<RefCell<Option<LintOverlaySnapshot>>>,
+
+    /// Optional callback invoked when the user clicks a canvas lint badge (`node_id`).
+    on_lint_badge_click: Option<Rc<dyn Fn(String)>>,
 }
 
 impl CanvasState {
@@ -714,7 +752,18 @@ impl CanvasState {
             focus_backtracks: Signal::new(0),
             focus_overlay_cache: Rc::new(RefCell::new(None)),
             last_node_bounds: Rc::new(RefCell::new(std::collections::HashMap::new())),
+            last_design_bounds: Rc::new(RefCell::new(std::collections::HashMap::new())),
+            last_design_bounds_quantized: Rc::new(RefCell::new(std::collections::HashMap::new())),
+            layout_bounds_revision: Signal::new(0),
+            lint_overlay_cache: Rc::new(RefCell::new(None)),
+            on_lint_badge_click: None,
         }
+    }
+
+    /// Connects canvas lint badge clicks (`node_id`) to the workspace Design Lint panel (§1.8).
+    pub fn with_on_lint_badge_click(mut self, f: impl Fn(String) + 'static) -> Self {
+        self.on_lint_badge_click = Some(Rc::new(f));
+        self
     }
 
     /// Connects the canvas to the workspace's live action registry.
@@ -4032,12 +4081,15 @@ impl CanvasState {
         let active_states = self.active_states.get_untracked();
         let screen_root = proj.screens.get(screen_idx).map(|s| &s.root);
 
-        // Cache viewport-local rendered bounds for all visible nodes on the
-        // active screen so marquee intersection and zoom-to-selection operate
-        // on real laid-out geometry.
+        // Cache viewport-local rendered bounds and unzoomed logical design bounds
+        // for all visible nodes on the active screen.
         {
+            let zoom = self.zoom.get_untracked().max(0.05);
             let mut map = self.last_node_bounds.borrow_mut();
+            let mut design_map = self.last_design_bounds.borrow_mut();
+            let mut quantized = std::collections::HashMap::new();
             map.clear();
+            design_map.clear();
             if let Some(root) = screen_root {
                 let mut all_ids = vec![root.id.0.clone()];
                 collect_selectable_ids(root, &active_states, &mut all_ids);
@@ -4047,17 +4099,40 @@ impl CanvasState {
                         && let Some(b) = tree.get_rendered_bounds(view_id)
                         && (b.width > 0.0 || b.height > 0.0)
                     {
-                        map.insert(
-                            id,
-                            Rect {
-                                x: b.x - viewport.x,
-                                y: b.y - viewport.y,
-                                width: b.width,
-                                height: b.height,
-                            },
+                        let local = Rect {
+                            x: b.x - viewport.x,
+                            y: b.y - viewport.y,
+                            width: b.width,
+                            height: b.height,
+                        };
+                        let logical = Rect {
+                            x: local.x / zoom,
+                            y: local.y / zoom,
+                            width: local.width / zoom,
+                            height: local.height / zoom,
+                        };
+                        quantized.insert(
+                            id.clone(),
+                            [
+                                logical.x.round() as i32,
+                                logical.y.round() as i32,
+                                logical.width.round() as i32,
+                                logical.height.round() as i32,
+                            ],
                         );
+                        map.insert(id.clone(), local);
+                        design_map.insert(id, logical);
                     }
                 }
+            }
+            drop(map);
+            drop(design_map);
+            let mut prev_q = self.last_design_bounds_quantized.borrow_mut();
+            if *prev_q != quantized {
+                *prev_q = quantized;
+                drop(prev_q);
+                self.layout_bounds_revision
+                    .update(|r| *r = r.wrapping_add(1));
             }
         }
 
@@ -4147,6 +4222,131 @@ impl CanvasState {
             tree.remove_overlay(SELECTION_OVERLAY_KEY);
         }
         self.selection_overlay_cache.borrow_mut().take();
+    }
+
+    /// Synchronizes unobtrusive canvas warning/error badges on widgets with
+    /// active Design Lint findings (§1.8). Clicking a badge selects the widget
+    /// and opens the Design Lint panel focused on it.
+    pub fn sync_lint_overlay(&self, tree: &mut ViewTree) {
+        let Some(vp_id) = tree.find_view_by_key("canvas-viewport").or_else(|| {
+            tree.find_view_by_key("canvas-surface")
+                .and_then(|surface| tree.find_parent(surface))
+        }) else {
+            self.clear_lint_overlay(tree);
+            return;
+        };
+        let Some(viewport) = tree.get_rendered_bounds(vp_id) else {
+            self.clear_lint_overlay(tree);
+            return;
+        };
+        if viewport.width <= 0.0 || viewport.height <= 0.0 {
+            self.clear_lint_overlay(tree);
+            return;
+        }
+
+        let proj = self.project.get_untracked();
+        let screen_idx = self.active_screen.get_untracked();
+        let design_bounds = self.last_design_bounds.borrow();
+        let report = crate::design_lint::evaluate_project(
+            &proj,
+            Some(crate::design_lint::LayoutGeometry {
+                active_screen: screen_idx,
+                design_bounds: &design_bounds,
+            }),
+        );
+        drop(design_bounds);
+
+        let badges = report.canvas_badges_for_screen(screen_idx);
+        if badges.is_empty() {
+            self.clear_lint_overlay(tree);
+            return;
+        }
+
+        let mut node_ids: Vec<&String> = badges.keys().collect();
+        node_ids.sort_unstable();
+
+        let mut items = Vec::with_capacity(node_ids.len());
+        for node_id in node_ids {
+            let Some(&(severity, count)) = badges.get(node_id) else {
+                continue;
+            };
+            let key = canvas_node_key(node_id);
+            if let Some(view_id) = tree.find_view_by_key(&key)
+                && let Some(rect) = tree.get_rendered_bounds(view_id)
+                && (rect.width > 0.0 || rect.height > 0.0)
+            {
+                items.push(LintBadgeItem {
+                    node_id: node_id.clone(),
+                    rect,
+                    severity,
+                    count,
+                });
+            }
+        }
+
+        if items.is_empty() {
+            self.clear_lint_overlay(tree);
+            return;
+        }
+
+        let (vw, vh) = tree
+            .cached_bounds()
+            .map(|b| (b.width, b.height))
+            .unwrap_or((viewport.x + viewport.width, viewport.y + viewport.height));
+
+        let snapshot = LintOverlaySnapshot {
+            window_size: (vw, vh),
+            viewport,
+            items,
+        };
+
+        if tree.overlay(LINT_OVERLAY_KEY).is_some()
+            && self.lint_overlay_cache.borrow().as_ref() == Some(&snapshot)
+        {
+            return;
+        }
+
+        let theme = ThemeContext::current_theme();
+        let overlay_view = build_lint_overlay(
+            snapshot.window_size,
+            snapshot.viewport,
+            &snapshot.items,
+            &*theme,
+            self.selection.clone(),
+            self.on_lint_badge_click.clone(),
+        );
+        let Ok(mut overlay_tree) = ViewTree::new(overlay_view) else {
+            return;
+        };
+        if overlay_tree.compute_layout(vw, vh).is_err() {
+            return;
+        }
+
+        let identity = ViewTransition {
+            opacity: 1.0,
+            scale: 1.0,
+            scale_anchor: [0.5, 0.5],
+            offset: [0.0, 0.0],
+        };
+        let layer = OverlayLayer::new(LINT_OVERLAY_KEY, overlay_tree)
+            .blocks_pointer(false)
+            .hit_test_content(true)
+            .focus(OverlayFocus::Unreachable)
+            .layout_size(vw, vh)
+            .entry(identity)
+            .spring(Transition::INSTANT)
+            .initial_progress(1.0)
+            .z_index(LINT_OVERLAY_Z);
+
+        tree.set_overlay(layer);
+        *self.lint_overlay_cache.borrow_mut() = Some(snapshot);
+    }
+
+    fn clear_lint_overlay(&self, tree: &mut ViewTree) {
+        if tree.overlay(LINT_OVERLAY_KEY).is_some() {
+            tree.remove_overlay(LINT_OVERLAY_KEY);
+        }
+        self.lint_overlay_cache.borrow_mut().take();
     }
 
     /// Synchronizes the canvas keyboard navigation overlay layer against the
@@ -6178,6 +6378,111 @@ fn build_selection_overlay(viewport: Rect, items: &[SelectionFrameItem]) -> View
             Style::new()
                 .width_percent(100.0)
                 .height_percent(100.0)
+                .pointer_events_none(),
+        )
+        .child(clip)
+}
+
+/// Builds the viewport-clipped overlay tree containing unobtrusive clickable
+/// warning/error triangle badges on widgets with Design Lint issues (§1.8).
+fn build_lint_overlay(
+    window_size: (f32, f32),
+    viewport: Rect,
+    items: &[LintBadgeItem],
+    theme: &dyn lumina_ui::theme::Theme,
+    selection: Signal<HashSet<String>>,
+    on_click_cb: Option<Rc<dyn Fn(String)>>,
+) -> View {
+    let tc = theme.colors();
+    let caption = theme.text_style(TextTier::Caption);
+    let mut children = Vec::with_capacity(items.len());
+
+    for item in items {
+        let rx = item.rect.x - viewport.x;
+        let ry = item.rect.y - viewport.y;
+        let is_err = item.severity == crate::design_lint::LintSeverity::Error;
+        let bg = if is_err { tc.error } else { tc.warning };
+        let ink = lumina_ui::theme::best_ink(bg);
+        let text = if item.count > 1 {
+            format!("{} {}", item.severity.icon_glyph(), item.count)
+        } else {
+            item.severity.icon_glyph().to_string()
+        };
+        let pill_w = if item.count > 1 { 30.0 } else { 18.0 };
+        let pill_h = 18.0;
+        let left = (rx + item.rect.width - pill_w * 0.6).max(2.0);
+        let top = (ry - pill_h * 0.45).max(2.0);
+
+        let nid = item.node_id.clone();
+        let sel = selection.clone();
+        let cb = on_click_cb.clone();
+        let a11y_label = format!(
+            "{} design lint {} — click to inspect",
+            item.count,
+            if is_err { "error" } else { "warning" }
+        );
+
+        children.push(
+            View::new()
+                .key(format!("lint-badge-{}", item.node_id))
+                .role(lumina::Role::Button)
+                .label(&a11y_label)
+                .style(
+                    Style::new()
+                        .absolute()
+                        .left(left)
+                        .top(top)
+                        .min_width(pill_w)
+                        .height(pill_h)
+                        .padding_vh(Space::Px(0.0), Space::Px(4.0))
+                        .background(bg)
+                        .border(1.0, tc.background.with_alpha(0.85))
+                        .corner_radius(Radius::Full)
+                        .justify(JustifyContent::Center)
+                        .align(AlignItems::Center)
+                        .cursor(CursorStyle::Pointer)
+                        .pointer_events(true),
+                )
+                .child(
+                    label(&text)
+                        .typography(caption)
+                        .color(ink)
+                        .build()
+                        .with_style(|s| s.pointer_events(false)),
+                )
+                .on_click_event(move |_| {
+                    sel.update(|s| {
+                        s.clear();
+                        s.insert(nid.clone());
+                    });
+                    if let Some(ref f) = cb {
+                        f(nid.clone());
+                    }
+                    EventResult::Consume
+                }),
+        );
+    }
+
+    let clip = View::new()
+        .key("canvas-lint-clip")
+        .style(
+            Style::new()
+                .absolute()
+                .left(viewport.x)
+                .top(viewport.y)
+                .width(viewport.width)
+                .height(viewport.height)
+                .overflow(Overflow::Hidden)
+                .pointer_events_none(),
+        )
+        .children(children);
+
+    View::new()
+        .key("canvas-lint-root")
+        .style(
+            Style::new()
+                .width(window_size.0)
+                .height(window_size.1)
                 .pointer_events_none(),
         )
         .child(clip)
@@ -8940,6 +9245,93 @@ mod tests {
         assert!(
             !canvas.focus_overlay.get_untracked(),
             "clicking focus-hud-close must exit focus overlay mode"
+        );
+    }
+
+    #[test]
+    fn lint_overlay_renders_clickable_badge_and_clears_after_fix() {
+        use crate::description::ColorValue;
+        use lumina::{InteractionContext, PointerEvent, PointerEventKind};
+        let mut proj = Project::new("Lint Overlay Test");
+        proj.appearance_mode = crate::description::AppearanceMode::Single;
+        let bad = WidgetNode::new(Widget::Label {
+            text: "Faint".into(),
+        })
+        .with_name("Faint Label")
+        .with_style(NodeStyle {
+            text_color: Some(ColorValue("#F2F2F2".into())),
+            background: Some(ColorValue("#FFFFFF".into())),
+            ..Default::default()
+        });
+        let bad_id = bad.id.0.clone();
+        proj.screens[0].root.children.push(bad);
+
+        let clicked = Rc::new(RefCell::new(None::<String>));
+        let clicked_cb = clicked.clone();
+        let project = Signal::new(proj);
+        let canvas = CanvasState::new(
+            project.clone(),
+            Signal::new(0),
+            Rc::new(RefCell::new(UndoStack::new())),
+            ToastHost::new(),
+        )
+        .with_on_lint_badge_click(move |id| *clicked_cb.borrow_mut() = Some(id));
+
+        let view = View::new()
+            .style(Style::new().width(900.0).height(640.0).column())
+            .child(canvas.build_active());
+        let mut tree = ViewTree::new(view).expect("canvas tree");
+        tree.compute_layout(900.0, 640.0).expect("layout");
+        canvas.sync_selection_overlay(&mut tree);
+        canvas.sync_lint_overlay(&mut tree);
+
+        let overlay = tree
+            .overlay(LINT_OVERLAY_KEY)
+            .expect("lint overlay layer should exist for contrast error");
+        let badge_key = format!("lint-badge-{bad_id}");
+        let badge_vid = overlay
+            .tree
+            .find_view_by_key(&badge_key)
+            .expect("badge should exist for flagged node");
+        let b = overlay
+            .tree
+            .get_rendered_bounds(badge_vid)
+            .expect("badge bounds");
+        assert!(
+            b.width >= 16.0 && b.height >= 16.0,
+            "badge collapsed: {b:?}"
+        );
+        let hit_in_overlay = overlay
+            .tree
+            .node_at(b.x + b.width * 0.5, b.y + b.height * 0.5);
+        assert_eq!(
+            hit_in_overlay,
+            Some(badge_vid),
+            "badge not hit in overlay! b={b:?}, cached={:?}, clip={:?}",
+            overlay.tree.cached_bounds(),
+            overlay
+                .tree
+                .find_view_by_key("canvas-lint-clip")
+                .and_then(|id| overlay.tree.get_rendered_bounds(id))
+        );
+
+        let mut ctx = InteractionContext::new();
+        let ev = PointerEvent::new(b.x + b.width * 0.5, b.y + b.height * 0.5);
+        tree.handle_pointer_event(&mut ctx, ev, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, ev, PointerEventKind::Up);
+        assert_eq!(clicked.borrow().as_deref(), Some(bad_id.as_str()));
+        assert!(canvas.selection.get_untracked().contains(&bad_id));
+
+        // Fix the contrast and re-sync: overlay must clear.
+        project.update(|p| {
+            if let Some(n) = p.screens[0].root.find_node_mut(&bad_id) {
+                n.style.text_color = Some(ColorValue("#111111".into()));
+            }
+        });
+        canvas.sync_lint_overlay(&mut tree);
+        assert!(
+            tree.overlay(LINT_OVERLAY_KEY).is_none(),
+            "lint overlay should clear once all issues are fixed"
         );
     }
 }

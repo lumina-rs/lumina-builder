@@ -183,6 +183,7 @@ pub fn companion_light_base(slug: &str) -> &'static str {
 
 /// Evaluates the active project theme (and its paired dark companion, when
 /// present) and returns the total number of failing WCAG contrast checks.
+#[cfg(test)]
 pub fn project_contrast_warnings(project: &Project) -> usize {
     let (light_doc, is_custom, is_paired) =
         ThemeDocument::from_project_pole(project, ThemePole::Light);

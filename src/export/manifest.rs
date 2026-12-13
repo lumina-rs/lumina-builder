@@ -83,6 +83,9 @@ pub struct ExportManifest {
     /// Unmanifested custom widget slots backed by `src/slots.rs` (§1.12).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slots: Vec<ExportSlot>,
+    /// Design lint quality summary recorded at export time (§1.8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lint_summary: Option<crate::design_lint::ExportLintSummary>,
 }
 
 fn is_false(v: &bool) -> bool {
@@ -162,6 +165,9 @@ impl ExportManifest {
             orphaned_reactions,
             node_states,
             slots,
+            lint_summary: Some(
+                crate::design_lint::evaluate_project(project, None).export_summary(),
+            ),
         }
     }
 }
@@ -496,6 +502,7 @@ mod tests {
             orphaned_reactions: Vec::new(),
             node_states: Vec::new(),
             slots: Vec::new(),
+            lint_summary: None,
         }
     }
 

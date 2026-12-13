@@ -261,6 +261,9 @@ pub struct InspectorState {
     custom_widgets: Rc<RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
     /// Revision signal bumped when custom widget manifests reload.
     custom_widgets_revision: Signal<u64>,
+    /// Active light/dark preview pole (shared with `CanvasState::preview_pole`) for
+    /// real-time WCAG contrast feedback in color editors (§1.8).
+    preview_pole: Signal<crate::theme_editor::ThemePole>,
 }
 
 impl InspectorState {
@@ -320,7 +323,14 @@ impl InspectorState {
                 crate::custom_widgets::CustomWidgetRegistry::new(),
             )),
             custom_widgets_revision: Signal::new(0),
+            preview_pole: Signal::new(crate::theme_editor::ThemePole::Light),
         }
+    }
+
+    /// Shares the canvas light/dark preview pole so inline contrast badges track it live.
+    pub fn with_preview_pole(mut self, pole: Signal<crate::theme_editor::ThemePole>) -> Self {
+        self.preview_pole = pole;
+        self
     }
 
     /// Connects the inspector to the shared custom widget registry (§1.12).
@@ -951,12 +961,14 @@ impl InspectorState {
             &*theme,
         ));
 
+        let active_pole = self.preview_pole.get();
         let style_editors = build_style_editors(
             &edits,
             &self.cache,
             id,
             idx,
             &proj,
+            active_pole,
             &node.widget,
             &inspected_style,
             &expanded,
@@ -6800,6 +6812,95 @@ fn color_editor(
     vstack(vec![lbl, row]).gap(Space::Xs).build()
 }
 
+/// Live WCAG 2.1 contrast badge rendered inline beneath foreground/background
+/// color pickers in the Inspector (§1.8).
+fn inline_contrast_badge(
+    doc: &DocRef,
+    node_id: &str,
+    info: &crate::design_lint::InlineContrastInfo,
+    offer_fix: bool,
+    theme: &dyn lumina_ui::theme::Theme,
+) -> View {
+    let tc = theme.colors();
+    let small = theme.text_style(TextTier::Caption);
+
+    let (glyph, grade_text, tone) = if info.passes_aa {
+        let tier = if info.ratio >= 7.0 { "AAA" } else { "AA" };
+        ("\u{2713}", tier, tc.success)
+    } else if info.ratio >= 3.0 {
+        ("\u{26A0}", "AA fail", tc.warning)
+    } else {
+        ("\u{2715}", "Low", tc.error)
+    };
+
+    let primary_text = format!("{glyph} {:.1}:1 {grade_text}", info.ratio);
+    let mut row_items = vec![
+        View::new()
+            .key("inspector-contrast-badge")
+            .style(
+                Style::new()
+                    .padding_vh(Space::Px(2.0), Space::Px(6.0))
+                    .background(tone.with_alpha(0.14))
+                    .border(1.0, tone.with_alpha(0.42))
+                    .corner_radius(Radius::Sm)
+                    .flex_shrink(0.0),
+            )
+            .child(label(&primary_text).typography(small).color(tone).build()),
+    ];
+
+    if let Some((other_pole, other_ratio)) = info.other_pole_fail {
+        let pole_name = match other_pole {
+            crate::theme_editor::ThemePole::Light => "Light",
+            crate::theme_editor::ThemePole::Dark => "Dark",
+        };
+        let other_tone = if other_ratio < 3.0 {
+            tc.error
+        } else {
+            tc.warning
+        };
+        row_items.push(
+            label(format!("{pole_name} {other_ratio:.1}:1"))
+                .typography(small)
+                .color(other_tone)
+                .truncate()
+                .build()
+                .with_style(|s| s.min_width(0.0)),
+        );
+    }
+
+    row_items.push(spacer().into());
+
+    if offer_fix
+        && !info.passes_aa
+        && let Some(ref suggested) = info.suggested_fg
+    {
+        let fix_cv = suggested.clone();
+        let doc_fix = doc.clone();
+        let id_fix = node_id.to_string();
+        row_items.push(
+            widgets::button("Fix")
+                .key("inspector-contrast-fix")
+                .variant(lumina_ui::widgets::ButtonVariant::Ghost)
+                .size(ControlSize::Small)
+                .theme(theme)
+                .build()
+                .on_click_event(move |_| {
+                    let cv = fix_cv.clone();
+                    doc_fix.update_style(&id_fix, move |style| {
+                        style.text_color = Some(cv.clone());
+                    });
+                    EventResult::Consume
+                }),
+        );
+    }
+
+    hstack(row_items)
+        .gap(Space::Xs)
+        .align(AlignItems::Center)
+        .build()
+        .with_style(|s| s.width_percent(100.0))
+}
+
 /// Border editor — uniform (`All`) or per-edge (`Top`, `Right`, `Bottom`, `Left`)
 /// widths and colors, matching the Materials workspace border controls.
 fn border_editor(
@@ -7434,6 +7535,7 @@ fn build_style_editors(
     node_id: &str,
     screen_idx: usize,
     project: &Project,
+    active_pole: crate::theme_editor::ThemePole,
     widget: &Widget,
     style: &NodeStyle,
     expanded: &HashSet<&'static str>,
@@ -7442,6 +7544,8 @@ fn build_style_editors(
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
     let tc = theme.colors();
+    let contrast_info =
+        crate::design_lint::evaluate_node_contrast(project, screen_idx, node_id, active_pole);
     let counts = style_override_counts(style);
     let count_of = |name: &str| {
         counts
@@ -7598,7 +7702,7 @@ fn build_style_editors(
                         EventResult::Consume
                     }
                 });
-            vec![
+            let mut visual_rows = vec![
                 slider_row(
                     doc,
                     cache,
@@ -7641,18 +7745,24 @@ fn build_style_editors(
                     theme,
                     |s, v| s.background = v,
                 ),
-                border_editor(doc, cache, node_id, style, theme),
-                material_picker_row(
-                    doc,
-                    cache,
-                    node_id,
-                    screen_idx,
-                    project,
-                    style.material.as_ref(),
-                    on_edit_material,
-                    theme,
-                ),
-            ]
+            ];
+            if style.background.is_some()
+                && let Some(ref info) = contrast_info
+            {
+                visual_rows.push(inline_contrast_badge(doc, node_id, info, true, theme));
+            }
+            visual_rows.push(border_editor(doc, cache, node_id, style, theme));
+            visual_rows.push(material_picker_row(
+                doc,
+                cache,
+                node_id,
+                screen_idx,
+                project,
+                style.material.as_ref(),
+                on_edit_material,
+                theme,
+            ));
+            visual_rows
         },
     ));
 
@@ -7760,7 +7870,12 @@ fn build_style_editors(
                     },
                     theme,
                 );
-                vec![tier_select, font_size, text_color, font_weight]
+                let mut text_rows = vec![tier_select, font_size, text_color];
+                if let Some(ref info) = contrast_info {
+                    text_rows.push(inline_contrast_badge(doc, node_id, info, true, theme));
+                }
+                text_rows.push(font_weight);
+                text_rows
             },
         ));
     }

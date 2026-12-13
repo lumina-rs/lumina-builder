@@ -60,6 +60,9 @@ pub struct ExportDialogState {
     /// Last filesystem I/O error, if writing failed.
     #[cfg(not(target_arch = "wasm32"))]
     last_io_error: Signal<Option<String>>,
+    /// Design lint summary captured at the time of the most recent export (§1.8).
+    #[cfg(not(target_arch = "wasm32"))]
+    last_lint_summary: Signal<Option<crate::design_lint::ExportLintSummary>>,
 }
 
 impl ExportDialogState {
@@ -75,6 +78,8 @@ impl ExportDialogState {
             last_cargo_serde_added: Signal::new(false),
             #[cfg(not(target_arch = "wasm32"))]
             last_io_error: Signal::new(None),
+            #[cfg(not(target_arch = "wasm32"))]
+            last_lint_summary: Signal::new(None),
         }
     }
 
@@ -91,6 +96,7 @@ impl ExportDialogState {
             self.last_report.set(None);
             self.last_cargo_serde_added.set(false);
             self.last_io_error.set(None);
+            self.last_lint_summary.set(None);
         }
         self.visible.set(true);
     }
@@ -106,6 +112,7 @@ impl ExportDialogState {
             self.last_report.set(None);
             self.last_cargo_serde_added.set(false);
             self.last_io_error.set(None);
+            self.last_lint_summary.set(None);
         }
     }
 }
@@ -129,6 +136,7 @@ pub fn build_export_dialog(
     get_project: Rc<dyn Fn() -> Project>,
     #[cfg(not(target_arch = "wasm32"))] get_project_dir: Rc<dyn Fn() -> Option<std::path::PathBuf>>,
     on_exported: Rc<dyn Fn(&str)>,
+    on_open_lint: Rc<dyn Fn(bool)>,
 ) -> View {
     let state = state.clone();
     Modal::new(&state.visible)
@@ -143,6 +151,7 @@ pub fn build_export_dialog(
                 #[cfg(not(target_arch = "wasm32"))]
                 project_dir.as_deref(),
                 Rc::clone(&on_exported),
+                Rc::clone(&on_open_lint),
             )
         })
         .backdrop(ModalBackdrop::Blur {
@@ -159,6 +168,7 @@ fn build_dialog(
     project: &Project,
     #[cfg(not(target_arch = "wasm32"))] project_dir: Option<&std::path::Path>,
     #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] on_exported: Rc<dyn Fn(&str)>,
+    on_open_lint: Rc<dyn Fn(bool)>,
 ) -> View {
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
@@ -171,6 +181,8 @@ fn build_dialog(
         #[cfg(not(target_arch = "wasm32"))]
         project_dir,
     );
+    let lint_report = crate::design_lint::evaluate_project(project, None);
+    let has_lint_errors = lint_report.has_blocking_errors();
 
     let summary_text = match &generation {
         Ok(gen_proj) => {
@@ -317,52 +329,15 @@ fn build_dialog(
             .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
             body_items.push(appearance_row);
 
-            let inactive_toggles = project.inactive_color_scheme_toggles();
-            if !inactive_toggles.is_empty() {
-                let n = inactive_toggles.len();
-                let warn_msg = format!(
-                    "{n} widget{} ha{} a Toggle Light / Dark action, which is inactive in Single appearance mode.",
-                    if n == 1 { "" } else { "s" },
-                    if n == 1 { "s" } else { "ve" },
-                );
-                body_items.push(
-                    label(warn_msg)
-                        .typography(small)
-                        .color(tc.warning)
-                        .build()
-                        .with_style(|s| {
-                            s.width_percent(100.0)
-                                .padding_vh(Space::Px(6.0), Space::Px(10.0))
-                                .background(tc.warning.with_alpha(0.10))
-                                .border(1.0, tc.warning.with_alpha(0.4))
-                                .corner_radius(Radius::Px(6.0))
-                                .flex_shrink(0.0)
-                        }),
-                );
-            }
-
-            let undismissable = project.overlay_screens_without_dismiss();
-            if !undismissable.is_empty() {
-                let warn_msg = format!(
-                    "Overlay screen{} with no dismiss path (backdrop dismiss off and no Dismiss Overlay event): {}.",
-                    if undismissable.len() == 1 { "" } else { "s" },
-                    undismissable.join(", "),
-                );
-                body_items.push(
-                    label(warn_msg)
-                        .typography(small)
-                        .color(tc.warning)
-                        .build()
-                        .with_style(|s| {
-                            s.width_percent(100.0)
-                                .padding_vh(Space::Px(6.0), Space::Px(10.0))
-                                .background(tc.warning.with_alpha(0.10))
-                                .border(1.0, tc.warning.with_alpha(0.4))
-                                .corner_radius(Radius::Px(6.0))
-                                .flex_shrink(0.0)
-                        }),
-                );
-            }
+            // Unified Design Lint Export Gate (§1.8): errors block export,
+            // warnings inform without blocking.
+            body_items.push(build_lint_gate_card(
+                &lint_report,
+                &state.visible,
+                Rc::clone(&on_open_lint),
+                tc,
+                small,
+            ));
 
             // File plan pills + preflight re-export diff (desktop)
             #[cfg(not(target_arch = "wasm32"))]
@@ -524,6 +499,7 @@ fn build_dialog(
                         &report,
                         &generated.crate_name,
                         state.last_cargo_serde_added.get(),
+                        state.last_lint_summary.get().as_ref(),
                         tc,
                         small,
                     ));
@@ -554,10 +530,18 @@ fn build_dialog(
     });
 
     // ── Footer ──────────────────────────────────────────────────────────
-    let foot_note = label("User-owned files are preserved automatically on re-export.")
-        .typography(small)
-        .color(tc.text_tertiary)
-        .build();
+    let foot_note = label(if has_lint_errors {
+        "Resolve or suppress blocking Design Lint errors before exporting."
+    } else {
+        "User-owned files are preserved automatically on re-export."
+    })
+    .typography(small)
+    .color(if has_lint_errors {
+        tc.error
+    } else {
+        tc.text_tertiary
+    })
+    .build();
 
     let visible_close = state.visible.clone();
     let base_w = 740.0_f32.min(860.0 / density);
@@ -573,7 +557,7 @@ fn build_dialog(
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let can_export = generation.is_ok() && !raw_dir.trim().is_empty();
+        let can_export = generation.is_ok() && !has_lint_errors && !raw_dir.trim().is_empty();
         let btn_label = if state.last_report.get().is_some() {
             "Export Again"
         } else {
@@ -587,6 +571,8 @@ fn build_dialog(
             let last_report = state.last_report.clone();
             let last_cargo_serde_added = state.last_cargo_serde_added.clone();
             let last_io_error = state.last_io_error.clone();
+            let last_lint_summary = state.last_lint_summary.clone();
+            let export_lint = lint_report.export_summary();
             shell = shell.on_confirm(move || {
                 let dir = expand_tilde_path(&output_dir.get_untracked());
                 if needs_overwrite_confirmation(&dir) {
@@ -611,11 +597,13 @@ fn build_dialog(
                         on_exported(&dir.to_string_lossy());
                         last_io_error.set(None);
                         last_cargo_serde_added.set(serde_added);
+                        last_lint_summary.set(Some(export_lint.clone()));
                         last_report.set(Some(report));
                     }
                     Err(e) => {
                         last_report.set(None);
                         last_cargo_serde_added.set(false);
+                        last_lint_summary.set(None);
                         last_io_error.set(Some(e.to_string()));
                     }
                 }
@@ -661,11 +649,160 @@ fn file_status_pill(
         })
 }
 
+fn build_lint_gate_card(
+    report: &crate::design_lint::LintReport,
+    modal_visible: &Signal<bool>,
+    on_open_lint: Rc<dyn Fn(bool)>,
+    tc: &ThemeColors,
+    small: lumina_ui::theme::TextMetrics,
+) -> View {
+    let errors = report.error_count();
+    let warnings = report.warning_count();
+    let infos = report.info_count();
+    let suppressed = report.suppressed_count();
+
+    if errors == 0 && warnings == 0 {
+        let mut msg = format!("\u{2713} {}", report.summary_line());
+        if infos > 0 && !msg.contains("hint") {
+            msg.push_str(&format!(" ({infos} hints)"));
+        }
+        return View::new()
+            .key("export-lint-gate")
+            .style(
+                Style::new()
+                    .width_percent(100.0)
+                    .padding_vh(Space::Px(6.0), Space::Px(10.0))
+                    .background(tc.success.with_alpha(0.08))
+                    .border(1.0, tc.success.with_alpha(0.35))
+                    .corner_radius(Radius::Px(6.0))
+                    .flex_shrink(0.0),
+            )
+            .child(
+                label(&msg)
+                    .typography(small)
+                    .color(tc.success)
+                    .weight(FontWeight::Medium)
+                    .build(),
+            );
+    }
+
+    let is_blocking = errors > 0;
+    let tone = if is_blocking { tc.error } else { tc.warning };
+    let headline = if is_blocking {
+        format!(
+            "Export blocked \u{2014} {errors} design lint error{}{}",
+            if errors == 1 { "" } else { "s" },
+            if warnings > 0 {
+                format!(
+                    " and {warnings} warning{}",
+                    if warnings == 1 { "" } else { "s" }
+                )
+            } else {
+                String::new()
+            }
+        )
+    } else {
+        format!(
+            "Design Lint: {warnings} warning{} \u{2014} export allowed{}",
+            if warnings == 1 { "" } else { "s" },
+            if suppressed > 0 {
+                format!(" ({suppressed} suppressed)")
+            } else {
+                String::new()
+            }
+        )
+    };
+
+    let vis = modal_visible.clone();
+    let open_btn = widgets::button(if is_blocking {
+        "Review Errors"
+    } else {
+        "Open Design Lint"
+    })
+    .key("export-lint-review-btn")
+    .variant(ButtonVariant::Ghost)
+    .size(lumina_ui::widgets::ControlSize::Small)
+    .build()
+    .on_click(move || {
+        vis.set(false);
+        on_open_lint(is_blocking);
+    });
+
+    let header = hstack(vec![
+        label(&headline)
+            .typography(small)
+            .color(tone)
+            .weight(FontWeight::SemiBold)
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+        open_btn,
+    ])
+    .gap(Space::Sm)
+    .align(AlignItems::Center)
+    .build()
+    .with_style(|s| s.width_percent(100.0));
+
+    let mut rows = vec![header];
+    let target_sev = if is_blocking {
+        crate::design_lint::LintSeverity::Error
+    } else {
+        crate::design_lint::LintSeverity::Warning
+    };
+    let listed: Vec<_> = report
+        .active_issues()
+        .filter(|i| i.severity == target_sev)
+        .collect();
+    for issue in listed.iter().take(3) {
+        rows.push(
+            label(format!(
+                "\u{2022} {} \u{2014} {}",
+                issue.target.display_location(),
+                issue.summary
+            ))
+            .typography(small)
+            .color(tc.text_secondary)
+            .truncate()
+            .build()
+            .with_style(|s| s.width_percent(100.0).min_width(0.0)),
+        );
+    }
+    if listed.len() > 3 {
+        rows.push(
+            label(format!("\u{2026} and {} more", listed.len() - 3))
+                .typography(small)
+                .color(tc.text_tertiary)
+                .build(),
+        );
+    }
+    if !is_blocking {
+        rows.push(
+            label("Warnings do not block export and are recorded in .lumina-export-manifest.json.")
+                .typography(small)
+                .color(tc.text_tertiary)
+                .build(),
+        );
+    }
+
+    vstack(rows)
+        .gap(Space::Xs)
+        .build()
+        .key("export-lint-gate")
+        .with_style(|s| {
+            s.width_percent(100.0)
+                .padding_vh(Space::Px(8.0), Space::Px(10.0))
+                .background(tone.with_alpha(0.10))
+                .border(1.0, tone.with_alpha(0.45))
+                .corner_radius(Radius::Px(6.0))
+                .flex_shrink(0.0)
+        })
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn build_report_banner(
     report: &ExportWriteReport,
     crate_name: &str,
     cargo_serde_added: bool,
+    lint_summary: Option<&crate::design_lint::ExportLintSummary>,
     tc: &ThemeColors,
     small: lumina_ui::theme::TextMetrics,
 ) -> View {
@@ -710,6 +847,35 @@ fn build_report_banner(
             label("\u{2022} Enabled lumina-ui `serde` feature in Cargo.toml for custom theme.")
                 .typography(small)
                 .color(tc.text_secondary)
+                .build(),
+        );
+    }
+    if let Some(ls) = lint_summary {
+        let lint_line = if ls.errors == 0 && ls.warnings == 0 {
+            format!(
+                "\u{2022} Design Lint: Passed ({} hint{}, {} suppressed)",
+                ls.info,
+                if ls.info == 1 { "" } else { "s" },
+                ls.suppressed
+            )
+        } else {
+            format!(
+                "\u{2022} Design Lint: {} warning{}, {} hint{}, {} suppressed",
+                ls.warnings,
+                if ls.warnings == 1 { "" } else { "s" },
+                ls.info,
+                if ls.info == 1 { "" } else { "s" },
+                ls.suppressed
+            )
+        };
+        rows.push(
+            label(&lint_line)
+                .typography(small)
+                .color(if ls.warnings > 0 {
+                    tc.warning
+                } else {
+                    tc.text_secondary
+                })
                 .build(),
         );
     }
@@ -1027,8 +1193,14 @@ mod tests {
         state.open(Some("/tmp/lumina-export-preview"));
         let project = Project::new("Demo App");
 
-        let mut tree =
-            ViewTree::new(build_dialog(&state, &project, None, Rc::new(|_| {}))).expect("dialog");
+        let mut tree = ViewTree::new(build_dialog(
+            &state,
+            &project,
+            None,
+            Rc::new(|_| {}),
+            Rc::new(|_| {}),
+        ))
+        .expect("dialog");
         tree.compute_layout(1400.0, 900.0).expect("layout");
 
         let (_, top_sep) = tree.view_by_key("dialog-shell-top-sep").expect("top sep");
@@ -1088,11 +1260,56 @@ mod tests {
         );
         project.screens[0].root.children.push(btn);
 
-        let tree =
-            ViewTree::new(build_dialog(&state, &project, None, Rc::new(|_| {}))).expect("dialog");
+        let tree = ViewTree::new(build_dialog(
+            &state,
+            &project,
+            None,
+            Rc::new(|_| {}),
+            Rc::new(|_| {}),
+        ))
+        .expect("dialog");
         assert!(
             tree.find_view_by_key("export-error-banner").is_some(),
             "expected broken navigation error banner"
         );
+    }
+
+    #[test]
+    fn export_dialog_lint_gate_blocks_on_contrast_error_and_opens_lint_panel() {
+        use crate::description::{AppearanceMode, ColorValue, NodeStyle};
+        let state = ExportDialogState::new();
+        state.open(Some("/tmp/lumina-export-lint-gate"));
+        let mut project = Project::new("LintBlocked");
+        project.appearance_mode = AppearanceMode::Single;
+        project.screens[0].root.children.push(
+            WidgetNode::new(Widget::Label {
+                text: "Invisible".into(),
+            })
+            .with_style(NodeStyle {
+                text_color: Some(ColorValue("#F2F2F2".into())),
+                background: Some(ColorValue("#FFFFFF".into())),
+                ..Default::default()
+            }),
+        );
+
+        let opened = Rc::new(std::cell::Cell::new(None::<bool>));
+        let opened_cb = opened.clone();
+        let tree = ViewTree::new(build_dialog(
+            &state,
+            &project,
+            None,
+            Rc::new(|_| {}),
+            Rc::new(move |errors_only| opened_cb.set(Some(errors_only))),
+        ))
+        .expect("dialog");
+        assert!(
+            tree.find_view_by_key("export-lint-gate").is_some(),
+            "expected export lint gate card"
+        );
+        assert!(
+            tree.find_view_by_key("export-lint-review-btn").is_some(),
+            "expected review errors button"
+        );
+        assert!(opened.get().is_none());
     }
 }

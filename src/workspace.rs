@@ -1836,6 +1836,9 @@ pub struct Workspace {
     /// Dedicated Build & Distribute workspace view state.
     pub distribute_view: crate::ship::DistributeViewState,
 
+    /// Collapsible Design Lint panel state (§1.8).
+    pub lint_panel: crate::lint_panel::LintPanelState,
+
     /// Split ratio for palette (left) vs content (right).
     outer_ratio: Signal<f32>,
 
@@ -2179,6 +2182,74 @@ impl Workspace {
             }
         });
         let canvas = canvas.with_preview_pole(theme_view.active_pole.clone());
+        let inspector = inspector.with_preview_pole(theme_view.active_pole.clone());
+        let lint_panel = crate::lint_panel::LintPanelState::new(
+            project.clone(),
+            active_screen.clone(),
+            undo.clone(),
+            toasts.clone(),
+            canvas.last_design_bounds.clone(),
+            canvas.layout_bounds_revision.clone(),
+        )
+        .with_on_reveal({
+            let project = project.clone();
+            let active_screen = active_screen.clone();
+            let canvas = canvas.clone();
+            let mode = mode.clone();
+            let theme_view = theme_view.clone();
+            move |target| match target {
+                crate::design_lint::LintTarget::Node {
+                    screen_idx,
+                    node_id,
+                    state_name,
+                    ..
+                } => {
+                    active_screen.set(*screen_idx);
+                    if let Some(state) = state_name {
+                        let proj = project.get_untracked();
+                        if let Some(owner_id) = proj
+                            .screens
+                            .get(*screen_idx)
+                            .and_then(|s| s.root.find_state_root_owner(node_id))
+                            .map(|owner| owner.0.id.0.clone())
+                        {
+                            canvas.active_states.update(|m| {
+                                m.insert(owner_id, state.clone());
+                            });
+                        }
+                    }
+                    canvas.selection.update(|s| {
+                        s.clear();
+                        s.insert(node_id.clone());
+                    });
+                    if mode.get_untracked() != WorkspaceMode::Screens {
+                        mode.set(WorkspaceMode::Screens);
+                    }
+                    canvas.zoom_to_selection();
+                }
+                crate::design_lint::LintTarget::Screen { screen_idx, .. } => {
+                    active_screen.set(*screen_idx);
+                    canvas.selection.update(|s| s.clear());
+                    if mode.get_untracked() != WorkspaceMode::Screens {
+                        mode.set(WorkspaceMode::Screens);
+                    }
+                }
+                crate::design_lint::LintTarget::Theme { .. } => {
+                    theme_view.open_contrast_audit();
+                    mode.set(WorkspaceMode::Theme);
+                }
+                crate::design_lint::LintTarget::Event { .. } => {
+                    canvas.selection.update(|s| s.clear());
+                    if mode.get_untracked() != WorkspaceMode::Screens {
+                        mode.set(WorkspaceMode::Screens);
+                    }
+                }
+            }
+        });
+        let canvas = canvas.with_on_lint_badge_click({
+            let lp = lint_panel.clone();
+            move |node_id| lp.open_for_node(node_id)
+        });
         Self {
             project,
             active_screen,
@@ -2197,6 +2268,7 @@ impl Workspace {
             #[cfg(not(target_arch = "wasm32"))]
             build_runner,
             distribute_view,
+            lint_panel,
             outer_ratio: Signal::new(0.18),
             inner_ratio: Signal::new(0.75),
             app_theme_idx,
@@ -3638,6 +3710,7 @@ impl Workspace {
         #[cfg(not(target_arch = "wasm32"))]
         let file = self.file.clone();
         let ws = self.clone();
+        let lp = self.lint_panel.clone();
         crate::export_dialog::build_export_dialog(
             &self.export_dialog,
             Rc::new(move || proj.get_untracked()),
@@ -3654,6 +3727,13 @@ impl Workspace {
                 ws.remember_export_directory(dir);
                 #[cfg(target_arch = "wasm32")]
                 let _ = (&ws, dir);
+            }),
+            Rc::new(move |errors_only| {
+                if errors_only {
+                    lp.open_errors();
+                } else {
+                    lp.open_all();
+                }
             }),
         )
     }
@@ -3926,6 +4006,17 @@ impl Workspace {
                         .disabled(not_screens)
                         .action(move || c_focus.toggle_focus_overlay())
                         .into(),
+                    menu_item(if self.lint_panel.open.get() {
+                        "Hide Design Lint"
+                    } else {
+                        "Design Lint"
+                    })
+                    .shortcut_opt(actions.shortcut(keybindings::VIEW_DESIGN_LINT))
+                    .action({
+                        let lp = self.lint_panel.clone();
+                        move || lp.toggle()
+                    })
+                    .into(),
                     menu_separator(),
                     menu_item("Zoom In")
                         .shortcut_opt(actions.shortcut(keybindings::VIEW_ZOOM_IN))
@@ -4081,8 +4172,8 @@ impl Workspace {
         // per-pane components (`canvas`, `inspector`, `layers`, `palette`,
         // `materials_view`) are always registered as top-level installed
         // components after a mode toggle.
-        match self.mode.get() {
-            WorkspaceMode::Screens => children.push(self.build_main_area()),
+        let mode_body = match self.mode.get() {
+            WorkspaceMode::Screens => self.build_main_area(),
             WorkspaceMode::Flow => {
                 let actions = FlowActions {
                     edit_screen: {
@@ -4137,23 +4228,19 @@ impl Workspace {
                         )
                     },
                 };
-                children.push(component("flow_view", {
+                component("flow_view", {
                     let fv = self.flow_view.clone();
                     move || fv.build(&actions)
-                }));
+                })
             }
-            WorkspaceMode::Theme => {
-                children.push(component("theme_view", {
-                    let tv = self.theme_view.clone();
-                    move || tv.build()
-                }));
-            }
-            WorkspaceMode::Materials => {
-                children.push(component("materials_view", {
-                    let mv = self.materials_view.clone();
-                    move || mv.build()
-                }));
-            }
+            WorkspaceMode::Theme => component("theme_view", {
+                let tv = self.theme_view.clone();
+                move || tv.build()
+            }),
+            WorkspaceMode::Materials => component("materials_view", {
+                let mv = self.materials_view.clone();
+                move || mv.build()
+            }),
             WorkspaceMode::Distribute => {
                 let actions = crate::ship::DistributeActions {
                     #[cfg(not(target_arch = "wasm32"))]
@@ -4183,11 +4270,30 @@ impl Workspace {
                         Rc::new(move || ws.open_export())
                     },
                 };
-                children.push(component("distribute_view", {
+                component("distribute_view", {
                     let dv = self.distribute_view.clone();
                     move || dv.build(&actions)
-                }));
+                })
             }
+        };
+
+        if self.lint_panel.open.get() {
+            let lint_drawer = component("lint_panel", {
+                let lp = self.lint_panel.clone();
+                move || lp.build()
+            });
+            children.push(
+                split_view(mode_body, lint_drawer)
+                    .vertical()
+                    .ratio(&self.lint_panel.split_ratio)
+                    .min_first(220.0)
+                    .min_second(130.0)
+                    .max_second(420.0)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0)),
+            );
+        } else {
+            children.push(mode_body);
         }
 
         // ── Status bar ──────────────────────────────────────────────────
@@ -5063,33 +5169,85 @@ impl Workspace {
         }
 
         let mut right_items: Vec<View> = Vec::new();
-        let contrast_warnings = crate::theme_editor::project_contrast_warnings(&proj);
-        if contrast_warnings > 0 && self.mode.get() != WorkspaceMode::Theme {
-            let ws_audit = self.clone();
+        {
+            let lint_report = self.lint_panel.evaluate_live();
+            let errs = lint_report.error_count();
+            let warns = lint_report.warning_count();
+            let infos = lint_report.info_count();
+            let lint_open = self.lint_panel.open.get();
+            let (pill_text, pill_color, pill_bg) = if errs > 0 {
+                (
+                    if warns > 0 {
+                        format!("\u{2715} {errs} \u{00B7} \u{26A0} {warns}")
+                    } else {
+                        format!("\u{2715} {errs} lint")
+                    },
+                    tc.error,
+                    tc.error.with_alpha(if lint_open { 0.24 } else { 0.14 }),
+                )
+            } else if warns > 0 {
+                (
+                    format!("\u{26A0} {warns} lint"),
+                    tc.warning,
+                    tc.warning.with_alpha(if lint_open { 0.24 } else { 0.14 }),
+                )
+            } else if infos > 0 {
+                (
+                    format!("Lint \u{00B7} {infos}"),
+                    tc.text_secondary,
+                    if lint_open {
+                        tc.primary.with_alpha(0.16)
+                    } else {
+                        lumina::Color::TRANSPARENT
+                    },
+                )
+            } else {
+                (
+                    "\u{2713} Lint".to_string(),
+                    tc.success,
+                    if lint_open {
+                        tc.success.with_alpha(0.18)
+                    } else {
+                        lumina::Color::TRANSPARENT
+                    },
+                )
+            };
+            let lint_tip = keybindings::tooltip_with_shortcut(
+                "Toggle Design Lint panel",
+                &self.keyboard_directory.actions,
+                keybindings::VIEW_DESIGN_LINT,
+            );
+            let lp_toggle = self.lint_panel.clone();
             right_items.push(
-                Tooltip::new("Open Theme contrast audit")
-                    .key("sb-contrast-tip")
+                Tooltip::new(&lint_tip)
+                    .key("sb-lint-tip")
                     .trigger(
-                        label(format!("\u{26A0} {contrast_warnings} contrast"))
+                        label(&pill_text)
                             .typography(small)
-                            .color(tc.warning)
-                            .weight(lumina::FontWeight::SemiBold)
+                            .color(pill_color)
+                            .weight(if errs > 0 || warns > 0 {
+                                lumina::FontWeight::SemiBold
+                            } else {
+                                lumina::FontWeight::Normal
+                            })
                             .build()
+                            .key("sb-lint-pill")
                             .with_style(|s| {
                                 s.padding_vh(Space::Px(1.0), Space::Px(6.0))
-                                    .background(tc.warning.with_alpha(0.14))
+                                    .background(pill_bg)
                                     .corner_radius(Radius::Px(4.0))
                                     .cursor(CursorStyle::Pointer)
                             })
-                            .hover_style(
-                                StyleOverride::new().background(tc.warning.with_alpha(0.24)),
-                            )
+                            .hover_style(StyleOverride::new().background(if errs > 0 {
+                                tc.error.with_alpha(0.24)
+                            } else if warns > 0 {
+                                tc.warning.with_alpha(0.24)
+                            } else {
+                                tc.hover_overlay
+                            }))
                             .role(Role::Button)
-                            .label("Open Theme contrast audit")
-                            .on_click(move || {
-                                ws_audit.theme_view.open_contrast_audit();
-                                ws_audit.switch_mode(WorkspaceMode::Theme);
-                            }),
+                            .label("Toggle Design Lint panel")
+                            .on_click(move || lp_toggle.toggle()),
                     )
                     .placement(OverlayAlignment::Top)
                     .build(),

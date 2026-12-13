@@ -90,7 +90,8 @@ The builder is a **consumer** of `lumina-ui`, not part of it. General-purpose wi
 | `flow_view` | Visual Screen Flow workspace view (`WorkspaceMode::Flow`): screen cards, directed transition edges, and Flow Inspector |
 | `preview` | Artboard-framed interactive Live Preview (`Cmd+P`) backed by a pane-scoped `NavigationStack` |
 | `workspace` | Top-level menu bar, toolbar, split-pane layout, command palette, and status bar |
-| `export` + `export_dialog` | Signal-native Rust codegen (`ui.rs` + scaffolded `app.rs` + `.lumina-export-manifest.json`) and Export modal |
+| `export` + `export_dialog` | Signal-native Rust codegen (`ui.rs` + scaffolded `app.rs` + `.lumina-export-manifest.json`) and Export modal with Design Lint gate |
+| `design_lint` + `lint_panel` | Live Design Linting engine (§1.8: contrast, touch targets, clipping, overlap, readability, material stacks, tooltips, form validation, reactions/shortcuts) and collapsible workspace panel |
 | `theme` | Studio Light / Studio Dark `Theme` implementations and accent cascade |
 | `preferences` + `preferences_dialog` | Shared `Settings` persistence (`Rc<RefCell<Settings>>`) and Preferences modal |
 | `welcome` | Welcome / startup dialog and recent project management |

@@ -4664,6 +4664,10 @@ pub struct Project {
     /// Optional minimum window size `[width, height]` emitted via `.min_size(w, h)` on export (§1.10).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_window_size: Option<[f32; 2]>,
+
+    /// Suppressed design lint issue IDs (§1.8), persisted per project.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub suppressed_lints: BTreeSet<String>,
 }
 
 /// Persisted Build & Distribute configuration stored on a `.lumina` project file.
@@ -4846,6 +4850,7 @@ impl Project {
             artboard_gap: DEFAULT_ARTBOARD_GAP,
             custom_presets: Vec::new(),
             min_window_size: None,
+            suppressed_lints: BTreeSet::new(),
         }
     }
 
@@ -6372,6 +6377,7 @@ mod tests {
             artboard_gap: DEFAULT_ARTBOARD_GAP,
             custom_presets: Vec::new(),
             min_window_size: None,
+            suppressed_lints: BTreeSet::new(),
         };
         // "Only" has is_start=false, but it's the first screen
         assert_eq!(project.start_screen().unwrap().name, "Only");

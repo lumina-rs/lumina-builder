@@ -513,7 +513,7 @@ Design within realistic device constraints. The canvas is infinite, but real UIs
 #### Interactions with Other Phases
 
 - **§1.5 Export**: Start screen dimensions emit `.size(w, h)`, optional `Project::min_window_size` emits `.min_size(w, h)`, and custom `Project::breakpoints` emit `.breakpoints(compact, expanded)`
-- **§1.8 Design Linting**: touch target validation (44×44pt) activates when artboard category is phone/tablet; desktop artboards use the 24×24px threshold *(deferred to §1.8)*
+- **§1.8 Design Linting**: touch target validation (44×44pt) activates when artboard category is phone/tablet; desktop artboards use the 24×24px threshold *(implemented in `src/design_lint.rs`)*
 
 ### 1.11 Live Preview
 
@@ -1187,8 +1187,8 @@ Any widget can have a tooltip. The user configures it in the inspector: text, op
 
 #### Design Linting (§1.8 integration)
 
-- [ ] **Missing tooltips on icon buttons**: optional lint — `IconButton` widgets without tooltips are inaccessible (no visible label, no hover hint). Suggest adding a tooltip.
-- [ ] **Tooltip contrast**: verify tooltip text passes contrast checks against the tooltip background (theme-dependent).
+- [x] **Missing tooltips on icon buttons**: optional lint (`LintRuleId::IconButtonMissingTooltip` + one-click "Add Tooltip" fix) — `IconButton` widgets without tooltips are flagged.
+- [x] **Tooltip contrast**: verifies tooltip text passes contrast checks against the tooltip background across active theme poles (`LintRuleId::TooltipContrast`).
 
 #### Interactions with Other Sections
 
@@ -1244,9 +1244,9 @@ Input widgets (TextInput, TextArea, NumberInput, Select) can have **validation r
 
 #### Design Linting (§1.8 integration)
 
-- [ ] **Unvalidated required fields**: optional lint — input widgets that the user has named with patterns suggesting required data (e.g., name contains "email", "password", "name") but have no validation rules.
-- [ ] **Error message contrast**: verify error message text passes contrast checks against the background.
-- [ ] **Error text clipping**: warn if the error message would be clipped by the input's container (needs space below the input for the error text).
+- [x] **Unvalidated required fields**: optional lint (`LintRuleId::UnvalidatedRequiredInput` + one-click "Add Validation" fix) — flags inputs whose name/placeholder suggests required data (`email`, `password`, `name`, `url`, `phone`, etc.) with no validation rules.
+- [x] **Error message contrast**: verifies validation error text passes WCAG AA contrast against surface across active theme poles (`LintRuleId::ValidationErrorContrast`).
+- [x] **Error text clipping**: warns when an input's fixed height or its parent container's fixed height would clip the inline validation message (`LintRuleId::ValidationErrorClipped`).
 
 #### Interactions with Other Sections
 

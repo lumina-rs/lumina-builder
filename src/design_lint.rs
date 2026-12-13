@@ -1,0 +1,2913 @@
+//! Real-time Design Linting engine (§1.8 and cross-section integrations).
+//!
+//! Evaluates a [`Project`] across contrast, layout, readability, accessibility,
+//! and behavior rules — including adaptive light/dark theme poles, per-state
+//! subtrees (§1.16), repeater sample data (§1.13), overlay dismissability
+//! (§1.14), artboard-aware touch targets (§1.10), material backdrop blur stacks
+//! (§1.15), reaction/shortcut lints (§1.17–§1.19), icon button tooltips &
+//! tooltip contrast (§1.20), and form validation checks (§1.21).
+
+use std::collections::{BTreeMap, HashMap};
+
+use serde::{Deserialize, Serialize};
+
+use lumina::{Color, ColorScheme, Dimension, Rect};
+use lumina_ui::theme::{
+    ContrastGrade, TextTier as UiTextTier, ThemeConfig, best_ink, contrast_ratio,
+    nudge_lightness_for_contrast,
+};
+
+use crate::description::{
+    AppearanceMode, BadgeVariant, ButtonVariant, ColorValue, ConfirmationGuard, DEVICE_PRESETS,
+    DeviceCategory, Edges, FontWeight, GuardVariant, Project, RepeaterBinding, Screen,
+    TextTier as DescTextTier, TooltipConfig, TooltipPlacement, ValidationRule, ValidationType,
+    Widget, WidgetNode, resolve_binding_value,
+};
+use crate::theme_editor::{ContrastAudit, ThemeDocument, ThemePole};
+
+// =============================================================================
+// Core Lint Types
+// =============================================================================
+
+/// Severity of a design lint finding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LintSeverity {
+    /// Blocks export (e.g. unreadable contrast < 3.0:1, duplicate shortcuts).
+    Error,
+    /// Surfaced prominently and included in the export summary without blocking.
+    Warning,
+    /// Advisory readability or UX suggestion.
+    Info,
+}
+
+impl LintSeverity {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Error => "Error",
+            Self::Warning => "Warning",
+            Self::Info => "Info",
+        }
+    }
+
+    pub const fn icon_glyph(self) -> &'static str {
+        match self {
+            Self::Error => "\u{2715}",
+            Self::Warning => "\u{26A0}",
+            Self::Info => "i",
+        }
+    }
+}
+
+/// Functional category for filtering in the Design Lint panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LintCategory {
+    Contrast,
+    Layout,
+    Readability,
+    Accessibility,
+    Behavior,
+}
+
+impl LintCategory {
+    pub const ALL: [Self; 5] = [
+        Self::Contrast,
+        Self::Layout,
+        Self::Readability,
+        Self::Accessibility,
+        Self::Behavior,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Contrast => "Contrast",
+            Self::Layout => "Layout",
+            Self::Readability => "Readability",
+            Self::Accessibility => "Accessibility",
+            Self::Behavior => "Behavior",
+        }
+    }
+}
+
+/// Stable identifier for each lint rule (used for deterministic suppression keys).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LintRuleId {
+    TextContrast,
+    TooltipContrast,
+    ValidationErrorContrast,
+    ThemeContrast,
+    TouchTargetTooSmall,
+    TextClipped,
+    OverlappingWidgets,
+    ValidationErrorClipped,
+    ExpensiveMaterialStack,
+    BodyFontSizeRange,
+    LineLengthTooLong,
+    CrampedTextPadding,
+    IconButtonMissingTooltip,
+    UnvalidatedRequiredInput,
+    OverlayNoDismissPath,
+    InactiveColorSchemeToggle,
+    DuplicateShortcut,
+    PlatformShortcutConflict,
+    OrphanedShortcut,
+    OrphanedToastReaction,
+    OrphanedConfirmationGuard,
+    UnguardedDestructiveEvent,
+    DestructiveEventMissingUndoToast,
+}
+
+impl LintRuleId {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::TextContrast => "contrast.text",
+            Self::TooltipContrast => "contrast.tooltip",
+            Self::ValidationErrorContrast => "contrast.validation_error",
+            Self::ThemeContrast => "contrast.theme",
+            Self::TouchTargetTooSmall => "layout.touch_target",
+            Self::TextClipped => "layout.text_clipped",
+            Self::OverlappingWidgets => "layout.overlapping_widgets",
+            Self::ValidationErrorClipped => "layout.validation_error_clipped",
+            Self::ExpensiveMaterialStack => "layout.expensive_material_stack",
+            Self::BodyFontSizeRange => "readability.body_font_size",
+            Self::LineLengthTooLong => "readability.line_length",
+            Self::CrampedTextPadding => "readability.cramped_padding",
+            Self::IconButtonMissingTooltip => "a11y.icon_button_tooltip",
+            Self::UnvalidatedRequiredInput => "a11y.unvalidated_required_input",
+            Self::OverlayNoDismissPath => "behavior.overlay_no_dismiss",
+            Self::InactiveColorSchemeToggle => "behavior.inactive_scheme_toggle",
+            Self::DuplicateShortcut => "behavior.duplicate_shortcut",
+            Self::PlatformShortcutConflict => "behavior.platform_shortcut_conflict",
+            Self::OrphanedShortcut => "behavior.orphaned_shortcut",
+            Self::OrphanedToastReaction => "behavior.orphaned_toast",
+            Self::OrphanedConfirmationGuard => "behavior.orphaned_guard",
+            Self::UnguardedDestructiveEvent => "behavior.unguarded_destructive",
+            Self::DestructiveEventMissingUndoToast => "behavior.destructive_no_undo_toast",
+        }
+    }
+}
+
+/// Entity affected by a [`LintIssue`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LintTarget {
+    /// A specific widget node on a screen (optionally inside a named state variant).
+    Node {
+        screen_idx: usize,
+        screen_name: String,
+        node_id: String,
+        node_name: String,
+        state_name: Option<String>,
+    },
+    /// A screen-level issue (e.g. undismissable overlay screen).
+    Screen {
+        screen_idx: usize,
+        screen_name: String,
+    },
+    /// A failing contrast pair in the project's custom theme.
+    Theme {
+        pole: ThemePole,
+        check_idx: usize,
+        pair_label: String,
+    },
+    /// A project-level named event / reaction / shortcut issue.
+    Event { event: String },
+}
+
+impl LintTarget {
+    /// Short location label displayed on a lint row.
+    pub fn display_location(&self) -> String {
+        match self {
+            Self::Node {
+                screen_name,
+                node_name,
+                state_name,
+                ..
+            } => match state_name {
+                Some(state) => format!("{screen_name} \u{203A} {node_name} [{state}]"),
+                None => format!("{screen_name} \u{203A} {node_name}"),
+            },
+            Self::Screen { screen_name, .. } => format!("Screen: {screen_name}"),
+            Self::Theme {
+                pole, pair_label, ..
+            } => {
+                let pole_str = match pole {
+                    ThemePole::Light => "Light",
+                    ThemePole::Dark => "Dark",
+                };
+                format!("Theme ({pole_str}) \u{203A} {pair_label}")
+            }
+            Self::Event { event } => format!("Event `{event}`"),
+        }
+    }
+
+    /// Node ID if this issue targets a specific widget node.
+    pub fn node_id(&self) -> Option<&str> {
+        match self {
+            Self::Node { node_id, .. } => Some(node_id.as_str()),
+            _ => None,
+        }
+    }
+}
+
+/// Automated one-click remediation that mutates a [`Project`] directly.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LintFix {
+    /// Adjust `node.style.text_color` to reach the target WCAG contrast ratio.
+    NudgeTextColor {
+        screen_idx: usize,
+        node_id: String,
+        target_color: ColorValue,
+    },
+    /// Raise `node.style.opacity` so inherited theme ink reaches WCAG AA contrast.
+    RaiseOpacityForContrast {
+        screen_idx: usize,
+        node_id: String,
+        opacity: f32,
+    },
+    /// Clear explicit `node.style.text_color` so the widget inherits the theme default.
+    ClearTextColor { screen_idx: usize, node_id: String },
+    /// Run `ContrastAudit::auto_fix` on the specified custom theme pole and check.
+    AutoFixThemeContrast { pole: ThemePole, check_idx: usize },
+    /// Ensure explicit min width/height meets the artboard's minimum touch target.
+    EnsureMinTouchTarget {
+        screen_idx: usize,
+        node_id: String,
+        min_size: f32,
+    },
+    /// Clamp an out-of-range explicit body font size into the readable range.
+    ClampFontSize {
+        screen_idx: usize,
+        node_id: String,
+        size: f32,
+    },
+    /// Add comfortable inner padding to a cramped text container.
+    SetContainerPadding {
+        screen_idx: usize,
+        node_id: String,
+        padding: f32,
+    },
+    /// Add a tooltip to an `IconButton`.
+    AddIconButtonTooltip {
+        screen_idx: usize,
+        node_id: String,
+        text: String,
+    },
+    /// Add `Required` (and format) validation rules to an unvalidated required-looking input.
+    AddRequiredValidation {
+        screen_idx: usize,
+        node_id: String,
+        include_email: bool,
+        include_url: bool,
+    },
+    /// Enable `dismiss_on_backdrop = true` on an undismissable overlay screen.
+    EnableOverlayBackdropDismiss { screen_idx: usize },
+    /// Add a default destructive confirmation guard for a destructive event.
+    AddConfirmationGuard { event: String },
+    /// Remove an orphaned toast reaction.
+    RemoveOrphanedToast { event: String },
+    /// Remove an orphaned confirmation guard.
+    RemoveOrphanedGuard { event: String },
+    /// Remove an orphaned keyboard shortcut.
+    RemoveOrphanedShortcut { event: String },
+    /// Switch project appearance mode from Single to Adaptive so `ToggleColorScheme` works.
+    SwitchToAdaptiveAppearance,
+}
+
+impl LintFix {
+    /// Short button caption for this fix.
+    pub const fn label(&self) -> &'static str {
+        match self {
+            Self::NudgeTextColor { .. } => "Fix Contrast",
+            Self::RaiseOpacityForContrast { .. } => "Raise Opacity",
+            Self::ClearTextColor { .. } => "Use Theme Ink",
+            Self::AutoFixThemeContrast { .. } => "Auto-Fix Theme",
+            Self::EnsureMinTouchTarget { .. } => "Resize Target",
+            Self::ClampFontSize { .. } => "Fix Size",
+            Self::SetContainerPadding { .. } => "Add Padding",
+            Self::AddIconButtonTooltip { .. } => "Add Tooltip",
+            Self::AddRequiredValidation { .. } => "Add Validation",
+            Self::EnableOverlayBackdropDismiss { .. } => "Allow Backdrop Dismiss",
+            Self::AddConfirmationGuard { .. } => "Add Guard",
+            Self::RemoveOrphanedToast { .. }
+            | Self::RemoveOrphanedGuard { .. }
+            | Self::RemoveOrphanedShortcut { .. } => "Remove",
+            Self::SwitchToAdaptiveAppearance => "Enable Adaptive",
+        }
+    }
+
+    /// Applies this fix to `project`. Returns `true` when `project` was modified.
+    pub fn apply(&self, project: &mut Project) -> bool {
+        match self {
+            Self::NudgeTextColor {
+                screen_idx,
+                node_id,
+                target_color,
+            } => {
+                if let Some(node) = project
+                    .screens
+                    .get_mut(*screen_idx)
+                    .and_then(|s| s.root.find_node_mut(node_id))
+                {
+                    node.style.text_color = Some(target_color.clone());
+                    return true;
+                }
+                false
+            }
+            Self::RaiseOpacityForContrast {
+                screen_idx,
+                node_id,
+                opacity,
+            } => {
+                if let Some(node) = project
+                    .screens
+                    .get_mut(*screen_idx)
+                    .and_then(|s| s.root.find_node_mut(node_id))
+                {
+                    node.style.opacity = if (*opacity - 1.0).abs() < 0.01 {
+                        None
+                    } else {
+                        Some((*opacity * 100.0).ceil() / 100.0)
+                    };
+                    return true;
+                }
+                false
+            }
+            Self::ClearTextColor {
+                screen_idx,
+                node_id,
+            } => {
+                if let Some(node) = project
+                    .screens
+                    .get_mut(*screen_idx)
+                    .and_then(|s| s.root.find_node_mut(node_id))
+                    && node.style.text_color.is_some()
+                {
+                    node.style.text_color = None;
+                    return true;
+                }
+                false
+            }
+            Self::AutoFixThemeContrast { pole, check_idx } => {
+                let (mut doc, is_custom, _) = ThemeDocument::from_project_pole(project, *pole);
+                if !is_custom {
+                    return false;
+                }
+                let Ok(resolved) = doc.resolve() else {
+                    return false;
+                };
+                let audit = ContrastAudit::evaluate(&resolved);
+                if !audit.auto_fix(&mut doc, *check_idx) {
+                    return false;
+                }
+                if let Ok(serialized) = doc.to_source()
+                    && let Some(ct) = project.custom_theme.as_mut()
+                {
+                    match pole {
+                        ThemePole::Light => ct.source = serialized,
+                        ThemePole::Dark => ct.dark_source = Some(serialized),
+                    }
+                    return true;
+                }
+                false
+            }
+            Self::EnsureMinTouchTarget {
+                screen_idx,
+                node_id,
+                min_size,
+            } => {
+                if let Some(node) = project
+                    .screens
+                    .get_mut(*screen_idx)
+                    .and_then(|s| s.root.find_node_mut(node_id))
+                {
+                    if let Widget::IconButton { size, .. } = &mut node.widget
+                        && size.is_some_and(|s| s < *min_size)
+                    {
+                        *size = Some(*min_size);
+                    }
+                    if matches!(node.style.width, Some(Dimension::Px(w)) if w < *min_size) {
+                        node.style.width = Some(Dimension::Px(*min_size));
+                    } else {
+                        let cur_min_w = match node.style.min_width {
+                            Some(Dimension::Px(w)) => w,
+                            _ => 0.0,
+                        };
+                        if cur_min_w < *min_size {
+                            node.style.min_width = Some(Dimension::Px(*min_size));
+                        }
+                    }
+                    if matches!(node.style.height, Some(Dimension::Px(h)) if h < *min_size) {
+                        node.style.height = Some(Dimension::Px(*min_size));
+                    } else {
+                        let cur_min_h = match node.style.min_height {
+                            Some(Dimension::Px(h)) => h,
+                            _ => 0.0,
+                        };
+                        if cur_min_h < *min_size {
+                            node.style.min_height = Some(Dimension::Px(*min_size));
+                        }
+                    }
+                    return true;
+                }
+                false
+            }
+            Self::ClampFontSize {
+                screen_idx,
+                node_id,
+                size,
+            } => {
+                if let Some(node) = project
+                    .screens
+                    .get_mut(*screen_idx)
+                    .and_then(|s| s.root.find_node_mut(node_id))
+                {
+                    node.style.font_size = Some(*size);
+                    return true;
+                }
+                false
+            }
+            Self::SetContainerPadding {
+                screen_idx,
+                node_id,
+                padding,
+            } => {
+                if let Some(node) = project
+                    .screens
+                    .get_mut(*screen_idx)
+                    .and_then(|s| s.root.find_node_mut(node_id))
+                {
+                    node.style.padding = Some(Edges::Uniform(*padding));
+                    return true;
+                }
+                false
+            }
+            Self::AddIconButtonTooltip {
+                screen_idx,
+                node_id,
+                text,
+            } => {
+                let shortcut = project
+                    .screens
+                    .get(*screen_idx)
+                    .and_then(|s| s.root.find_node(node_id))
+                    .and_then(|n| project.auto_shortcut_hint_for_node(n));
+                if let Some(node) = project
+                    .screens
+                    .get_mut(*screen_idx)
+                    .and_then(|s| s.root.find_node_mut(node_id))
+                {
+                    node.tooltip = Some(TooltipConfig {
+                        text: text.clone(),
+                        shortcut,
+                        placement: TooltipPlacement::Above,
+                    });
+                    return true;
+                }
+                false
+            }
+            Self::AddRequiredValidation {
+                screen_idx,
+                node_id,
+                include_email,
+                include_url,
+            } => {
+                if let Some(node) = project
+                    .screens
+                    .get_mut(*screen_idx)
+                    .and_then(|s| s.root.find_node_mut(node_id))
+                {
+                    if !node
+                        .validation
+                        .iter()
+                        .any(|r| r.rule == ValidationType::Required)
+                    {
+                        node.validation.push(ValidationRule::with_default_message(
+                            ValidationType::Required,
+                        ));
+                    }
+                    if *include_email
+                        && !node
+                            .validation
+                            .iter()
+                            .any(|r| r.rule == ValidationType::Email)
+                    {
+                        node.validation
+                            .push(ValidationRule::with_default_message(ValidationType::Email));
+                    }
+                    if *include_url
+                        && !node
+                            .validation
+                            .iter()
+                            .any(|r| r.rule == ValidationType::Url)
+                    {
+                        node.validation
+                            .push(ValidationRule::with_default_message(ValidationType::Url));
+                    }
+                    return true;
+                }
+                false
+            }
+            Self::EnableOverlayBackdropDismiss { screen_idx } => {
+                if let Some(screen) = project.screens.get_mut(*screen_idx) {
+                    screen.dismiss_on_backdrop = Some(true);
+                    return true;
+                }
+                false
+            }
+            Self::AddConfirmationGuard { event } => {
+                project
+                    .confirmation_guards
+                    .entry(event.clone())
+                    .or_insert_with(|| ConfirmationGuard {
+                        title: format!("Confirm {event}"),
+                        message: "Are you sure you want to continue? This action cannot be undone."
+                            .to_string(),
+                        variant: GuardVariant::Confirm,
+                        confirm_label: Some("Confirm".to_string()),
+                        cancel_label: Some("Cancel".to_string()),
+                        destructive: true,
+                        cancel_event: None,
+                    });
+                true
+            }
+            Self::RemoveOrphanedToast { event } => project.toast_reactions.remove(event).is_some(),
+            Self::RemoveOrphanedGuard { event } => {
+                project.confirmation_guards.remove(event).is_some()
+            }
+            Self::RemoveOrphanedShortcut { event } => {
+                let before = project.keyboard_shortcuts.len();
+                project.keyboard_shortcuts.retain(|sc| sc.event != *event);
+                project.keyboard_shortcuts.len() != before
+            }
+            Self::SwitchToAdaptiveAppearance => {
+                if !project.is_adaptive() {
+                    project.appearance_mode = AppearanceMode::Adaptive;
+                    return true;
+                }
+                false
+            }
+        }
+    }
+}
+
+/// A single design lint issue produced by [`evaluate_project`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct LintIssue {
+    /// Deterministic key persisted in `Project::suppressed_lints` when suppressed.
+    pub id: String,
+    pub rule: LintRuleId,
+    pub severity: LintSeverity,
+    pub category: LintCategory,
+    pub target: LintTarget,
+    /// Short headline describing the problem.
+    pub summary: String,
+    /// Detailed explanation including measured metrics and guidance.
+    pub detail: String,
+    /// Optional one-click fix.
+    pub fix: Option<LintFix>,
+    /// Whether this issue is currently suppressed in `Project::suppressed_lints`.
+    pub suppressed: bool,
+}
+
+/// Complete design lint report for a [`Project`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LintReport {
+    pub issues: Vec<LintIssue>,
+}
+
+/// Compact lint summary stored on [`crate::export::ExportManifest`] and
+/// rendered in the Export dialog report banner.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportLintSummary {
+    pub errors: usize,
+    pub warnings: usize,
+    pub info: usize,
+    pub suppressed: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warning_headlines: Vec<String>,
+}
+
+impl LintReport {
+    /// Active (non-suppressed) issues.
+    pub fn active_issues(&self) -> impl Iterator<Item = &LintIssue> {
+        self.issues.iter().filter(|i| !i.suppressed)
+    }
+
+    /// Suppressed issues.
+    pub fn suppressed_issues(&self) -> impl Iterator<Item = &LintIssue> {
+        self.issues.iter().filter(|i| i.suppressed)
+    }
+
+    /// Number of active blocking errors.
+    pub fn error_count(&self) -> usize {
+        self.active_issues()
+            .filter(|i| i.severity == LintSeverity::Error)
+            .count()
+    }
+
+    /// Number of active warnings.
+    pub fn warning_count(&self) -> usize {
+        self.active_issues()
+            .filter(|i| i.severity == LintSeverity::Warning)
+            .count()
+    }
+
+    /// Number of active info hints.
+    pub fn info_count(&self) -> usize {
+        self.active_issues()
+            .filter(|i| i.severity == LintSeverity::Info)
+            .count()
+    }
+
+    /// Number of suppressed issues currently matching this project.
+    pub fn suppressed_count(&self) -> usize {
+        self.suppressed_issues().count()
+    }
+
+    /// Total active issues across all severities.
+    pub fn active_count(&self) -> usize {
+        self.active_issues().count()
+    }
+
+    /// Returns `true` when export should be blocked due to unresolved errors.
+    pub fn has_blocking_errors(&self) -> bool {
+        self.error_count() > 0
+    }
+
+    /// Worst active severity and count per node ID on `screen_idx` (Errors and
+    /// Warnings only, so info hints do not clutter the canvas with badges).
+    pub fn canvas_badges_for_screen(
+        &self,
+        screen_idx: usize,
+    ) -> HashMap<String, (LintSeverity, usize)> {
+        let mut out: HashMap<String, (LintSeverity, usize)> = HashMap::new();
+        for issue in self.active_issues() {
+            if issue.severity == LintSeverity::Info {
+                continue;
+            }
+            if let LintTarget::Node {
+                screen_idx: s_idx,
+                node_id,
+                ..
+            } = &issue.target
+                && *s_idx == screen_idx
+            {
+                let entry = out.entry(node_id.clone()).or_insert((issue.severity, 0));
+                if issue.severity < entry.0 {
+                    entry.0 = issue.severity;
+                }
+                entry.1 += 1;
+            }
+        }
+        out
+    }
+
+    /// Builds a compact [`ExportLintSummary`] for export reports.
+    pub fn export_summary(&self) -> ExportLintSummary {
+        let warning_headlines = self
+            .active_issues()
+            .filter(|i| i.severity == LintSeverity::Warning)
+            .take(5)
+            .map(|i| format!("{} — {}", i.target.display_location(), i.summary))
+            .collect();
+        ExportLintSummary {
+            errors: self.error_count(),
+            warnings: self.warning_count(),
+            info: self.info_count(),
+            suppressed: self.suppressed_count(),
+            warning_headlines,
+        }
+    }
+
+    /// Renders a human-readable summary string for stakeholder export reports.
+    pub fn summary_line(&self) -> String {
+        let e = self.error_count();
+        let w = self.warning_count();
+        let i = self.info_count();
+        let s = self.suppressed_count();
+        if e == 0 && w == 0 && i == 0 {
+            if s > 0 {
+                format!("Design Lint: Passed ({s} suppressed)")
+            } else {
+                "Design Lint: Passed (0 issues)".to_string()
+            }
+        } else {
+            let mut parts = Vec::new();
+            if e > 0 {
+                parts.push(format!("{e} error{}", if e == 1 { "" } else { "s" }));
+            }
+            if w > 0 {
+                parts.push(format!("{w} warning{}", if w == 1 { "" } else { "s" }));
+            }
+            if i > 0 {
+                parts.push(format!("{i} hint{}", if i == 1 { "" } else { "s" }));
+            }
+            if s > 0 {
+                parts.push(format!("{s} suppressed"));
+            }
+            format!("Design Lint: {}", parts.join(" \u{00B7} "))
+        }
+    }
+}
+
+/// Optional layout geometry snapshot captured from the active canvas artboard.
+#[derive(Debug, Clone)]
+pub struct LayoutGeometry<'a> {
+    /// Index of the screen whose laid-out bounds are present in `design_bounds`.
+    pub active_screen: usize,
+    /// Unzoomed logical-pixel bounds per node ID on `active_screen`.
+    pub design_bounds: &'a HashMap<String, Rect>,
+}
+
+// =============================================================================
+// Inspector Real-Time Contrast Helper
+// =============================================================================
+
+/// Live contrast readout for the Inspector's Text Color and Background editors.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InlineContrastInfo {
+    /// Effective foreground color on the active theme pole.
+    pub fg: Color,
+    /// Effective background color on the active theme pole.
+    pub bg: Color,
+    /// WCAG 2.1 contrast ratio (`1.0..=21.0`).
+    pub ratio: f32,
+    /// Required WCAG AA threshold (`3.0` for large text, `4.5` for normal text).
+    pub target_aa: f32,
+    /// Conformance grade for `ratio`.
+    pub grade: ContrastGrade,
+    /// `true` when `ratio >= target_aa`.
+    pub passes_aa: bool,
+    /// Optional failing ratio on the opposite light/dark pole when adaptive.
+    pub other_pole_fail: Option<(ThemePole, f32)>,
+    /// Suggested adjusted foreground color that passes `target_aa` on the active pole.
+    pub suggested_fg: Option<ColorValue>,
+}
+
+/// Computes live WCAG 2.1 contrast for `node_id` on `screen_idx` so the
+/// Inspector color picker matches [`evaluate_project`] identically.
+pub fn evaluate_node_contrast(
+    project: &Project,
+    screen_idx: usize,
+    node_id: &str,
+    active_pole: ThemePole,
+) -> Option<InlineContrastInfo> {
+    let screen = project.screens.get(screen_idx)?;
+    let poles = resolve_project_theme_poles(project);
+    let primary_pole = poles
+        .iter()
+        .find(|(p, _)| *p == active_pole)
+        .or_else(|| poles.first())?;
+
+    let (fg, bg, is_large, _) =
+        find_node_colors_in_tree(project, &screen.root, node_id, &primary_pole.1)?;
+    let target_aa = if is_large { 3.0 } else { 4.5 };
+    let ratio = contrast_ratio(fg, bg);
+    let passes_aa = ratio + 0.01 >= target_aa;
+
+    let mut other_pole_fail = None;
+    for (pole, cfg) in &poles {
+        if *pole == primary_pole.0 {
+            continue;
+        }
+        if let Some((o_fg, o_bg, o_large, _)) =
+            find_node_colors_in_tree(project, &screen.root, node_id, cfg)
+        {
+            let o_target = if o_large { 3.0 } else { 4.5 };
+            let o_ratio = contrast_ratio(o_fg, o_bg);
+            if o_ratio + 0.01 < o_target {
+                other_pole_fail = Some((*pole, o_ratio));
+            }
+        }
+    }
+
+    let suggested_fg = if !passes_aa {
+        let nudged = nudge_lightness_for_contrast(fg.with_alpha(1.0), bg, target_aa);
+        Some(ColorValue::from_color(nudged))
+    } else {
+        None
+    };
+
+    Some(InlineContrastInfo {
+        fg,
+        bg,
+        ratio,
+        target_aa,
+        grade: ContrastGrade::from_ratio(ratio),
+        passes_aa,
+        other_pole_fail,
+        suggested_fg,
+    })
+}
+
+// =============================================================================
+// Main Evaluation Entry Point
+// =============================================================================
+
+/// Evaluates all design lint rules against `project` with optional laid-out
+/// geometry from the live canvas.
+pub fn evaluate_project(project: &Project, geometry: Option<LayoutGeometry<'_>>) -> LintReport {
+    let mut issues = Vec::new();
+    let poles = resolve_project_theme_poles(project);
+
+    // 1. Theme Health contrast checks (custom themes, light + dark poles)
+    evaluate_theme_health(project, &poles, &mut issues);
+
+    // 2. Per-screen widget tree evaluation (contrast, layout, readability, a11y, materials)
+    let mut any_tooltip = false;
+    let mut any_validation = false;
+    for (screen_idx, screen) in project.screens.iter().enumerate() {
+        let screen_bounds = geometry
+            .as_ref()
+            .filter(|g| g.active_screen == screen_idx)
+            .map(|g| g.design_bounds);
+        let (min_touch, touch_kind) = screen_touch_target_min(project, screen);
+        let mut blur_count = 0usize;
+
+        let initial_bgs: Vec<(ThemePole, Color)> = poles
+            .iter()
+            .map(|(pole, cfg)| {
+                let bg = if screen.is_overlay() {
+                    cfg.colors.surface_elevated
+                } else {
+                    cfg.colors.background
+                };
+                (*pole, bg)
+            })
+            .collect();
+
+        let mut ctx = WalkContext {
+            project,
+            screen_idx,
+            screen,
+            poles: &poles,
+            bounds: screen_bounds,
+            min_touch,
+            touch_kind,
+            blur_count: &mut blur_count,
+            any_tooltip: &mut any_tooltip,
+            any_validation: &mut any_validation,
+            issues: &mut issues,
+        };
+
+        walk_node(
+            &screen.root,
+            &initial_bgs,
+            1.0,
+            0,
+            None,
+            None,
+            None,
+            &mut ctx,
+        );
+
+        if blur_count >= 4 {
+            push_issue(
+                project,
+                &mut issues,
+                LintRuleId::ExpensiveMaterialStack,
+                LintSeverity::Warning,
+                LintCategory::Layout,
+                LintTarget::Screen {
+                    screen_idx,
+                    screen_name: screen.name.clone(),
+                },
+                format!("screen-blur-count::{screen_idx}"),
+                format!("{blur_count} backdrop-blur layers on \"{}\"", screen.name),
+                "Multiple simultaneous backdrop-blur surfaces increase GPU fill-rate cost on modest hardware. Consider using opaque or tinted surfaces for secondary cards.".to_string(),
+                None,
+            );
+        }
+    }
+
+    // 3. Tooltip contrast (§1.20) when tooltips are used
+    if any_tooltip {
+        evaluate_tooltip_contrast(project, &poles, &mut issues);
+    }
+
+    // 4. Validation error text contrast (§1.21) when form validation is used
+    if any_validation {
+        evaluate_validation_error_contrast(project, &poles, &mut issues);
+    }
+
+    // 5. Overlay screen dismiss paths (§1.14)
+    for (screen_idx, screen) in project.screens.iter().enumerate() {
+        if screen.is_overlay()
+            && !screen.effective_dismiss_on_backdrop()
+            && !subtree_has_visible_dismiss(&screen.root)
+        {
+            push_issue(
+                project,
+                &mut issues,
+                LintRuleId::OverlayNoDismissPath,
+                LintSeverity::Warning,
+                LintCategory::Behavior,
+                LintTarget::Screen {
+                    screen_idx,
+                    screen_name: screen.name.clone(),
+                },
+                format!("overlay::{screen_idx}"),
+                format!("Overlay \"{}\" has no dismiss path", screen.name),
+                "Backdrop dismiss is disabled and no visible widget triggers Dismiss Overlay — users could become trapped.".to_string(),
+                Some(LintFix::EnableOverlayBackdropDismiss { screen_idx }),
+            );
+        }
+    }
+
+    // 6. Inactive color scheme toggles in Single appearance mode
+    if !project.is_adaptive() {
+        for (screen_idx, screen) in project.screens.iter().enumerate() {
+            collect_inactive_scheme_toggles(project, screen_idx, screen, &screen.root, &mut issues);
+        }
+    }
+
+    // 7. Reactions & Shortcuts (§1.17–§1.19)
+    evaluate_reaction_and_shortcut_lints(project, &mut issues);
+
+    // Deterministic ordering: Errors first, then Warnings, then Info; active before suppressed.
+    issues.sort_by(|a, b| {
+        a.suppressed
+            .cmp(&b.suppressed)
+            .then_with(|| a.severity.cmp(&b.severity))
+            .then_with(|| a.category.cmp(&b.category))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+
+    LintReport { issues }
+}
+
+// =============================================================================
+// Theme Resolution & Contrast Checks
+// =============================================================================
+
+fn resolve_project_theme_poles(project: &Project) -> Vec<(ThemePole, ThemeConfig)> {
+    let mut poles = Vec::new();
+    let (light_doc, _, is_adaptive) = ThemeDocument::from_project_pole(project, ThemePole::Light);
+    if let Ok(cfg) = light_doc.resolve() {
+        poles.push((ThemePole::Light, cfg));
+    }
+    if is_adaptive {
+        let (dark_doc, _, _) = ThemeDocument::from_project_pole(project, ThemePole::Dark);
+        if let Ok(cfg) = dark_doc.resolve() {
+            poles.push((ThemePole::Dark, cfg));
+        }
+    }
+    if poles.is_empty() {
+        poles.push((ThemePole::Light, ThemeConfig::default()));
+    }
+    poles
+}
+
+fn evaluate_theme_health(
+    project: &Project,
+    poles: &[(ThemePole, ThemeConfig)],
+    issues: &mut Vec<LintIssue>,
+) {
+    let (_, is_custom, _) = ThemeDocument::from_project_pole(project, ThemePole::Light);
+    if !is_custom {
+        return;
+    }
+    for (pole, cfg) in poles {
+        let audit = ContrastAudit::evaluate(cfg);
+        for (check_idx, check) in audit.checks.iter().enumerate() {
+            if check.passes {
+                continue;
+            }
+            let severity = if check.target >= 4.5 && check.ratio < 2.0 {
+                LintSeverity::Error
+            } else {
+                LintSeverity::Warning
+            };
+            let pole_tag = match pole {
+                ThemePole::Light => "light",
+                ThemePole::Dark => "dark",
+            };
+            let pole_label = match pole {
+                ThemePole::Light => "Light",
+                ThemePole::Dark => "Dark",
+            };
+            push_issue(
+                project,
+                issues,
+                LintRuleId::ThemeContrast,
+                severity,
+                LintCategory::Contrast,
+                LintTarget::Theme {
+                    pole: *pole,
+                    check_idx,
+                    pair_label: check.label.to_string(),
+                },
+                format!("theme::{pole_tag}::{check_idx}"),
+                format!("{} fails contrast ({:.2}:1)", check.label, check.ratio),
+                format!(
+                    "{pole_label} theme pair \"{}\" measures {:.2}:1 (minimum target {:.1}:1).",
+                    check.label, check.ratio, check.target
+                ),
+                Some(LintFix::AutoFixThemeContrast {
+                    pole: *pole,
+                    check_idx,
+                }),
+            );
+        }
+    }
+}
+
+fn evaluate_tooltip_contrast(
+    project: &Project,
+    poles: &[(ThemePole, ThemeConfig)],
+    issues: &mut Vec<LintIssue>,
+) {
+    for (pole, cfg) in poles {
+        let bg = cfg
+            .tooltip
+            .background
+            .unwrap_or(cfg.colors.surface_elevated);
+        let fg = cfg.tooltip.text_color.unwrap_or(cfg.colors.text);
+        let ratio = contrast_ratio(fg, bg);
+        if ratio + 0.01 < 4.5 {
+            let severity = if ratio < 2.0 {
+                LintSeverity::Error
+            } else {
+                LintSeverity::Warning
+            };
+            let pole_tag = match pole {
+                ThemePole::Light => "light",
+                ThemePole::Dark => "dark",
+            };
+            let pole_label = match pole {
+                ThemePole::Light => "Light",
+                ThemePole::Dark => "Dark",
+            };
+            push_issue(
+                project,
+                issues,
+                LintRuleId::TooltipContrast,
+                severity,
+                LintCategory::Contrast,
+                LintTarget::Theme {
+                    pole: *pole,
+                    check_idx: 0,
+                    pair_label: "Tooltip Text / Background".to_string(),
+                },
+                format!("tooltip::{pole_tag}"),
+                format!("Tooltip text fails WCAG AA ({ratio:.2}:1)"),
+                format!(
+                    "{pole_label} theme tooltip text measures {ratio:.2}:1 against its tooltip background (WCAG AA requires 4.5:1)."
+                ),
+                None,
+            );
+        }
+    }
+}
+
+fn evaluate_validation_error_contrast(
+    project: &Project,
+    poles: &[(ThemePole, ThemeConfig)],
+    issues: &mut Vec<LintIssue>,
+) {
+    for (pole, cfg) in poles {
+        let bg = cfg.colors.surface;
+        let fg = cfg.colors.error;
+        let ratio = contrast_ratio(fg, bg);
+        if ratio + 0.01 < 4.5 {
+            let severity = if ratio < 2.0 {
+                LintSeverity::Error
+            } else {
+                LintSeverity::Warning
+            };
+            let pole_tag = match pole {
+                ThemePole::Light => "light",
+                ThemePole::Dark => "dark",
+            };
+            let pole_label = match pole {
+                ThemePole::Light => "Light",
+                ThemePole::Dark => "Dark",
+            };
+            push_issue(
+                project,
+                issues,
+                LintRuleId::ValidationErrorContrast,
+                severity,
+                LintCategory::Contrast,
+                LintTarget::Theme {
+                    pole: *pole,
+                    check_idx: 0,
+                    pair_label: "Validation Error / Surface".to_string(),
+                },
+                format!("validation-error::{pole_tag}"),
+                format!("Validation error text fails WCAG AA ({ratio:.2}:1)"),
+                format!(
+                    "{pole_label} theme error text color measures {ratio:.2}:1 on surface (WCAG AA requires 4.5:1)."
+                ),
+                None,
+            );
+        }
+    }
+}
+
+// =============================================================================
+// Recursive Tree Walker
+// =============================================================================
+
+struct WalkContext<'a> {
+    project: &'a Project,
+    screen_idx: usize,
+    screen: &'a Screen,
+    poles: &'a [(ThemePole, ThemeConfig)],
+    bounds: Option<&'a HashMap<String, Rect>>,
+    min_touch: f32,
+    touch_kind: &'static str,
+    blur_count: &'a mut usize,
+    any_tooltip: &'a mut bool,
+    any_validation: &'a mut bool,
+    issues: &'a mut Vec<LintIssue>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk_node(
+    node: &WidgetNode,
+    parent_bgs: &[(ThemePole, Color)],
+    parent_opacity: f32,
+    blur_depth: usize,
+    state_name: Option<&str>,
+    active_repeater: Option<&RepeaterBinding>,
+    parent_explicit_height: Option<f32>,
+    ctx: &mut WalkContext<'_>,
+) {
+    if node.hidden {
+        return;
+    }
+
+    let is_disabled = node.style.disabled.unwrap_or(false);
+    let node_opacity = parent_opacity * node.style.opacity.unwrap_or(1.0).clamp(0.0, 1.0);
+    let node_name = node_display_name(node);
+
+    if node.has_tooltip() {
+        *ctx.any_tooltip = true;
+    }
+    if node.has_validation() {
+        *ctx.any_validation = true;
+    }
+
+    // Effective container backgrounds per theme pole for this node and its children.
+    let node_bgs: Vec<(ThemePole, Color)> = ctx
+        .poles
+        .iter()
+        .zip(parent_bgs.iter())
+        .map(|((pole, cfg), (_, p_bg))| {
+            let bg = resolve_node_surface_bg(node, *p_bg, cfg, ctx.project);
+            (*pole, bg)
+        })
+        .collect();
+
+    // Active repeater template context (linted once with sample data[0], §1.13).
+    let child_repeater = node.repeater.as_ref().or(active_repeater);
+
+    // ── Material backdrop blur depth (§1.15) ────────────────────────────
+    let node_has_blur = node_has_backdrop_blur(node, ctx.project);
+    let next_blur_depth = if node_has_blur {
+        if state_name.is_none() {
+            *ctx.blur_count += 1;
+        }
+        if blur_depth >= 1 {
+            push_issue(
+                ctx.project,
+                ctx.issues,
+                LintRuleId::ExpensiveMaterialStack,
+                LintSeverity::Warning,
+                LintCategory::Layout,
+                node_target(ctx, node, &node_name, state_name),
+                node_key(ctx.screen_idx, &node.id.0, state_name),
+                format!("Nested backdrop blur on \"{node_name}\""),
+                format!(
+                    "\"{node_name}\" applies a backdrop blur inside {} ancestor backdrop blur layer{}. Nested blurs compound GPU pass cost and reduce legibility.",
+                    blur_depth,
+                    if blur_depth == 1 { "" } else { "s" }
+                ),
+                None,
+            );
+        }
+        blur_depth + 1
+    } else {
+        blur_depth
+    };
+
+    // ── Text contrast across all active theme poles (§1.8) ──────────────
+    if !is_disabled {
+        check_node_text_contrast(
+            node,
+            &node_name,
+            parent_bgs,
+            node_opacity,
+            state_name,
+            child_repeater,
+            ctx,
+        );
+    }
+
+    // ── Touch target minimum size (§1.8 + §1.10) ────────────────────────
+    if !is_disabled && is_interactive_widget(node) {
+        check_touch_target(node, &node_name, state_name, ctx);
+    }
+
+    // ── Text clipping (§1.8) ────────────────────────────────────────────
+    check_text_clipping(node, &node_name, state_name, child_repeater, ctx);
+
+    // ── Readability hints (§1.8) ────────────────────────────────────────
+    check_readability(node, &node_name, state_name, child_repeater, ctx);
+
+    // ── IconButton missing tooltip (§1.20) ──────────────────────────────
+    if let Widget::IconButton { icon, label, .. } = &node.widget {
+        let has_tip = node
+            .tooltip
+            .as_ref()
+            .is_some_and(|t| !t.text.trim().is_empty());
+        if !has_tip {
+            let suggested = if !label.trim().is_empty() {
+                label.trim().to_string()
+            } else if let Some(n) = node.name.as_deref().filter(|s| !s.trim().is_empty()) {
+                n.trim().to_string()
+            } else {
+                prettify_icon_name(icon)
+            };
+            push_issue(
+                ctx.project,
+                ctx.issues,
+                LintRuleId::IconButtonMissingTooltip,
+                LintSeverity::Warning,
+                LintCategory::Accessibility,
+                node_target(ctx, node, &node_name, state_name),
+                node_key(ctx.screen_idx, &node.id.0, state_name),
+                format!("IconButton \"{node_name}\" has no tooltip"),
+                "Icon-only buttons without a hover tooltip lack a visible cue for sighted pointer users and weaken discoverability.".to_string(),
+                Some(LintFix::AddIconButtonTooltip {
+                    screen_idx: ctx.screen_idx,
+                    node_id: node.id.0.clone(),
+                    text: suggested,
+                }),
+            );
+        }
+    }
+
+    // ── Form validation checks (§1.21) ──────────────────────────────────
+    check_form_validation(node, &node_name, state_name, parent_explicit_height, ctx);
+
+    // ── Overlapping sibling widgets on laid-out active screen (§1.8) ────
+    if state_name.is_none() && !matches!(node.widget, Widget::ZStack) && node.children.len() > 1 {
+        check_overlapping_children(node, ctx);
+    }
+
+    // ── Recurse into children ───────────────────────────────────────────
+    let my_explicit_h = match node.style.height {
+        Some(Dimension::Px(h)) => Some(h),
+        _ => None,
+    };
+    for child in &node.children {
+        walk_node(
+            child,
+            &node_bgs,
+            node_opacity,
+            next_blur_depth,
+            state_name,
+            child_repeater,
+            my_explicit_h,
+            ctx,
+        );
+    }
+
+    // ── Recurse into named state subtrees (§1.16) ───────────────────────
+    for (variant_name, variant_root) in &node.states {
+        walk_node(
+            variant_root,
+            parent_bgs,
+            parent_opacity,
+            blur_depth,
+            Some(variant_name.as_str()),
+            active_repeater,
+            parent_explicit_height,
+            ctx,
+        );
+    }
+}
+
+// =============================================================================
+// Individual Rule Implementations
+// =============================================================================
+
+fn check_node_text_contrast(
+    node: &WidgetNode,
+    node_name: &str,
+    parent_bgs: &[(ThemePole, Color)],
+    effective_opacity: f32,
+    state_name: Option<&str>,
+    repeater: Option<&RepeaterBinding>,
+    ctx: &mut WalkContext<'_>,
+) {
+    let Some(sample_text) = extract_widget_text(node, repeater) else {
+        return;
+    };
+    if sample_text.trim().is_empty() {
+        return;
+    }
+
+    // Built-in themes are pre-calibrated; skip untouched built-in chrome controls
+    // (Button/Chip) when the user has not overridden their text color, background,
+    // or opacity so built-in defaults never nudge users into hardcoding hex colors.
+    let is_custom_theme = ctx.project.app_theme == crate::description::AppTheme::Custom;
+    if !is_custom_theme
+        && matches!(node.widget, Widget::Button { .. } | Widget::Chip { .. })
+        && node.style.text_color.is_none()
+        && node.style.background.is_none()
+        && effective_opacity >= 0.99
+    {
+        return;
+    }
+
+    let mut worst_ratio = f32::INFINITY;
+    let mut worst_target = 4.5_f32;
+    let mut failing_poles: Vec<(ThemePole, f32, f32, Color, Color)> = Vec::new();
+    let mut default_passes_all = true;
+
+    for ((pole, cfg), (_, p_bg)) in ctx.poles.iter().zip(parent_bgs.iter()) {
+        let Some((fg, bg, is_large, has_explicit_fg)) =
+            resolve_widget_text_pair(node, *p_bg, effective_opacity, cfg, ctx.project)
+        else {
+            continue;
+        };
+        let target = if is_large { 3.0 } else { 4.5 };
+        let ratio = contrast_ratio(fg, bg);
+        if ratio + 0.01 < target {
+            if ratio < worst_ratio {
+                worst_ratio = ratio;
+                worst_target = target;
+            }
+            failing_poles.push((*pole, ratio, target, fg, bg));
+        }
+
+        if has_explicit_fg {
+            // Check whether clearing `text_color` back to theme default passes on this pole.
+            let mut cleared = node.clone();
+            cleared.style.text_color = None;
+            if let Some((d_fg, d_bg, d_large, _)) =
+                resolve_widget_text_pair(&cleared, *p_bg, effective_opacity, cfg, ctx.project)
+            {
+                let d_target = if d_large { 3.0 } else { 4.5 };
+                if contrast_ratio(d_fg, d_bg) + 0.01 < d_target {
+                    default_passes_all = false;
+                }
+            }
+        } else {
+            default_passes_all = false;
+        }
+    }
+
+    if failing_poles.is_empty() {
+        return;
+    }
+
+    // Error when completely unreadable (< 2.0:1, blocks export); Warning when below WCAG AA.
+    let severity = if worst_ratio < 2.0 {
+        LintSeverity::Error
+    } else {
+        LintSeverity::Warning
+    };
+
+    let pole_details: Vec<String> = failing_poles
+        .iter()
+        .map(|(pole, ratio, _, _, _)| {
+            let p = match pole {
+                ThemePole::Light => "Light",
+                ThemePole::Dark => "Dark",
+            };
+            format!("{p} {ratio:.2}:1")
+        })
+        .collect();
+
+    let summary = if severity == LintSeverity::Error {
+        format!("Unreadable contrast ({worst_ratio:.2}:1) on \"{node_name}\"")
+    } else {
+        format!("Low text contrast ({worst_ratio:.2}:1) on \"{node_name}\"")
+    };
+    let detail = format!(
+        "Measured {} (WCAG AA requires {:.1}:1 for {}).",
+        pole_details.join(", "),
+        worst_target,
+        if worst_target <= 3.0 {
+            "large text"
+        } else {
+            "body text"
+        }
+    );
+
+    let fix = if node.style.text_color.is_some() && default_passes_all {
+        Some(LintFix::ClearTextColor {
+            screen_idx: ctx.screen_idx,
+            node_id: node.id.0.clone(),
+        })
+    } else if node.style.text_color.is_none() && node.style.opacity.is_some_and(|o| o < 0.99) {
+        // Opacity dimmed the inherited theme ink below AA — find minimum opacity that passes.
+        let (_, _, target, fg, bg) = failing_poles[0];
+        let opaque_fg = fg.with_alpha(1.0);
+        if contrast_ratio(opaque_fg, bg) + 0.01 >= target {
+            let mut lo = node.style.opacity.unwrap_or(0.5);
+            let mut hi = 1.0_f32;
+            for _ in 0..10 {
+                let mid = (lo + hi) * 0.5;
+                if contrast_ratio(opaque_fg.with_alpha(mid), bg) + 0.01 >= target {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            Some(LintFix::RaiseOpacityForContrast {
+                screen_idx: ctx.screen_idx,
+                node_id: node.id.0.clone(),
+                opacity: hi.clamp(0.0, 1.0),
+            })
+        } else {
+            None
+        }
+    } else {
+        failing_poles.first().map(|(_, _, target, fg, bg)| {
+            let nudged = nudge_lightness_for_contrast(fg.with_alpha(1.0), *bg, *target);
+            LintFix::NudgeTextColor {
+                screen_idx: ctx.screen_idx,
+                node_id: node.id.0.clone(),
+                target_color: ColorValue::from_color(nudged),
+            }
+        })
+    };
+
+    push_issue(
+        ctx.project,
+        ctx.issues,
+        LintRuleId::TextContrast,
+        severity,
+        LintCategory::Contrast,
+        node_target(ctx, node, node_name, state_name),
+        node_key(ctx.screen_idx, &node.id.0, state_name),
+        summary,
+        detail,
+        fix,
+    );
+}
+
+fn check_touch_target(
+    node: &WidgetNode,
+    node_name: &str,
+    state_name: Option<&str>,
+    ctx: &mut WalkContext<'_>,
+) {
+    let min_size = ctx.min_touch;
+
+    // Prefer real laid-out bounds when available for the active screen's default state;
+    // otherwise inspect explicit pixel dimensions on the node.
+    let measured = if state_name.is_none()
+        && let Some(rect) = ctx.bounds.and_then(|b| b.get(&node.id.0))
+        && rect.width > 0.0
+        && rect.height > 0.0
+    {
+        Some((rect.width, rect.height))
+    } else {
+        explicit_widget_size(node)
+    };
+
+    let Some((w, h)) = measured else {
+        return;
+    };
+
+    // Allow 1px rounding tolerance.
+    if w + 1.0 < min_size || h + 1.0 < min_size {
+        push_issue(
+            ctx.project,
+            ctx.issues,
+            LintRuleId::TouchTargetTooSmall,
+            LintSeverity::Warning,
+            LintCategory::Layout,
+            node_target(ctx, node, node_name, state_name),
+            node_key(ctx.screen_idx, &node.id.0, state_name),
+            format!(
+                "Touch target too small ({:.0}\u{00D7}{:.0}px) on \"{node_name}\"",
+                w, h
+            ),
+            format!(
+                "Interactive control measures {:.0}\u{00D7}{:.0}px; minimum target for {} artboards is {:.0}\u{00D7}{:.0}px.",
+                w, h, ctx.touch_kind, min_size, min_size
+            ),
+            Some(LintFix::EnsureMinTouchTarget {
+                screen_idx: ctx.screen_idx,
+                node_id: node.id.0.clone(),
+                min_size,
+            }),
+        );
+    }
+}
+
+fn check_text_clipping(
+    node: &WidgetNode,
+    node_name: &str,
+    state_name: Option<&str>,
+    repeater: Option<&RepeaterBinding>,
+    ctx: &mut WalkContext<'_>,
+) {
+    let Some(text) = extract_widget_text(node, repeater) else {
+        return;
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+
+    let cfg = &ctx.poles[0].1;
+    let (font_size, _) = resolve_font_metrics(node, cfg);
+    let char_count = trimmed.chars().count() as f32;
+    let est_text_w = char_count * font_size * 0.56;
+    let line_h = font_size * 1.35;
+
+    let (avail_w, avail_h, single_line) = match &node.widget {
+        Widget::Button { .. } => {
+            let w = match node.style.width {
+                Some(Dimension::Px(px)) => Some((px - 16.0).max(0.0)),
+                _ => state_name
+                    .is_none()
+                    .then(|| {
+                        ctx.bounds
+                            .and_then(|b| b.get(&node.id.0))
+                            .map(|r| (r.width - 16.0).max(0.0))
+                    })
+                    .flatten(),
+            };
+            let h = match node.style.height {
+                Some(Dimension::Px(px)) => Some(px),
+                _ => None,
+            };
+            (w, h, true)
+        }
+        Widget::Label { .. } | Widget::RichLabel { .. } => {
+            let w = match node.style.width {
+                Some(Dimension::Px(px)) => Some(px),
+                _ => match node.style.max_width {
+                    Some(Dimension::Px(px)) => Some(px),
+                    _ => None,
+                },
+            };
+            let h = match node.style.height {
+                Some(Dimension::Px(px)) => Some(px),
+                _ => match node.style.max_height {
+                    Some(Dimension::Px(px)) => Some(px),
+                    _ => None,
+                },
+            };
+            (w, h, false)
+        }
+        _ => return,
+    };
+
+    let mut clipped_reason = None;
+    if single_line {
+        if let Some(w) = avail_w
+            && w > 0.0
+            && est_text_w > w * 1.15
+        {
+            clipped_reason = Some(format!(
+                "Text (~{est_text_w:.0}px) exceeds available width ({w:.0}px) and will clip or truncate."
+            ));
+        }
+        if clipped_reason.is_none()
+            && let Some(h) = avail_h
+            && h > 0.0
+            && h + 1.0 < font_size * 1.15
+        {
+            clipped_reason = Some(format!(
+                "Fixed height ({h:.0}px) is smaller than font line height ({line_h:.0}px)."
+            ));
+        }
+    } else if let Some(h) = avail_h
+        && h > 0.0
+    {
+        let est_lines = if let Some(w) = avail_w
+            && w > 1.0
+        {
+            (est_text_w / w).ceil().max(1.0)
+        } else {
+            trimmed.lines().count().max(1) as f32
+        };
+        let needed_h = est_lines * line_h;
+        if needed_h > h * 1.12 {
+            clipped_reason = Some(format!(
+                "Estimated text height (~{needed_h:.0}px for {:.0} line{}) exceeds constrained height ({h:.0}px).",
+                est_lines,
+                if est_lines <= 1.0 { "" } else { "s" }
+            ));
+        }
+    }
+
+    if let Some(detail) = clipped_reason {
+        push_issue(
+            ctx.project,
+            ctx.issues,
+            LintRuleId::TextClipped,
+            LintSeverity::Warning,
+            LintCategory::Layout,
+            node_target(ctx, node, node_name, state_name),
+            node_key(ctx.screen_idx, &node.id.0, state_name),
+            format!("Text may clip on \"{node_name}\""),
+            detail,
+            None,
+        );
+    }
+}
+
+fn check_readability(
+    node: &WidgetNode,
+    node_name: &str,
+    state_name: Option<&str>,
+    repeater: Option<&RepeaterBinding>,
+    ctx: &mut WalkContext<'_>,
+) {
+    let cfg = &ctx.poles[0].1;
+
+    // 1. Body text size outside 11..=24px
+    if matches!(node.widget, Widget::Label { .. } | Widget::RichLabel { .. }) {
+        let is_body_tier = matches!(
+            node.style.text_tier,
+            None | Some(DescTextTier::Body | DescTextTier::Control | DescTextTier::Callout)
+        );
+        if is_body_tier && let Some(sz) = node.style.font_size {
+            if sz < 11.0 {
+                push_issue(
+                    ctx.project,
+                    ctx.issues,
+                    LintRuleId::BodyFontSizeRange,
+                    LintSeverity::Info,
+                    LintCategory::Readability,
+                    node_target(ctx, node, node_name, state_name),
+                    node_key(ctx.screen_idx, &node.id.0, state_name),
+                    format!("Small body text ({sz:.0}px) on \"{node_name}\""),
+                    "Body text below 11px is difficult to read on standard displays. Consider 12–16px or an explicit Caption tier.".to_string(),
+                    Some(LintFix::ClampFontSize {
+                        screen_idx: ctx.screen_idx,
+                        node_id: node.id.0.clone(),
+                        size: 12.0,
+                    }),
+                );
+            } else if sz > 24.0 {
+                push_issue(
+                    ctx.project,
+                    ctx.issues,
+                    LintRuleId::BodyFontSizeRange,
+                    LintSeverity::Info,
+                    LintCategory::Readability,
+                    node_target(ctx, node, node_name, state_name),
+                    node_key(ctx.screen_idx, &node.id.0, state_name),
+                    format!("Oversized body text ({sz:.0}px) on \"{node_name}\""),
+                    "Body text above 24px is outside the typical readable range; assign a Heading/Title/Display text tier or reduce font size.".to_string(),
+                    Some(LintFix::ClampFontSize {
+                        screen_idx: ctx.screen_idx,
+                        node_id: node.id.0.clone(),
+                        size: 20.0,
+                    }),
+                );
+            }
+        }
+
+        // 2. Line length exceeding ~80 characters
+        if let Some(text) = extract_widget_text(node, repeater) {
+            let char_len = text.trim().chars().count();
+            if char_len > 80 {
+                let (font_size, _) = resolve_font_metrics(node, cfg);
+                let width = match node.style.max_width.or(node.style.width) {
+                    Some(Dimension::Px(px)) => Some(px),
+                    _ => state_name
+                        .is_none()
+                        .then(|| ctx.bounds.and_then(|b| b.get(&node.id.0)).map(|r| r.width))
+                        .flatten(),
+                };
+                if let Some(w) = width {
+                    let est_chars_per_line = w / (font_size * 0.52).max(1.0);
+                    if est_chars_per_line > 85.0 {
+                        push_issue(
+                            ctx.project,
+                            ctx.issues,
+                            LintRuleId::LineLengthTooLong,
+                            LintSeverity::Info,
+                            LintCategory::Readability,
+                            node_target(ctx, node, node_name, state_name),
+                            node_key(ctx.screen_idx, &node.id.0, state_name),
+                            format!("Long line measure (~{est_chars_per_line:.0} ch) on \"{node_name}\""),
+                            "Lines wider than ~80 characters slow reading. Consider setting a max width (e.g. 560–680px).".to_string(),
+                            None,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Cramped text padding (< 4px on bordered/filled container with direct text children)
+    if matches!(
+        node.widget,
+        Widget::Panel { .. } | Widget::VStack { .. } | Widget::HStack { .. }
+    ) {
+        let has_visual_box = node.style.background.is_some()
+            || node.style.material.is_some()
+            || node
+                .style
+                .border_width
+                .as_ref()
+                .is_some_and(|e| e.prominent_value() > 0.0)
+            || matches!(node.widget, Widget::Panel { .. });
+
+        let has_direct_text_child = node.children.iter().any(|c| {
+            !c.hidden && matches!(c.widget, Widget::Label { .. } | Widget::RichLabel { .. })
+        });
+
+        if has_visual_box && has_direct_text_child {
+            let min_edge = match &node.style.padding {
+                Some(Edges::Uniform(v)) => Some(*v),
+                Some(Edges::Individual {
+                    top,
+                    right,
+                    bottom,
+                    left,
+                }) => Some(top.min(*right).min(*bottom).min(*left)),
+                None => {
+                    // Panel inherits theme panel.padding (>= 12px); VStack/HStack default to 0px.
+                    if matches!(node.widget, Widget::Panel { .. }) {
+                        None
+                    } else {
+                        Some(0.0)
+                    }
+                }
+            };
+            if let Some(p) = min_edge
+                && p < 4.0
+            {
+                push_issue(
+                    ctx.project,
+                    ctx.issues,
+                    LintRuleId::CrampedTextPadding,
+                    LintSeverity::Info,
+                    LintCategory::Readability,
+                    node_target(ctx, node, node_name, state_name),
+                    node_key(ctx.screen_idx, &node.id.0, state_name),
+                    format!("Cramped text padding ({p:.0}px) in \"{node_name}\""),
+                    "Text sits within 4px of a styled container edge. Adding at least 8px padding improves legibility.".to_string(),
+                    Some(LintFix::SetContainerPadding {
+                        screen_idx: ctx.screen_idx,
+                        node_id: node.id.0.clone(),
+                        padding: 8.0,
+                    }),
+                );
+            }
+        }
+    }
+}
+
+fn check_form_validation(
+    node: &WidgetNode,
+    node_name: &str,
+    state_name: Option<&str>,
+    parent_explicit_height: Option<f32>,
+    ctx: &mut WalkContext<'_>,
+) {
+    let is_input = matches!(
+        node.widget,
+        Widget::TextInput { .. }
+            | Widget::TextArea { .. }
+            | Widget::NumberInput { .. }
+            | Widget::Select { .. }
+    );
+    if !is_input {
+        return;
+    }
+
+    // 1. Unvalidated likely-required input (§1.21)
+    if node.validation.is_empty() {
+        let placeholder = match &node.widget {
+            Widget::TextInput { placeholder, .. }
+            | Widget::TextArea { placeholder, .. }
+            | Widget::Select { placeholder, .. } => placeholder.as_str(),
+            _ => "",
+        };
+        let combined =
+            format!("{} {}", node.name.as_deref().unwrap_or(""), placeholder).to_ascii_lowercase();
+
+        let looks_email = combined.contains("email") || combined.contains("e-mail");
+        let looks_url = combined.contains("url") || combined.contains("website");
+        let looks_required = looks_email
+            || looks_url
+            || [
+                "password",
+                "passcode",
+                "username",
+                "full name",
+                "first name",
+                "last name",
+                "phone",
+                "address",
+            ]
+            .iter()
+            .any(|kw| combined.contains(kw))
+            || node
+                .name
+                .as_deref()
+                .is_some_and(|n| n.eq_ignore_ascii_case("name"));
+
+        if looks_required {
+            push_issue(
+                ctx.project,
+                ctx.issues,
+                LintRuleId::UnvalidatedRequiredInput,
+                LintSeverity::Info,
+                LintCategory::Accessibility,
+                node_target(ctx, node, node_name, state_name),
+                node_key(ctx.screen_idx, &node.id.0, state_name),
+                format!("Input \"{node_name}\" has no validation rules"),
+                "Field name or placeholder suggests required user data. Consider adding a Required (or format) validation rule.".to_string(),
+                Some(LintFix::AddRequiredValidation {
+                    screen_idx: ctx.screen_idx,
+                    node_id: node.id.0.clone(),
+                    include_email: looks_email,
+                    include_url: looks_url,
+                }),
+            );
+        }
+    } else {
+        // 2. Error text clipping check (§1.21): input needs ~18px beneath it for the error caption.
+        let control_h = match &node.widget {
+            Widget::TextArea { rows, .. } => (rows.unwrap_or(3) as f32) * 20.0 + 16.0,
+            _ => 34.0,
+        };
+        let needed_with_error = control_h + 18.0;
+        if let Some(Dimension::Px(h)) = node.style.height
+            && h < needed_with_error
+        {
+            push_issue(
+                ctx.project,
+                ctx.issues,
+                LintRuleId::ValidationErrorClipped,
+                LintSeverity::Warning,
+                LintCategory::Layout,
+                node_target(ctx, node, node_name, state_name),
+                node_key(ctx.screen_idx, &node.id.0, state_name),
+                format!("Validation error may clip on \"{node_name}\""),
+                format!(
+                    "Fixed height ({h:.0}px) leaves insufficient room below the control for its inline validation message (needs ~{needed_with_error:.0}px or auto height)."
+                ),
+                None,
+            );
+        } else if let Some(ph) = parent_explicit_height
+            && ph < needed_with_error
+        {
+            push_issue(
+                ctx.project,
+                ctx.issues,
+                LintRuleId::ValidationErrorClipped,
+                LintSeverity::Warning,
+                LintCategory::Layout,
+                node_target(ctx, node, node_name, state_name),
+                node_key(ctx.screen_idx, &node.id.0, state_name),
+                format!("Parent height may clip validation error on \"{node_name}\""),
+                format!(
+                    "Parent container has fixed height ({ph:.0}px), which may clip the inline validation message below \"{node_name}\"."
+                ),
+                None,
+            );
+        }
+    }
+}
+
+fn check_overlapping_children(parent: &WidgetNode, ctx: &mut WalkContext<'_>) {
+    let Some(bounds) = ctx.bounds else {
+        return;
+    };
+    let visible: Vec<(&WidgetNode, Rect)> = parent
+        .children
+        .iter()
+        .filter(|c| !c.hidden)
+        .filter_map(|c| {
+            let r = bounds.get(&c.id.0).copied()?;
+            if r.width > 1.0 && r.height > 1.0 {
+                Some((c, r))
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    for i in 0..visible.len() {
+        for j in (i + 1)..visible.len() {
+            let (a, ra) = visible[i];
+            let (b, rb) = visible[j];
+            let overlap_x = (ra.x + ra.width).min(rb.x + rb.width) - ra.x.max(rb.x);
+            let overlap_y = (ra.y + ra.height).min(rb.y + rb.height) - ra.y.max(rb.y);
+            if overlap_x > 4.0 && overlap_y > 4.0 {
+                let a_name = node_display_name(a);
+                let b_name = node_display_name(b);
+                push_issue(
+                    ctx.project,
+                    ctx.issues,
+                    LintRuleId::OverlappingWidgets,
+                    LintSeverity::Warning,
+                    LintCategory::Layout,
+                    node_target(ctx, b, &b_name, None),
+                    format!("overlap::{}::{}::{}", ctx.screen_idx, a.id.0, b.id.0),
+                    format!("\"{a_name}\" overlaps \"{b_name}\""),
+                    format!(
+                        "Sibling widgets overlap by {:.0}\u{00D7}{:.0}px in layout, which may obscure content.",
+                        overlap_x, overlap_y
+                    ),
+                    None,
+                );
+            }
+        }
+    }
+}
+
+fn collect_inactive_scheme_toggles(
+    project: &Project,
+    screen_idx: usize,
+    screen: &Screen,
+    node: &WidgetNode,
+    issues: &mut Vec<LintIssue>,
+) {
+    if node.hidden {
+        return;
+    }
+    let has_toggle = node
+        .events
+        .values()
+        .any(|a| matches!(a, crate::description::EventAction::ToggleColorScheme));
+    if has_toggle {
+        let node_name = node_display_name(node);
+        push_issue(
+            project,
+            issues,
+            LintRuleId::InactiveColorSchemeToggle,
+            LintSeverity::Warning,
+            LintCategory::Behavior,
+            LintTarget::Node {
+                screen_idx,
+                screen_name: screen.name.clone(),
+                node_id: node.id.0.clone(),
+                node_name: node_name.clone(),
+                state_name: None,
+            },
+            format!("scheme-toggle::{screen_idx}::{}", node.id.0),
+            format!("Color-scheme toggle on \"{node_name}\" is inactive"),
+            "Project appearance mode is set to Single, so Toggle Light / Dark has no effect at runtime. Switch to Adaptive mode or remove the binding.".to_string(),
+            Some(LintFix::SwitchToAdaptiveAppearance),
+        );
+    }
+    for child in &node.children {
+        collect_inactive_scheme_toggles(project, screen_idx, screen, child, issues);
+    }
+    for variant in node.states.values() {
+        collect_inactive_scheme_toggles(project, screen_idx, screen, variant, issues);
+    }
+}
+
+fn evaluate_reaction_and_shortcut_lints(project: &Project, issues: &mut Vec<LintIssue>) {
+    let widget_events = project.widget_fired_events();
+    let triggered = project.triggered_events();
+
+    let mut seen_combos: BTreeMap<
+        (Vec<crate::description::ShortcutModifier>, String),
+        Vec<String>,
+    > = BTreeMap::new();
+    for sc in &project.keyboard_shortcuts {
+        seen_combos
+            .entry(sc.canonical_combo())
+            .or_default()
+            .push(sc.event.clone());
+        if let Some(reason) = sc.platform_conflict_warning() {
+            push_issue(
+                project,
+                issues,
+                LintRuleId::PlatformShortcutConflict,
+                LintSeverity::Warning,
+                LintCategory::Behavior,
+                LintTarget::Event {
+                    event: sc.event.clone(),
+                },
+                format!("shortcut-os::{}::{}", sc.display_string(), sc.event),
+                format!("Shortcut {} conflicts with OS binding", sc.display_string()),
+                format!("{} ({reason})", sc.display_string()),
+                None,
+            );
+        }
+        if !sc.event.trim().is_empty() && !widget_events.contains(&sc.event) {
+            push_issue(
+                project,
+                issues,
+                LintRuleId::OrphanedShortcut,
+                LintSeverity::Warning,
+                LintCategory::Behavior,
+                LintTarget::Event {
+                    event: sc.event.clone(),
+                },
+                format!("shortcut-orphan::{}", sc.event),
+                format!(
+                    "Shortcut {} fires orphaned event `{}`",
+                    sc.display_string(),
+                    sc.event
+                ),
+                format!(
+                    "No visible widget fires `{}`. Bind a widget event or remove the shortcut.",
+                    sc.event
+                ),
+                Some(LintFix::RemoveOrphanedShortcut {
+                    event: sc.event.clone(),
+                }),
+            );
+        }
+    }
+    for ((mods, key), events) in seen_combos {
+        if events.len() > 1 {
+            let sample = crate::description::KeyboardShortcut::new(key, mods, "");
+            push_issue(
+                project,
+                issues,
+                LintRuleId::DuplicateShortcut,
+                LintSeverity::Error,
+                LintCategory::Behavior,
+                LintTarget::Event {
+                    event: events[0].clone(),
+                },
+                format!("shortcut-dup::{}", sample.display_string()),
+                format!("Duplicate shortcut {}", sample.display_string()),
+                format!(
+                    "Shortcut {} is bound to multiple events: {}.",
+                    sample.display_string(),
+                    events.join(", ")
+                ),
+                None,
+            );
+        }
+    }
+
+    for event in project.toast_reactions.keys() {
+        if !triggered.contains(event) {
+            push_issue(
+                project,
+                issues,
+                LintRuleId::OrphanedToastReaction,
+                LintSeverity::Warning,
+                LintCategory::Behavior,
+                LintTarget::Event {
+                    event: event.clone(),
+                },
+                format!("toast-orphan::{event}"),
+                format!("Orphaned toast reaction for `{event}`"),
+                format!("No widget, shortcut, or reaction triggers `{event}`."),
+                Some(LintFix::RemoveOrphanedToast {
+                    event: event.clone(),
+                }),
+            );
+        }
+    }
+
+    for event in project.confirmation_guards.keys() {
+        if !triggered.contains(event) {
+            push_issue(
+                project,
+                issues,
+                LintRuleId::OrphanedConfirmationGuard,
+                LintSeverity::Warning,
+                LintCategory::Behavior,
+                LintTarget::Event {
+                    event: event.clone(),
+                },
+                format!("guard-orphan::{event}"),
+                format!("Orphaned confirmation guard for `{event}`"),
+                format!("No widget, shortcut, or reaction triggers `{event}`."),
+                Some(LintFix::RemoveOrphanedGuard {
+                    event: event.clone(),
+                }),
+            );
+        }
+    }
+
+    for event in &widget_events {
+        if crate::description::is_destructive_event_name(event) {
+            if !project.confirmation_guards.contains_key(event) {
+                push_issue(
+                    project,
+                    issues,
+                    LintRuleId::UnguardedDestructiveEvent,
+                    LintSeverity::Info,
+                    LintCategory::Behavior,
+                    LintTarget::Event {
+                        event: event.clone(),
+                    },
+                    format!("destructive-guard::{event}"),
+                    format!("Destructive event `{event}` has no confirmation guard"),
+                    "Adding a confirmation guard prevents accidental data loss.".to_string(),
+                    Some(LintFix::AddConfirmationGuard {
+                        event: event.clone(),
+                    }),
+                );
+            }
+            let has_undo_toast = project
+                .toast_reactions
+                .get(event)
+                .is_some_and(|t| t.action.is_some());
+            if !has_undo_toast {
+                push_issue(
+                    project,
+                    issues,
+                    LintRuleId::DestructiveEventMissingUndoToast,
+                    LintSeverity::Info,
+                    LintCategory::Behavior,
+                    LintTarget::Event {
+                        event: event.clone(),
+                    },
+                    format!("destructive-toast::{event}"),
+                    format!("Destructive event `{event}` has no undo toast"),
+                    "Consider attaching a toast reaction with an Undo action button.".to_string(),
+                    None,
+                );
+            }
+        }
+    }
+}
+
+// =============================================================================
+// Color, Typography & Geometry Helpers
+// =============================================================================
+
+fn composite_over(fg: Color, bg: Color) -> Color {
+    let a = fg.a.clamp(0.0, 1.0);
+    if a >= 0.999 {
+        return fg;
+    }
+    let inv = 1.0 - a;
+    let out_a = a + bg.a * inv;
+    if out_a <= 1e-6 {
+        return Color::TRANSPARENT;
+    }
+    Color::linear(
+        (fg.r * a + bg.r * bg.a * inv) / out_a,
+        (fg.g * a + bg.g * bg.a * inv) / out_a,
+        (fg.b * a + bg.b * bg.a * inv) / out_a,
+        out_a,
+    )
+}
+
+fn resolve_node_surface_bg(
+    node: &WidgetNode,
+    parent_bg: Color,
+    cfg: &ThemeConfig,
+    project: &Project,
+) -> Color {
+    if let Some(bg) = node
+        .style
+        .background
+        .as_ref()
+        .and_then(ColorValue::to_color)
+    {
+        return composite_over(bg, parent_bg);
+    }
+    if let Some(mat_ref) = &node.style.material {
+        let scheme = if cfg.colors.background.luminance() < 0.5 {
+            ColorScheme::Dark
+        } else {
+            ColorScheme::Light
+        };
+        if let Some(mcfg) = mat_ref.resolve_config(&project.materials, scheme)
+            && let Some(backdrop) = mcfg.backdrop
+            && backdrop.tint.a > 0.01
+        {
+            return composite_over(backdrop.tint, parent_bg);
+        }
+    }
+    match node.widget {
+        Widget::Panel { .. } => cfg.panel.background.unwrap_or(cfg.colors.surface),
+        _ => parent_bg,
+    }
+}
+
+/// Returns `(effective_fg, effective_bg, is_large_text, has_explicit_text_color)`.
+fn resolve_widget_text_pair(
+    node: &WidgetNode,
+    parent_bg: Color,
+    effective_opacity: f32,
+    cfg: &ThemeConfig,
+    project: &Project,
+) -> Option<(Color, Color, bool, bool)> {
+    let c = &cfg.colors;
+    let surface_bg = resolve_node_surface_bg(node, parent_bg, cfg, project);
+    let explicit_fg = node
+        .style
+        .text_color
+        .as_ref()
+        .and_then(ColorValue::to_color);
+    let has_explicit_fg = explicit_fg.is_some();
+
+    let (raw_fg, bg) = match &node.widget {
+        Widget::Button { variant, .. } => {
+            let default_bg = match variant {
+                ButtonVariant::Primary => cfg.button.primary_background.unwrap_or(c.primary),
+                ButtonVariant::Secondary => cfg.button.secondary_background.unwrap_or(c.surface),
+                ButtonVariant::Ghost => parent_bg,
+                ButtonVariant::Danger => c.error,
+            };
+            let bg = node
+                .style
+                .background
+                .as_ref()
+                .and_then(ColorValue::to_color)
+                .map_or(default_bg, |b| composite_over(b, parent_bg));
+            let default_fg = match variant {
+                ButtonVariant::Primary => cfg.button.primary_text.unwrap_or_else(|| best_ink(bg)),
+                ButtonVariant::Secondary => cfg.button.secondary_text.unwrap_or(c.text),
+                ButtonVariant::Ghost => c.text,
+                ButtonVariant::Danger => best_ink(bg),
+            };
+            (explicit_fg.unwrap_or(default_fg), bg)
+        }
+        Widget::Badge { variant, .. } => {
+            let tint = match variant {
+                BadgeVariant::Default => c.surface,
+                BadgeVariant::Success => c.success.with_alpha(0.18),
+                BadgeVariant::Warning => c.warning.with_alpha(0.18),
+                BadgeVariant::Error => c.error.with_alpha(0.18),
+            };
+            let default_bg = composite_over(tint, parent_bg);
+            let bg = node
+                .style
+                .background
+                .as_ref()
+                .and_then(ColorValue::to_color)
+                .map_or(default_bg, |b| composite_over(b, parent_bg));
+            let default_fg = match variant {
+                BadgeVariant::Default => c.text,
+                BadgeVariant::Success => c.success,
+                BadgeVariant::Warning => c.warning,
+                BadgeVariant::Error => c.error,
+            };
+            // Only flag built-in badge variants when explicit colors were overridden,
+            // since theme semantic badge tints follow lumina-ui's widget palette.
+            if !has_explicit_fg && node.style.background.is_none() {
+                return None;
+            }
+            (explicit_fg.unwrap_or(default_fg), bg)
+        }
+        Widget::Chip { selected, .. } => {
+            let default_bg = if *selected { c.primary } else { c.surface };
+            let bg = node
+                .style
+                .background
+                .as_ref()
+                .and_then(ColorValue::to_color)
+                .map_or(default_bg, |b| composite_over(b, parent_bg));
+            let default_fg = if *selected { best_ink(bg) } else { c.text };
+            (explicit_fg.unwrap_or(default_fg), bg)
+        }
+        Widget::TextInput { .. }
+        | Widget::TextArea { .. }
+        | Widget::NumberInput { .. }
+        | Widget::Select { .. } => {
+            let default_bg = cfg.text_input.background.unwrap_or(c.surface);
+            let bg = node
+                .style
+                .background
+                .as_ref()
+                .and_then(ColorValue::to_color)
+                .map_or(default_bg, |b| composite_over(b, parent_bg));
+            (explicit_fg.unwrap_or(c.text), bg)
+        }
+        Widget::Label { .. }
+        | Widget::RichLabel { .. }
+        | Widget::Checkbox { .. }
+        | Widget::Toggle { .. }
+        | Widget::RadioGroup { .. }
+        | Widget::Tabs { .. }
+        | Widget::Breadcrumb { .. }
+        | Widget::MenuBar { .. }
+        | Widget::Menu { .. }
+        | Widget::Table { .. }
+        | Widget::TreeView { .. }
+        | Widget::ListView { .. }
+        | Widget::ProgressBar { .. }
+        | Widget::Spinner { .. } => (explicit_fg.unwrap_or(c.text), surface_bg),
+        _ => return None,
+    };
+
+    let fg = raw_fg.with_alpha(raw_fg.a * effective_opacity);
+    let (font_size, is_bold) = resolve_font_metrics(node, cfg);
+    // WCAG 2.1 Large Text: >= 18pt (~24px) regular or >= 14pt (~18.66px) bold.
+    let is_large = font_size >= 24.0 || (is_bold && font_size >= 18.66);
+    Some((fg, bg, is_large, has_explicit_fg))
+}
+
+fn find_node_colors_in_tree(
+    project: &Project,
+    root: &WidgetNode,
+    target_id: &str,
+    cfg: &ThemeConfig,
+) -> Option<(Color, Color, bool, bool)> {
+    fn search(
+        project: &Project,
+        node: &WidgetNode,
+        target_id: &str,
+        parent_bg: Color,
+        parent_opacity: f32,
+        cfg: &ThemeConfig,
+    ) -> Option<(Color, Color, bool, bool)> {
+        let opacity = parent_opacity * node.style.opacity.unwrap_or(1.0).clamp(0.0, 1.0);
+        if node.id.0 == target_id {
+            if let Some(pair) = resolve_widget_text_pair(node, parent_bg, opacity, cfg, project) {
+                return Some(pair);
+            }
+            // Fallback for container background edits: inspect theme primary text on this surface.
+            let bg = resolve_node_surface_bg(node, parent_bg, cfg, project);
+            let fg = node
+                .style
+                .text_color
+                .as_ref()
+                .and_then(ColorValue::to_color)
+                .unwrap_or(cfg.colors.text);
+            return Some((fg, bg, false, node.style.text_color.is_some()));
+        }
+        let next_bg = resolve_node_surface_bg(node, parent_bg, cfg, project);
+        for child in &node.children {
+            if let Some(found) = search(project, child, target_id, next_bg, opacity, cfg) {
+                return Some(found);
+            }
+        }
+        for variant in node.states.values() {
+            if let Some(found) = search(project, variant, target_id, parent_bg, parent_opacity, cfg)
+            {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    search(project, root, target_id, cfg.colors.background, 1.0, cfg)
+}
+
+fn resolve_font_metrics(node: &WidgetNode, cfg: &ThemeConfig) -> (f32, bool) {
+    let tier: UiTextTier = node
+        .style
+        .text_tier
+        .map(Into::into)
+        .unwrap_or(UiTextTier::Body);
+    let ts = cfg.type_scale.ramp[tier];
+    let size = node.style.font_size.unwrap_or(ts.size);
+    let bold = match node.style.font_weight {
+        Some(FontWeight::Bold) => true,
+        Some(FontWeight::Normal) => false,
+        None => matches!(
+            tier,
+            UiTextTier::Display | UiTextTier::Title | UiTextTier::Heading | UiTextTier::Subheading
+        ),
+    };
+    (size, bold)
+}
+
+fn extract_widget_text(node: &WidgetNode, repeater: Option<&RepeaterBinding>) -> Option<String> {
+    if let Some(rep) = repeater
+        && let Some(sample) = rep.sample_item(0)
+    {
+        for key in ["text", "label", "placeholder"] {
+            if let Some(expr) = node.bindings.get(key)
+                && let Some(val) = resolve_binding_value(expr, &rep.item_var, sample)
+            {
+                let s = match val {
+                    serde_json::Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
+                if !s.trim().is_empty() {
+                    return Some(s);
+                }
+            }
+        }
+    }
+    match &node.widget {
+        Widget::Label { text }
+        | Widget::RichLabel { text }
+        | Widget::Button { text, .. }
+        | Widget::Badge { text, .. }
+        | Widget::Chip { text, .. } => Some(text.clone()),
+        Widget::Checkbox { label, .. } | Widget::Toggle { label, .. } => Some(label.clone()),
+        Widget::TextInput { value, placeholder }
+        | Widget::TextArea {
+            value, placeholder, ..
+        } => {
+            if !value.trim().is_empty() {
+                Some(value.clone())
+            } else {
+                Some(placeholder.clone())
+            }
+        }
+        Widget::Select {
+            options,
+            selected,
+            placeholder,
+        } => selected
+            .and_then(|i| options.get(i).cloned())
+            .or_else(|| Some(placeholder.clone())),
+        Widget::NumberInput { value, .. } => Some(format!("{value}")),
+        Widget::RadioGroup { options, .. } => options.first().cloned(),
+        Widget::Tabs { labels, .. } | Widget::MenuBar { labels } => labels.first().cloned(),
+        Widget::Breadcrumb { segments, .. } => segments.first().cloned(),
+        Widget::Menu { items, .. }
+        | Widget::TreeView { items, .. }
+        | Widget::ListView { items } => items.first().cloned(),
+        Widget::Table { columns, .. } => columns.first().map(|c| c.header.clone()),
+        Widget::ProgressBar { label, .. } | Widget::Spinner { label, .. } => label.clone(),
+        _ => None,
+    }
+}
+
+fn screen_touch_target_min(project: &Project, screen: &Screen) -> (f32, &'static str) {
+    if !project.artboards.is_empty() {
+        let has_touch_artboard = project.artboards.iter().any(|ab| {
+            let preset_touch = DEVICE_PRESETS.iter().any(|p| {
+                p.name == ab.name
+                    && matches!(p.category, DeviceCategory::Phone | DeviceCategory::Tablet)
+            });
+            preset_touch || ab.show_bezel || ab.width < project.breakpoints.compact
+        });
+        if has_touch_artboard {
+            return (44.0, "phone/tablet");
+        }
+        return (24.0, "desktop");
+    }
+    if screen.width < project.breakpoints.compact {
+        (44.0, "mobile")
+    } else {
+        (24.0, "desktop")
+    }
+}
+
+fn is_interactive_widget(node: &WidgetNode) -> bool {
+    matches!(
+        node.widget,
+        Widget::Button { .. }
+            | Widget::IconButton { .. }
+            | Widget::Checkbox { .. }
+            | Widget::Toggle { .. }
+            | Widget::RadioGroup { .. }
+            | Widget::Slider { .. }
+            | Widget::TextInput { .. }
+            | Widget::TextArea { .. }
+            | Widget::NumberInput { .. }
+            | Widget::ColorPicker
+            | Widget::Select { .. }
+            | Widget::Chip { .. }
+    ) || node.events.contains_key("on_click")
+}
+
+fn explicit_widget_size(node: &WidgetNode) -> Option<(f32, f32)> {
+    let w = match node.style.width {
+        Some(Dimension::Px(v)) if v > 0.0 => Some(v),
+        _ => None,
+    };
+    let h = match node.style.height {
+        Some(Dimension::Px(v)) if v > 0.0 => Some(v),
+        _ => None,
+    };
+    if let Widget::IconButton { size: Some(sz), .. } = node.widget {
+        return Some((w.unwrap_or(sz), h.unwrap_or(sz)));
+    }
+    match (w, h) {
+        (Some(w), Some(h)) => Some((w, h)),
+        (Some(w), None) => Some((w, 32.0)),
+        (None, Some(h)) => Some((48.0, h)),
+        (None, None) => None,
+    }
+}
+
+fn node_has_backdrop_blur(node: &WidgetNode, project: &Project) -> bool {
+    if matches!(node.widget, Widget::Panel { glass: Some(r) } if r > 0.0) {
+        return true;
+    }
+    if let Some(mat_ref) = &node.style.material
+        && let Some(mcfg) = mat_ref.resolve_config(&project.materials, ColorScheme::Light)
+        && mcfg.backdrop.is_some()
+    {
+        return true;
+    }
+    false
+}
+
+fn subtree_has_visible_dismiss(node: &WidgetNode) -> bool {
+    if node.hidden {
+        return false;
+    }
+    if node
+        .events
+        .values()
+        .any(|a| matches!(a, crate::description::EventAction::DismissOverlay))
+    {
+        return true;
+    }
+    node.children.iter().any(subtree_has_visible_dismiss)
+        || node.states.values().any(subtree_has_visible_dismiss)
+}
+
+fn node_display_name(node: &WidgetNode) -> String {
+    if let Some(ref name) = node.name
+        && !name.trim().is_empty()
+    {
+        return name.trim().to_string();
+    }
+    node.widget.type_name().to_string()
+}
+
+fn prettify_icon_name(icon: &str) -> String {
+    let raw = icon.split(':').next_back().unwrap_or(icon);
+    let words: Vec<String> = raw
+        .split(['-', '_', ' '])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut chars = w.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                None => String::new(),
+            }
+        })
+        .collect();
+    if words.is_empty() {
+        "Action".to_string()
+    } else {
+        words.join(" ")
+    }
+}
+
+fn node_target(
+    ctx: &WalkContext<'_>,
+    node: &WidgetNode,
+    node_name: &str,
+    state_name: Option<&str>,
+) -> LintTarget {
+    LintTarget::Node {
+        screen_idx: ctx.screen_idx,
+        screen_name: ctx.screen.name.clone(),
+        node_id: node.id.0.clone(),
+        node_name: node_name.to_string(),
+        state_name: state_name.map(str::to_string),
+    }
+}
+
+fn node_key(screen_idx: usize, node_id: &str, state_name: Option<&str>) -> String {
+    match state_name {
+        Some(s) => format!("{screen_idx}::{node_id}::state:{s}"),
+        None => format!("{screen_idx}::{node_id}"),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_issue(
+    project: &Project,
+    issues: &mut Vec<LintIssue>,
+    rule: LintRuleId,
+    severity: LintSeverity,
+    category: LintCategory,
+    target: LintTarget,
+    target_key: String,
+    summary: String,
+    detail: String,
+    fix: Option<LintFix>,
+) {
+    let id = format!("{}::{target_key}", rule.as_str());
+    let suppressed = project.suppressed_lints.contains(&id);
+    issues.push(LintIssue {
+        id,
+        rule,
+        severity,
+        category,
+        target,
+        summary,
+        detail,
+        fix,
+        suppressed,
+    });
+}
+
+// =============================================================================
+// Unit Tests
+// =============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::description::{
+        Artboard, KeyboardShortcut, MaterialRef, NodeStyle, ScreenPresentation, ShortcutModifier,
+        ToastReaction,
+    };
+    use crate::materials::MaterialPreset;
+
+    #[test]
+    fn unreadable_text_contrast_is_blocking_error_and_fix_resolves_it() {
+        let mut project = Project::new("ContrastTest");
+        project.appearance_mode = AppearanceMode::Single;
+        let bad_label = WidgetNode::new(Widget::Label {
+            text: "Invisible".into(),
+        })
+        .with_name("Faint Label")
+        .with_style(NodeStyle {
+            text_color: Some(ColorValue("#F2F2F2".into())),
+            background: Some(ColorValue("#FFFFFF".into())),
+            ..Default::default()
+        });
+        let bad_id = bad_label.id.0.clone();
+        project.screens[0].root.children.push(bad_label);
+
+        let report = evaluate_project(&project, None);
+        assert!(report.has_blocking_errors());
+        let issue = report
+            .active_issues()
+            .find(|i| i.rule == LintRuleId::TextContrast && i.target.node_id() == Some(&bad_id))
+            .expect("expected contrast error");
+        assert_eq!(issue.severity, LintSeverity::Error);
+
+        let fix = issue.fix.clone().expect("expected one-click fix");
+        assert!(fix.apply(&mut project));
+
+        let after = evaluate_project(&project, None);
+        assert!(
+            !after.has_blocking_errors(),
+            "expected fix to clear contrast error, got: {:?}",
+            after.issues
+        );
+    }
+
+    #[test]
+    fn adaptive_contrast_flags_dark_pole_failure_even_when_light_passes() {
+        let mut project = Project::new("AdaptiveContrast");
+        project.appearance_mode = AppearanceMode::Adaptive;
+        // Dark ink passes on Light background (~16:1) but fails on Dark Obsidian background.
+        let label = WidgetNode::new(Widget::Label {
+            text: "Hardcoded dark ink".into(),
+        })
+        .with_style(NodeStyle {
+            text_color: Some(ColorValue("#1A1A1A".into())),
+            ..Default::default()
+        });
+        let id = label.id.0.clone();
+        project.screens[0].root.children.push(label);
+
+        let report = evaluate_project(&project, None);
+        let issue = report
+            .active_issues()
+            .find(|i| i.rule == LintRuleId::TextContrast && i.target.node_id() == Some(&id))
+            .expect("dark pole contrast failure should be caught");
+        assert!(issue.detail.contains("Dark"), "detail: {}", issue.detail);
+        assert!(matches!(issue.fix, Some(LintFix::ClearTextColor { .. })));
+    }
+
+    #[test]
+    fn artboard_aware_touch_target_uses_44px_for_mobile_and_24px_for_desktop() {
+        let mut project = Project::new("TouchTargets");
+        let btn = WidgetNode::new(Widget::Button {
+            text: "OK".into(),
+            variant: ButtonVariant::Primary,
+            icon: None,
+        })
+        .with_style(NodeStyle {
+            width: Some(Dimension::Px(32.0)),
+            height: Some(Dimension::Px(32.0)),
+            ..Default::default()
+        });
+        let btn_id = btn.id.0.clone();
+        project.screens[0].root.children.push(btn);
+
+        // Desktop artboard (880x620): 32x32 passes 24px threshold.
+        project.screens[0].width = 880.0;
+        let desktop_report = evaluate_project(&project, None);
+        assert!(
+            !desktop_report
+                .active_issues()
+                .any(|i| i.rule == LintRuleId::TouchTargetTooSmall)
+        );
+
+        // Add a phone artboard: 32x32 fails 44px threshold.
+        project.artboards.push(Artboard::from_preset(
+            DEVICE_PRESETS
+                .iter()
+                .find(|p| p.category == DeviceCategory::Phone)
+                .unwrap(),
+        ));
+        let mobile_report = evaluate_project(&project, None);
+        let issue = mobile_report
+            .active_issues()
+            .find(|i| {
+                i.rule == LintRuleId::TouchTargetTooSmall && i.target.node_id() == Some(&btn_id)
+            })
+            .expect("32x32 button should fail 44px phone touch target");
+        let fix = issue.fix.clone().expect("touch target fix");
+        assert!(fix.apply(&mut project));
+
+        let fixed_report = evaluate_project(&project, None);
+        assert!(
+            !fixed_report
+                .active_issues()
+                .any(|i| i.rule == LintRuleId::TouchTargetTooSmall)
+        );
+    }
+
+    #[test]
+    fn state_subtree_issues_are_flagged_with_state_name() {
+        let mut project = Project::new("StatesLint");
+        project.appearance_mode = AppearanceMode::Single;
+        let mut host = WidgetNode::new(Widget::Panel { glass: None }).with_name("Card");
+        let error_label = WidgetNode::new(Widget::Label {
+            text: "Broken error state".into(),
+        })
+        .with_style(NodeStyle {
+            text_color: Some(ColorValue("#F0F0F0".into())),
+            background: Some(ColorValue("#FFFFFF".into())),
+            ..Default::default()
+        });
+        host.states.insert("error".into(), error_label);
+        project.screens[0].root.children.push(host);
+
+        let report = evaluate_project(&project, None);
+        let issue = report
+            .active_issues()
+            .find(|i| i.rule == LintRuleId::TextContrast)
+            .expect("error state contrast violation should be flagged");
+        match &issue.target {
+            LintTarget::Node { state_name, .. } => {
+                assert_eq!(state_name.as_deref(), Some("error"));
+            }
+            other => panic!("expected Node target, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn repeater_lints_once_using_sample_data() {
+        let mut project = Project::new("RepeaterLint");
+        project.appearance_mode = AppearanceMode::Single;
+        let mut list = WidgetNode::new(Widget::VStack { gap: Some(8.0) });
+        list.repeater = Some(RepeaterBinding {
+            collection: "state.items".into(),
+            item_var: "item".into(),
+            key: None,
+            sample_data: Some(vec![
+                serde_json::json!({ "title": "Bound Sample Text" }),
+                serde_json::json!({ "title": "Second Item" }),
+            ]),
+            sample_count: 5,
+        });
+        let mut item_label =
+            WidgetNode::new(Widget::Label { text: "".into() }).with_style(NodeStyle {
+                text_color: Some(ColorValue("#F2F2F2".into())),
+                background: Some(ColorValue("#FFFFFF".into())),
+                ..Default::default()
+            });
+        item_label
+            .bindings
+            .insert("text".into(), "item.title".into());
+        list.children.push(item_label);
+        project.screens[0].root.children.push(list);
+
+        let report = evaluate_project(&project, None);
+        let contrast_issues: Vec<_> = report
+            .active_issues()
+            .filter(|i| i.rule == LintRuleId::TextContrast)
+            .collect();
+        // Evaluated once against the template using sample_data[0], not 5× per instance.
+        assert_eq!(contrast_issues.len(), 1);
+    }
+
+    #[test]
+    fn icon_button_tooltip_unvalidated_input_material_stack_and_overlay_dismiss_lints() {
+        let mut project = Project::new("CrossSectionLints");
+        project.appearance_mode = AppearanceMode::Single;
+
+        // IconButton without tooltip (§1.20)
+        let icon_btn = WidgetNode::new(Widget::IconButton {
+            icon: "lucide:trash-2".into(),
+            label: "Delete Item".into(),
+            size: Some(32.0),
+        });
+        // Unvalidated email input (§1.21)
+        let email_input = WidgetNode::new(Widget::TextInput {
+            placeholder: "Enter your email".into(),
+            value: String::new(),
+        })
+        .with_name("Email Field");
+        // Nested backdrop blur (§1.15)
+        let inner_glass = WidgetNode::new(Widget::Panel { glass: Some(12.0) }).with_name("Inner");
+        let outer_glass = WidgetNode::new(Widget::Panel { glass: None })
+            .with_name("Outer")
+            .with_style(NodeStyle {
+                material: Some(MaterialRef::Preset(MaterialPreset::SmokedGlass)),
+                ..Default::default()
+            })
+            .with_child(inner_glass);
+
+        project.screens[0].root.children = vec![icon_btn, email_input, outer_glass];
+
+        // Undismissable overlay (§1.14)
+        let mut overlay = Screen::new("Locked Modal");
+        overlay.presentation = ScreenPresentation::Modal {
+            max_width: None,
+            max_height: None,
+        };
+        overlay.dismiss_on_backdrop = Some(false);
+        project.screens.push(overlay);
+
+        // Duplicate shortcut (§1.19) + orphaned toast (§1.17)
+        project.keyboard_shortcuts.push(KeyboardShortcut::new(
+            "s",
+            vec![ShortcutModifier::Cmd],
+            "SaveA",
+        ));
+        project.keyboard_shortcuts.push(KeyboardShortcut::new(
+            "s",
+            vec![ShortcutModifier::Cmd],
+            "SaveB",
+        ));
+        project
+            .toast_reactions
+            .insert("GhostEvent".into(), ToastReaction::new("Saved"));
+
+        let report = evaluate_project(&project, None);
+        let rules: Vec<LintRuleId> = report.active_issues().map(|i| i.rule).collect();
+        assert!(rules.contains(&LintRuleId::IconButtonMissingTooltip));
+        assert!(rules.contains(&LintRuleId::UnvalidatedRequiredInput));
+        assert!(rules.contains(&LintRuleId::ExpensiveMaterialStack));
+        assert!(rules.contains(&LintRuleId::OverlayNoDismissPath));
+        assert!(rules.contains(&LintRuleId::DuplicateShortcut));
+        assert!(rules.contains(&LintRuleId::OrphanedToastReaction));
+
+        // Suppression hides an issue and tracks suppressed_count.
+        let tip_id = report
+            .active_issues()
+            .find(|i| i.rule == LintRuleId::IconButtonMissingTooltip)
+            .unwrap()
+            .id
+            .clone();
+        project.suppressed_lints.insert(tip_id);
+        let after_suppress = evaluate_project(&project, None);
+        assert_eq!(after_suppress.suppressed_count(), 1);
+        assert!(
+            !after_suppress
+                .active_issues()
+                .any(|i| i.rule == LintRuleId::IconButtonMissingTooltip)
+        );
+    }
+
+    #[test]
+    fn overlapping_siblings_detected_from_layout_geometry() {
+        let mut project = Project::new("OverlapTest");
+        let a = WidgetNode::new(Widget::Label { text: "A".into() }).with_name("A");
+        let b = WidgetNode::new(Widget::Label { text: "B".into() }).with_name("B");
+        let a_id = a.id.0.clone();
+        let b_id = b.id.0.clone();
+        project.screens[0].root.children = vec![a, b];
+
+        let mut bounds = HashMap::new();
+        bounds.insert(
+            a_id,
+            Rect {
+                x: 10.0,
+                y: 10.0,
+                width: 100.0,
+                height: 40.0,
+            },
+        );
+        bounds.insert(
+            b_id,
+            Rect {
+                x: 50.0,
+                y: 20.0,
+                width: 100.0,
+                height: 40.0,
+            },
+        );
+
+        let report = evaluate_project(
+            &project,
+            Some(LayoutGeometry {
+                active_screen: 0,
+                design_bounds: &bounds,
+            }),
+        );
+        assert!(
+            report
+                .active_issues()
+                .any(|i| i.rule == LintRuleId::OverlappingWidgets)
+        );
+    }
+
+    #[test]
+    fn sample_project_has_no_blocking_lint_errors() {
+        let project = crate::workspace::sample_project();
+        let report = evaluate_project(&project, None);
+        assert!(
+            !report.has_blocking_errors(),
+            "shipped Taskflow sample should have 0 blocking lint errors, found: {:?}",
+            report
+                .active_issues()
+                .filter(|i| i.severity == LintSeverity::Error)
+                .collect::<Vec<_>>()
+        );
+    }
+}
