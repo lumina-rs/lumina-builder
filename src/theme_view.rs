@@ -397,7 +397,7 @@ pub struct ThemeViewState {
 
     // Pane layout & scroll controllers
     left_width: Signal<f32>,
-    inner_ratio: Signal<f32>,
+    right_width: Signal<f32>,
     diff_ratio: Signal<f32>,
     curtain_ratio: Signal<f32>,
     source_drawer_ratio: Signal<f32>,
@@ -475,7 +475,7 @@ impl ThemeViewState {
             settings_revision,
             on_edit_material: None,
             left_width: Signal::new(230.0),
-            inner_ratio: Signal::new(0.67),
+            right_width: Signal::new(340.0),
             diff_ratio: Signal::new(0.5),
             curtain_ratio: Signal::new(0.5),
             source_drawer_ratio: Signal::new(0.68),
@@ -1270,30 +1270,25 @@ impl ThemeViewState {
             active_pole,
         );
 
-        let center_or_inner = if show_right {
-            let right_pane =
-                self.build_right_pane(&project, &doc, &resolved, &audit, is_paired, active_pole);
-            split_view(center_stage, right_pane)
-                .ratio(&self.inner_ratio)
-                .min_first(320.0)
-                .min_second(280.0)
-                .max_second(420.0)
-                .build()
-        } else {
-            center_stage
-        };
+        let left_pane = self.build_left_pane(&project, &doc, is_custom, is_paired, active_pole);
+        let right_pane =
+            self.build_right_pane(&project, &doc, &resolved, &audit, is_paired, active_pole);
 
-        let workspace_body = if show_left {
-            let left_pane = self.build_left_pane(&project, &doc, is_custom, is_paired, active_pole);
-            split_view(left_pane, center_or_inner)
-                .first_size(&self.left_width)
-                .min_first(190.0)
-                .max_first(290.0)
-                .min_second(420.0)
-                .build()
-        } else {
-            center_or_inner
-        };
+        let inner_split = split_view(center_stage, right_pane)
+            .second_size(&self.right_width)
+            .second_collapsed(!show_right)
+            .min_first(320.0)
+            .min_second(280.0)
+            .max_second(420.0)
+            .build();
+
+        let workspace_body = split_view(left_pane, inner_split)
+            .first_size(&self.left_width)
+            .first_collapsed(!show_left)
+            .min_first(190.0)
+            .max_first(290.0)
+            .min_second(420.0)
+            .build();
 
         let ctx_registration = self.build_context_menu_registration();
 
@@ -6177,9 +6172,16 @@ mod tests {
             .child(st.build());
         let mut tree = lumina::ViewTree::new(root).expect("view tree");
         tree.compute_layout(1280.0, 800.0).expect("layout");
+        let left_slot_key = format!("__split_first_px_{:?}", st.left_width.id());
+        let (left_slot_id, left_slot) = tree.view_by_key(&left_slot_key).expect("left split slot");
+        assert_eq!(
+            left_slot.width, 0.0,
+            "left pane slot should collapse to 0px when hidden, got {}",
+            left_slot.width
+        );
         assert!(
-            tree.find_view_by_key("theme-left-pane").is_none(),
-            "left pane should be unmounted when collapsed"
+            tree.get_style(left_slot_id).expect("left slot style").inert,
+            "collapsed left pane slot should be inert"
         );
         let stage = tree
             .get_bounds(tree.find_view_by_key("theme-stage-area").expect("stage"))
@@ -6639,6 +6641,193 @@ mod tests {
                 .height,
             0.0
         );
+    }
+
+    #[test]
+    fn collapsing_and_expanding_sidebars_animates_specimen_canvas_reciprocally() {
+        use lumina::InteractionContext;
+
+        struct ApproxText;
+        impl lumina::TextMeasurer for ApproxText {
+            fn measure_text(
+                &mut self,
+                text: &str,
+                font_size: f32,
+                line_height: f32,
+                _max_width: Option<f32>,
+                _font_weight: Option<u16>,
+                _font_family: Option<&str>,
+            ) -> (f32, f32) {
+                (
+                    text.len() as f32 * font_size * 0.5,
+                    line_height.max(font_size),
+                )
+            }
+        }
+
+        let st = test_state();
+        let build_root = || {
+            lumina_ui::reset_build_ids();
+            View::new()
+                .style(Style::new().size(1280.0, 800.0).column())
+                .child(st.build())
+        };
+
+        let mut ctx = InteractionContext::new();
+        let mut tree = lumina::ViewTree::new(build_root()).expect("tree");
+        let dt = 1.0 / 60.0;
+        ctx.layout_frame(&mut tree, 1280.0, 800.0, dt, &mut ApproxText)
+            .expect("initial");
+
+        let stage_bounds = |tree: &lumina::ViewTree| {
+            tree.get_bounds(tree.find_view_by_key("theme-stage-area").expect("stage"))
+                .expect("stage bounds")
+        };
+        let right_bounds = |tree: &lumina::ViewTree| {
+            tree.get_bounds(tree.find_view_by_key("theme-right-pane").expect("right"))
+                .expect("right bounds")
+        };
+        let left_bounds = |tree: &lumina::ViewTree| {
+            tree.get_bounds(tree.find_view_by_key("theme-left-pane").expect("left"))
+                .expect("left bounds")
+        };
+
+        let open_stage = stage_bounds(&tree);
+        let open_right = right_bounds(&tree);
+        let open_left = left_bounds(&tree);
+
+        // 1. Collapse left "Theme" sidebar: specimen canvas slides left and
+        // widens monotonically while right inspector stays stationary.
+        st.toggle_left_pane();
+        tree.set_root(build_root()).expect("collapse left");
+        let mut left_exit_w = Vec::new();
+        let mut left_exit_x = Vec::new();
+        loop {
+            ctx.layout_frame(&mut tree, 1280.0, 800.0, dt, &mut ApproxText)
+                .expect("left exit step");
+            let s = stage_bounds(&tree);
+            let r = right_bounds(&tree);
+            assert!(
+                (r.x - open_right.x).abs() <= 1.0 && (r.width - open_right.width).abs() <= 1.0,
+                "right inspector must stay steady during left collapse: {r:?} vs {open_right:?}"
+            );
+            left_exit_w.push(s.width);
+            left_exit_x.push(s.x);
+            if !tree.has_animating_sizes() {
+                break;
+            }
+            assert!(left_exit_w.len() < 300, "left collapse never settled");
+        }
+        let closed_left_stage = stage_bounds(&tree);
+        assert!(
+            left_exit_w.len() > 5,
+            "left collapse must animate over frames"
+        );
+        assert_eq!(closed_left_stage.x, 0.0);
+        assert!(
+            left_exit_w.windows(2).all(|w| w[1] >= w[0]),
+            "specimen canvas must widen monotonically on left collapse: {left_exit_w:?}"
+        );
+        assert!(
+            left_exit_x.windows(2).all(|x| x[1] <= x[0]),
+            "specimen canvas x must move left monotonically on collapse: {left_exit_x:?}"
+        );
+
+        // 2. Re-open left sidebar: enter trajectory must mirror exit.
+        st.toggle_left_pane();
+        tree.set_root(build_root()).expect("expand left");
+        let mut left_enter_w = Vec::new();
+        let mut left_enter_x = Vec::new();
+        loop {
+            ctx.layout_frame(&mut tree, 1280.0, 800.0, dt, &mut ApproxText)
+                .expect("left enter step");
+            let s = stage_bounds(&tree);
+            let r = right_bounds(&tree);
+            assert!(
+                (r.x - open_right.x).abs() <= 1.0 && (r.width - open_right.width).abs() <= 1.0,
+                "right inspector must stay steady during left expand: {r:?} vs {open_right:?}"
+            );
+            left_enter_w.push(s.width);
+            left_enter_x.push(s.x);
+            if !tree.has_animating_sizes() {
+                break;
+            }
+            assert!(left_enter_w.len() < 300, "left expand never settled");
+        }
+        assert_eq!(
+            left_exit_w.len(),
+            left_enter_w.len(),
+            "left collapse ({}) and expand ({}) must take the same frame count",
+            left_exit_w.len(),
+            left_enter_w.len()
+        );
+        let lw_sum = open_stage.width + closed_left_stage.width;
+        let lx_sum = open_stage.x + closed_left_stage.x;
+        for (i, ((ew, nw), (ex, nx))) in left_exit_w
+            .iter()
+            .zip(left_enter_w.iter())
+            .zip(left_exit_x.iter().zip(left_enter_x.iter()))
+            .enumerate()
+        {
+            assert!(
+                ((ew + nw) - lw_sum).abs() <= 2.0,
+                "frame {i}: specimen width not reciprocal: exit={ew}, enter={nw}, sum={lw_sum}"
+            );
+            assert!(
+                ((ex + nx) - lx_sum).abs() <= 2.0,
+                "frame {i}: specimen x not reciprocal: exit={ex}, enter={nx}, sum={lx_sum}"
+            );
+        }
+
+        // 3. Collapse and re-open right sidebar: reciprocal rightward expansion,
+        // left sidebar stays stationary.
+        st.toggle_right_pane();
+        tree.set_root(build_root()).expect("collapse right");
+        let mut right_exit_w = Vec::new();
+        loop {
+            ctx.layout_frame(&mut tree, 1280.0, 800.0, dt, &mut ApproxText)
+                .expect("right exit step");
+            let s = stage_bounds(&tree);
+            let l = left_bounds(&tree);
+            assert!(
+                (l.x - open_left.x).abs() <= 1.0 && (l.width - open_left.width).abs() <= 1.0,
+                "left sidebar must stay steady during right collapse: {l:?} vs {open_left:?}"
+            );
+            assert!((s.x - open_stage.x).abs() <= 1.0);
+            right_exit_w.push(s.width);
+            if !tree.has_animating_sizes() {
+                break;
+            }
+            assert!(right_exit_w.len() < 300, "right collapse never settled");
+        }
+        let closed_right_w = *right_exit_w.last().unwrap();
+        assert!(right_exit_w.len() > 5);
+        assert!(right_exit_w.windows(2).all(|w| w[1] >= w[0]));
+
+        st.toggle_right_pane();
+        tree.set_root(build_root()).expect("expand right");
+        let mut right_enter_w = Vec::new();
+        loop {
+            ctx.layout_frame(&mut tree, 1280.0, 800.0, dt, &mut ApproxText)
+                .expect("right enter step");
+            let s = stage_bounds(&tree);
+            let l = left_bounds(&tree);
+            assert!((l.x - open_left.x).abs() <= 1.0 && (l.width - open_left.width).abs() <= 1.0);
+            assert!((s.x - open_stage.x).abs() <= 1.0);
+            right_enter_w.push(s.width);
+            if !tree.has_animating_sizes() {
+                break;
+            }
+            assert!(right_enter_w.len() < 300, "right expand never settled");
+        }
+        assert_eq!(right_exit_w.len(), right_enter_w.len());
+        let rw_sum = open_stage.width + closed_right_w;
+        for (i, (ew, nw)) in right_exit_w.iter().zip(right_enter_w.iter()).enumerate() {
+            assert!(
+                ((ew + nw) - rw_sum).abs() <= 2.0,
+                "frame {i}: right toggle specimen width not reciprocal: exit={ew}, enter={nw}, sum={rw_sum}"
+            );
+        }
     }
 
     #[test]
