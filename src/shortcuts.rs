@@ -164,6 +164,10 @@ pub fn design_lint() -> Shortcut {
     primary_shift(Key::L)
 }
 
+pub fn lint_badges() -> Shortcut {
+    Shortcut::new(Modifier::Shift, Key::L)
+}
+
 // ── Alignment ───────────────────────────────────────────────────────────
 
 pub fn align_left() -> Shortcut {

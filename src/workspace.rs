@@ -2191,6 +2191,27 @@ impl Workspace {
             canvas.last_design_bounds.clone(),
             canvas.layout_bounds_revision.clone(),
         )
+        .with_badges_toggle(
+            canvas.lint_badges_visible.clone(),
+            keyboard_directory.actions.clone(),
+            {
+                let badges_sig = canvas.lint_badges_visible.clone();
+                let shared_settings = prefs.shared_settings();
+                let settings_rev = prefs.settings_revision();
+                move || {
+                    let next = !badges_sig.get_untracked();
+                    badges_sig.set(next);
+                    {
+                        let mut settings = shared_settings.borrow_mut();
+                        settings.editor.lint_badges_visible = next;
+                        if let Err(e) = settings.save() {
+                            eprintln!("Failed to save preferences: {e}");
+                        }
+                    }
+                    settings_rev.update(|r| *r = r.wrapping_add(1));
+                }
+            },
+        )
         .with_on_reveal({
             let project = project.clone();
             let active_screen = active_screen.clone();
@@ -4022,6 +4043,7 @@ impl Workspace {
                     } else {
                         "Show Canvas Lint Badges"
                     })
+                    .shortcut_opt(actions.shortcut(keybindings::VIEW_LINT_BADGES))
                     .disabled(not_screens)
                     .action({
                         let ws_badges = self.clone();

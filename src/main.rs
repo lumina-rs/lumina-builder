@@ -704,6 +704,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         })
+        .action(keybindings::spec_for(keybindings::VIEW_LINT_BADGES), {
+            let ws = ws.clone();
+            move || {
+                if !ws.has_open_modal()
+                    && ws.mode.get_untracked() == crate::materials_view::WorkspaceMode::Screens
+                    && !ws.preview.active.get_untracked()
+                {
+                    ws.toggle_lint_badges();
+                }
+            }
+        })
         // ── Escape (global — fires even when a text input has focus) ──
         // Priority: keybinding capture > inspector shortcut record > search palette >
         // live preview > screen rename > tree panel rename > focus overlay >

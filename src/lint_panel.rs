@@ -14,12 +14,13 @@ use lumina::{
     StyleOverride, View,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
+use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::{Space, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     ButtonVariant, ControlSize, ScrollController, ToastHost, ToastVariant, button, scroll_view,
     toast,
 };
-use lumina_ui::{Radius, StyledText};
+use lumina_ui::{ActionRegistry, Radius, StyledText};
 
 use crate::description::Project;
 use crate::design_lint::{
@@ -57,6 +58,12 @@ pub struct LintPanelState {
     pub scroll: ScrollController,
     /// Navigation callback ("Show me").
     on_reveal: Option<RevealLintTarget>,
+    /// Live visibility of on-canvas lint badges (shared with CanvasState/Preferences).
+    badges_visible: Signal<bool>,
+    /// Shared action registry for displaying the live `Shift+L` shortcut in tooltips.
+    actions: ActionRegistry,
+    /// Callback invoked when the user clicks the header `Canvas Badges` toggle pill.
+    on_toggle_badges: Option<Rc<dyn Fn()>>,
 }
 
 impl LintPanelState {
@@ -83,12 +90,29 @@ impl LintPanelState {
             show_suppressed: Signal::new(false),
             scroll: ScrollController::new(0.0, 0.0).key_prefix("lint-panel"),
             on_reveal: None,
+            badges_visible: Signal::new(true),
+            actions: crate::keybindings::default_registry(),
+            on_toggle_badges: None,
         }
     }
 
     /// Connects "Show me" clicks to workspace navigation.
     pub fn with_on_reveal(mut self, f: impl Fn(&LintTarget) + 'static) -> Self {
         self.on_reveal = Some(Rc::new(f));
+        self
+    }
+
+    /// Connects the header `Canvas Badges` toggle pill to the live visibility
+    /// signal, action registry (for shortcut tooltips), and persisted toggle callback.
+    pub fn with_badges_toggle(
+        mut self,
+        badges_visible: Signal<bool>,
+        actions: ActionRegistry,
+        on_toggle: impl Fn() + 'static,
+    ) -> Self {
+        self.badges_visible = badges_visible;
+        self.actions = actions;
+        self.on_toggle_badges = Some(Rc::new(on_toggle));
         self
     }
 
@@ -312,6 +336,99 @@ impl LintPanelState {
         }
 
         header_items.push(spacer().into());
+
+        // Direct toggle for on-canvas lint badges right where lint issues are reviewed.
+        let badges_on = self.badges_visible.get();
+        let badges_bg = if badges_on {
+            tc.primary.with_alpha(0.16)
+        } else {
+            tc.surface_elevated
+        };
+        let badges_border = if badges_on {
+            tc.primary.with_alpha(0.45)
+        } else {
+            tc.border.with_alpha(0.5)
+        };
+        let badges_fg = if badges_on {
+            tc.primary
+        } else {
+            tc.text_secondary
+        };
+        let badges_tip = crate::keybindings::tooltip_with_shortcut(
+            if badges_on {
+                "Hide canvas lint badges"
+            } else {
+                "Show canvas lint badges"
+            },
+            &self.actions,
+            crate::keybindings::VIEW_LINT_BADGES,
+        );
+        let badges_dot = View::new().style(
+            Style::new()
+                .size(6.0, 6.0)
+                .corner_radius(Radius::Full)
+                .background(if badges_on {
+                    tc.primary
+                } else {
+                    tc.text_tertiary
+                })
+                .flex_shrink(0.0)
+                .pointer_events(false),
+        );
+        let badges_pill = View::new()
+            .key("lint-badges-toggle")
+            .role(Role::Button)
+            .label(&badges_tip)
+            .style(
+                Style::new()
+                    .padding_vh(Space::Px(2.0), Space::Px(8.0))
+                    .background(badges_bg)
+                    .border(1.0, badges_border)
+                    .corner_radius(Radius::Sm)
+                    .cursor(CursorStyle::Pointer)
+                    .flex_shrink(0.0),
+            )
+            .hover_style(StyleOverride::new().background(if badges_on {
+                tc.primary.with_alpha(0.22)
+            } else {
+                tc.hover_overlay
+            }))
+            .child(
+                hstack([
+                    badges_dot,
+                    label(if badges_on {
+                        "Canvas Badges"
+                    } else {
+                        "Badges Off"
+                    })
+                    .typography(caption)
+                    .color(badges_fg)
+                    .build()
+                    .with_style(|s| s.pointer_events(false)),
+                ])
+                .gap(Space::Px(5.0))
+                .align(AlignItems::Center)
+                .build()
+                .with_style(|s| s.pointer_events(false)),
+            )
+            .on_click({
+                let vis = self.badges_visible.clone();
+                let on_toggle = self.on_toggle_badges.clone();
+                move || {
+                    if let Some(ref cb) = on_toggle {
+                        cb();
+                    } else {
+                        vis.update(|v| *v = !*v);
+                    }
+                }
+            });
+        header_items.push(
+            Tooltip::new(badges_tip)
+                .trigger(badges_pill)
+                .build()
+                .key("lint-badges-toggle")
+                .with_style(|s| s.flex_shrink(0.0)),
+        );
 
         if suppressed_count > 0 || show_suppressed {
             let sup_sig = self.show_suppressed.clone();
@@ -739,6 +856,20 @@ mod tests {
         assert!(
             div.y >= header.y + header.height - 0.5,
             "divider overlaps header: header={header:?}, div={div:?}"
+        );
+        let badges_toggle = tree
+            .get_rendered_bounds(
+                tree.find_view_by_key("lint-badges-toggle")
+                    .expect("canvas badges toggle pill"),
+            )
+            .expect("badges toggle bounds");
+        assert!(
+            badges_toggle.width >= 20.0 && badges_toggle.height >= 10.0,
+            "canvas badges toggle pill collapsed: {badges_toggle:?}"
+        );
+        assert!(
+            badges_toggle.x + badges_toggle.width <= header.x + header.width + 0.5,
+            "canvas badges toggle overflowed header: pill={badges_toggle:?}, header={header:?}"
         );
         assert!(
             scroll.y >= div.y + div.height - 0.5,

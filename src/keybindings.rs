@@ -52,6 +52,7 @@ pub const VIEW_CYCLE_ARTBOARD_PRESET: ActionId = ActionId("view.cycle_artboard_p
 pub const VIEW_FLIP_ARTBOARD_ORIENTATION: ActionId = ActionId("view.flip_artboard_orientation");
 pub const VIEW_FOCUS_OVERLAY: ActionId = ActionId("view.focus_overlay");
 pub const VIEW_DESIGN_LINT: ActionId = ActionId("view.design_lint");
+pub const VIEW_LINT_BADGES: ActionId = ActionId("view.lint_badges");
 
 pub const ALIGN_LEFT: ActionId = ActionId("alignment.left");
 pub const ALIGN_RIGHT: ActionId = ActionId("alignment.right");
@@ -170,6 +171,9 @@ pub fn spec_for(id: ActionId) -> ActionSpec {
         "view.design_lint" => ActionSpec::new(VIEW_DESIGN_LINT, "Design Lint panel")
             .category("View")
             .default_shortcut(shortcuts::design_lint()),
+        "view.lint_badges" => ActionSpec::new(VIEW_LINT_BADGES, "Canvas lint badges")
+            .category("View")
+            .default_shortcut(shortcuts::lint_badges()),
 
         "alignment.left" => ActionSpec::new(ALIGN_LEFT, "Align left")
             .category("Alignment")
@@ -238,6 +242,7 @@ pub const ALL_ACTION_IDS: &[ActionId] = &[
     VIEW_FLIP_ARTBOARD_ORIENTATION,
     VIEW_FOCUS_OVERLAY,
     VIEW_DESIGN_LINT,
+    VIEW_LINT_BADGES,
     ALIGN_LEFT,
     ALIGN_RIGHT,
     ALIGN_TOP,

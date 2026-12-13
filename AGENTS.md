@@ -124,7 +124,7 @@ Builder-specific invariants:
 - **Undo/redo & restore integrity:** Restoring a snapshot or undoing/redoing must clamp `active_screen` to the restored screen list, resync `app_theme_idx` with the restored project theme, and preserve the unsaved-changes (`dirty`) baseline when restoring from Version History.
 - **Single shared settings cell:** Preferences, Welcome, and Workspace must share one `Rc<RefCell<Settings>>` + `settings_revision` signal so mutations (recent projects, accent, default save dir) stay consistent without reloading stale copies.
 - **Reactive top-level chrome:** Wrap menu bars and status indicators in `component("...", ...)` reading undo/selection/zoom signals so enabled states stay live.
-- **Headless layout tests:** Every modal or panel layout change should include a headless `ViewTree::compute_layout` test verifying non-collapsed 1px separators, non-overlapping header/scroller/footer regions, and aligned column headers.
+- **Headless layout tests:** Every modal or panel layout change must include a headless `ViewTree::compute_layout` test verifying non-collapsed 1px separators, non-overlapping header/scroller/footer regions, and aligned column headers. Whenever you add a conditional banner, warning/error card, or extra tab/row inside a fixed-size modal or panel, the test **must enable that branch alongside worst-case siblings** (not just an empty default project) and assert that the primary scrollable viewport retains a usable minimum height.
 - **No non-functional UI:** Don't render placeholder controls or disabled stubs for unimplemented features. Keep TODOs in code comments.
 
 ## Code Standards
@@ -151,7 +151,10 @@ If the correct solution requires something `lumina` or `lumina-ui` doesn't have 
 
 ## Visual Verification with MCP Server
 
-An MCP server is available in `lumina-devtools` (`<workspace>/lumina-devtools`) that enables AI agents to visually verify the builder UI. **When creating or modifying UI, use the MCP server to confirm it renders and behaves correctly.**
+An MCP server is available in `lumina-devtools` (`<workspace>/lumina-devtools`) that enables AI agents to visually verify the builder UI. **When creating or modifying UI, use the MCP server to confirm it renders and behaves correctly:**
+
+1. **Cover every touched UI surface:** Before committing or merging, list every UI surface modified in `git diff` — main canvas, sidebars/inspector, bottom drawers, menus, **and every modal/dialog/overlay** — and visually screenshot **each one** via `lumina` MCP. Do not mark visual verification complete if a modified modal or drawer was never opened.
+2. **Test the populated / stressed state, not just empty defaults:** Open each modified surface with the newly added branch actually visible (e.g. warnings/errors active, custom adaptive themes loaded, drawer expanded, menu open) so layout crushes, wrapping, and clipping are caught before shipping.
 
 ### Setup
 
