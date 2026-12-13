@@ -521,12 +521,12 @@ fn build_dialog(
         }
     }
 
-    let body_view = vstack(body_items).gap(Space::Md).build().with_style(|s| {
+    let body_view = vstack(body_items).gap(Space::Sm).build().with_style(|s| {
         s.width_percent(100.0)
             .flex_grow(1.0)
             .min_height(0.0)
             .overflow(Overflow::Hidden)
-            .padding_vh(Space::Px(14.0), Space::Px(20.0))
+            .padding_vh(Space::Px(12.0), Space::Px(20.0))
     });
 
     // ── Footer ──────────────────────────────────────────────────────────
@@ -544,8 +544,8 @@ fn build_dialog(
     .build();
 
     let visible_close = state.visible.clone();
-    let base_w = 740.0_f32.min(860.0 / density);
-    let base_h = 540.0_f32.min(620.0 / density);
+    let base_w = 780.0_f32.min(900.0 / density);
+    let base_h = 640.0_f32.min(740.0 / density);
 
     #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
     let mut shell = dialog_shell("Export Crate", body_view)
@@ -733,6 +733,7 @@ fn build_lint_gate_card(
             .typography(small)
             .color(tone)
             .weight(FontWeight::SemiBold)
+            .truncate()
             .build()
             .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
         open_btn,
@@ -742,17 +743,30 @@ fn build_lint_gate_card(
     .build()
     .with_style(|s| s.width_percent(100.0));
 
+    // Keep non-blocking warnings to a single compact bar so the code preview
+    // keeps plenty of room; show up to 2 blocking error lines when export is
+    // gated so the user can see why without opening the lint drawer first.
+    if !is_blocking {
+        return View::new()
+            .key("export-lint-gate")
+            .style(
+                Style::new()
+                    .width_percent(100.0)
+                    .padding_vh(Space::Px(4.0), Space::Px(10.0))
+                    .background(tone.with_alpha(0.10))
+                    .border(1.0, tone.with_alpha(0.45))
+                    .corner_radius(Radius::Px(6.0))
+                    .flex_shrink(0.0),
+            )
+            .child(header);
+    }
+
     let mut rows = vec![header];
-    let target_sev = if is_blocking {
-        crate::design_lint::LintSeverity::Error
-    } else {
-        crate::design_lint::LintSeverity::Warning
-    };
     let listed: Vec<_> = report
         .active_issues()
-        .filter(|i| i.severity == target_sev)
+        .filter(|i| i.severity == crate::design_lint::LintSeverity::Error)
         .collect();
-    for issue in listed.iter().take(3) {
+    for issue in listed.iter().take(2) {
         rows.push(
             label(format!(
                 "\u{2022} {} \u{2014} {}",
@@ -766,17 +780,9 @@ fn build_lint_gate_card(
             .with_style(|s| s.width_percent(100.0).min_width(0.0)),
         );
     }
-    if listed.len() > 3 {
+    if listed.len() > 2 {
         rows.push(
-            label(format!("\u{2026} and {} more", listed.len() - 3))
-                .typography(small)
-                .color(tc.text_tertiary)
-                .build(),
-        );
-    }
-    if !is_blocking {
-        rows.push(
-            label("Warnings do not block export and are recorded in .lumina-export-manifest.json.")
+            label(format!("\u{2026} and {} more", listed.len() - 2))
                 .typography(small)
                 .color(tc.text_tertiary)
                 .build(),
@@ -789,7 +795,7 @@ fn build_lint_gate_card(
         .key("export-lint-gate")
         .with_style(|s| {
             s.width_percent(100.0)
-                .padding_vh(Space::Px(8.0), Space::Px(10.0))
+                .padding_vh(Space::Px(6.0), Space::Px(10.0))
                 .background(tone.with_alpha(0.10))
                 .border(1.0, tone.with_alpha(0.45))
                 .corner_radius(Radius::Px(6.0))
@@ -879,7 +885,7 @@ fn build_report_banner(
                 .build(),
         );
     }
-    for change in report.changes.iter().take(4) {
+    for change in report.changes.iter().take(2) {
         let color = if change.needs_action() {
             tc.warning
         } else {
@@ -889,12 +895,14 @@ fn build_report_banner(
             label(format!("\u{2022} {}", change.message()))
                 .typography(small)
                 .color(color)
-                .build(),
+                .truncate()
+                .build()
+                .with_style(|s| s.width_percent(100.0).min_width(0.0)),
         );
     }
-    if report.changes.len() > 4 {
+    if report.changes.len() > 2 {
         rows.push(
-            label(format!("… and {} more changes", report.changes.len() - 4))
+            label(format!("… and {} more changes", report.changes.len() - 2))
                 .typography(small)
                 .color(tc.text_tertiary)
                 .build(),
@@ -928,7 +936,7 @@ fn build_changes_box(
     // reminders (new events, `UiState` seam) are never truncated off.
     let mut ordered: Vec<&ExportChange> = changes.iter().collect();
     ordered.sort_by_key(|c| !c.needs_action());
-    for change in ordered.iter().take(4) {
+    for change in ordered.iter().take(2) {
         let color = if change.needs_action() {
             tc.warning
         } else {
@@ -938,12 +946,14 @@ fn build_changes_box(
             label(format!("\u{2022} {}", change.message()))
                 .typography(small)
                 .color(color)
-                .build(),
+                .truncate()
+                .build()
+                .with_style(|s| s.width_percent(100.0).min_width(0.0)),
         );
     }
-    if changes.len() > 4 {
+    if changes.len() > 2 {
         rows.push(
-            label(format!("… and {} more changes", changes.len() - 4))
+            label(format!("… and {} more changes", changes.len() - 2))
                 .typography(small)
                 .color(tc.text_tertiary)
                 .build(),
@@ -1311,5 +1321,90 @@ mod tests {
             "expected review errors button"
         );
         assert!(opened.get().is_none());
+    }
+
+    #[test]
+    fn export_dialog_preview_stays_spacious_with_lint_warnings_and_adaptive_custom_themes() {
+        use crate::description::{
+            AppearanceMode, ColorValue, NodeStyle, ProjectCustomTheme, ThemeFileFormat,
+        };
+
+        let state = ExportDialogState::new();
+        state.open(Some("/tmp/lumina-export-warnings"));
+        let mut project = Project::new("Taskflow");
+        project.appearance_mode = AppearanceMode::Adaptive;
+        project.custom_theme = Some(ProjectCustomTheme {
+            name: "Custom Breeze Light".into(),
+            format: ThemeFileFormat::Toml,
+            source: "base = \"breeze_light\"\n".into(),
+            dark_source: Some("base = \"obsidian\"\n".into()),
+        });
+        // Add several warning-level widgets (low contrast ~2.5:1) so the lint
+        // banner is active alongside two custom theme files in the tab bar.
+        for i in 0..8 {
+            project.screens[0].root.children.push(
+                WidgetNode::new(Widget::Button {
+                    text: format!("Action {i}"),
+                    variant: Default::default(),
+                    icon: None,
+                })
+                .with_style(NodeStyle {
+                    text_color: Some(ColorValue("#3DAEE9".into())),
+                    background: Some(ColorValue("#D6EDF9".into())),
+                    ..Default::default()
+                }),
+            );
+        }
+
+        let mut tree = ViewTree::new(build_dialog(
+            &state,
+            &project,
+            None,
+            Rc::new(|_| {}),
+            Rc::new(|_| {}),
+        ))
+        .expect("dialog");
+        tree.compute_layout(1400.0, 900.0).expect("layout");
+
+        let (_, footer) = tree.view_by_key("dialog-shell-footer").expect("footer");
+        let (_, preview) = tree
+            .view_by_key("export-preview-scroll-viewport")
+            .expect("preview scroller");
+        assert!(
+            preview.height >= 200.0,
+            "code preview viewport got crushed with lint warnings + adaptive themes: {preview:?}"
+        );
+        assert!(
+            preview.y + preview.height <= footer.y + 0.5,
+            "preview overlapped footer: preview={preview:?}, footer={footer:?}"
+        );
+
+        // Also verify blocking errors leave a usable code preview (>= 150px).
+        project.screens[0].root.children.push(
+            WidgetNode::new(Widget::Label {
+                text: "Invisible".into(),
+            })
+            .with_style(NodeStyle {
+                text_color: Some(ColorValue("#F2F2F2".into())),
+                background: Some(ColorValue("#FFFFFF".into())),
+                ..Default::default()
+            }),
+        );
+        let mut blocked_tree = ViewTree::new(build_dialog(
+            &state,
+            &project,
+            None,
+            Rc::new(|_| {}),
+            Rc::new(|_| {}),
+        ))
+        .expect("blocked dialog");
+        blocked_tree.compute_layout(1400.0, 900.0).expect("layout");
+        let (_, blocked_preview) = blocked_tree
+            .view_by_key("export-preview-scroll-viewport")
+            .expect("blocked preview scroller");
+        assert!(
+            blocked_preview.height >= 150.0,
+            "code preview viewport got crushed with blocking lint errors: {blocked_preview:?}"
+        );
     }
 }
