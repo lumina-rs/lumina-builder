@@ -6208,7 +6208,7 @@ pub(crate) fn apply_node_style(
         }
         // Visual
         if let Some(o) = opacity {
-            s.opacity = o;
+            s.subtree_opacity = o;
         }
         if let Some(r) = corner_radius {
             s = s.corner_radius(Radius::Px(r));
@@ -6288,7 +6288,7 @@ pub(crate) fn apply_node_style(
         }
         // Disabled
         if disabled {
-            s.opacity *= 0.5;
+            s.subtree_opacity *= 0.5;
         }
         s
     })

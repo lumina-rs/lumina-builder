@@ -217,6 +217,12 @@ pub enum LintFix {
         node_id: String,
         target_color: ColorValue,
     },
+    /// Raise `node.style.opacity` so inherited theme ink reaches WCAG AA contrast.
+    RaiseOpacityForContrast {
+        screen_idx: usize,
+        node_id: String,
+        opacity: f32,
+    },
     /// Clear explicit `node.style.text_color` so the widget inherits the theme default.
     ClearTextColor { screen_idx: usize, node_id: String },
     /// Run `ContrastAudit::auto_fix` on the specified custom theme pole and check.
@@ -271,6 +277,7 @@ impl LintFix {
     pub const fn label(&self) -> &'static str {
         match self {
             Self::NudgeTextColor { .. } => "Fix Contrast",
+            Self::RaiseOpacityForContrast { .. } => "Raise Opacity",
             Self::ClearTextColor { .. } => "Use Theme Ink",
             Self::AutoFixThemeContrast { .. } => "Auto-Fix Theme",
             Self::EnsureMinTouchTarget { .. } => "Resize Target",
@@ -301,6 +308,25 @@ impl LintFix {
                     .and_then(|s| s.root.find_node_mut(node_id))
                 {
                     node.style.text_color = Some(target_color.clone());
+                    return true;
+                }
+                false
+            }
+            Self::RaiseOpacityForContrast {
+                screen_idx,
+                node_id,
+                opacity,
+            } => {
+                if let Some(node) = project
+                    .screens
+                    .get_mut(*screen_idx)
+                    .and_then(|s| s.root.find_node_mut(node_id))
+                {
+                    node.style.opacity = if (*opacity - 1.0).abs() < 0.01 {
+                        None
+                    } else {
+                        Some((*opacity * 100.0).ceil() / 100.0)
+                    };
                     return true;
                 }
                 false
@@ -796,6 +822,44 @@ pub fn evaluate_node_contrast(
                 screen_idx,
                 node_id: node_id.to_string(),
             })
+        } else if !has_explicit_fg
+            && screen
+                .root
+                .find_node(node_id)
+                .and_then(|n| n.style.opacity)
+                .is_some_and(|o| o < 0.99)
+        {
+            // Opacity dimmed the inherited theme ink below AA — find the minimum
+            // opacity that passes across all active theme poles.
+            let cur_opacity = screen
+                .root
+                .find_node(node_id)
+                .and_then(|n| n.style.opacity)
+                .unwrap_or(0.5);
+            let passes_at = |cand: f32| {
+                pole_pairs.iter().all(|(_, p_fg, p_bg, p_target)| {
+                    contrast_ratio(p_fg.with_alpha(cand), *p_bg) + 0.01 >= *p_target
+                })
+            };
+            if passes_at(1.0) {
+                let mut lo = cur_opacity;
+                let mut hi = 1.0_f32;
+                for _ in 0..10 {
+                    let mid = (lo + hi) * 0.5;
+                    if passes_at(mid) {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                Some(LintFix::RaiseOpacityForContrast {
+                    screen_idx,
+                    node_id: node_id.to_string(),
+                    opacity: hi.clamp(0.0, 1.0),
+                })
+            } else {
+                None
+            }
         } else if !passes_aa {
             let nudged = nudge_lightness_for_contrast(fg.with_alpha(1.0), bg, target_aa);
             let breaks_other = pole_pairs.iter().any(|(pole, _, p_bg, p_target)| {
@@ -1429,6 +1493,41 @@ fn check_node_text_contrast(
             screen_idx: ctx.screen_idx,
             node_id: node.id.0.clone(),
         })
+    } else if node.style.text_color.is_none() && node.style.opacity.is_some_and(|o| o < 0.99) {
+        let cur_opacity = node.style.opacity.unwrap_or(0.5);
+        let passes_at = |cand: f32| {
+            ctx.poles
+                .iter()
+                .zip(parent_bgs.iter())
+                .all(|((_, cfg), (_, p_bg))| {
+                    let Some((p_fg, p_bg_eff, p_large, _)) =
+                        resolve_widget_text_pair(node, *p_bg, cand, cfg, ctx.project)
+                    else {
+                        return true;
+                    };
+                    let p_target = if p_large { 3.0 } else { 4.5 };
+                    contrast_ratio(p_fg, p_bg_eff) + 0.01 >= p_target
+                })
+        };
+        if passes_at(1.0) {
+            let mut lo = cur_opacity;
+            let mut hi = 1.0_f32;
+            for _ in 0..10 {
+                let mid = (lo + hi) * 0.5;
+                if passes_at(mid) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            Some(LintFix::RaiseOpacityForContrast {
+                screen_idx: ctx.screen_idx,
+                node_id: node.id.0.clone(),
+                opacity: hi.clamp(0.0, 1.0),
+            })
+        } else {
+            None
+        }
     } else {
         failing_poles.first().and_then(|(_, _, target, fg, bg)| {
             let nudged = nudge_lightness_for_contrast(fg.with_alpha(1.0), *bg, *target);
@@ -2317,10 +2416,9 @@ fn resolve_widget_text_pair(
         _ => return None,
     };
 
-    // `lumina::Style::opacity` is box-only (fill/border/image/shadow) and does
-    // not dim text glyphs — only `text_color`'s own alpha affects rendered text.
-    let _ = effective_opacity;
-    let fg = raw_fg;
+    // `NodeStyle.opacity` lowers to `lumina::Style::subtree_opacity`, which
+    // fades the entire element including text glyphs and descendants.
+    let fg = raw_fg.with_alpha(raw_fg.a * effective_opacity);
     let (font_size, is_bold) = resolve_font_metrics(node, cfg);
     // WCAG 2.1 Large Text: >= 18pt (~24px) regular or >= 14pt (~18.66px) bold.
     let is_large = font_size >= 24.0 || (is_bold && font_size >= 18.66);
@@ -2935,15 +3033,56 @@ mod tests {
                 .filter(|i| i.severity == LintSeverity::Error)
                 .collect::<Vec<_>>()
         );
-        // Box-only `NodeStyle.opacity` on Taskflow caption Labels does not fade
-        // text glyphs in lumina, so Taskflow must have zero false text-contrast warnings.
+        // Taskflow's subdued captions use opacity 0.86 (subtree_opacity) so they
+        // stay visibly muted while comfortably clearing WCAG AA in both Light & Dark.
         let contrast_issues: Vec<_> = report
             .active_issues()
             .filter(|i| i.rule == LintRuleId::TextContrast)
             .collect();
         assert!(
             contrast_issues.is_empty(),
-            "Taskflow captions should not have false contrast warnings, found: {contrast_issues:?}"
+            "Taskflow captions should pass WCAG AA contrast, found: {contrast_issues:?}"
+        );
+    }
+
+    #[test]
+    fn low_subtree_opacity_flags_contrast_and_raise_opacity_fix_resolves_both_poles() {
+        let mut project = Project::new("OpacityContrast");
+        project.appearance_mode = AppearanceMode::Adaptive;
+        let lbl = WidgetNode::new(Widget::Label {
+            text: "Too faint".into(),
+        })
+        .with_style(NodeStyle {
+            opacity: Some(0.55),
+            ..Default::default()
+        });
+        let id = lbl.id.0.clone();
+        project.screens[0].root.children.push(lbl);
+
+        let report = evaluate_project(&project, None);
+        let issue = report
+            .active_issues()
+            .find(|i| i.rule == LintRuleId::TextContrast && i.target.node_id() == Some(&id))
+            .expect("0.55 subtree_opacity should fail AA on light surface");
+        assert!(matches!(
+            issue.fix,
+            Some(LintFix::RaiseOpacityForContrast { .. })
+        ));
+        let inline =
+            evaluate_node_contrast(&project, 0, &id, ThemePole::Light).expect("inline contrast");
+        assert!(!inline.passes_aa);
+        assert!(matches!(
+            inline.fix,
+            Some(LintFix::RaiseOpacityForContrast { .. })
+        ));
+
+        assert!(inline.fix.unwrap().apply(&mut project));
+        let after = evaluate_project(&project, None);
+        assert!(
+            !after
+                .active_issues()
+                .any(|i| i.rule == LintRuleId::TextContrast && i.target.node_id() == Some(&id)),
+            "raising opacity should pass both Light and Dark poles"
         );
     }
 

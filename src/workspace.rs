@@ -299,7 +299,7 @@ fn kpi_card(name: &str, caption: &str, metric: &str, progress: f32) -> WidgetNod
                     })
                     .with_style(NodeStyle {
                         text_tier: Some(DescTextTier::Caption),
-                        opacity: Some(0.68),
+                        opacity: Some(0.86),
                         ..Default::default()
                     }),
                 )
@@ -405,7 +405,7 @@ fn dashboard_screen() -> WidgetNode {
                     })
                     .with_style(NodeStyle {
                         text_tier: Some(DescTextTier::Caption),
-                        opacity: Some(0.68),
+                        opacity: Some(0.86),
                         ..Default::default()
                     })
                     .with_responsive(ResponsiveSizeClass::Compact, compact_hidden()),
@@ -608,7 +608,7 @@ fn dashboard_screen() -> WidgetNode {
                     })
                     .with_style(NodeStyle {
                         text_tier: Some(DescTextTier::Caption),
-                        opacity: Some(0.68),
+                        opacity: Some(0.86),
                         ..Default::default()
                     }),
                 ),
@@ -652,7 +652,7 @@ fn tasks_empty_state() -> WidgetNode {
                     })
                     .with_style(NodeStyle {
                         text_tier: Some(DescTextTier::Caption),
-                        opacity: Some(0.68),
+                        opacity: Some(0.86),
                         ..Default::default()
                     }),
                 )
@@ -990,7 +990,7 @@ fn tasks_screen() -> WidgetNode {
                                                     .with_binding("text", "task.assignee")
                                                     .with_style(NodeStyle {
                                                         text_tier: Some(DescTextTier::Caption),
-                                                        opacity: Some(0.68),
+                                                        opacity: Some(0.86),
                                                         ..Default::default()
                                                     })
                                                     .with_responsive(
@@ -1032,7 +1032,7 @@ fn tasks_screen() -> WidgetNode {
                     })
                     .with_style(NodeStyle {
                         text_tier: Some(DescTextTier::Caption),
-                        opacity: Some(0.68),
+                        opacity: Some(0.86),
                         ..Default::default()
                     }),
                 )
@@ -1188,7 +1188,7 @@ fn settings_screen() -> WidgetNode {
                                                     })
                                                     .with_style(NodeStyle {
                                                         text_tier: Some(DescTextTier::Caption),
-                                                        opacity: Some(0.68),
+                                                        opacity: Some(0.86),
                                                         ..Default::default()
                                                     }),
                                                 )
@@ -1224,7 +1224,7 @@ fn settings_screen() -> WidgetNode {
                                                     })
                                                     .with_style(NodeStyle {
                                                         text_tier: Some(DescTextTier::Caption),
-                                                        opacity: Some(0.68),
+                                                        opacity: Some(0.86),
                                                         ..Default::default()
                                                     }),
                                                 )
@@ -1266,7 +1266,7 @@ fn settings_screen() -> WidgetNode {
                                                     })
                                                     .with_style(NodeStyle {
                                                         text_tier: Some(DescTextTier::Caption),
-                                                        opacity: Some(0.68),
+                                                        opacity: Some(0.86),
                                                         ..Default::default()
                                                     }),
                                                 )
@@ -1298,7 +1298,7 @@ fn settings_screen() -> WidgetNode {
                                                     })
                                                     .with_style(NodeStyle {
                                                         text_tier: Some(DescTextTier::Caption),
-                                                        opacity: Some(0.68),
+                                                        opacity: Some(0.86),
                                                         ..Default::default()
                                                     }),
                                                 )
@@ -1361,7 +1361,7 @@ fn settings_screen() -> WidgetNode {
                                                     })
                                                     .with_style(NodeStyle {
                                                         text_tier: Some(DescTextTier::Caption),
-                                                        opacity: Some(0.68),
+                                                        opacity: Some(0.86),
                                                         ..Default::default()
                                                     }),
                                                 )
@@ -1390,7 +1390,7 @@ fn settings_screen() -> WidgetNode {
                                                     })
                                                     .with_style(NodeStyle {
                                                         text_tier: Some(DescTextTier::Caption),
-                                                        opacity: Some(0.68),
+                                                        opacity: Some(0.86),
                                                         ..Default::default()
                                                     }),
                                                 )
@@ -1572,7 +1572,7 @@ fn new_task_overlay_screen() -> WidgetNode {
                     })
                     .with_style(NodeStyle {
                         text_tier: Some(DescTextTier::Caption),
-                        opacity: Some(0.68),
+                        opacity: Some(0.86),
                         ..Default::default()
                     }),
                 )
@@ -1610,7 +1610,7 @@ fn new_task_overlay_screen() -> WidgetNode {
                     })
                     .with_style(NodeStyle {
                         text_tier: Some(DescTextTier::Caption),
-                        opacity: Some(0.68),
+                        opacity: Some(0.86),
                         ..Default::default()
                     }),
                 )
@@ -1662,7 +1662,7 @@ fn new_task_overlay_screen() -> WidgetNode {
                             })
                             .with_style(NodeStyle {
                                 text_tier: Some(DescTextTier::Caption),
-                                opacity: Some(0.68),
+                                opacity: Some(0.86),
                                 ..Default::default()
                             }),
                         )
@@ -1692,7 +1692,7 @@ fn new_task_overlay_screen() -> WidgetNode {
                             WidgetNode::new(Widget::Label { text: "Tag".into() }).with_style(
                                 NodeStyle {
                                     text_tier: Some(DescTextTier::Caption),
-                                    opacity: Some(0.68),
+                                    opacity: Some(0.86),
                                     ..Default::default()
                                 },
                             ),
@@ -4277,24 +4277,22 @@ impl Workspace {
             }
         };
 
-        if self.lint_panel.open.get() {
-            let lint_drawer = component("lint_panel", {
-                let lp = self.lint_panel.clone();
-                move || lp.build()
-            });
-            children.push(
-                split_view(mode_body, lint_drawer)
-                    .vertical()
-                    .ratio(&self.lint_panel.split_ratio)
-                    .min_first(220.0)
-                    .min_second(130.0)
-                    .max_second(420.0)
-                    .build()
-                    .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0)),
-            );
-        } else {
-            children.push(mode_body);
-        }
+        let lint_drawer = component("lint_panel", {
+            let lp = self.lint_panel.clone();
+            move || lp.build()
+        });
+        let lint_open = self.lint_panel.open.get();
+        children.push(
+            split_view(mode_body, lint_drawer)
+                .vertical()
+                .second_size(&self.lint_panel.drawer_height)
+                .second_collapsed(!lint_open)
+                .min_first(220.0)
+                .min_second(130.0)
+                .max_second(420.0)
+                .build()
+                .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0)),
+        );
 
         // ── Status bar ──────────────────────────────────────────────────
         children.push(component("status_bar", {
@@ -7275,5 +7273,98 @@ mod tests {
         assert_eq!(ws.canvas.zoom.get_untracked(), 1.25);
         assert_eq!(ws.canvas.pan_x.get_untracked(), 77.0);
         assert_eq!(ws.canvas.pan_y.get_untracked(), 33.0);
+    }
+
+    #[test]
+    fn toggling_design_lint_panel_animates_vertical_split_smoothly() {
+        use lumina::InteractionContext;
+
+        struct ApproxText;
+        impl lumina::TextMeasurer for ApproxText {
+            fn measure_text(
+                &mut self,
+                text: &str,
+                font_size: f32,
+                line_height: f32,
+                _max_width: Option<f32>,
+                _font_weight: Option<u16>,
+                _font_family: Option<&str>,
+            ) -> (f32, f32) {
+                (
+                    text.len() as f32 * font_size * 0.5,
+                    line_height.max(font_size),
+                )
+            }
+        }
+
+        let ws = test_workspace();
+        let build_root = || {
+            lumina_ui::reset_build_ids();
+            View::new()
+                .style(Style::new().size(1280.0, 800.0).column())
+                .child(ws.build())
+        };
+
+        let slot_key = format!("__split_second_px2_{:?}", ws.lint_panel.drawer_height.id());
+        let mut ctx = InteractionContext::new();
+        let mut tree = lumina::ViewTree::new(build_root()).expect("workspace tree");
+        let dt = 1.0 / 60.0;
+        ctx.layout_frame(&mut tree, 1280.0, 800.0, dt, &mut ApproxText)
+            .expect("initial");
+
+        let slot_height = |tree: &lumina::ViewTree| {
+            tree.get_bounds(tree.find_view_by_key(&slot_key).expect("lint split slot"))
+                .expect("slot bounds")
+                .height
+        };
+        assert_eq!(
+            slot_height(&tree),
+            0.0,
+            "lint panel starts collapsed at 0px"
+        );
+        assert!(
+            tree.get_style(tree.find_view_by_key(&slot_key).unwrap())
+                .unwrap()
+                .inert,
+            "collapsed lint slot must be inert"
+        );
+
+        // Open the Design Lint drawer and step frames: height must interpolate smoothly.
+        ws.lint_panel.open.set(true);
+        tree.set_root(build_root()).expect("update open");
+        let mut heights = Vec::new();
+        for _ in 0..45 {
+            ctx.layout_frame(&mut tree, 1280.0, 800.0, dt, &mut ApproxText)
+                .expect("step open");
+            heights.push(slot_height(&tree));
+        }
+        assert!(
+            heights.iter().any(|&h| h > 10.0 && h < 200.0),
+            "expected intermediate animated heights while opening, got: {heights:?}"
+        );
+        let settled_open = *heights.last().unwrap();
+        assert!(
+            (settled_open - 220.0).abs() < 4.0,
+            "expected open drawer to settle near 220px, got {settled_open}"
+        );
+
+        // Close the drawer and step frames: height must spring smoothly back to 0px.
+        ws.lint_panel.open.set(false);
+        tree.set_root(build_root()).expect("update close");
+        let mut close_heights = Vec::new();
+        for _ in 0..45 {
+            ctx.layout_frame(&mut tree, 1280.0, 800.0, dt, &mut ApproxText)
+                .expect("step close");
+            close_heights.push(slot_height(&tree));
+        }
+        assert!(
+            close_heights.iter().any(|&h| h > 10.0 && h < 200.0),
+            "expected intermediate animated heights while closing, got: {close_heights:?}"
+        );
+        let settled_closed = *close_heights.last().unwrap();
+        assert!(
+            settled_closed < 1.0,
+            "expected closed drawer to settle at 0px, got {settled_closed}"
+        );
     }
 }

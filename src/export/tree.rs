@@ -1992,7 +1992,7 @@ impl<'a> Lowerer<'a> {
         for (method, value) in [
             ("flex_grow", style.flex_grow),
             ("flex_shrink", style.flex_shrink),
-            ("opacity", style.opacity),
+            ("subtree_opacity", style.opacity),
         ] {
             if let Some(v) = value {
                 out.push(format!("s = s.{method}({});", float(v)));
@@ -2096,8 +2096,8 @@ impl<'a> Lowerer<'a> {
         // preview has no need for.
         if matches!(style.disabled, Some(true)) && !takes_disabled(&node.widget) {
             out.push("s = s.inert();".to_string());
-            out.push("let dimmed = s.opacity * 0.5;".to_string());
-            out.push("s = s.opacity(dimmed);".to_string());
+            out.push("let dimmed = s.subtree_opacity * 0.5;".to_string());
+            out.push("s = s.subtree_opacity(dimmed);".to_string());
         }
         out
     }
@@ -3100,7 +3100,10 @@ mod tests {
         let (body, _) = lower(vec![control, container]);
         assert!(body.contains(".disabled(true)"), "{body}");
         assert!(body.contains("s = s.inert();"), "{body}");
-        assert!(body.contains("let dimmed = s.opacity * 0.5;"), "{body}");
+        assert!(
+            body.contains("let dimmed = s.subtree_opacity * 0.5;"),
+            "{body}"
+        );
     }
 
     #[test]

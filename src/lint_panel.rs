@@ -43,8 +43,8 @@ pub struct LintPanelState {
     layout_bounds_revision: Signal<u64>,
     /// Whether the Design Lint panel is currently expanded.
     pub open: Signal<bool>,
-    /// Split ratio for the vertical split between workspace content and the lint drawer.
-    pub split_ratio: Signal<f32>,
+    /// Persistent height (logical px) of the bottom Design Lint drawer when open.
+    pub drawer_height: Signal<f32>,
     /// Optional severity filter (`None` = all severities).
     pub severity_filter: Signal<Option<LintSeverity>>,
     /// Optional category filter (`None` = all categories).
@@ -76,7 +76,7 @@ impl LintPanelState {
             design_bounds,
             layout_bounds_revision,
             open: Signal::new(false),
-            split_ratio: Signal::new(0.72),
+            drawer_height: Signal::new(220.0),
             severity_filter: Signal::new(None),
             category_filter: Signal::new(None),
             node_filter: Signal::new(None),
@@ -478,7 +478,7 @@ impl LintPanelState {
             .key("lint-panel-root")
             .with_style(|s| {
                 s.width_percent(100.0)
-                    .flex_grow(1.0)
+                    .height_percent(100.0)
                     .min_height(0.0)
                     .overflow(Overflow::Hidden)
                     .background(tc.background)

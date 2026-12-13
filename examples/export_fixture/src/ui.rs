@@ -180,7 +180,7 @@ fn home_view(state: &AppState) -> View {
                 s = s.margin_edges(0.0, 8.0, 12.0, 8.0);
                 s = s.flex_grow(1.0);
                 s = s.flex_shrink(0.0);
-                s = s.opacity(0.95);
+                s = s.subtree_opacity(0.95);
                 s = s.corner_radius(Radius::Px(10.0));
                 s = s.border(1.0, Color::hex(0xD0D0D8));
                 s = s.background(Color::hex(0xF5F5F7));
@@ -207,8 +207,8 @@ fn home_view(state: &AppState) -> View {
             .build()
             .with_style(|mut s| {
                 s = s.inert();
-                let dimmed = s.opacity * 0.5;
-                s = s.opacity(dimmed);
+                let dimmed = s.subtree_opacity * 0.5;
+                s = s.subtree_opacity(dimmed);
                 s
             }),
         divider()
