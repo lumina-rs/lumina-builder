@@ -175,7 +175,7 @@ impl ThemeControlSignals {
             type_scale_factor: NumberInputState::new(1.0),
             spring_duration: NumberInputState::new(250.0),
             spring_bounce: NumberInputState::new(0.15),
-            swatch_accent: ColorSwatchState::new(Color::hex(0x0A84FF)),
+            swatch_accent: ColorSwatchState::new(Color::hex(0x0A74E6)),
             swatch_success: ColorSwatchState::new(Color::hex(0x30D158)),
             swatch_warning: ColorSwatchState::new(Color::hex(0xFF9F0A)),
             swatch_error: ColorSwatchState::new(Color::hex(0xFF453A)),
@@ -4005,7 +4005,7 @@ impl ThemeViewState {
                     .truncate()
                     .build()
                     .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-                label(format!("{:.1}:1 {}", check.ratio, check.grade.label()))
+                label(format!("{:.1}:1 {}", check.ratio, check.status_label()))
                     .typography(caption)
                     .color(ratio_color)
                     .build()
@@ -4269,7 +4269,7 @@ impl ThemeViewState {
         });
 
         let quick_accents: [(&str, Color); 7] = [
-            ("Blue", Color::hex(0x0A84FF)),
+            ("Blue", Color::hex(0x0070E8)),
             ("Indigo", Color::hex(0x6366F1)),
             ("Violet", Color::hex(0x8B5CF6)),
             ("Coral", Color::hex(0xE06C75)),

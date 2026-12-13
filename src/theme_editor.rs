@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use lumina::{Color, MaterialConfig};
 use lumina_ui::{
     BUILTIN_THEME_NAMES, ContrastGrade, ThemeColorRole, ThemeConfig, ThemeError, ThemePolarity,
-    ThemeSeed, best_ink, contrast_ratio, nudge_lightness_for_contrast, resolve_builtin_theme,
+    ThemeSeed, best_ink, composite_over, contrast_ratio, nudge_for_contrast, resolve_builtin_theme,
 };
 
 use crate::description::{AppTheme, MaterialDef, Project, ProjectCustomTheme, ThemeFileFormat};
@@ -79,7 +79,7 @@ pub fn builtin_preview_swatches(slug: &str) -> [Color; 4] {
         [
             Color::WHITE,
             Color::WHITE,
-            Color::hex(0x007AFF),
+            Color::hex(0x0070E8),
             Color::BLACK,
         ]
     }
@@ -1769,6 +1769,71 @@ pub fn widget_section_specs(
 // 8-Pair WCAG Contrast Audit
 // =============================================================================
 
+/// How [`ContrastAudit::auto_fix`] remediates a failing [`ContrastCheck`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ContrastFixTarget {
+    /// Adjust a semantic `[colors]` foreground role (raising alpha first if translucent).
+    ForegroundRole(ThemeColorRole),
+    /// Adjust the primary accent background (or explicit widget background override).
+    AccentBackground {
+        section: &'static str,
+        bg_field: &'static str,
+    },
+    /// Adjust a widget text color over a multi-stop `ButtonSurface` gradient.
+    WidgetText {
+        section: &'static str,
+        text_field: &'static str,
+    },
+}
+
+/// Samples a `ButtonSurface::fill` gradient at its vertical midpoint (`t = 0.5`)
+/// and composites translucent stops over `backdrop`.
+fn surface_mid_fill(stops: &[(Color, f32)], backdrop: Color) -> Option<Color> {
+    if stops.is_empty() {
+        return None;
+    }
+    let mid = 0.5_f32;
+    let at_mid: Vec<Color> = stops
+        .iter()
+        .filter(|(_, p)| (*p - mid).abs() <= 1e-4)
+        .map(|(c, _)| *c)
+        .collect();
+    let raw = if !at_mid.is_empty() {
+        let n = at_mid.len() as f32;
+        let (r, g, b, a) = at_mid.iter().fold((0.0, 0.0, 0.0, 0.0), |acc, c| {
+            (acc.0 + c.r, acc.1 + c.g, acc.2 + c.b, acc.3 + c.a)
+        });
+        Color::linear(r / n, g / n, b / n, a / n)
+    } else {
+        let lower = stops
+            .iter()
+            .filter(|(_, p)| *p <= mid)
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        let upper = stops
+            .iter()
+            .filter(|(_, p)| *p >= mid)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        match (lower, upper) {
+            (Some(&(c0, p0)), Some(&(c1, p1))) if (p1 - p0).abs() > 1e-6 => {
+                let t = ((mid - p0) / (p1 - p0)).clamp(0.0, 1.0);
+                Color::linear(
+                    c0.r + (c1.r - c0.r) * t,
+                    c0.g + (c1.g - c0.g) * t,
+                    c0.b + (c1.b - c0.b) * t,
+                    c0.a + (c1.a - c0.a) * t,
+                )
+            }
+            (Some(&(c, _)), _) | (_, Some(&(c, _))) => c,
+            (None, None) => stops[0].0,
+        }
+    };
+    if raw.a < 0.9999 {
+        Some(composite_over(raw, backdrop.with_alpha(1.0)))
+    } else {
+        Some(raw)
+    }
+}
+
 /// Single foreground-on-background contrast check.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ContrastCheck {
@@ -1788,6 +1853,32 @@ pub struct ContrastCheck {
     pub grade: ContrastGrade,
     /// `true` when `ratio >= target`.
     pub passes: bool,
+    fix_target: ContrastFixTarget,
+}
+
+impl ContrastCheck {
+    /// Target-aware status badge text (`"AAA"`, `"AA"`, `"AA UI"`, `"OK"`, or `"Fail"`).
+    ///
+    /// Unlike [`ContrastGrade::label`], this respects each check's actual target
+    /// so passing non-text UI or hairline border checks never display `"Fail"`.
+    pub fn status_label(&self) -> &'static str {
+        if !self.passes {
+            return "Fail";
+        }
+        if self.target >= 4.5 {
+            if self.ratio >= 7.0 { "AAA" } else { "AA" }
+        } else if self.target >= 3.0 {
+            if self.ratio >= 7.0 {
+                "AAA"
+            } else if self.ratio >= 4.5 {
+                "AA"
+            } else {
+                "AA UI"
+            }
+        } else {
+            "OK"
+        }
+    }
 }
 
 /// Complete 8-pair contrast health report for a resolved [`ThemeConfig`].
@@ -1801,8 +1892,31 @@ impl ContrastAudit {
     /// Evaluates the 8 canonical UI contrast pairs on `cfg`.
     pub fn evaluate(cfg: &ThemeConfig) -> Self {
         let c = &cfg.colors;
-        let btn_bg = cfg.button.primary_background.unwrap_or(c.primary);
+        let btn_surface_bg = if cfg.button.primary_background.is_none() {
+            cfg.button
+                .primary_surface
+                .as_ref()
+                .and_then(|surf| surface_mid_fill(&surf.fill, c.surface))
+        } else {
+            None
+        };
+        let btn_bg = cfg
+            .button
+            .primary_background
+            .or(btn_surface_bg)
+            .unwrap_or(c.primary);
         let btn_fg = cfg.button.primary_text.unwrap_or_else(|| best_ink(btn_bg));
+        let btn_fix = if btn_surface_bg.is_some() {
+            ContrastFixTarget::WidgetText {
+                section: "button",
+                text_field: "primary_text",
+            }
+        } else {
+            ContrastFixTarget::AccentBackground {
+                section: "button",
+                bg_field: "primary_background",
+            }
+        };
         let sel_bg = cfg.list.selected_background.unwrap_or(c.primary);
         let sel_fg = cfg.list.selected_text.unwrap_or_else(|| best_ink(sel_bg));
 
@@ -1810,7 +1924,8 @@ impl ContrastAudit {
                     fg_role: Option<ThemeColorRole>,
                     fg: Color,
                     bg: Color,
-                    target: f32|
+                    target: f32,
+                    fix_target: ContrastFixTarget|
          -> ContrastCheck {
             let ratio = contrast_ratio(fg, bg);
             ContrastCheck {
@@ -1822,6 +1937,7 @@ impl ContrastAudit {
                 target,
                 grade: ContrastGrade::from_ratio(ratio),
                 passes: ratio + 0.01 >= target,
+                fix_target,
             }
         };
 
@@ -1833,6 +1949,7 @@ impl ContrastAudit {
                     c.text,
                     c.background,
                     4.5,
+                    ContrastFixTarget::ForegroundRole(ThemeColorRole::Text),
                 ),
                 make(
                     "Text / Surface",
@@ -1840,6 +1957,7 @@ impl ContrastAudit {
                     c.text,
                     c.surface,
                     4.5,
+                    ContrastFixTarget::ForegroundRole(ThemeColorRole::Text),
                 ),
                 make(
                     "Secondary / Surface",
@@ -1847,6 +1965,7 @@ impl ContrastAudit {
                     c.text_secondary,
                     c.surface,
                     4.5,
+                    ContrastFixTarget::ForegroundRole(ThemeColorRole::TextSecondary),
                 ),
                 make(
                     "Tertiary / Surface",
@@ -1854,15 +1973,31 @@ impl ContrastAudit {
                     c.text_tertiary,
                     c.surface,
                     3.0,
+                    ContrastFixTarget::ForegroundRole(ThemeColorRole::TextTertiary),
                 ),
-                make("Primary Button Ink", None, btn_fg, btn_bg, 4.5),
-                make("Selected List Ink", None, sel_fg, sel_bg, 4.5),
+                make("Primary Button Ink", None, btn_fg, btn_bg, 4.5, btn_fix),
+                make(
+                    "Selected List Ink",
+                    None,
+                    sel_fg,
+                    sel_bg,
+                    4.5,
+                    ContrastFixTarget::AccentBackground {
+                        section: "list",
+                        bg_field: "selected_background",
+                    },
+                ),
+                // Decorative card/panel hairlines are exempt from WCAG 1.4.11's
+                // 3:1 control-boundary rule, and light-mode hairlines in linear
+                // blending naturally sit around 1.13–1.25:1; 1.12:1 catches
+                // invisible borders without falsely failing standard light themes.
                 make(
                     "Border / Surface",
                     Some(ThemeColorRole::Border),
                     c.border,
                     c.surface,
-                    1.5,
+                    1.12,
+                    ContrastFixTarget::ForegroundRole(ThemeColorRole::Border),
                 ),
                 make(
                     "Focus Ring / Surface",
@@ -1870,6 +2005,7 @@ impl ContrastAudit {
                     cfg.focus_ring.color,
                     c.surface,
                     3.0,
+                    ContrastFixTarget::ForegroundRole(ThemeColorRole::FocusRing),
                 ),
             ],
         }
@@ -1890,8 +2026,9 @@ impl ContrastAudit {
         self.checks.iter().all(|c| c.passes)
     }
 
-    /// Minimally adjusts lightness in `doc` to make check `idx` pass its target
-    /// contrast ratio. Returns `true` if `doc` was modified.
+    /// Minimally adjusts alpha (for translucent tokens) or lightness in `doc`
+    /// to make check `idx` pass its target contrast ratio. Returns `true` if
+    /// `doc` was modified.
     pub fn auto_fix(&self, doc: &mut ThemeDocument, idx: usize) -> bool {
         let Some(check) = self.checks.get(idx) else {
             return false;
@@ -1899,16 +2036,40 @@ impl ContrastAudit {
         if check.passes {
             return false;
         }
-        if let Some(role) = check.fg_role {
-            let fixed = nudge_lightness_for_contrast(check.fg, check.bg, check.target);
-            doc.set_color_override(role, fixed);
-            true
-        } else {
-            // Primary Button / Selected List ink: nudge primary accent background
-            // away from its ink color so white or dark ink hits 4.5:1.
-            let fixed_bg = nudge_lightness_for_contrast(check.bg, check.fg, check.target);
-            doc.set_color_override(ThemeColorRole::Primary, fixed_bg);
-            true
+        // Small headroom so 8-bit `#RRGGBB`/`#RRGGBBAA` quantization never
+        // rounds a fixed color back just below `check.target`.
+        let target = check.target + 0.05;
+        match check.fix_target {
+            ContrastFixTarget::ForegroundRole(role) => {
+                let fixed = nudge_for_contrast(check.fg, check.bg, target);
+                doc.set_color_override(role, fixed);
+                true
+            }
+            ContrastFixTarget::AccentBackground { section, bg_field } => {
+                let fixed_bg = nudge_for_contrast(check.bg, check.fg, target);
+                if doc.has_nested_field(section, bg_field) {
+                    doc.set_nested_field(
+                        section,
+                        bg_field,
+                        serde_json::Value::String(format_color_hex(fixed_bg)),
+                    );
+                } else {
+                    doc.set_color_override(ThemeColorRole::Primary, fixed_bg);
+                }
+                true
+            }
+            ContrastFixTarget::WidgetText {
+                section,
+                text_field,
+            } => {
+                let fixed_fg = nudge_for_contrast(check.fg, check.bg, target);
+                doc.set_nested_field(
+                    section,
+                    text_field,
+                    serde_json::Value::String(format_color_hex(fixed_fg)),
+                );
+                true
+            }
         }
     }
 }
@@ -2174,5 +2335,135 @@ mod tests {
             })
             .expect("dialog padding");
         assert_eq!(dlg_pad_min, 0.0);
+    }
+
+    #[test]
+    fn frosted_and_obsidian_pass_all_contrast_checks_by_default() {
+        for base in ["frosted", "obsidian"] {
+            let doc = ThemeDocument::from_builtin(base);
+            let resolved = doc.resolve().expect("resolves");
+            let audit = ContrastAudit::evaluate(&resolved);
+            let failures: Vec<_> = audit
+                .checks
+                .iter()
+                .filter(|c| !c.passes)
+                .map(|c| format!("{}: {:.2}:1 (target {:.2}:1)", c.label, c.ratio, c.target))
+                .collect();
+            assert!(
+                audit.all_pass(),
+                "{base} should pass all 8 contrast checks by default, failures: {failures:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn vista_primary_button_evaluates_against_aero_surface_gradient() {
+        let doc = ThemeDocument::from_builtin("vista");
+        let resolved = doc.resolve().expect("resolves");
+        let audit = ContrastAudit::evaluate(&resolved);
+        let btn = audit
+            .checks
+            .iter()
+            .find(|c| c.label == "Primary Button Ink")
+            .expect("primary button check");
+        assert!(
+            btn.passes && btn.ratio >= 10.0,
+            "Vista dark text on light silver Aero button should clear 10:1, got {:.2}:1",
+            btn.ratio
+        );
+    }
+
+    #[test]
+    fn auto_fix_raises_alpha_for_translucent_focus_ring_and_border_preserving_hue() {
+        let mut doc = ThemeDocument::from_builtin("frosted");
+        let faint_ring = Color::hex(0x0070E8).with_alpha(0.45);
+        doc.set_color_override(ThemeColorRole::FocusRing, faint_ring);
+        let faint_border = Color::BLACK.with_alpha(0.04);
+        doc.set_color_override(ThemeColorRole::Border, faint_border);
+
+        let before = ContrastAudit::evaluate(&doc.resolve().expect("resolves"));
+        let ring_idx = before
+            .checks
+            .iter()
+            .position(|c| c.fg_role == Some(ThemeColorRole::FocusRing))
+            .expect("focus ring check");
+        let border_idx = before
+            .checks
+            .iter()
+            .position(|c| c.fg_role == Some(ThemeColorRole::Border))
+            .expect("border check");
+        assert!(!before.checks[ring_idx].passes);
+        assert!(!before.checks[border_idx].passes);
+
+        assert!(before.auto_fix(&mut doc, ring_idx));
+        assert!(before.auto_fix(&mut doc, border_idx));
+
+        let resolved_after = doc.resolve().expect("resolves after fix");
+        let after = ContrastAudit::evaluate(&resolved_after);
+        assert!(
+            after.checks[ring_idx].passes,
+            "focus ring fix should pass >= 3.0:1, got {:.2}:1",
+            after.checks[ring_idx].ratio
+        );
+        assert!(
+            after.checks[border_idx].passes,
+            "border fix should pass >= 1.12:1, got {:.2}:1",
+            after.checks[border_idx].ratio
+        );
+        // Focus ring kept its blue accent hue rather than collapsing to gray/black.
+        let fixed_ring = resolved_after.focus_ring.color;
+        assert!(
+            fixed_ring.b > fixed_ring.r + 0.5,
+            "fixed focus ring should remain blue, got {fixed_ring:?}"
+        );
+    }
+
+    #[test]
+    fn border_status_label_never_prints_fail_when_passing() {
+        let doc = ThemeDocument::from_builtin("frosted");
+        let audit = ContrastAudit::evaluate(&doc.resolve().expect("resolves"));
+        for check in &audit.checks {
+            assert!(check.passes);
+            assert_ne!(
+                check.status_label(),
+                "Fail",
+                "passing check {} must not print Fail",
+                check.label
+            );
+        }
+        let border = audit
+            .checks
+            .iter()
+            .find(|c| c.fg_role == Some(ThemeColorRole::Border))
+            .expect("border check");
+        assert_eq!(border.status_label(), "OK");
+    }
+
+    #[test]
+    fn obsidian_primary_auto_fix_does_not_regress_focus_ring_contrast() {
+        let mut doc = ThemeDocument::from_builtin("obsidian");
+        // Set an overly bright blue accent that fails 4.5:1 with white button text.
+        doc.set_color_override(ThemeColorRole::Primary, Color::hex(0x0A84FF));
+
+        let before = ContrastAudit::evaluate(&doc.resolve().expect("resolves"));
+        let btn_idx = before
+            .checks
+            .iter()
+            .position(|c| c.label == "Primary Button Ink")
+            .expect("primary button check");
+        assert!(!before.checks[btn_idx].passes);
+
+        assert!(before.auto_fix(&mut doc, btn_idx));
+        let after = ContrastAudit::evaluate(&doc.resolve().expect("resolves after fix"));
+        assert!(
+            after.all_pass(),
+            "fixing primary button ink on obsidian must keep all checks passing (including focus ring), got: {:?}",
+            after
+                .checks
+                .iter()
+                .filter(|c| !c.passes)
+                .map(|c| (c.label, c.ratio, c.target))
+                .collect::<Vec<_>>()
+        );
     }
 }
