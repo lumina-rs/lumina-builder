@@ -4432,7 +4432,11 @@ mod tests {
         );
         tree.compute_layout(1280.0, 900.0).expect("settings layout");
 
-        let track_bg = |t: &ViewTree| -> lumina::Color {
+        let mut ctx = lumina::InteractionContext::new();
+        let track_bg = |t: &ViewTree, ctx: &mut lumina::InteractionContext| -> lumina::Color {
+            lumina_ui::run_post_build(ctx);
+            ctx.init_animations_from_tree(t, lumina::Transition::SMOOTH);
+            ctx.settle_animations();
             let mut switch_id = None;
             t.for_each_view(|v| {
                 if v.a11y().role == Role::Switch
@@ -4448,13 +4452,22 @@ mod tests {
                     && t.find_parent(v.id()) == Some(sid)
                     && v.text_content().is_none()
                 {
-                    found = t.get_style(v.id()).map(|s| s.background);
+                    let mut s = t.get_style(v.id()).expect("track style").clone();
+                    if let Some(interactive) = v.interactive_styles()
+                        && let Some(key) = v.get_key()
+                        && let Some(anim) = ctx.get_animation(key)
+                        && let Some(sel) = interactive.selected.as_ref()
+                        && anim.selected.position() > 0.0
+                    {
+                        s = s.apply_override(sel, anim.selected.position());
+                    }
+                    found = Some(s.background);
                 }
             });
             found.expect("Email digests toggle track")
         };
 
-        let before = track_bg(&tree);
+        let before = track_bg(&tree, &mut ctx);
         // Find the Email digests node id from Settings and flip its preview signal.
         fn find_toggle_id(node: &WidgetNode, label: &str) -> Option<String> {
             if matches!(&node.widget, Widget::Toggle { label: l, .. } if l == label) {
@@ -4483,7 +4496,7 @@ mod tests {
             toggle_patched >= 1,
             "nested NavigationStack screen component must patch after parent patch"
         );
-        let after = track_bg(&tree);
+        let after = track_bg(&tree, &mut ctx);
         assert_ne!(
             before, after,
             "toggling Email digests must update the track fill color, not only the knob"

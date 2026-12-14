@@ -300,9 +300,21 @@ fn events_section_allows_editing_handler_name_and_removing_binding() {
     let mut tree = ViewTree::new(root).expect("view");
     tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
         .expect("layout");
+    let in_inert_drawer = |t: &ViewTree, mut id: lumina::ViewId| -> bool {
+        while let Some(up) = t.find_parent(id) {
+            if t.get_style(up).is_some_and(|s| s.inert) {
+                return true;
+            }
+            id = up;
+        }
+        false
+    };
     let mut fields = Vec::new();
     let mut remove_btn = None;
     tree.for_each_view(|v| {
+        if in_inert_drawer(&tree, v.id()) {
+            return;
+        }
         if v.a11y().role == Role::TextField
             && let Some(bounds) = tree.get_bounds(v.id())
         {
@@ -470,6 +482,13 @@ fn dimension_editor_hides_numeric_input_when_default_or_auto() {
         let mut n = 0usize;
         tree.for_each_view(|v| {
             if v.a11y().role == Role::TextField {
+                let mut cur = v.id();
+                while let Some(up) = tree.find_parent(cur) {
+                    if tree.get_style(up).is_some_and(|s| s.inert) {
+                        return;
+                    }
+                    cur = up;
+                }
                 n += 1;
             }
         });

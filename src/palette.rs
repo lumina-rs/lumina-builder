@@ -497,23 +497,19 @@ impl PaletteState {
 
             let is_expanded = is_searching || expanded.contains(category.name);
             let cat_name = category.name;
-            let body_view = if is_expanded {
-                let rows: Vec<View> = matching
-                    .into_iter()
-                    .map(|entry| {
-                        self.build_widget_item(
-                            entry,
-                            body,
-                            tc.text,
-                            tc.text_secondary,
-                            tc.hover_overlay,
-                        )
-                    })
-                    .collect();
-                Some(vstack(rows).gap(Space::Px(2.0)).build())
-            } else {
-                None
-            };
+            let rows: Vec<View> = matching
+                .into_iter()
+                .map(|entry| {
+                    self.build_widget_item(
+                        entry,
+                        body,
+                        tc.text,
+                        tc.text_secondary,
+                        tc.hover_overlay,
+                    )
+                })
+                .collect();
+            let body_view = vstack(rows).gap(Space::Px(2.0)).build();
             let expanded_sig = self.expanded.clone();
             items.push(
                 disclosure_group_controlled(
@@ -528,7 +524,7 @@ impl PaletteState {
                             }
                         });
                     },
-                    move || body_view.unwrap_or_default(),
+                    move || body_view,
                 )
                 .theme(&*theme)
                 .build(),
@@ -564,25 +560,21 @@ impl PaletteState {
             if !custom_rows.is_empty() {
                 let cat_name: &'static str = "Custom";
                 let is_expanded = is_searching || expanded.contains(cat_name);
-                let body_view = if is_expanded {
-                    let rows: Vec<View> = custom_rows
-                        .into_iter()
-                        .map(|(label_text, desc, manifest)| {
-                            self.build_custom_widget_item(
-                                &label_text,
-                                &desc,
-                                manifest.as_ref(),
-                                body,
-                                tc.text,
-                                tc.text_secondary,
-                                tc.hover_overlay,
-                            )
-                        })
-                        .collect();
-                    Some(vstack(rows).gap(Space::Px(2.0)).build())
-                } else {
-                    None
-                };
+                let rows: Vec<View> = custom_rows
+                    .into_iter()
+                    .map(|(label_text, desc, manifest)| {
+                        self.build_custom_widget_item(
+                            &label_text,
+                            &desc,
+                            manifest.as_ref(),
+                            body,
+                            tc.text,
+                            tc.text_secondary,
+                            tc.hover_overlay,
+                        )
+                    })
+                    .collect();
+                let body_view = vstack(rows).gap(Space::Px(2.0)).build();
                 let expanded_sig = self.expanded.clone();
                 items.push(
                     disclosure_group_controlled(
@@ -597,7 +589,7 @@ impl PaletteState {
                                 }
                             });
                         },
-                        move || body_view.unwrap_or_default(),
+                        move || body_view,
                     )
                     .theme(&*theme)
                     .build(),

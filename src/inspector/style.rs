@@ -982,16 +982,10 @@ pub(super) fn collapsible_style_section(
     let tc = theme.colors();
     let small = theme.text_style(TextTier::Caption);
 
-    let body_view = if is_expanded {
-        Some(
-            vstack(build_body())
-                .gap(Space::Sm)
-                .build()
-                .with_style(|s| s.width_percent(100.0)),
-        )
-    } else {
-        None
-    };
+    let body_view = vstack(build_body())
+        .gap(Space::Sm)
+        .build()
+        .with_style(|s| s.width_percent(100.0));
 
     let sig = expanded_signal.clone();
     let mut group = disclosure_group_controlled(
@@ -1006,7 +1000,7 @@ pub(super) fn collapsible_style_section(
                 }
             });
         },
-        move || body_view.unwrap_or_default(),
+        move || body_view,
     )
     .theme(theme);
 
