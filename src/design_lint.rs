@@ -17,12 +17,17 @@ use lumina_ui::theme::{
     nudge_lightness_for_contrast,
 };
 
-use crate::description::{
-    AppearanceMode, BadgeVariant, ButtonVariant, ColorValue, ConfirmationGuard, DEVICE_PRESETS,
-    DeviceCategory, Edges, FontWeight, GuardVariant, Project, RepeaterBinding, Screen,
-    TextTier as DescTextTier, TooltipConfig, TooltipPlacement, ValidationRule, ValidationType,
-    Widget, WidgetNode, resolve_binding_value,
+use crate::a11y_audit::{
+    ColorVisionMode, infer_adjacent_label, node_has_pointer_event, node_is_keyboard_focusable,
+    synthesize_announcement,
 };
+use crate::description::{
+    AccessibleRole, AppearanceMode, BadgeVariant, ButtonVariant, ColorValue, ConfirmationGuard,
+    DEVICE_PRESETS, DeviceCategory, Edges, FontWeight, GuardVariant, Project, RepeaterBinding,
+    Screen, TextTier as DescTextTier, TooltipConfig, TooltipPlacement, ValidationRule,
+    ValidationType, Widget, WidgetNode, resolve_binding_value,
+};
+use crate::focus_overlay::{analyze_screen_focus, is_reading_order_backtrack};
 use crate::theme_editor::{ContrastAudit, ThemeDocument, ThemePole};
 
 // =============================================================================
@@ -92,6 +97,8 @@ impl LintCategory {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LintRuleId {
     TextContrast,
+    TextContrastAaa,
+    ColorBlindContrast,
     TooltipContrast,
     ValidationErrorContrast,
     ThemeContrast,
@@ -103,6 +110,10 @@ pub enum LintRuleId {
     BodyFontSizeRange,
     LineLengthTooLong,
     CrampedTextPadding,
+    MissingAccessibleLabel,
+    MissingAccessibleRole,
+    MouseOnlyInteraction,
+    FocusOrderBacktrack,
     IconButtonMissingTooltip,
     UnvalidatedRequiredInput,
     OverlayNoDismissPath,
@@ -120,6 +131,8 @@ impl LintRuleId {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::TextContrast => "contrast.text",
+            Self::TextContrastAaa => "contrast.text_aaa",
+            Self::ColorBlindContrast => "contrast.color_blind",
             Self::TooltipContrast => "contrast.tooltip",
             Self::ValidationErrorContrast => "contrast.validation_error",
             Self::ThemeContrast => "contrast.theme",
@@ -131,6 +144,10 @@ impl LintRuleId {
             Self::BodyFontSizeRange => "readability.body_font_size",
             Self::LineLengthTooLong => "readability.line_length",
             Self::CrampedTextPadding => "readability.cramped_padding",
+            Self::MissingAccessibleLabel => "a11y.missing_label",
+            Self::MissingAccessibleRole => "a11y.missing_role",
+            Self::MouseOnlyInteraction => "a11y.mouse_only",
+            Self::FocusOrderBacktrack => "a11y.focus_order_backtrack",
             Self::IconButtonMissingTooltip => "a11y.icon_button_tooltip",
             Self::UnvalidatedRequiredInput => "a11y.unvalidated_required_input",
             Self::OverlayNoDismissPath => "behavior.overlay_no_dismiss",
@@ -251,6 +268,20 @@ pub enum LintFix {
         node_id: String,
         text: String,
     },
+    /// Set an accessible label (or `Image.alt` / `IconButton.label`) on a widget (§4.2).
+    SetAccessibleLabel {
+        screen_idx: usize,
+        node_id: String,
+        label: String,
+    },
+    /// Assign an explicit semantic accessibility role to a clickable container (§4.2).
+    SetAccessibleRole {
+        screen_idx: usize,
+        node_id: String,
+        role: AccessibleRole,
+    },
+    /// Make a mouse-only clickable widget keyboard-focusable with an interactive role (§4.2).
+    MakeKeyboardFocusable { screen_idx: usize, node_id: String },
     /// Add `Required` (and format) validation rules to an unvalidated required-looking input.
     AddRequiredValidation {
         screen_idx: usize,
@@ -284,6 +315,9 @@ impl LintFix {
             Self::ClampFontSize { .. } => "Fix Size",
             Self::SetContainerPadding { .. } => "Add Padding",
             Self::AddIconButtonTooltip { .. } => "Add Tooltip",
+            Self::SetAccessibleLabel { .. } => "Set Label",
+            Self::SetAccessibleRole { .. } => "Set Role",
+            Self::MakeKeyboardFocusable { .. } => "Make Focusable",
             Self::AddRequiredValidation { .. } => "Add Validation",
             Self::EnableOverlayBackdropDismiss { .. } => "Allow Backdrop Dismiss",
             Self::AddConfirmationGuard { .. } => "Add Guard",
@@ -541,6 +575,63 @@ impl LintFix {
             Self::SwitchToAdaptiveAppearance => {
                 if !project.is_adaptive() {
                     project.appearance_mode = AppearanceMode::Adaptive;
+                    return true;
+                }
+                false
+            }
+            Self::SetAccessibleLabel {
+                screen_idx,
+                node_id,
+                label,
+            } => {
+                if let Some(node) = project
+                    .screens
+                    .get_mut(*screen_idx)
+                    .and_then(|s| s.root.find_node_mut(node_id))
+                {
+                    match &mut node.widget {
+                        Widget::IconButton { label: l, .. } if l.trim().is_empty() => {
+                            *l = label.clone();
+                        }
+                        Widget::Image { alt, .. } if alt.trim().is_empty() => {
+                            *alt = label.clone();
+                        }
+                        _ => {
+                            node.accessibility.label = Some(label.clone());
+                        }
+                    }
+                    return true;
+                }
+                false
+            }
+            Self::SetAccessibleRole {
+                screen_idx,
+                node_id,
+                role,
+            } => {
+                if let Some(node) = project
+                    .screens
+                    .get_mut(*screen_idx)
+                    .and_then(|s| s.root.find_node_mut(node_id))
+                {
+                    node.accessibility.role = Some(*role);
+                    return true;
+                }
+                false
+            }
+            Self::MakeKeyboardFocusable {
+                screen_idx,
+                node_id,
+            } => {
+                if let Some(node) = project
+                    .screens
+                    .get_mut(*screen_idx)
+                    .and_then(|s| s.root.find_node_mut(node_id))
+                {
+                    node.accessibility.focusable = true;
+                    if node.accessibility.role.is_none() {
+                        node.accessibility.role = Some(AccessibleRole::Button);
+                    }
                     return true;
                 }
                 false
@@ -896,6 +987,27 @@ pub fn evaluate_node_contrast(
 /// Evaluates all design lint rules against `project` with optional laid-out
 /// geometry from the live canvas.
 pub fn evaluate_project(project: &Project, geometry: Option<LayoutGeometry<'_>>) -> LintReport {
+    evaluate_project_inner(project, |screen_idx| {
+        geometry
+            .as_ref()
+            .filter(|g| g.active_screen == screen_idx)
+            .map(|g| g.design_bounds)
+    })
+}
+
+/// Evaluates all design lint rules against `project` using per-screen headless
+/// layout bounds measured across every screen (used by CLI CI audits §4.4).
+pub fn evaluate_project_with_screen_bounds(
+    project: &Project,
+    bounds_by_screen: &HashMap<usize, HashMap<String, Rect>>,
+) -> LintReport {
+    evaluate_project_inner(project, |screen_idx| bounds_by_screen.get(&screen_idx))
+}
+
+fn evaluate_project_inner<'a>(
+    project: &Project,
+    bounds_for_screen: impl Fn(usize) -> Option<&'a HashMap<String, Rect>>,
+) -> LintReport {
     let mut issues = Vec::new();
     let poles = resolve_project_theme_poles(project);
 
@@ -906,10 +1018,7 @@ pub fn evaluate_project(project: &Project, geometry: Option<LayoutGeometry<'_>>)
     let mut any_tooltip = false;
     let mut any_validation = false;
     for (screen_idx, screen) in project.screens.iter().enumerate() {
-        let screen_bounds = geometry
-            .as_ref()
-            .filter(|g| g.active_screen == screen_idx)
-            .map(|g| g.design_bounds);
+        let screen_bounds = bounds_for_screen(screen_idx);
         let (min_touch, touch_kind) = screen_touch_target_min(project, screen);
         let mut blur_count = 0usize;
 
@@ -947,8 +1056,13 @@ pub fn evaluate_project(project: &Project, geometry: Option<LayoutGeometry<'_>>)
             None,
             None,
             None,
+            None,
             &mut ctx,
         );
+
+        if let Some(bounds) = screen_bounds {
+            check_focus_order_backtracks(project, screen_idx, screen, bounds, &mut issues);
+        }
 
         if blur_count >= 4 {
             push_issue(
@@ -1221,6 +1335,7 @@ fn walk_node(
     state_name: Option<&str>,
     active_repeater: Option<&RepeaterBinding>,
     parent_explicit_height: Option<f32>,
+    adjacent_label: Option<&str>,
     ctx: &mut WalkContext<'_>,
 ) {
     if node.hidden {
@@ -1341,6 +1456,11 @@ fn walk_node(
     // ── Form validation checks (§1.21) ──────────────────────────────────
     check_form_validation(node, &node_name, state_name, parent_explicit_height, ctx);
 
+    // ── Accessibility role, label, and keyboard completeness (§4.2) ─────
+    if !is_disabled {
+        check_accessibility_semantics(node, &node_name, adjacent_label, state_name, ctx);
+    }
+
     // ── Overlapping sibling widgets on laid-out active screen (§1.8) ────
     if state_name.is_none() && !matches!(node.widget, Widget::ZStack) && node.children.len() > 1 {
         check_overlapping_children(node, ctx);
@@ -1351,7 +1471,8 @@ fn walk_node(
         Some(Dimension::Px(h)) => Some(h),
         _ => None,
     };
-    for child in &node.children {
+    for (child_idx, child) in node.children.iter().enumerate() {
+        let adj = infer_adjacent_label(&node.children, child_idx);
         walk_node(
             child,
             &node_bgs,
@@ -1360,6 +1481,7 @@ fn walk_node(
             state_name,
             child_repeater,
             my_explicit_h,
+            adj.as_deref(),
             ctx,
         );
     }
@@ -1374,6 +1496,7 @@ fn walk_node(
             Some(variant_name.as_str()),
             active_repeater,
             parent_explicit_height,
+            adjacent_label,
             ctx,
         );
     }
@@ -1451,6 +1574,98 @@ fn check_node_text_contrast(
     }
 
     if failing_poles.is_empty() {
+        // Normal-vision WCAG AA passed: check Color Vision Deficiency AA and WCAG AAA (§4.2).
+        let mut worst_cvd: Option<(ColorVisionMode, ThemePole, f32, f32, Color, Color)> = None;
+        let mut cvd_failures: Vec<String> = Vec::new();
+        let mut worst_aaa: Option<(ThemePole, f32, f32, Color, Color)> = None;
+
+        for ((pole, cfg), (_, p_bg)) in ctx.poles.iter().zip(parent_bgs.iter()) {
+            let Some((fg, bg, is_large, _)) =
+                resolve_widget_text_pair(node, *p_bg, effective_opacity, cfg, ctx.project)
+            else {
+                continue;
+            };
+            let aa_target = if is_large { 3.0 } else { 4.5 };
+            let aaa_target = if is_large { 4.5 } else { 7.0 };
+
+            let normal_ratio = contrast_ratio(fg, bg);
+            if normal_ratio + 0.01 < aaa_target
+                && worst_aaa.as_ref().is_none_or(|w| normal_ratio < w.1)
+            {
+                worst_aaa = Some((*pole, normal_ratio, aaa_target, fg, bg));
+            }
+
+            for mode in ColorVisionMode::DEFICIENCIES {
+                let sim_ratio = mode.simulated_contrast_ratio(fg, bg);
+                if sim_ratio + 0.01 < aa_target {
+                    cvd_failures.push(format!("{} {:.2}:1", mode.label(), sim_ratio));
+                    if worst_cvd.as_ref().is_none_or(|w| sim_ratio < w.2) {
+                        worst_cvd = Some((mode, *pole, sim_ratio, aa_target, fg, bg));
+                    }
+                }
+            }
+        }
+
+        if let Some((mode, _, sim_ratio, target, fg, bg)) = worst_cvd {
+            let nudged = nudge_lightness_for_contrast(fg.with_alpha(1.0), bg, target + 0.8);
+            let fix = (ColorVisionMode::DEFICIENCIES
+                .iter()
+                .all(|m| m.simulated_contrast_ratio(nudged, bg) + 0.01 >= target)
+                && contrast_ratio(nudged, bg) + 0.01 >= target)
+                .then(|| LintFix::NudgeTextColor {
+                    screen_idx: ctx.screen_idx,
+                    node_id: node.id.0.clone(),
+                    target_color: ColorValue::from_color(nudged),
+                });
+            push_issue(
+                ctx.project,
+                ctx.issues,
+                LintRuleId::ColorBlindContrast,
+                LintSeverity::Warning,
+                LintCategory::Contrast,
+                node_target(ctx, node, node_name, state_name),
+                node_key(ctx.screen_idx, &node.id.0, state_name),
+                format!(
+                    "Low {} contrast ({sim_ratio:.2}:1) on \"{node_name}\"",
+                    mode.label()
+                ),
+                format!(
+                    "Simulated contrast drops below WCAG AA ({target:.1}:1): {}.",
+                    cvd_failures.join(", ")
+                ),
+                fix,
+            );
+        }
+
+        if let Some((pole, ratio, aaa_target, fg, bg)) = worst_aaa {
+            let pole_str = match pole {
+                ThemePole::Light => "Light",
+                ThemePole::Dark => "Dark",
+            };
+            let nudged = nudge_lightness_for_contrast(fg.with_alpha(1.0), bg, aaa_target);
+            let fix = (contrast_ratio(nudged, bg) + 0.01 >= aaa_target).then(|| {
+                LintFix::NudgeTextColor {
+                    screen_idx: ctx.screen_idx,
+                    node_id: node.id.0.clone(),
+                    target_color: ColorValue::from_color(nudged),
+                }
+            });
+            push_issue(
+                ctx.project,
+                ctx.issues,
+                LintRuleId::TextContrastAaa,
+                LintSeverity::Info,
+                LintCategory::Contrast,
+                node_target(ctx, node, node_name, state_name),
+                node_key(ctx.screen_idx, &node.id.0, state_name),
+                format!("Below WCAG AAA contrast ({ratio:.2}:1) on \"{node_name}\""),
+                format!(
+                    "{pole_str} pole measures {ratio:.2}:1 (WCAG AAA recommends {aaa_target:.1}:1)."
+                ),
+                fix,
+            );
+        }
+
         return;
     }
 
@@ -1618,6 +1833,158 @@ fn check_touch_target(
                 min_size,
             }),
         );
+    }
+}
+
+fn check_accessibility_semantics(
+    node: &WidgetNode,
+    node_name: &str,
+    adjacent_label: Option<&str>,
+    state_name: Option<&str>,
+    ctx: &mut WalkContext<'_>,
+) {
+    if node.accessibility.hidden {
+        return;
+    }
+
+    let ann = synthesize_announcement(node, &node.widget, &node.style, None, None, adjacent_label);
+
+    if ann.missing_label {
+        let suggested = match &node.widget {
+            Widget::IconButton { icon, .. } => prettify_icon_name(icon),
+            Widget::Image { source, .. } => {
+                let stem = std::path::Path::new(source)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .map(prettify_icon_name);
+                stem.or_else(|| node.name.clone())
+                    .unwrap_or_else(|| "Image description".to_string())
+            }
+            _ => node
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| node.widget.type_name().to_string()),
+        };
+        let detail = match &node.widget {
+            Widget::Image { .. } => {
+                "Images without alt text or an accessible label cannot be described by screen readers (or mark decorative images as Hidden from Screen Readers)."
+                    .to_string()
+            }
+            _ => format!(
+                "Screen readers will announce \"{}\" with no accessible name. Add an accessible label or visible text.",
+                ann.spoken
+            ),
+        };
+        push_issue(
+            ctx.project,
+            ctx.issues,
+            LintRuleId::MissingAccessibleLabel,
+            LintSeverity::Warning,
+            LintCategory::Accessibility,
+            node_target(ctx, node, node_name, state_name),
+            node_key(ctx.screen_idx, &node.id.0, state_name),
+            format!("\"{node_name}\" is missing an accessible label"),
+            detail,
+            Some(LintFix::SetAccessibleLabel {
+                screen_idx: ctx.screen_idx,
+                node_id: node.id.0.clone(),
+                label: suggested,
+            }),
+        );
+    }
+
+    if ann.missing_role {
+        push_issue(
+            ctx.project,
+            ctx.issues,
+            LintRuleId::MissingAccessibleRole,
+            LintSeverity::Warning,
+            LintCategory::Accessibility,
+            node_target(ctx, node, node_name, state_name),
+            node_key(ctx.screen_idx, &node.id.0, state_name),
+            format!("Interactive \"{node_name}\" has no semantic role"),
+            format!(
+                "{} binds pointer events without an interactive accessibility role (e.g. Button or Link), so assistive technology treats it as static content.",
+                node.widget.type_name()
+            ),
+            Some(LintFix::SetAccessibleRole {
+                screen_idx: ctx.screen_idx,
+                node_id: node.id.0.clone(),
+                role: AccessibleRole::Button,
+            }),
+        );
+    }
+
+    if node_has_pointer_event(node) && !node_is_keyboard_focusable(node, &node.widget) {
+        push_issue(
+            ctx.project,
+            ctx.issues,
+            LintRuleId::MouseOnlyInteraction,
+            LintSeverity::Warning,
+            LintCategory::Accessibility,
+            node_target(ctx, node, node_name, state_name),
+            node_key(ctx.screen_idx, &node.id.0, state_name),
+            format!("\"{node_name}\" is clickable by mouse but not reachable by keyboard"),
+            format!(
+                "{} handles pointer events but is excluded from keyboard Tab traversal. Enable Keyboard Focusable or use a Button widget.",
+                node.widget.type_name()
+            ),
+            Some(LintFix::MakeKeyboardFocusable {
+                screen_idx: ctx.screen_idx,
+                node_id: node.id.0.clone(),
+            }),
+        );
+    }
+}
+
+fn check_focus_order_backtracks(
+    project: &Project,
+    screen_idx: usize,
+    screen: &Screen,
+    bounds: &HashMap<String, Rect>,
+    issues: &mut Vec<LintIssue>,
+) {
+    let size_class = project.breakpoints.classify(screen.width);
+    let focus_map = analyze_screen_focus(project, screen, size_class, &BTreeMap::new());
+    let resolved: Vec<(&crate::focus_overlay::FocusStop, Rect)> = focus_map
+        .stops
+        .iter()
+        .filter_map(|stop| bounds.get(&stop.node_id).map(|rect| (stop, *rect)))
+        .collect();
+
+    for pair in resolved.windows(2) {
+        let (from, from_rect) = pair[0];
+        let (to, to_rect) = pair[1];
+        if is_reading_order_backtrack(from_rect, to_rect) {
+            push_issue(
+                project,
+                issues,
+                LintRuleId::FocusOrderBacktrack,
+                LintSeverity::Warning,
+                LintCategory::Accessibility,
+                LintTarget::Node {
+                    screen_idx,
+                    screen_name: screen.name.clone(),
+                    node_id: to.node_id.clone(),
+                    node_name: to.display_name.clone(),
+                    state_name: None,
+                },
+                format!("focus-backtrack::{screen_idx}::{}", to.node_id),
+                format!(
+                    "Focus order jumps backward (#{} \u{2192} #{}) at \"{}\"",
+                    from.order, to.order, to.display_name
+                ),
+                format!(
+                    "Tabbing from \"{}\" (#{}) to \"{}\" (#{}) moves upward or right-to-left against visual reading order.",
+                    from.display_name, from.order, to.display_name, to.order
+                ),
+                None,
+            );
+        }
     }
 }
 
@@ -3125,5 +3492,123 @@ mod tests {
         assert!(after.passes_aa);
         assert!(after.other_pole_fail.is_none());
         assert!(after.fix.is_none());
+    }
+
+    #[test]
+    fn phase4_a11y_rules_flag_missing_label_role_mouse_only_and_fixes_resolve_them() {
+        let mut project = Project::new("A11yChecks");
+        let unlabeled_img = WidgetNode::new(Widget::Image {
+            source: "hero.png".into(),
+            fit: None,
+            alt: String::new(),
+            tint: None,
+            corner_radius: None,
+        });
+        let img_id = unlabeled_img.id.0.clone();
+
+        let clickable_panel = WidgetNode::new(Widget::Panel { glass: None })
+            .with_name("ClickableCard")
+            .with_event("on_click", "OpenCard");
+        let panel_id = clickable_panel.id.0.clone();
+
+        project.screens[0].root.children.push(unlabeled_img);
+        project.screens[0].root.children.push(clickable_panel);
+
+        let report = evaluate_project(&project, None);
+        let img_issue = report
+            .active_issues()
+            .find(|i| {
+                i.rule == LintRuleId::MissingAccessibleLabel && i.target.node_id() == Some(&img_id)
+            })
+            .expect("image missing alt should trigger MissingAccessibleLabel");
+        assert!(img_issue.fix.as_ref().unwrap().apply(&mut project));
+
+        let mouse_issue = report
+            .active_issues()
+            .find(|i| {
+                i.rule == LintRuleId::MouseOnlyInteraction && i.target.node_id() == Some(&panel_id)
+            })
+            .expect("clickable panel should trigger MouseOnlyInteraction");
+        assert!(
+            report.active_issues().any(|i| {
+                i.rule == LintRuleId::MissingAccessibleRole && i.target.node_id() == Some(&panel_id)
+            }),
+            "clickable panel should trigger MissingAccessibleRole"
+        );
+        assert!(mouse_issue.fix.as_ref().unwrap().apply(&mut project));
+
+        let after = evaluate_project(&project, None);
+        assert!(
+            !after.active_issues().any(|i| {
+                i.rule == LintRuleId::MissingAccessibleLabel && i.target.node_id() == Some(&img_id)
+            }),
+            "setting image alt via one-click fix should resolve MissingAccessibleLabel"
+        );
+        assert!(
+            !after.active_issues().any(|i| {
+                matches!(
+                    i.rule,
+                    LintRuleId::MouseOnlyInteraction | LintRuleId::MissingAccessibleRole
+                ) && i.target.node_id() == Some(&panel_id)
+            }),
+            "MakeKeyboardFocusable fix should resolve both MouseOnlyInteraction and MissingAccessibleRole"
+        );
+    }
+
+    #[test]
+    fn phase4_cvd_contrast_and_focus_backtrack_rules_fire() {
+        let mut project = Project::new("CvdAndBacktrack");
+        // Pure red ink on dark charcoal passes normal AA (~4.7:1) but collapses under protanopia (~1.6:1).
+        let red_lbl = WidgetNode::new(Widget::Label {
+            text: "Alert status".into(),
+        })
+        .with_style(NodeStyle {
+            text_color: Some(ColorValue::hex("#FF3B30")),
+            background: Some(ColorValue::hex("#1C1C1E")),
+            ..Default::default()
+        });
+        let red_id = red_lbl.id.0.clone();
+
+        let btn_a = WidgetNode::new(Widget::Button {
+            text: "First".into(),
+            variant: ButtonVariant::Primary,
+            icon: None,
+        });
+        let btn_b = WidgetNode::new(Widget::Button {
+            text: "Second".into(),
+            variant: ButtonVariant::Secondary,
+            icon: None,
+        });
+        let id_a = btn_a.id.0.clone();
+        let id_b = btn_b.id.0.clone();
+
+        project.screens[0].root.children.push(red_lbl);
+        project.screens[0].root.children.push(btn_a);
+        project.screens[0].root.children.push(btn_b);
+
+        // Provide bounds where stop #2 sits visibly above stop #1 (reading-order backtrack).
+        let mut bounds = HashMap::new();
+        bounds.insert(id_a, Rect::new(40.0, 200.0, 120.0, 36.0));
+        bounds.insert(id_b.clone(), Rect::new(40.0, 60.0, 120.0, 36.0));
+
+        let report = evaluate_project(
+            &project,
+            Some(LayoutGeometry {
+                active_screen: 0,
+                design_bounds: &bounds,
+            }),
+        );
+        assert!(
+            report.active_issues().any(|i| {
+                i.rule == LintRuleId::ColorBlindContrast && i.target.node_id() == Some(&red_id)
+            }),
+            "red-on-dark should fail simulated protanopia contrast while passing normal vision"
+        );
+        assert!(
+            report.active_issues().any(|i| {
+                i.rule == LintRuleId::FocusOrderBacktrack && i.target.node_id() == Some(&id_b)
+            }),
+            "upward focus jump should emit FocusOrderBacktrack"
+        );
     }
 }

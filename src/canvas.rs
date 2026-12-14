@@ -729,6 +729,14 @@ pub struct CanvasState {
 
     /// Optional callback invoked when the user clicks a canvas lint badge (`node_id`).
     on_lint_badge_click: Option<Rc<dyn Fn(String)>>,
+
+    /// Active visual accessibility simulation modes on the canvas (§4.3: High Contrast,
+    /// 200% Large Text, Color Vision Deficiency filter).
+    pub a11y_simulation: Signal<crate::a11y_audit::AccessibilitySimulation>,
+
+    /// Optional callback invoked when the user clicks "Audit Report" in the
+    /// floating Accessibility Overlay HUD (§4.1 / §4.4).
+    on_open_audit_report: Option<Rc<dyn Fn()>>,
 }
 
 impl CanvasState {
@@ -790,12 +798,20 @@ impl CanvasState {
             bounds_sync_key: Rc::new(RefCell::new(None)),
             lint_badges_cache: Rc::new(RefCell::new(None)),
             on_lint_badge_click: None,
+            a11y_simulation: Signal::new(crate::a11y_audit::AccessibilitySimulation::default()),
+            on_open_audit_report: None,
         }
     }
 
     /// Connects canvas lint badge clicks (`node_id`) to the workspace Design Lint panel (§1.8).
     pub fn with_on_lint_badge_click(mut self, f: impl Fn(String) + 'static) -> Self {
         self.on_lint_badge_click = Some(Rc::new(f));
+        self
+    }
+
+    /// Connects the Accessibility Overlay HUD's "Audit Report" button to the workspace modal.
+    pub fn with_on_open_audit_report(mut self, f: impl Fn() + 'static) -> Self {
+        self.on_open_audit_report = Some(Rc::new(f));
         self
     }
 
@@ -1005,6 +1021,8 @@ impl CanvasState {
             materials: &proj.materials,
             scheme,
             size_class,
+            font_scale: 1.0,
+            color_vision: crate::a11y_audit::ColorVisionMode::Normal,
             error_preview: None,
             assets: &self.assets,
             custom_widgets: Some(&self.custom_widgets),
@@ -1256,7 +1274,8 @@ impl CanvasState {
             return View::new();
         };
         let preview_dark = self.preview_pole.get() == crate::theme_editor::ThemePole::Dark;
-        let app_theme = resolve_project_theme_for_pole(&proj, preview_dark);
+        let sim = self.a11y_simulation.get();
+        let app_theme = crate::a11y_audit::resolve_simulated_theme(&proj, preview_dark, &sim);
         let scheme = if proj.is_adaptive() {
             if preview_dark {
                 ColorScheme::Dark
@@ -1534,20 +1553,16 @@ impl CanvasState {
             format!("artboard-{ab_idx}")
         };
 
-        let artboard_frame = View::new()
-            .key(artboard_key)
-            .style(
-                Style::new()
-                    .width(ab.width)
-                    .height(ab.height)
-                    .background(artboard_bg)
-                    .corner_radius(Radius::Px(if ab.show_bezel { 24.0 } else { 12.0 }))
-                    .border(border_width, border_color)
-                    .overflow(Overflow::Hidden)
-                    .column()
-                    .gap(Space::Px(0.0)),
-            )
-            .child(content);
+        let ab_style = Style::new()
+            .width(ab.width)
+            .height(ab.height)
+            .background(artboard_bg)
+            .corner_radius(Radius::Px(if ab.show_bezel { 24.0 } else { 12.0 }))
+            .border(border_width, border_color)
+            .overflow(Overflow::Hidden)
+            .column()
+            .gap(Space::Px(0.0));
+        let artboard_frame = View::new().key(artboard_key).style(ab_style).child(content);
 
         let mut layers = Vec::with_capacity(6);
         if ab.show_bezel {
@@ -2439,18 +2454,45 @@ impl CanvasState {
         let backtrack_count = self.focus_backtracks.get();
         let theme = ThemeContext::current_theme();
 
+        let selected_announcement = selected_node_id.as_deref().and_then(|nid| {
+            if let Some(stop) = map.stops.iter().find(|s| s.node_id == nid) {
+                return Some(stop.announcement.clone());
+            }
+            let node = screen.root.find_node(nid)?;
+            let eff_widget = node.effective_widget(size_class);
+            let eff_style = node.effective_style(size_class);
+            let adj = screen.root.find_parent_of(nid).and_then(|(parent, ci)| {
+                crate::a11y_audit::infer_adjacent_label(&parent.children, ci)
+            });
+            let shortcut = proj.auto_shortcut_hint_for_node(node);
+            Some(crate::a11y_audit::synthesize_announcement(
+                node,
+                &eff_widget,
+                &eff_style,
+                shortcut.as_deref(),
+                None,
+                adj.as_deref(),
+            ))
+        });
+
         let prev_canvas = self.clone();
         let next_canvas = self.clone();
         let bt_canvas = self.clone();
         let close_canvas = self.clone();
+        let on_report = self.on_open_audit_report.clone().map(|cb| {
+            let b: Box<dyn Fn() + 'static> = Box::new(move || cb());
+            b
+        });
         Some(crate::focus_overlay::build_focus_hud(
             crate::focus_overlay::FocusHudProps {
                 map: &map,
                 selected_node_id: selected_node_id.as_deref(),
+                selected_announcement,
                 backtrack_count,
                 on_prev: Box::new(move || prev_canvas.step_focus_stop(true)),
                 on_next: Box::new(move || next_canvas.step_focus_stop(false)),
                 on_jump_backtrack: Some(Box::new(move || bt_canvas.jump_to_next_backtrack())),
+                on_open_audit_report: on_report,
                 on_close: Box::new(move || close_canvas.set_focus_overlay(false)),
             },
             &*theme,
@@ -3922,6 +3964,8 @@ impl CanvasState {
             materials: &project_snapshot.materials,
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
             size_class,
+            font_scale: self.a11y_simulation.get_untracked().font_scale(),
+            color_vision: self.a11y_simulation.get_untracked().color_vision,
             error_preview: Some(&error_preview_nodes),
             assets: &self.assets,
             custom_widgets: Some(&self.custom_widgets),
@@ -4034,6 +4078,8 @@ impl CanvasState {
             materials: &project_snapshot.materials,
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
             size_class: self.active_size_class(),
+            font_scale: self.a11y_simulation.get_untracked().font_scale(),
+            color_vision: self.a11y_simulation.get_untracked().color_vision,
             error_preview: None,
             assets: &self.assets,
             custom_widgets: Some(&self.custom_widgets),
@@ -4515,6 +4561,9 @@ impl CanvasState {
                         in_repeater: stop.in_repeater,
                         rect,
                         selected: sel.contains(&stop.node_id),
+                        announcement: stop.announcement.spoken.clone(),
+                        needs_attention: stop.announcement.missing_label
+                            || stop.announcement.missing_role,
                     });
                 }
             }
@@ -5082,6 +5131,8 @@ struct RenderContext<'a> {
     materials: &'a BTreeMap<String, MaterialDef>,
     scheme: ColorScheme,
     size_class: ResponsiveSizeClass,
+    font_scale: f32,
+    color_vision: crate::a11y_audit::ColorVisionMode,
     error_preview: Option<&'a HashSet<String>>,
     assets: &'a RefCell<crate::assets::AssetStore>,
     custom_widgets: Option<&'a RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
@@ -5137,6 +5188,8 @@ fn render_screen_with_theme_at_class(
         materials: &project.materials,
         scheme,
         size_class,
+        font_scale: 1.0,
+        color_vision: crate::a11y_audit::ColorVisionMode::Normal,
         error_preview: None,
         assets: &assets,
         custom_widgets: None,
@@ -5158,6 +5211,40 @@ fn render_screen_with_theme_at_class(
                 .gap(Space::Px(0.0)),
         )
         .child(content)
+}
+
+/// Measures logical-pixel layout bounds for every visible widget on `screen_idx`
+/// without initializing a window or GPU surface (used by headless CLI audits §4.4).
+pub(crate) fn measure_screen_bounds_headless(
+    project: &Project,
+    screen_idx: usize,
+) -> std::collections::HashMap<String, Rect> {
+    let mut bounds = std::collections::HashMap::new();
+    let Some(screen) = project.screens.get(screen_idx) else {
+        return bounds;
+    };
+    let theme = resolve_project_theme(project);
+    let scheme = project.active_color_scheme();
+    let size_class = project.breakpoints.classify(screen.width);
+    let view = render_screen_with_theme_at_class(project, screen_idx, &*theme, scheme, size_class);
+    let Ok(mut tree) = ViewTree::new(view) else {
+        return bounds;
+    };
+    if tree
+        .compute_layout(screen.width.max(1.0), screen.height.max(1.0))
+        .is_err()
+    {
+        return bounds;
+    }
+    for id in screen.root.all_ids() {
+        let key = format!("preview-node-{id}");
+        if let Some(view_id) = tree.find_view_by_key(&key)
+            && let Some(rect) = tree.get_bounds(view_id)
+        {
+            bounds.insert(id, rect);
+        }
+    }
+    bounds
 }
 
 /// Active repeater item context while rendering a template instance on canvas.
@@ -5198,7 +5285,15 @@ fn build_node_widget(
         crate::description::resolve_bound_widget(node, rctx.item_var, rctx.sample, rctx.copy_index)
     });
     let eff_widget: &Widget = bound_widget.as_ref().unwrap_or(resp_widget.as_ref());
-    let eff_style = node.effective_style(ctx.size_class);
+    let mut eff_style = node.effective_style(ctx.size_class);
+    if (ctx.font_scale - 1.0).abs() > 0.001
+        && let Some(sz) = eff_style.font_size
+    {
+        eff_style.to_mut().font_size = Some(sz * ctx.font_scale);
+    }
+    if ctx.color_vision != crate::a11y_audit::ColorVisionMode::Normal {
+        crate::a11y_audit::simulate_node_style_colors(eff_style.to_mut(), ctx.color_vision);
+    }
 
     // Render the widget visual (pointer-events disabled), themed with the app theme.
     // Empty containers get a placeholder instead of the invisible zero-sized widget.
@@ -5354,7 +5449,12 @@ fn build_preview_node(
     repeater_ctx: Option<RepeaterSampleCtx<'_>>,
 ) -> View {
     let widget_view = build_node_widget(node, child_views, ctx, false, repeater_ctx);
-    wrap_preview_node(node, widget_view, ctx.size_class)
+    let wrapped = wrap_preview_node(node, widget_view, ctx.size_class);
+    if repeater_ctx.is_none() {
+        wrapped.key(format!("preview-node-{}", node.id.0))
+    } else {
+        wrapped
+    }
 }
 
 #[inline(never)]
@@ -7003,6 +7103,8 @@ mod tests {
             materials: &mats,
             scheme: ColorScheme::Light,
             size_class: ResponsiveSizeClass::Regular,
+            font_scale: 1.0,
+            color_vision: crate::a11y_audit::ColorVisionMode::Normal,
             error_preview: None,
             assets: &assets,
             custom_widgets: None,
@@ -7032,6 +7134,8 @@ mod tests {
             materials: &mats,
             scheme: ColorScheme::Light,
             size_class: ResponsiveSizeClass::Regular,
+            font_scale: 1.0,
+            color_vision: crate::a11y_audit::ColorVisionMode::Normal,
             error_preview: None,
             assets: &assets,
             custom_widgets: None,

@@ -2927,6 +2927,181 @@ impl ValidationRule {
 }
 
 // =============================================================================
+// Accessibility Metadata (Phase 4)
+// =============================================================================
+
+/// Explicit semantic accessibility role override authored on a widget node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessibleRole {
+    Button,
+    Link,
+    Heading1,
+    Heading2,
+    Heading3,
+    Group,
+    Navigation,
+    Main,
+    Search,
+    Alert,
+    Status,
+    Image,
+    List,
+    Dialog,
+}
+
+impl AccessibleRole {
+    pub const ALL: [Self; 14] = [
+        Self::Button,
+        Self::Link,
+        Self::Heading1,
+        Self::Heading2,
+        Self::Heading3,
+        Self::Group,
+        Self::Navigation,
+        Self::Main,
+        Self::Search,
+        Self::Alert,
+        Self::Status,
+        Self::Image,
+        Self::List,
+        Self::Dialog,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Button => "Button",
+            Self::Link => "Link",
+            Self::Heading1 => "Heading (H1)",
+            Self::Heading2 => "Heading (H2)",
+            Self::Heading3 => "Heading (H3)",
+            Self::Group => "Group / Region",
+            Self::Navigation => "Navigation",
+            Self::Main => "Main",
+            Self::Search => "Search",
+            Self::Alert => "Alert",
+            Self::Status => "Status",
+            Self::Image => "Image",
+            Self::List => "List",
+            Self::Dialog => "Dialog",
+        }
+    }
+
+    pub const fn spoken_name(self) -> &'static str {
+        match self {
+            Self::Button => "button",
+            Self::Link => "link",
+            Self::Heading1 => "heading level 1",
+            Self::Heading2 => "heading level 2",
+            Self::Heading3 => "heading level 3",
+            Self::Group => "group",
+            Self::Navigation => "navigation",
+            Self::Main => "main",
+            Self::Search => "search",
+            Self::Alert => "alert",
+            Self::Status => "status",
+            Self::Image => "image",
+            Self::List => "list",
+            Self::Dialog => "dialog",
+        }
+    }
+
+    pub const fn to_lumina_role(self) -> lumina::Role {
+        match self {
+            Self::Button => lumina::Role::Button,
+            Self::Link => lumina::Role::Link,
+            Self::Heading1 => lumina::Role::Heading { level: 1 },
+            Self::Heading2 => lumina::Role::Heading { level: 2 },
+            Self::Heading3 => lumina::Role::Heading { level: 3 },
+            Self::Group => lumina::Role::Group,
+            Self::Navigation => lumina::Role::Navigation,
+            Self::Main => lumina::Role::Main,
+            Self::Search => lumina::Role::Search,
+            Self::Alert => lumina::Role::Alert,
+            Self::Status => lumina::Role::Status,
+            Self::Image => lumina::Role::Image,
+            Self::List => lumina::Role::List,
+            Self::Dialog => lumina::Role::Dialog,
+        }
+    }
+
+    pub const fn rust_expr(self) -> &'static str {
+        match self {
+            Self::Button => "lumina::Role::Button",
+            Self::Link => "lumina::Role::Link",
+            Self::Heading1 => "lumina::Role::Heading { level: 1 }",
+            Self::Heading2 => "lumina::Role::Heading { level: 2 }",
+            Self::Heading3 => "lumina::Role::Heading { level: 3 }",
+            Self::Group => "lumina::Role::Group",
+            Self::Navigation => "lumina::Role::Navigation",
+            Self::Main => "lumina::Role::Main",
+            Self::Search => "lumina::Role::Search",
+            Self::Alert => "lumina::Role::Alert",
+            Self::Status => "lumina::Role::Status",
+            Self::Image => "lumina::Role::Image",
+            Self::List => "lumina::Role::List",
+            Self::Dialog => "lumina::Role::Dialog",
+        }
+    }
+
+    /// Whether this role represents an interactive control that should be reachable by keyboard.
+    pub const fn is_interactive(self) -> bool {
+        matches!(self, Self::Button | Self::Link)
+    }
+}
+
+/// Optional accessibility attributes authored on a [`WidgetNode`].
+///
+/// Serialized sparsely (`skip_serializing_if = "AccessibilityConfig::is_empty"`)
+/// so untouched widgets add zero bytes to `.lumina` files and zero tokens to
+/// generated Rust code.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccessibilityConfig {
+    /// Accessible name read by screen readers (overrides inferred label).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Extended description read after the role and state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Explicit semantic role override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<AccessibleRole>,
+    /// Hide decorative elements from the accessibility tree.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
+    /// Opt a non-natively-focusable element (e.g. a clickable card) into Tab order.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub focusable: bool,
+}
+
+impl AccessibilityConfig {
+    pub fn is_empty(&self) -> bool {
+        self.label.as_deref().is_none_or(|s| s.trim().is_empty())
+            && self
+                .description
+                .as_deref()
+                .is_none_or(|s| s.trim().is_empty())
+            && self.role.is_none()
+            && !self.hidden
+            && !self.focusable
+    }
+
+    pub fn effective_label(&self) -> Option<&str> {
+        self.label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn effective_description(&self) -> Option<&str> {
+        self.description
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+}
+
+// =============================================================================
 // Widget Node
 // =============================================================================
 
@@ -2975,6 +3150,10 @@ pub struct WidgetNode {
     /// Optional hover tooltip configuration (§1.20).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tooltip: Option<TooltipConfig>,
+
+    /// Explicit accessibility role, label, description, and focusability (Phase 4).
+    #[serde(default, skip_serializing_if = "AccessibilityConfig::is_empty")]
+    pub accessibility: AccessibilityConfig,
 
     /// Form validation rules (§1.21). Only meaningful on input widgets
     /// (`TextInput`, `TextArea`, `NumberInput`, `Select`).
@@ -3482,6 +3661,7 @@ impl WidgetNode {
             repeater: None,
             bindings: BTreeMap::new(),
             tooltip: None,
+            accessibility: AccessibilityConfig::default(),
             validation: Vec::new(),
             validation_trigger: ValidationTrigger::default(),
             events: BTreeMap::new(),
@@ -4114,6 +4294,41 @@ impl WidgetNode {
     /// Returns `true` if this node has an active (non-blank) tooltip.
     pub fn has_tooltip(&self) -> bool {
         self.tooltip.as_ref().is_some_and(TooltipConfig::is_active)
+    }
+
+    /// Returns `true` if this node has any explicit accessibility overrides.
+    pub fn has_accessibility(&self) -> bool {
+        !self.accessibility.is_empty()
+    }
+
+    /// Sets an explicit accessible label on this node (Phase 4).
+    pub fn with_a11y_label(mut self, label: impl Into<String>) -> Self {
+        self.accessibility.label = Some(label.into());
+        self
+    }
+
+    /// Sets an explicit semantic accessibility role on this node (Phase 4).
+    pub fn with_a11y_role(mut self, role: AccessibleRole) -> Self {
+        self.accessibility.role = Some(role);
+        self
+    }
+
+    /// Sets an explicit accessibility description on this node (Phase 4).
+    pub fn with_a11y_description(mut self, description: impl Into<String>) -> Self {
+        self.accessibility.description = Some(description.into());
+        self
+    }
+
+    /// Marks this node as decorative / hidden from assistive technology (Phase 4).
+    pub fn with_a11y_hidden(mut self, hidden: bool) -> Self {
+        self.accessibility.hidden = hidden;
+        self
+    }
+
+    /// Opts a non-natively-focusable node into keyboard Tab traversal (Phase 4).
+    pub fn with_a11y_focusable(mut self, focusable: bool) -> Self {
+        self.accessibility.focusable = focusable;
+        self
     }
 
     /// Returns `true` if this node is a validatable input with at least one rule.

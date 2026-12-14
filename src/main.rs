@@ -5,6 +5,8 @@
 #![cfg_attr(not(test), deny(clippy::expect_used))]
 #![cfg_attr(not(test), deny(clippy::panic))]
 
+mod a11y_audit;
+mod a11y_report_dialog;
 mod asset_sidebar;
 mod assets;
 mod autosave;
@@ -181,10 +183,293 @@ fn save_preferences(appearance: &LiveAppearance, shared: &Rc<RefCell<Settings>>)
 }
 
 // =============================================================================
+// Headless CI Accessibility Audit CLI (§4.4)
+// =============================================================================
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AuditOutputFormat {
+    Text,
+    Json,
+    Html,
+    Pdf,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AuditCliArgs {
+    target_path: std::path::PathBuf,
+    level: a11y_audit::WcagLevel,
+    fail_on: a11y_audit::AuditFailThreshold,
+    format: AuditOutputFormat,
+    output: Option<std::path::PathBuf>,
+    baseline: Option<std::path::PathBuf>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const AUDIT_USAGE: &str = "\
+Usage: lumina-builder audit <project.lumina | project-dir> [OPTIONS]
+
+Runs a headless accessibility audit (including layout bounds) for CI pipelines.
+
+Options:
+  --level <aa|aaa>           Target WCAG conformance level (default: aa)
+  --fail-on <fail|warning>   Exit code 1 threshold (default: fail)
+  --format <text|json|html|pdf>
+                             Report output format (default: text)
+  --output, -o <path>        Write report to file instead of stdout (required for pdf)
+  --baseline <report.json>   Fail only on new regressions vs a saved JSON audit report
+  --help, -h                 Print this help message
+
+Exit codes:
+  0  Audit passed (or no regressions vs --baseline)
+  1  Audit failed threshold or regressed vs --baseline
+  2  Invalid CLI usage or project load error";
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_audit_cli_args(args: &[String]) -> Result<Option<AuditCliArgs>, String> {
+    let mut target_path: Option<std::path::PathBuf> = None;
+    let mut level = a11y_audit::WcagLevel::Aa;
+    let mut fail_on = a11y_audit::AuditFailThreshold::Fail;
+    let mut format = AuditOutputFormat::Text;
+    let mut output: Option<std::path::PathBuf> = None;
+    let mut baseline: Option<std::path::PathBuf> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        match arg {
+            "-h" | "--help" => return Ok(None),
+            "--level" => {
+                i += 1;
+                let val = args.get(i).ok_or("--level requires `aa` or `aaa`")?;
+                level = match val.to_ascii_lowercase().as_str() {
+                    "aa" => a11y_audit::WcagLevel::Aa,
+                    "aaa" => a11y_audit::WcagLevel::Aaa,
+                    other => return Err(format!("invalid --level `{other}` (expected aa or aaa)")),
+                };
+            }
+            "--fail-on" => {
+                i += 1;
+                let val = args
+                    .get(i)
+                    .ok_or("--fail-on requires `fail` or `warning`")?;
+                fail_on = match val.to_ascii_lowercase().as_str() {
+                    "fail" | "error" => a11y_audit::AuditFailThreshold::Fail,
+                    "warning" | "warn" => a11y_audit::AuditFailThreshold::Warning,
+                    other => {
+                        return Err(format!(
+                            "invalid --fail-on `{other}` (expected fail or warning)"
+                        ));
+                    }
+                };
+            }
+            "--format" => {
+                i += 1;
+                let val = args
+                    .get(i)
+                    .ok_or("--format requires `text`, `json`, `html`, or `pdf`")?;
+                format = match val.to_ascii_lowercase().as_str() {
+                    "text" => AuditOutputFormat::Text,
+                    "json" => AuditOutputFormat::Json,
+                    "html" => AuditOutputFormat::Html,
+                    "pdf" => AuditOutputFormat::Pdf,
+                    other => {
+                        return Err(format!(
+                            "invalid --format `{other}` (expected text, json, html, or pdf)"
+                        ));
+                    }
+                };
+            }
+            "-o" | "--output" => {
+                i += 1;
+                let val = args.get(i).ok_or("--output requires a file path")?;
+                output = Some(std::path::PathBuf::from(val));
+            }
+            "--baseline" => {
+                i += 1;
+                let val = args
+                    .get(i)
+                    .ok_or("--baseline requires a JSON report path")?;
+                baseline = Some(std::path::PathBuf::from(val));
+            }
+            flag if flag.starts_with("--") => {
+                return Err(format!("unknown option `{flag}`"));
+            }
+            pos => {
+                if target_path.is_some() {
+                    return Err(format!("unexpected extra argument `{pos}`"));
+                }
+                target_path = Some(std::path::PathBuf::from(pos));
+            }
+        }
+        i += 1;
+    }
+
+    let Some(target_path) = target_path else {
+        return Err("missing <project.lumina | project-dir> argument".to_string());
+    };
+    if format == AuditOutputFormat::Pdf && output.is_none() {
+        return Err("--format pdf requires --output <path>".to_string());
+    }
+
+    Ok(Some(AuditCliArgs {
+        target_path,
+        level,
+        fail_on,
+        format,
+        output,
+        baseline,
+    }))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn resolve_audit_project_path(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    if path.is_dir() {
+        let found = project_file::find_projects_in_dir(path)
+            .map_err(|e| format!("failed to scan {}: {e}", path.display()))?;
+        found
+            .into_iter()
+            .next()
+            .ok_or_else(|| format!("no .lumina project file found in {}", path.display()))
+    } else {
+        Ok(path.to_path_buf())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run_headless_audit_cli(raw_args: &[String]) -> i32 {
+    let parsed = match parse_audit_cli_args(raw_args) {
+        Ok(Some(args)) => args,
+        Ok(None) => {
+            println!("{AUDIT_USAGE}");
+            return 0;
+        }
+        Err(msg) => {
+            eprintln!("error: {msg}\n\n{AUDIT_USAGE}");
+            return 2;
+        }
+    };
+
+    let project_path = match resolve_audit_project_path(&parsed.target_path) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 2;
+        }
+    };
+
+    let project = match project_file::read_project(&project_path) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: failed to open {}: {e}", project_path.display());
+            return 2;
+        }
+    };
+
+    let report = a11y_audit::generate_audit_report_headless(
+        &project,
+        a11y_audit::AuditReportOptions {
+            level: parsed.level,
+            check_color_blindness: true,
+        },
+    );
+
+    let comparison = if let Some(ref base_path) = parsed.baseline {
+        let raw = match std::fs::read_to_string(base_path) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!(
+                    "error: failed to read baseline {}: {e}",
+                    base_path.display()
+                );
+                return 2;
+            }
+        };
+        let baseline_report: a11y_audit::AccessibilityAuditReport = match serde_json::from_str(&raw)
+        {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!(
+                    "error: failed to parse baseline JSON {}: {e}",
+                    base_path.display()
+                );
+                return 2;
+            }
+        };
+        Some(a11y_audit::compare_with_baseline(&report, &baseline_report))
+    } else {
+        None
+    };
+
+    let write_result: Result<(), String> = match parsed.format {
+        AuditOutputFormat::Text => {
+            let text = a11y_audit::render_text_report(&report, comparison.as_ref());
+            if let Some(ref out) = parsed.output {
+                std::fs::write(out, text).map_err(|e| e.to_string())
+            } else {
+                print!("{text}");
+                Ok(())
+            }
+        }
+        AuditOutputFormat::Json => match a11y_audit::render_json_report(&report) {
+            Ok(json) => {
+                if let Some(ref out) = parsed.output {
+                    std::fs::write(out, json).map_err(|e| e.to_string())
+                } else {
+                    println!("{json}");
+                    Ok(())
+                }
+            }
+            Err(e) => Err(e.to_string()),
+        },
+        AuditOutputFormat::Html => {
+            let html = a11y_audit::render_html_report(&report);
+            if let Some(ref out) = parsed.output {
+                std::fs::write(out, html).map_err(|e| e.to_string())
+            } else {
+                print!("{html}");
+                Ok(())
+            }
+        }
+        AuditOutputFormat::Pdf => {
+            let pdf = a11y_audit::render_pdf_report(&report);
+            match parsed.output {
+                Some(ref out) => std::fs::write(out, pdf).map_err(|e| e.to_string()),
+                None => Err("--format pdf requires --output <path>".to_string()),
+            }
+        }
+    };
+
+    if let Err(e) = write_result {
+        eprintln!("error: failed to write audit report: {e}");
+        return 2;
+    }
+
+    let failed = match &comparison {
+        Some(cmp) => cmp.has_regressions(parsed.fail_on),
+        None => report.fails_threshold(parsed.fail_on),
+    };
+    if failed { 1 } else { 0 }
+}
+
+// =============================================================================
 // Entry Point
 // =============================================================================
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let cli_args: Vec<String> = std::env::args().skip(1).collect();
+        if cli_args
+            .first()
+            .is_some_and(|a| a == "audit" || a == "--audit")
+        {
+            let code = run_headless_audit_cli(&cli_args[1..]);
+            std::process::exit(code);
+        }
+    }
+
     let settings = Settings::load();
 
     // ── State signals ───────────────────────────────────────────────────
@@ -1061,5 +1346,111 @@ mod tests {
             ]),
             Some(PathBuf::from("./my-app/my-app.lumina"))
         );
+    }
+
+    #[test]
+    fn headless_audit_cli_parses_flags_and_detects_regressions_and_writes_reports() {
+        let parsed = super::parse_audit_cli_args(&[
+            "demo.lumina".into(),
+            "--level".into(),
+            "aaa".into(),
+            "--fail-on".into(),
+            "warning".into(),
+            "--format".into(),
+            "html".into(),
+            "--output".into(),
+            "out.html".into(),
+        ])
+        .expect("parse ok")
+        .expect("some args");
+        assert_eq!(parsed.level, crate::a11y_audit::WcagLevel::Aaa);
+        assert_eq!(
+            parsed.fail_on,
+            crate::a11y_audit::AuditFailThreshold::Warning
+        );
+        assert_eq!(parsed.format, super::AuditOutputFormat::Html);
+
+        // End-to-end headless run on a temporary project file.
+        let tmp_dir =
+            std::env::temp_dir().join(format!("lumina-a11y-cli-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp_dir).expect("mkdir");
+
+        let mut clean_proj = crate::description::Project::new("CleanApp");
+        clean_proj.screens[0]
+            .root
+            .children
+            .push(crate::description::WidgetNode::new(
+                crate::description::Widget::Button {
+                    text: "Save".into(),
+                    variant: crate::description::ButtonVariant::Primary,
+                    icon: None,
+                },
+            ));
+        let proj_path = tmp_dir.join("clean.lumina");
+        crate::project_file::write_project(&proj_path, &clean_proj).expect("write clean");
+
+        let baseline_json = tmp_dir.join("baseline.json");
+        let html_out = tmp_dir.join("report.html");
+        let pdf_out = tmp_dir.join("report.pdf");
+
+        // Clean project passes AA and writes baseline JSON, HTML, and PDF.
+        assert_eq!(
+            super::run_headless_audit_cli(&[
+                proj_path.to_string_lossy().into_owned(),
+                "--format".into(),
+                "json".into(),
+                "--output".into(),
+                baseline_json.to_string_lossy().into_owned(),
+            ]),
+            0
+        );
+        assert_eq!(
+            super::run_headless_audit_cli(&[
+                proj_path.to_string_lossy().into_owned(),
+                "--format".into(),
+                "html".into(),
+                "--output".into(),
+                html_out.to_string_lossy().into_owned(),
+            ]),
+            0
+        );
+        assert_eq!(
+            super::run_headless_audit_cli(&[
+                proj_path.to_string_lossy().into_owned(),
+                "--format".into(),
+                "pdf".into(),
+                "--output".into(),
+                pdf_out.to_string_lossy().into_owned(),
+            ]),
+            0
+        );
+        assert!(
+            std::fs::read_to_string(&html_out)
+                .unwrap()
+                .contains("CleanApp")
+        );
+        assert!(std::fs::read(&pdf_out).unwrap().starts_with(b"%PDF-1.4"));
+
+        // Adding a mouse-only clickable panel causes exit code 1 vs baseline.
+        let mut regressed = clean_proj;
+        regressed.screens[0].root.children.push(
+            crate::description::WidgetNode::new(crate::description::Widget::Panel { glass: None })
+                .with_event("on_click", "TapCard"),
+        );
+        let reg_path = tmp_dir.join("regressed.lumina");
+        crate::project_file::write_project(&reg_path, &regressed).expect("write regressed");
+
+        assert_eq!(
+            super::run_headless_audit_cli(&[
+                reg_path.to_string_lossy().into_owned(),
+                "--baseline".into(),
+                baseline_json.to_string_lossy().into_owned(),
+                "--fail-on".into(),
+                "warning".into(),
+            ]),
+            1
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

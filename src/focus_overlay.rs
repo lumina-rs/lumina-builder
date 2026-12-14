@@ -20,9 +20,10 @@ use lumina_ui::theme::{Space, StyledText, TextTier, Theme};
 use lumina_ui::widgets::{self, IconSource};
 use lumina_ui::{Radius, WidgetIcons};
 
+use crate::a11y_audit::{ScreenReaderAnnouncement, infer_adjacent_label, synthesize_announcement};
 use crate::description::{
-    EventAction, NodeStyle, Project, ResponsiveSizeClass, Screen, ScreenPresentation, Widget,
-    WidgetNode,
+    AccessibleRole, EventAction, NodeStyle, Project, ResponsiveSizeClass, Screen,
+    ScreenPresentation, Widget, WidgetNode,
 };
 
 /// Key for the canvas keyboard navigation overlay layer.
@@ -87,6 +88,8 @@ pub struct FocusStop {
     pub kind: FocusStopKind,
     /// Whether this stop lives inside a repeater template (stamps out per item at runtime).
     pub in_repeater: bool,
+    /// Synthesized screen reader announcement for this stop (§4.1).
+    pub announcement: ScreenReaderAnnouncement,
 }
 
 /// An interactive widget skipped from Tab order because it (or an ancestor) is disabled.
@@ -121,6 +124,7 @@ enum FocusClassification {
 
 /// Classifies one widget node's runtime keyboard focusability in `lumina` / `lumina-ui`.
 fn classify_widget(
+    node: &WidgetNode,
     widget: &Widget,
     style: &NodeStyle,
     ancestor_disabled: bool,
@@ -178,7 +182,18 @@ fn classify_widget(
         | Widget::ProgressBar { .. }
         | Widget::Badge { .. }
         | Widget::Spinner { .. }
-        | Widget::Custom { .. } => None,
+        | Widget::Custom { .. } => {
+            if node.accessibility.focusable
+                || node
+                    .accessibility
+                    .role
+                    .is_some_and(AccessibleRole::is_interactive)
+            {
+                Some(FocusStopKind::Control)
+            } else {
+                None
+            }
+        }
     };
 
     match natural_kind {
@@ -200,14 +215,25 @@ pub fn analyze_screen_focus(
     let mut skipped_disabled = Vec::new();
 
     collect_focus_recursive(
+        project,
         &screen.root,
         size_class,
         active_states,
         false,
         false,
+        None,
         &mut stops,
         &mut skipped_disabled,
     );
+
+    let total_stops = stops.len();
+    for stop in &mut stops {
+        if !stop.announcement.spoken.is_empty() && !stop.announcement.hidden_from_a11y {
+            stop.announcement
+                .spoken
+                .push_str(&format!(" \u{00B7} {} of {total_stops}", stop.order));
+        }
+    }
 
     let is_focus_trapped = screen.is_overlay();
     let trap_hint = if is_focus_trapped {
@@ -262,11 +288,13 @@ pub fn analyze_screen_focus(
 
 #[allow(clippy::too_many_arguments)]
 fn collect_focus_recursive(
+    project: &Project,
     node: &WidgetNode,
     size_class: ResponsiveSizeClass,
     active_states: &BTreeMap<String, String>,
     ancestor_disabled: bool,
     in_repeater: bool,
+    adjacent_label: Option<&str>,
     stops: &mut Vec<FocusStop>,
     skipped_disabled: &mut Vec<SkippedFocusNode>,
 ) {
@@ -287,9 +315,18 @@ fn collect_focus_recursive(
     let eff_style = active_node.effective_style(size_class);
     let node_disabled = ancestor_disabled || matches!(eff_style.disabled, Some(true));
 
-    match classify_widget(&eff_widget, &eff_style, ancestor_disabled) {
+    match classify_widget(active_node, &eff_widget, &eff_style, ancestor_disabled) {
         FocusClassification::Stop(kind) => {
             let order = stops.len() + 1;
+            let shortcut = project.auto_shortcut_hint_for_node(active_node);
+            let announcement = synthesize_announcement(
+                active_node,
+                &eff_widget,
+                &eff_style,
+                shortcut.as_deref(),
+                None,
+                adjacent_label,
+            );
             stops.push(FocusStop {
                 order,
                 node_id: active_node.id.0.clone(),
@@ -297,6 +334,7 @@ fn collect_focus_recursive(
                 widget_type: eff_widget.type_name(),
                 kind,
                 in_repeater,
+                announcement,
             });
         }
         FocusClassification::SkippedDisabled => {
@@ -309,13 +347,16 @@ fn collect_focus_recursive(
     }
 
     let child_in_repeater = in_repeater || active_node.repeater.is_some();
-    for child in &active_node.children {
+    for (ci, child) in active_node.children.iter().enumerate() {
+        let adj = infer_adjacent_label(&active_node.children, ci);
         collect_focus_recursive(
+            project,
             child,
             size_class,
             active_states,
             node_disabled,
             child_in_repeater,
+            adj.as_deref(),
             stops,
             skipped_disabled,
         );
@@ -417,6 +458,10 @@ pub struct FocusStopGeometry {
     pub in_repeater: bool,
     pub rect: Rect,
     pub selected: bool,
+    /// Synthesized spoken screen reader announcement shown in the selected callout (§4.1).
+    pub announcement: String,
+    /// True when the stop is missing an accessible label or semantic role.
+    pub needs_attention: bool,
 }
 
 /// Resolved viewport-space geometry for a disabled node when selected.
@@ -615,6 +660,16 @@ pub fn build_focus_overlay(snapshot: &FocusOverlaySnapshot, theme: &dyn Theme) -
                 pal,
                 theme,
             ));
+            // 3b. Live Screen Reader Announcement callout for the selected stop (§4.1).
+            if ab.is_active && stop.selected && !stop.announcement.is_empty() {
+                children.push(build_announcement_callout(
+                    ab.artboard_idx,
+                    stop,
+                    viewport,
+                    pal,
+                    theme,
+                ));
+            }
         }
 
         // 4. Focus-trap banner for overlay screens.
@@ -775,6 +830,78 @@ fn build_stop_badge(
         )
 }
 
+fn build_announcement_callout(
+    artboard_idx: usize,
+    stop: &FocusStopGeometry,
+    viewport: Rect,
+    pal: FocusOverlayPalette,
+    theme: &dyn Theme,
+) -> View {
+    let caption = theme.text_style(TextTier::Caption);
+    let rx = (stop.rect.x - viewport.x).clamp(6.0, (viewport.width - 280.0).max(6.0));
+    let below_y = stop.rect.y - viewport.y + stop.rect.height + 6.0;
+    let top = if below_y + 28.0 <= viewport.height - 64.0 {
+        below_y
+    } else {
+        (stop.rect.y - viewport.y - 32.0).max(6.0)
+    };
+    let border_col = if stop.needs_attention {
+        pal.warning.with_alpha(0.85)
+    } else {
+        pal.accent.with_alpha(0.75)
+    };
+    let badge_bg = if stop.needs_attention {
+        pal.warning
+    } else {
+        pal.accent
+    };
+    let mut style = Style::new()
+        .absolute()
+        .left(rx)
+        .top(top)
+        .height(24.0)
+        .padding_vh(Space::Px(0.0), Space::Px(8.0))
+        .row()
+        .align(AlignItems::Center)
+        .gap(Space::Xs)
+        .background(pal.surface.with_alpha(0.96))
+        .border(1.0, border_col)
+        .corner_radius(Radius::Px(6.0))
+        .pointer_events_none();
+    style.max_width = Dimension::Px((viewport.width - rx - 12.0).clamp(160.0, 420.0));
+
+    View::new()
+        .key(format!("focus-sr-callout-{artboard_idx}-{}", stop.order))
+        .style(style)
+        .children(vec![
+            View::new()
+                .style(
+                    Style::new()
+                        .height(16.0)
+                        .padding_vh(Space::Px(0.0), Space::Px(5.0))
+                        .background(badge_bg)
+                        .corner_radius(Radius::Px(3.0))
+                        .center()
+                        .flex_shrink(0.0)
+                        .pointer_events_none(),
+                )
+                .child(
+                    label("SR")
+                        .typography(caption)
+                        .color(pal.accent_text)
+                        .weight(FontWeight::Bold)
+                        .build()
+                        .with_style(|s| s.pointer_events_none()),
+                ),
+            label(format!("\"{}\"", stop.announcement))
+                .typography(caption)
+                .color(pal.text)
+                .truncate()
+                .build()
+                .with_style(|s| s.flex_shrink(1.0).min_width(0.0).pointer_events_none()),
+        ])
+}
+
 fn build_skipped_badge(
     node_id: &str,
     rx: f32,
@@ -916,10 +1043,12 @@ fn arrowhead_view(p0: (f32, f32), p1: (f32, f32), color: Color) -> View {
 pub struct FocusHudProps<'a> {
     pub map: &'a FocusMap,
     pub selected_node_id: Option<&'a str>,
+    pub selected_announcement: Option<ScreenReaderAnnouncement>,
     pub backtrack_count: usize,
     pub on_prev: Box<dyn Fn() + 'static>,
     pub on_next: Box<dyn Fn() + 'static>,
     pub on_jump_backtrack: Option<Box<dyn Fn() + 'static>>,
+    pub on_open_audit_report: Option<Box<dyn Fn() + 'static>>,
     pub on_close: Box<dyn Fn() + 'static>,
 }
 
@@ -1120,20 +1249,119 @@ pub fn build_focus_hud(props: FocusHudProps<'_>, theme: &dyn Theme) -> View {
         ));
     }
 
+    if let Some(on_report) = props.on_open_audit_report {
+        pill_children.push(hud_divider(tc.border));
+        let focus = theme.focus_ring();
+        let report_btn = View::new()
+            .key("focus-hud-audit-report")
+            .role(Role::Button)
+            .label("Open Accessibility Audit Report")
+            .style(
+                Style::new()
+                    .height(20.0)
+                    .padding_vh(Space::Px(0.0), Space::Px(7.0))
+                    .background(tc.surface)
+                    .border(1.0, tc.border)
+                    .corner_radius(Radius::Px(4.0))
+                    .row()
+                    .align(AlignItems::Center)
+                    .cursor(CursorStyle::Pointer)
+                    .flex_shrink(0.0),
+            )
+            .hover_style(StyleOverride::new().background(tc.hover_overlay))
+            .focused_style(
+                StyleOverride::new()
+                    .outline(focus.width, tc.focus_ring)
+                    .outline_offset(focus.offset),
+            )
+            .child(
+                label("Audit Report")
+                    .typography(caption)
+                    .color(tc.text)
+                    .weight(FontWeight::Medium)
+                    .build()
+                    .with_style(|s| s.pointer_events_none()),
+            )
+            .on_click(on_report);
+        pill_children.push(report_btn);
+    }
+
     pill_children.push(hud_divider(tc.border));
     pill_children.push(hud_step_button(
         "focus-hud-close",
         icons.close,
-        "Close keyboard navigation overlay (Esc)",
+        "Close accessibility overlay (Esc)",
         props.on_close,
         theme,
     ));
 
+    let top_row = View::new()
+        .key("canvas-focus-hud-row")
+        .style(
+            Style::new()
+                .row()
+                .align(AlignItems::Center)
+                .gap(Space::Sm)
+                .width_percent(100.0),
+        )
+        .children(pill_children);
+
+    let active_sr = props
+        .selected_announcement
+        .or_else(|| active_stop.map(|s| s.announcement.clone()));
+
+    let mut container_children = vec![top_row];
+    if let Some(sr) = active_sr {
+        let warn = sr.missing_label || sr.missing_role;
+        let badge_bg = if warn {
+            tc.warning.with_alpha(0.20)
+        } else {
+            tc.primary.with_alpha(0.16)
+        };
+        let badge_fg = if warn { tc.warning } else { tc.primary };
+        let sr_row = View::new()
+            .key("canvas-focus-hud-sr")
+            .style(
+                Style::new()
+                    .row()
+                    .align(AlignItems::Center)
+                    .gap(Space::Xs)
+                    .padding_top(Space::Px(4.0))
+                    .border_top(1.0, tc.border.with_alpha(0.55))
+                    .width_percent(100.0),
+            )
+            .children(vec![
+                View::new()
+                    .style(
+                        Style::new()
+                            .height(16.0)
+                            .padding_vh(Space::Px(0.0), Space::Px(5.0))
+                            .background(badge_bg)
+                            .corner_radius(Radius::Px(3.0))
+                            .center()
+                            .flex_shrink(0.0),
+                    )
+                    .child(
+                        label(if warn { "SR \u{26A0}" } else { "Screen Reader" })
+                            .typography(caption)
+                            .color(badge_fg)
+                            .weight(FontWeight::SemiBold)
+                            .build(),
+                    ),
+                label(format!("\"{}\"", sr.spoken))
+                    .typography(caption)
+                    .color(if warn { tc.warning } else { tc.text })
+                    .truncate()
+                    .build()
+                    .with_style(|s| s.flex_shrink(1.0).min_width(0.0)),
+            ]);
+        container_children.push(sr_row);
+    }
+
     let mut pill_style = Style::new()
-        .row()
-        .align(AlignItems::Center)
-        .gap(Space::Sm)
-        .padding_vh(Space::Px(5.0), Space::Px(10.0))
+        .column()
+        .gap(Space::Px(4.0))
+        .padding_vh(Space::Px(6.0), Space::Px(10.0))
         .background(tc.surface_elevated)
         .border(1.0, tc.primary.with_alpha(0.65))
         .corner_radius(Radius::Lg)
@@ -1143,10 +1371,10 @@ pub fn build_focus_hud(props: FocusHudProps<'_>, theme: &dyn Theme) -> View {
     let pill = View::new()
         .key("canvas-focus-hud")
         .role(Role::Group)
-        .label("Keyboard navigation overlay controls")
+        .label("Accessibility overlay controls")
         .style(pill_style)
         .on_pointer_down(|_| EventResult::Consume)
-        .children(pill_children);
+        .children(container_children);
 
     View::new()
         .key("canvas-focus-hud-wrap")
@@ -1604,6 +1832,8 @@ mod tests {
                         in_repeater: false,
                         rect: Rect::new(240.0, 120.0, 160.0, 36.0),
                         selected: true,
+                        announcement: "Save, button · 1 of 2".into(),
+                        needs_attention: false,
                     },
                     FocusStopGeometry {
                         order: 2,
@@ -1612,6 +1842,8 @@ mod tests {
                         in_repeater: false,
                         rect: Rect::new(240.0, 180.0, 220.0, 36.0),
                         selected: false,
+                        announcement: "tab list · 2 of 2".into(),
+                        needs_attention: false,
                     },
                 ],
                 selected_skipped: Vec::new(),
@@ -1641,6 +1873,10 @@ mod tests {
             tree.find_view_by_key("focus-trap-banner-0").is_some(),
             "trap banner should render for overlay screens"
         );
+        assert!(
+            tree.find_view_by_key("focus-sr-callout-0-1").is_some(),
+            "selected focus stop should show Screen Reader announcement callout"
+        );
 
         let map = FocusMap {
             stops: vec![FocusStop {
@@ -1650,6 +1886,17 @@ mod tests {
                 widget_type: "Button",
                 kind: FocusStopKind::Control,
                 in_repeater: false,
+                announcement: ScreenReaderAnnouncement {
+                    spoken: "Save, button · 1 of 1".into(),
+                    role: "button".into(),
+                    label: Some("Save".into()),
+                    states: Vec::new(),
+                    description: None,
+                    shortcut: Some("⌘S".into()),
+                    missing_label: false,
+                    missing_role: false,
+                    hidden_from_a11y: false,
+                },
             }],
             skipped_disabled: Vec::new(),
             is_focus_trapped: false,
@@ -1663,10 +1910,12 @@ mod tests {
             FocusHudProps {
                 map: &map,
                 selected_node_id: Some("n1"),
+                selected_announcement: None,
                 backtrack_count: 1,
                 on_prev: Box::new(|| {}),
                 on_next: Box::new(|| {}),
                 on_jump_backtrack: Some(Box::new(|| {})),
+                on_open_audit_report: Some(Box::new(|| {})),
                 on_close: Box::new(|| {}),
             },
             &theme,

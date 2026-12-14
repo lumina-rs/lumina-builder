@@ -1329,33 +1329,33 @@ Built-in, live, visual accessibility verification. A design tool that doesn't he
 
 ### 4.1 Live Overlay
 
-- Toggle an accessibility overlay on the canvas
-- Shows focus order as numbered badges on focusable widgets
-- Visualizes focus ring paths between widgets
-- Screen reader announcement preview: see what a screen reader would say for each widget
+- [x] Toggle an accessibility overlay on the canvas (`View > Show Keyboard Navigation Overlay`, toolbar button, shortcut)
+- [x] Shows focus order as numbered badges on focusable widgets (`src/focus_overlay.rs`)
+- [x] Visualizes focus ring paths between widgets (directional arrows, reading-order backtrack warnings, overlay focus-trap banners)
+- [x] Screen reader announcement preview: see what a screen reader would say for each widget (on-canvas selected callout, floating HUD announcement readout strip, and Inspector Accessibility live preview)
 
 ### 4.2 Automated Checks
 
 Builds on the design linting foundation from [§1.8](#18-design-linting) with deeper, accessibility-specific analysis:
 
-- Missing role or label detection (flagged as you place widgets, not after the fact)
-- Color contrast checking against WCAG AA/AAA thresholds (extends §1.8 contrast checker with color blindness simulation — deuteranopia, protanopia, tritanopia)
-- Touch target size validation (minimum 44x44pt for interactive elements)
-- Keyboard navigation completeness: flag widgets reachable by mouse but not by keyboard
+- [x] Missing role or label detection (flagged live as you place widgets in `src/design_lint.rs`: `MissingAccessibleLabel`, `MissingAccessibleRole`, `IconButtonMissingTooltip`, `UnvalidatedRequiredInput`, with one-click fixes)
+- [x] Color contrast checking against WCAG AA/AAA thresholds (`TextContrast`, `TextContrastAaa`, `ColorBlindContrast` with linear-RGB deuteranopia, protanopia, and tritanopia simulation + one-click nudges)
+- [x] Touch target size validation (`TouchTargetTooSmall`: 44×44pt on phone/tablet/mobile artboards, 24×24px on desktop, with one-click resize fix)
+- [x] Keyboard navigation completeness: flag widgets reachable by mouse but not by keyboard (`MouseOnlyInteraction` + `FocusOrderBacktrack`, with one-click `MakeKeyboardFocusable` fix)
 
 ### 4.3 Simulation Modes
 
-- Screen reader simulation: navigate the design with keyboard only, hear announcements
-- Reduced motion preview: see the design with all animations disabled
-- High contrast preview: see the design with system high contrast applied
-- Large text preview: see the design at 200% font scale
+- [x] Screen reader simulation: keyboard-only navigation in Live Preview (`Tab`/`Shift+Tab`/`Enter`/`Space`/`Esc`, pointer shield, VoiceOver-style caption panel, announcement history log, and opt-in desktop OS TTS audio)
+- [x] Reduced motion preview: disables screen transitions, overlay entrance/exit animations, spinner animation, and sets `MotionPreference::Reduce`
+- [x] High contrast preview: applies `HighContrastTheme` (light/dark) in Live Preview and Canvas
+- [x] Large text preview: scales theme typography and explicit `font_size` overrides to 200% (`WCAG 1.4.4`) in Live Preview and Canvas (plus GPU `ColorMatrix` Deuteranopia/Protanopia/Tritanopia vision simulation)
 
 ### 4.4 Audit Reports
 
-- Generate an accessibility audit report for the current design
-- Per-widget pass/fail/warning with specific remediation steps
-- Export report as HTML or PDF for stakeholder review
-- CI integration: run audits headlessly and fail the build on regressions
+- [x] Generate an accessibility audit report for the current design (`src/a11y_audit.rs` + `src/a11y_report_dialog.rs`)
+- [x] Per-widget pass/fail/warning with WCAG criterion tags, screen reader announcements, CVD contrast ratios, and specific remediation steps
+- [x] Export report as standalone HTML5, standards-compliant PDF 1.4, or JSON for stakeholder review
+- [x] CI integration: headless `lumina-builder audit <path> [--level aa|aaa] [--fail-on fail|warning] [--format text|json|html|pdf] [--output <path>] [--baseline <report.json>]` with headless layout measurement and regression exit codes
 
 ### 4.5 AI Accessibility Assistant
 
@@ -1446,7 +1446,7 @@ All available features have Studio theme overrides implemented. Shared element t
 | 1 | Core Builder | Description format, canvas, inspector, palette, export, workspace shell, editing operations, user preferences, design linting, build & distribute, artboards, repeaters & data binding, overlay screens, material editor, toast reactions, confirmation guards, keyboard shortcuts, tooltips, form validation | In progress |
 | 2 | Assets | Image/icon management, project asset sidebar | Not started |
 | 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens | Not started |
-| 4 | Accessibility | Live auditing overlay, simulation modes, AI assistant | Not started |
+| 4 | Accessibility | Live auditing overlay, simulation modes, audit reports & headless CI (§4.1–4.4 complete; §4.5 AI assistant deferred) | ✅ §4.1–4.4 Complete |
 | 5 | Live Connect | Runtime inspection of running Lumina apps | Not started |
 | 6 | Hot Reload | Scripting layer, incremental recompilation | Not started |
 

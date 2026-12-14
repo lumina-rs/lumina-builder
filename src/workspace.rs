@@ -1878,6 +1878,7 @@ pub struct Workspace {
 
     /// Export to Rust modal state.
     pub export_dialog: crate::export_dialog::ExportDialogState,
+    pub a11y_report_dialog: crate::a11y_report_dialog::A11yReportDialogState,
 
     /// Undo/redo history stack (not reactive — internal bookkeeping).
     pub undo: Rc<RefCell<UndoStack>>,
@@ -2278,10 +2279,20 @@ impl Workspace {
                 }
             }
         });
-        let canvas = canvas.with_on_lint_badge_click({
-            let lp = lint_panel.clone();
-            move |node_id| lp.open_for_node(node_id)
+        let a11y_report_dialog = crate::a11y_report_dialog::A11yReportDialogState::new();
+        let lint_panel = lint_panel.with_on_open_audit_report({
+            let dlg = a11y_report_dialog.clone();
+            move || dlg.open()
         });
+        let canvas = canvas
+            .with_on_lint_badge_click({
+                let lp = lint_panel.clone();
+                move |node_id| lp.open_for_node(node_id)
+            })
+            .with_on_open_audit_report({
+                let dlg = a11y_report_dialog.clone();
+                move || dlg.open()
+            });
         Self {
             project,
             active_screen,
@@ -2311,6 +2322,7 @@ impl Workspace {
             keyboard_directory,
             view_guide,
             export_dialog: crate::export_dialog::ExportDialogState::new(),
+            a11y_report_dialog,
             undo,
             toasts,
             file,
@@ -3482,6 +3494,7 @@ impl Workspace {
             || self.recovery_dialog.visible.get_untracked()
             || version_history_open
             || self.export_dialog.visible.get_untracked()
+            || self.a11y_report_dialog.visible.get_untracked()
             || self.asset_sidebar.relink_visible.get_untracked()
             || self.inspector.delete_state_modal_visible.get_untracked()
             || self.search_visible.get_untracked()
@@ -4170,6 +4183,56 @@ impl Workspace {
                         move || ws_badges.toggle_lint_badges()
                     })
                     .into(),
+                    menu_item("Accessibility Audit Report\u{2026}")
+                        .action({
+                            let dlg = self.a11y_report_dialog.clone();
+                            move || dlg.open()
+                        })
+                        .into(),
+                    menu_separator(),
+                    menu_item(if self.canvas.a11y_simulation.get().high_contrast {
+                        "\u{2713} Simulate High Contrast"
+                    } else {
+                        "Simulate High Contrast"
+                    })
+                    .disabled(not_screens)
+                    .action({
+                        let sim_sig = self.canvas.a11y_simulation.clone();
+                        move || {
+                            sim_sig.update(|s| s.high_contrast = !s.high_contrast);
+                        }
+                    })
+                    .into(),
+                    menu_item(if self.canvas.a11y_simulation.get().large_text {
+                        "\u{2713} Simulate Large Text (200%)"
+                    } else {
+                        "Simulate Large Text (200%)"
+                    })
+                    .disabled(not_screens)
+                    .action({
+                        let sim_sig = self.canvas.a11y_simulation.clone();
+                        move || {
+                            sim_sig.update(|s| s.large_text = !s.large_text);
+                        }
+                    })
+                    .into(),
+                    menu_item({
+                        let cvd = self.canvas.a11y_simulation.get().color_vision;
+                        format!("Color Vision: {} (Cycle)", cvd.label())
+                    })
+                    .disabled(not_screens)
+                    .action({
+                        let sim_sig = self.canvas.a11y_simulation.clone();
+                        move || {
+                            sim_sig.update(|s| {
+                                let all = crate::a11y_audit::ColorVisionMode::ALL;
+                                let idx =
+                                    all.iter().position(|m| *m == s.color_vision).unwrap_or(0);
+                                s.color_vision = all[(idx + 1) % all.len()];
+                            });
+                        }
+                    })
+                    .into(),
                     menu_separator(),
                     menu_item("Zoom In")
                         .shortcut_opt(actions.shortcut(keybindings::VIEW_ZOOM_IN))
@@ -4514,6 +4577,27 @@ impl Workspace {
 
         // Export to Rust modal
         children.push(self.build_export_modal());
+
+        // Accessibility Audit Report modal (§4.4)
+        children.push(crate::a11y_report_dialog::build_a11y_report_dialog(
+            &self.a11y_report_dialog,
+            &self.project,
+            &self.active_screen,
+            &self.canvas.last_design_bounds,
+            &self.canvas.layout_bounds_revision,
+            &self.toasts,
+            Some(Rc::new({
+                let ws = self.clone();
+                move |screen_idx, node_id| {
+                    ws.switch_mode(WorkspaceMode::Screens);
+                    ws.active_screen.set(screen_idx);
+                    let mut set = std::collections::HashSet::new();
+                    set.insert(node_id.to_string());
+                    ws.canvas.selection.set(set);
+                    ws.canvas.zoom_to_selection();
+                }
+            })),
+        ));
 
         // Broken asset re-link modal (§2.3)
         children.push(component("relink_asset_modal", {
@@ -5347,6 +5431,39 @@ impl Workspace {
         }
 
         let mut right_items: Vec<View> = Vec::new();
+        {
+            let sim = self.canvas.a11y_simulation.get();
+            if sim.is_canvas_simulation_active() {
+                let sim_sig = self.canvas.a11y_simulation.clone();
+                let summary = sim.active_summary();
+                right_items.push(
+                    Tooltip::new("Canvas accessibility simulation active — click to reset")
+                        .key("sb-a11y-sim-tip")
+                        .trigger(
+                            label(format!("A11y Sim: {summary} \u{00D7}"))
+                                .typography(small)
+                                .color(tc.primary)
+                                .weight(lumina::FontWeight::SemiBold)
+                                .build()
+                                .key("sb-a11y-sim-pill")
+                                .with_style(|s| {
+                                    s.padding_vh(Space::Px(1.0), Space::Px(6.0))
+                                        .background(tc.primary.with_alpha(0.16))
+                                        .corner_radius(Radius::Px(4.0))
+                                        .cursor(CursorStyle::Pointer)
+                                })
+                                .hover_style(
+                                    StyleOverride::new().background(tc.primary.with_alpha(0.24)),
+                                )
+                                .on_click(move || {
+                                    sim_sig
+                                        .set(crate::a11y_audit::AccessibilitySimulation::default());
+                                }),
+                        )
+                        .build(),
+                );
+            }
+        }
         {
             let lint_report = self.lint_panel.evaluate_live();
             let errs = lint_report.error_count();

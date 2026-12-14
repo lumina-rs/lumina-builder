@@ -536,7 +536,7 @@ impl<'a> Lowerer<'a> {
                 None => expr,
             };
 
-            return Ok(wrap_tooltip(node, expr));
+            return Ok(wrap_tooltip(node, apply_accessibility(node, expr)));
         }
 
         // Responsive path (§1.10): hoist children into local bindings when needed so
@@ -646,7 +646,7 @@ impl<'a> Lowerer<'a> {
             }
         };
 
-        Ok(wrap_tooltip(node, expr))
+        Ok(wrap_tooltip(node, apply_accessibility(node, expr)))
     }
 
     /// Lowers a container whose children were already built into `let mut children`.
@@ -2381,6 +2381,35 @@ fn split_panes(children: Vec<Expr>) -> (Expr, Expr) {
 /// wraps its children in.
 fn stack_of(name: &str, children: Vec<Expr>) -> Expr {
     Expr::call(name, vec![Expr::Vector(children)]).method0("build")
+}
+
+/// Attaches explicit accessibility metadata (`.role`, `.label`,
+/// `.a11y_description`, `.a11y_hidden`, `.focusable`) when configured on `node`.
+fn apply_accessibility(node: &WidgetNode, mut expr: Expr) -> Expr {
+    if node.accessibility.is_empty() {
+        return expr;
+    }
+    if let Some(role) = node.accessibility.role {
+        expr = expr.method("role", vec![Expr::atom(role.rust_expr())]);
+    }
+    if let Some(label) = node.accessibility.effective_label() {
+        expr = expr.method("label", vec![string(label)]);
+    }
+    if let Some(desc) = node.accessibility.effective_description() {
+        expr = expr.method("a11y_description", vec![string(desc)]);
+    }
+    if node.accessibility.hidden {
+        expr = expr.method("a11y_hidden", vec![Expr::atom("true")]);
+    }
+    if node.accessibility.focusable
+        || node
+            .accessibility
+            .role
+            .is_some_and(crate::description::AccessibleRole::is_interactive)
+    {
+        expr = expr.method("focusable", vec![Expr::atom("true")]);
+    }
+    expr
 }
 
 /// Wraps `expr` in a `Tooltip::new(...)` chain when `node.tooltip` is active.

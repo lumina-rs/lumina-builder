@@ -206,6 +206,7 @@ pub struct InspectorState {
     sec_properties: Signal<bool>,
     sec_repeater: Signal<bool>,
     sec_tooltip: Signal<bool>,
+    sec_accessibility: Signal<bool>,
     sec_validation: Signal<bool>,
     sec_events: Signal<bool>,
     sec_states: Signal<bool>,
@@ -285,6 +286,7 @@ impl InspectorState {
             sec_properties: Signal::new(true),
             sec_repeater: Signal::new(false),
             sec_tooltip: Signal::new(false),
+            sec_accessibility: Signal::new(false),
             sec_validation: Signal::new(false),
             sec_events: Signal::new(false),
             sec_states: Signal::new(false),
@@ -824,6 +826,7 @@ impl InspectorState {
                 self.sec_repeater.set_quiet(node.repeater.is_some());
                 self.sec_events.set_quiet(!node.events.is_empty());
                 self.sec_tooltip.set_quiet(node.has_tooltip());
+                self.sec_accessibility.set_quiet(node.has_accessibility());
                 self.sec_validation.set_quiet(node.has_validation());
                 self.sec_states.set_quiet(states_owner.has_states());
                 self.adding_state.set_quiet(false);
@@ -1031,6 +1034,31 @@ impl InspectorState {
                 "Tooltip",
                 &self.sec_tooltip,
                 tt_editors,
+                &*theme,
+            ));
+        }
+
+        // Accessibility section (Phase 4)
+        {
+            let auto_shortcut = proj.auto_shortcut_hint_for_node(node);
+            let adj_label = proj.screens.get(idx).and_then(|screen| {
+                screen.root.find_parent_of(id).and_then(|(parent, ci)| {
+                    crate::a11y_audit::infer_adjacent_label(&parent.children, ci)
+                })
+            });
+            let a11y_editors = build_accessibility_editors(
+                &edits,
+                &self.cache,
+                id,
+                node,
+                auto_shortcut.as_deref(),
+                adj_label.as_deref(),
+                &*theme,
+            );
+            primary_groups.push(section_disclosure(
+                "Accessibility",
+                &self.sec_accessibility,
+                a11y_editors,
                 &*theme,
             ));
         }
@@ -8483,6 +8511,227 @@ fn build_tooltip_editors(
             ])
             .gap(Space::Xs)
             .build(),
+        );
+    }
+
+    items
+}
+
+// =============================================================================
+// Accessibility Editors (Phase 4)
+// =============================================================================
+
+#[allow(clippy::too_many_arguments)]
+fn build_accessibility_editors(
+    doc: &DocRef,
+    cache: &Rc<RefCell<EditorCache>>,
+    node_id: &str,
+    node: &WidgetNode,
+    shortcut_hint: Option<&str>,
+    adjacent_label: Option<&str>,
+    theme: &dyn lumina_ui::theme::Theme,
+) -> Vec<View> {
+    use crate::a11y_audit::{synthesize_announcement, widget_is_natively_focusable};
+    use crate::description::AccessibleRole;
+
+    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
+    let tc = theme.colors();
+    let mut items = Vec::new();
+
+    // Live Screen Reader Announcement preview
+    let ann = synthesize_announcement(
+        node,
+        &node.widget,
+        &node.style,
+        shortcut_hint,
+        None,
+        adjacent_label,
+    );
+    let preview_border = if ann.missing_label || ann.missing_role {
+        tc.warning.with_alpha(0.65)
+    } else {
+        tc.border
+    };
+    let preview_bg = if ann.missing_label || ann.missing_role {
+        tc.warning.with_alpha(0.08)
+    } else {
+        tc.surface_elevated
+    };
+    items.push(
+        View::new()
+            .key("inspector-a11y-sr-preview")
+            .style(
+                Style::new()
+                    .column()
+                    .width_percent(100.0)
+                    .padding(Space::Sm)
+                    .gap(Space::Px(3.0))
+                    .background(preview_bg)
+                    .border(1.0, preview_border)
+                    .corner_radius(Radius::Sm),
+            )
+            .children(vec![
+                label(if ann.missing_label || ann.missing_role {
+                    "Screen Reader Preview \u{00B7} Needs Attention"
+                } else {
+                    "Screen Reader Preview"
+                })
+                .typography(small)
+                .color(if ann.missing_label || ann.missing_role {
+                    tc.warning
+                } else {
+                    tc.text_secondary
+                })
+                .weight(FontWeight::SemiBold)
+                .build(),
+                label(format!("\"{}\"", ann.spoken))
+                    .typography(small)
+                    .color(tc.text)
+                    .build(),
+            ]),
+    );
+
+    // Accessible Label override
+    let current_label = node.accessibility.label.as_deref().unwrap_or("");
+    let label_state = cache
+        .borrow_mut()
+        .text_state("__a11y_label__", current_label);
+    items.push(
+        vstack(vec![
+            label("Accessible Label")
+                .typography(body)
+                .color(tc.text_secondary)
+                .build(),
+            text_input(&label_state)
+                .size(ControlSize::Small)
+                .placeholder("Override screen reader name\u{2026}")
+                .on_change({
+                    let doc = doc.clone();
+                    let id = node_id.to_string();
+                    move |new_text: &str| {
+                        let trimmed = new_text.trim().to_string();
+                        doc.update_node(&id, move |n| {
+                            n.accessibility.label =
+                                (!trimmed.is_empty()).then_some(trimmed.clone());
+                        });
+                    }
+                })
+                .build(),
+        ])
+        .gap(Space::Xs)
+        .build(),
+    );
+
+    // Semantic Role override
+    let current_role_idx = node
+        .accessibility
+        .role
+        .and_then(|r| AccessibleRole::ALL.iter().position(|cand| *cand == r))
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    let role_sig = cache
+        .borrow_mut()
+        .enum_signal("__a11y_role__", current_role_idx);
+    let role_open = cache.borrow_mut().bool_signal("__a11y_role_open__", false);
+    let mut role_options = vec![select_option("Auto (from widget)").on_select({
+        let doc = doc.clone();
+        let id = node_id.to_string();
+        move || {
+            doc.update_node(&id, |n| {
+                n.accessibility.role = None;
+            });
+        }
+    })];
+    for role in AccessibleRole::ALL {
+        let doc = doc.clone();
+        let id = node_id.to_string();
+        role_options.push(select_option(role.label()).on_select(move || {
+            doc.update_node(&id, move |n| {
+                n.accessibility.role = Some(role);
+            });
+        }));
+    }
+    items.push(
+        vstack(vec![
+            label("Semantic Role")
+                .typography(body)
+                .color(tc.text_secondary)
+                .build(),
+            select_items(&role_options, &role_sig, &role_open)
+                .size(ControlSize::Small)
+                .build(),
+        ])
+        .gap(Space::Xs)
+        .build(),
+    );
+
+    // Extended Description
+    let current_desc = node.accessibility.description.as_deref().unwrap_or("");
+    let desc_state = cache.borrow_mut().text_state("__a11y_desc__", current_desc);
+    items.push(
+        vstack(vec![
+            label("Description")
+                .typography(body)
+                .color(tc.text_secondary)
+                .build(),
+            text_input(&desc_state)
+                .size(ControlSize::Small)
+                .placeholder("Extra context announced after role\u{2026}")
+                .on_change({
+                    let doc = doc.clone();
+                    let id = node_id.to_string();
+                    move |new_text: &str| {
+                        let trimmed = new_text.trim().to_string();
+                        doc.update_node(&id, move |n| {
+                            n.accessibility.description =
+                                (!trimmed.is_empty()).then_some(trimmed.clone());
+                        });
+                    }
+                })
+                .build(),
+        ])
+        .gap(Space::Xs)
+        .build(),
+    );
+
+    // Decorative / Hide from Screen Readers
+    let hidden_sig = Signal::new(node.accessibility.hidden);
+    items.push(
+        widgets::toggle(&hidden_sig, "Hide from Screen Readers")
+            .theme(theme)
+            .on_change({
+                let doc = doc.clone();
+                let id = node_id.to_string();
+                let sig = hidden_sig.clone();
+                move |checked: bool| {
+                    sig.set(checked);
+                    doc.update_node(&id, move |n| {
+                        n.accessibility.hidden = checked;
+                    });
+                }
+            })
+            .build(),
+    );
+
+    // Keyboard Focusable toggle (for non-natively-focusable widgets like clickable Panels)
+    if !widget_is_natively_focusable(&node.widget) {
+        let focus_sig = Signal::new(node.accessibility.focusable);
+        items.push(
+            widgets::toggle(&focus_sig, "Keyboard Focusable")
+                .theme(theme)
+                .on_change({
+                    let doc = doc.clone();
+                    let id = node_id.to_string();
+                    let sig = focus_sig.clone();
+                    move |checked: bool| {
+                        sig.set(checked);
+                        doc.update_node(&id, move |n| {
+                            n.accessibility.focusable = checked;
+                        });
+                    }
+                })
+                .build(),
         );
     }
 

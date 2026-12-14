@@ -64,6 +64,8 @@ pub struct LintPanelState {
     actions: ActionRegistry,
     /// Callback invoked when the user clicks the header `Canvas Badges` toggle pill.
     on_toggle_badges: Option<Rc<dyn Fn()>>,
+    /// Callback invoked when the user clicks the header `Audit Report` button (§4.4).
+    on_open_audit_report: Option<Rc<dyn Fn()>>,
 }
 
 impl LintPanelState {
@@ -93,7 +95,14 @@ impl LintPanelState {
             badges_visible: Signal::new(true),
             actions: crate::keybindings::default_registry(),
             on_toggle_badges: None,
+            on_open_audit_report: None,
         }
+    }
+
+    /// Connects the header `Audit Report` button to the Accessibility Audit modal (§4.4).
+    pub fn with_on_open_audit_report(mut self, f: impl Fn() + 'static) -> Self {
+        self.on_open_audit_report = Some(Rc::new(f));
+        self
     }
 
     /// Connects "Show me" clicks to workspace navigation.
@@ -429,6 +438,39 @@ impl LintPanelState {
                 .key("lint-badges-toggle")
                 .with_style(|s| s.flex_shrink(0.0)),
         );
+
+        if let Some(ref on_report) = self.on_open_audit_report {
+            let cb = Rc::clone(on_report);
+            let report_pill = View::new()
+                .key("lint-a11y-report-btn")
+                .role(Role::Button)
+                .label("Open Accessibility Audit Report")
+                .style(
+                    Style::new()
+                        .padding_vh(Space::Px(2.0), Space::Px(8.0))
+                        .background(tc.surface_elevated)
+                        .border(1.0, tc.border.with_alpha(0.6))
+                        .corner_radius(Radius::Sm)
+                        .cursor(CursorStyle::Pointer)
+                        .flex_shrink(0.0),
+                )
+                .hover_style(StyleOverride::new().background(tc.hover_overlay))
+                .child(
+                    label("A11y Report")
+                        .typography(caption)
+                        .color(tc.text)
+                        .build()
+                        .with_style(|s| s.pointer_events(false)),
+                )
+                .on_click(move || cb());
+            header_items.push(
+                Tooltip::new("Open Accessibility Audit Report (HTML / PDF / JSON)")
+                    .trigger(report_pill)
+                    .build()
+                    .key("lint-a11y-report-tip")
+                    .with_style(|s| s.flex_shrink(0.0)),
+            );
+        }
 
         if suppressed_count > 0 || show_suppressed {
             let sup_sig = self.show_suppressed.clone();

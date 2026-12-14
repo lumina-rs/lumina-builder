@@ -25,6 +25,10 @@ use lumina_ui::{
     ToastLayerExt, Tooltip, ValidationState,
 };
 
+use crate::a11y_audit::{
+    AccessibilitySimulation, ColorVisionMode, ScreenReaderAnnouncement, resolve_simulated_theme,
+    speak_announcement, stop_speech,
+};
 use crate::canvas::{apply_node_style, resolve_project_theme_for_pole, resolved_text};
 use crate::description::{
     BadgeVariant, ButtonVariant, ConfirmationGuard, DrawerEdgeKind, EventAction,
@@ -170,6 +174,21 @@ pub struct PreviewState {
     custom_widgets_revision: Signal<u64>,
     /// Shared live action registry for user-customizable shortcut matching.
     actions: lumina_ui::ActionRegistry,
+    /// Active accessibility simulation modes (§4.3: Screen Reader, Reduced Motion,
+    /// High Contrast, 200% Large Text, Color Vision Deficiency).
+    pub simulation: Signal<AccessibilitySimulation>,
+    /// Whether the Accessibility Simulation toolbar strip is expanded in Preview.
+    pub sim_bar_open: Signal<bool>,
+    /// Focused stop index (0-based into the current screen's FocusMap) in Screen Reader mode.
+    sr_focus_index: Signal<Option<usize>>,
+    /// Most recent Screen Reader announcement shown in the VoiceOver-style caption bar.
+    sr_current: Signal<Option<ScreenReaderAnnouncement>>,
+    /// Chronological Screen Reader announcement history log (newest last, capped at 30).
+    sr_log: Signal<Vec<String>>,
+    /// Whether the Screen Reader announcement history drawer is expanded.
+    sr_log_open: Signal<bool>,
+    /// Prior `MotionPreference` override captured before Preview Reduced Motion toggled it.
+    prior_motion_override: Rc<Cell<Option<Option<lumina::MotionPreference>>>>,
 }
 
 /// Active repeater item context while rendering an interactive preview subtree (§1.13).
@@ -209,6 +228,13 @@ impl PreviewState {
             )),
             custom_widgets_revision: Signal::new(0),
             actions: crate::keybindings::default_registry(),
+            simulation: Signal::new(AccessibilitySimulation::default()),
+            sim_bar_open: Signal::new(false),
+            sr_focus_index: Signal::new(None),
+            sr_current: Signal::new(None),
+            sr_log: Signal::new(Vec::new()),
+            sr_log_open: Signal::new(false),
+            prior_motion_override: Rc::new(Cell::new(None)),
         }
     }
 
@@ -517,7 +543,238 @@ impl PreviewState {
     pub fn close(&self) {
         self.pending_edge_fire.set(false);
         self.reset_overlays();
+        self.restore_motion_override();
+        stop_speech();
         self.active.set(false);
+    }
+
+    /// Applies or restores `MotionPreference::Reduce` on `lumina_ui` so engine
+    /// transitions and widget animations honor Reduced Motion preview (§4.3).
+    fn sync_reduced_motion_override(&self, reduced: bool) {
+        if reduced {
+            if self.prior_motion_override.get().is_none() {
+                let prev = lumina_ui::preference_overrides();
+                self.prior_motion_override.set(Some(prev.motion));
+            }
+            let mut ov = lumina_ui::preference_overrides();
+            ov.motion = Some(lumina::MotionPreference::Reduce);
+            lumina_ui::set_preference_overrides(ov);
+        } else {
+            self.restore_motion_override();
+        }
+    }
+
+    fn restore_motion_override(&self) {
+        if let Some(prev_motion) = self.prior_motion_override.take() {
+            let mut ov = lumina_ui::preference_overrides();
+            ov.motion = prev_motion;
+            lumina_ui::set_preference_overrides(ov);
+        }
+    }
+
+    /// Updates active accessibility simulation modes cleanly (syncing Reduced
+    /// Motion preference override and Screen Reader focus state).
+    pub fn set_simulation(&self, next: AccessibilitySimulation) {
+        let prev = self.simulation.get_untracked();
+        self.simulation.set(next);
+        if prev.reduced_motion != next.reduced_motion {
+            self.sync_reduced_motion_override(next.reduced_motion);
+        }
+        if next.screen_reader && !prev.screen_reader {
+            self.sr_log.set(Vec::new());
+            self.sr_announce_active_screen("Screen Reader simulation enabled");
+            self.sr_focus_stop(Some(0));
+        } else if !next.screen_reader && prev.screen_reader {
+            stop_speech();
+            self.sr_focus_index.set(None);
+            self.sr_current.set(None);
+            self.sr_log_open.set(false);
+        } else if !next.screen_reader_audio && prev.screen_reader_audio {
+            stop_speech();
+        }
+    }
+
+    /// Returns the currently visible screen index (top overlay if presented, else top nav route).
+    fn active_preview_screen_idx(&self) -> usize {
+        if let Some(ov) = self.overlay_stack.get_untracked().last() {
+            return ov.screen_idx;
+        }
+        let proj = self.project.get_untracked();
+        self.nav
+            .top()
+            .filter(|&i| i < proj.screens.len())
+            .unwrap_or(0)
+    }
+
+    /// Computes the live `FocusMap` for the currently active preview screen/overlay.
+    fn active_preview_focus_map(&self) -> crate::focus_overlay::FocusMap {
+        let proj = self.project.get_untracked();
+        let idx = self.active_preview_screen_idx();
+        let Some(screen) = proj.screens.get(idx) else {
+            return crate::focus_overlay::FocusMap {
+                stops: Vec::new(),
+                skipped_disabled: Vec::new(),
+                is_focus_trapped: false,
+                trap_hint: None,
+                screen_shortcuts: Vec::new(),
+            };
+        };
+        let (vp_w, _) = self.viewport_size.get_untracked();
+        let size_class = proj.breakpoints.classify(vp_w);
+        let active_states = self.node_states.get_untracked();
+        crate::focus_overlay::analyze_screen_focus(&proj, screen, size_class, &active_states)
+    }
+
+    fn sr_push_log(&self, line: String) {
+        let sim = self.simulation.get_untracked();
+        if !sim.screen_reader {
+            return;
+        }
+        self.sr_log.update(|log| {
+            log.push(line.clone());
+            if log.len() > 30 {
+                let excess = log.len() - 30;
+                log.drain(0..excess);
+            }
+        });
+        if sim.screen_reader_audio {
+            speak_announcement(&line);
+        }
+    }
+
+    fn sr_announce_active_screen(&self, prefix: &str) {
+        let proj = self.project.get_untracked();
+        let idx = self.active_preview_screen_idx();
+        let screen_name = proj
+            .screens
+            .get(idx)
+            .map(|s| s.name.as_str())
+            .unwrap_or("Screen");
+        self.sr_push_log(format!("{prefix}: {screen_name}"));
+    }
+
+    /// Moves the Screen Reader focus cursor to `index` (clamped/wrapped) and announces it.
+    fn sr_focus_stop(&self, index: Option<usize>) {
+        let map = self.active_preview_focus_map();
+        if map.stops.is_empty() {
+            self.sr_focus_index.set(None);
+            let empty_ann = ScreenReaderAnnouncement {
+                spoken: "No focusable controls on this screen".to_string(),
+                role: "screen".to_string(),
+                label: None,
+                states: Vec::new(),
+                description: None,
+                shortcut: None,
+                missing_label: false,
+                missing_role: false,
+                hidden_from_a11y: false,
+            };
+            self.sr_current.set(Some(empty_ann.clone()));
+            self.sr_push_log(empty_ann.spoken);
+            return;
+        }
+        let target = index.unwrap_or(0) % map.stops.len();
+        self.sr_focus_index.set(Some(target));
+        if let Some(stop) = map.stops.get(target) {
+            self.sr_current.set(Some(stop.announcement.clone()));
+            self.sr_push_log(stop.announcement.spoken.clone());
+        }
+    }
+
+    /// Steps the Screen Reader cursor forward (`backward = false`) or backward (`backward = true`).
+    pub fn sr_step(&self, backward: bool) {
+        let map = self.active_preview_focus_map();
+        if map.stops.is_empty() {
+            self.sr_focus_stop(None);
+            return;
+        }
+        let len = map.stops.len();
+        let next = match self.sr_focus_index.get_untracked() {
+            Some(cur) if backward => (cur + len - 1) % len,
+            Some(cur) => (cur + 1) % len,
+            None if backward => len - 1,
+            None => 0,
+        };
+        self.sr_focus_stop(Some(next));
+    }
+
+    /// Activates the currently focused widget in Screen Reader simulation mode (`Enter` / `Space`).
+    pub fn sr_activate_current(&self) -> bool {
+        let map = self.active_preview_focus_map();
+        let Some(cur_idx) = self.sr_focus_index.get_untracked() else {
+            return false;
+        };
+        let Some(stop) = map.stops.get(cur_idx) else {
+            return false;
+        };
+        let proj = self.project.get_untracked();
+        let screen_idx = self.active_preview_screen_idx();
+        let Some(screen) = proj.screens.get(screen_idx) else {
+            return false;
+        };
+        let Some(node) = screen.root.find_node(&stop.node_id) else {
+            return false;
+        };
+
+        let label = stop
+            .announcement
+            .label
+            .clone()
+            .unwrap_or_else(|| stop.display_name.clone());
+
+        // Toggle stateful controls directly so keyboard-only simulation feels live.
+        match &node.widget {
+            Widget::Checkbox { checked, .. } => {
+                let sig = self
+                    .widget_state
+                    .borrow_mut()
+                    .bool_sig(&node.id.0, *checked);
+                let next = !sig.get_untracked();
+                sig.set(next);
+                self.sr_push_log(format!(
+                    "{label}, checkbox, {}",
+                    if next { "checked" } else { "unchecked" }
+                ));
+                if let Some(action) = node.events.get("on_change").cloned() {
+                    self.fire_action(&action);
+                }
+                return true;
+            }
+            Widget::Toggle { on, .. } => {
+                let sig = self.widget_state.borrow_mut().bool_sig(&node.id.0, *on);
+                let next = !sig.get_untracked();
+                sig.set(next);
+                self.sr_push_log(format!(
+                    "{label}, switch, {}",
+                    if next { "on" } else { "off" }
+                ));
+                if let Some(action) = node.events.get("on_change").cloned() {
+                    self.fire_action(&action);
+                }
+                return true;
+            }
+            _ => {}
+        }
+
+        if let Some(action) = node
+            .events
+            .get("on_click")
+            .or_else(|| node.events.get("on_press"))
+            .cloned()
+        {
+            self.sr_push_log(format!("Activated {label}"));
+            let before_screen = self.active_preview_screen_idx();
+            self.fire_action(&action);
+            let after_screen = self.active_preview_screen_idx();
+            if after_screen != before_screen {
+                self.sr_announce_active_screen("Navigated to");
+                self.sr_focus_stop(Some(0));
+            }
+            return true;
+        }
+
+        self.sr_push_log(format!("Activated {label} (no click action bound)"));
+        true
     }
 
     /// Toggles Live Preview on/off (starting at `fallback_screen` when opening).
@@ -561,6 +818,28 @@ impl PreviewState {
         }
         if self.guard_visible.get_untracked() {
             return true;
+        }
+        // Keyboard-only Screen Reader simulation navigation (§4.3).
+        if self.simulation.get_untracked().screen_reader {
+            match key {
+                Key::Tab if !mods.ctrl && !mods.alt && !mods.meta => {
+                    self.sr_step(mods.shift);
+                    return true;
+                }
+                Key::Enter | Key::Space if mods.is_empty() => {
+                    self.sr_activate_current();
+                    return true;
+                }
+                Key::Down | Key::Right if mods.is_empty() => {
+                    self.sr_step(false);
+                    return true;
+                }
+                Key::Up | Key::Left if mods.is_empty() => {
+                    self.sr_step(true);
+                    return true;
+                }
+                _ => {}
+            }
         }
         let proj = self.project.get_untracked();
         for sc in &proj.keyboard_shortcuts {
@@ -624,7 +903,12 @@ impl PreviewState {
             );
             return;
         };
-        apply_nav_op(&self.nav, target_idx, mode, transition_override);
+        let effective_transition = if self.simulation.get_untracked().reduced_motion {
+            Some(NavTransitionKind::None)
+        } else {
+            transition_override
+        };
+        apply_nav_op(&self.nav, target_idx, mode, effective_transition);
     }
 
     /// Builds the full Live Preview view: minimal HUD bar + centered artboard frame.
@@ -633,7 +917,8 @@ impl PreviewState {
         let stc = studio.colors();
         let proj = self.project.get();
         let dark = self.dark_mode.get();
-        let app_theme = resolve_project_theme_for_pole(&proj, dark);
+        let sim = self.simulation.get();
+        let app_theme = resolve_simulated_theme(&proj, dark, &sim);
         let app_scheme = if dark {
             ColorScheme::Dark
         } else {
@@ -848,6 +1133,32 @@ impl PreviewState {
             );
         }
 
+        // Accessibility Simulation toggle button in Preview HUD (§4.3)
+        {
+            let sim_bar_open = self.sim_bar_open.get();
+            let sim_any = sim.is_any_active();
+            let btn_label = if sim_any {
+                format!("A11y \u{00B7} {}", sim.active_summary())
+            } else {
+                "A11y".to_string()
+            };
+            let open_sig = self.sim_bar_open.clone();
+            hud_items.push(
+                widgets::button(btn_label)
+                    .key("preview-a11y-sim-btn")
+                    .variant(if sim_any || sim_bar_open {
+                        UiButtonVariant::Primary
+                    } else {
+                        UiButtonVariant::Secondary
+                    })
+                    .size(ControlSize::Small)
+                    .build()
+                    .on_click(move || {
+                        open_sig.set(!open_sig.get_untracked());
+                    }),
+            );
+        }
+
         hud_items.push(
             widgets::button("Restart")
                 .variant(UiButtonVariant::Ghost)
@@ -889,33 +1200,45 @@ impl PreviewState {
         // ── Real NavigationStack inside the bounded Artboard Frame ──────
         let nav_stack = {
             let preview_state = self.clone();
-            let proj_for_dest = proj.clone();
-            let theme_for_dest = Rc::clone(&app_theme);
             let screen_names: Vec<String> = proj.screens.iter().map(|s| s.name.clone()).collect();
+            let nav_transition = if sim.reduced_motion {
+                NavTransition::None
+            } else {
+                proj.default_transition.to_nav_transition()
+            };
             NavigationStack::new(&self.nav)
                 .clip_to_bounds(true)
-                .transition(proj.default_transition.to_nav_transition())
+                .transition(nav_transition)
                 .destination(move |&route_idx, _scope| {
-                    let Some(screen) = proj_for_dest.screens.get(route_idx) else {
+                    let live_proj = preview_state.project.get();
+                    let live_dark = preview_state.dark_mode.get();
+                    let live_sim = preview_state.simulation.get();
+                    let live_theme = resolve_simulated_theme(&live_proj, live_dark, &live_sim);
+                    let live_scheme = if live_dark {
+                        ColorScheme::Dark
+                    } else {
+                        ColorScheme::Light
+                    };
+                    let Some(screen) = live_proj.screens.get(route_idx) else {
                         return View::new().style(
                             Style::new()
                                 .fill()
-                                .background(theme_for_dest.colors().background),
+                                .background(live_theme.colors().background),
                         );
                     };
                     let body = preview_state.render_interactive_node(
                         &screen.root,
                         true,
-                        &proj_for_dest,
-                        &*theme_for_dest,
-                        app_scheme,
+                        &live_proj,
+                        &*live_theme,
+                        live_scheme,
                     );
                     View::new()
                         .style(
                             Style::new()
                                 .column()
                                 .fill()
-                                .background(theme_for_dest.colors().background)
+                                .background(live_theme.colors().background)
                                 .overflow(Overflow::Hidden),
                         )
                         .child(body)
@@ -965,12 +1288,43 @@ impl PreviewState {
             app_scheme,
         );
 
+        let mut frame_children = vec![nav_stack, overlay_host];
+        // Keyboard-only pointer shield while Screen Reader simulation is active (§4.3).
+        if sim.screen_reader {
+            let st_shield = self.clone();
+            frame_children.push(
+                View::new()
+                    .key("preview-sr-pointer-shield")
+                    .style(
+                        Style::new()
+                            .absolute()
+                            .left(0.0)
+                            .top(0.0)
+                            .width_percent(100.0)
+                            .height_percent(100.0)
+                            .z_index(45.0)
+                            .background(Color::TRANSPARENT)
+                            .pointer_events(true),
+                    )
+                    .on_pointer_down(move |_| {
+                        st_shield.toasts.show(
+                            widgets::toast(
+                                "Screen Reader mode is keyboard-only \u{2014} use Tab, Shift+Tab, Enter, or Esc",
+                            )
+                            .variant(widgets::ToastVariant::Info),
+                            std::time::Duration::from_secs(3),
+                        );
+                        EventResult::Consume
+                    }),
+            );
+        }
+
         let artboard_frame = View::new()
             .key("preview-artboard")
             .style(frame_style)
             .role(Role::Group)
             .label("Preview artboard")
-            .children(vec![nav_stack, overlay_host]);
+            .children(frame_children);
 
         // Floating state-cycling bar above the artboard when the active screen
         // (or top overlay) contains stateful nodes (§1.16).
@@ -983,11 +1337,14 @@ impl PreviewState {
             .get(state_source_idx)
             .and_then(|s| self.build_preview_state_bar(&s.root, &active_node_states, &*studio));
 
-        let mut stage_children = Vec::with_capacity(2);
+        let mut stage_children = Vec::with_capacity(3);
         if let Some(bar) = state_bar {
             stage_children.push(bar);
         }
         stage_children.push(artboard_frame);
+        if sim.screen_reader {
+            stage_children.push(self.build_screen_reader_caption_bar(&*studio));
+        }
 
         let stage = View::new()
             .key("preview-stage")
@@ -1005,6 +1362,30 @@ impl PreviewState {
             )
             .children(stage_children);
 
+        let mut root_children = vec![
+            hud,
+            View::new().key("preview-sep").style(
+                Style::new()
+                    .width_percent(100.0)
+                    .height(1.0)
+                    .flex_shrink(0.0)
+                    .background(stc.border),
+            ),
+        ];
+        if self.sim_bar_open.get() || sim.is_any_active() {
+            root_children.push(self.build_simulation_toolbar(sim, &*studio));
+            root_children.push(
+                View::new().key("preview-sim-sep").style(
+                    Style::new()
+                        .width_percent(100.0)
+                        .height(1.0)
+                        .flex_shrink(0.0)
+                        .background(stc.border),
+                ),
+            );
+        }
+        root_children.push(stage);
+
         let root = View::new()
             .style(
                 Style::new()
@@ -1014,17 +1395,7 @@ impl PreviewState {
                     .min_height(0.0)
                     .background(stc.background),
             )
-            .children(vec![
-                hud,
-                View::new().key("preview-sep").style(
-                    Style::new()
-                        .width_percent(100.0)
-                        .height(1.0)
-                        .flex_shrink(0.0)
-                        .background(stc.border),
-                ),
-                stage,
-            ]);
+            .children(root_children);
 
         let guard_theme = Rc::clone(&app_theme);
         let st_for_guard = self.clone();
@@ -1120,6 +1491,417 @@ impl PreviewState {
         }
     }
 
+    /// Builds the secondary Accessibility Simulation toolbar strip below the
+    /// Preview HUD (§4.3: Screen Reader, Reduced Motion, High Contrast, 200%
+    /// Large Text, and Color Vision Deficiency simulation).
+    fn build_simulation_toolbar(&self, sim: AccessibilitySimulation, studio: &dyn Theme) -> View {
+        let stc = studio.colors();
+        let caption = studio.text_style(TextTier::Caption);
+
+        let make_chip = |key: &'static str,
+                         text: &'static str,
+                         active: bool,
+                         on_toggle: Box<dyn Fn() + 'static>|
+         -> View {
+            let bg = if active {
+                stc.primary.with_alpha(0.18)
+            } else {
+                stc.surface_elevated
+            };
+            let border = if active {
+                stc.primary.with_alpha(0.65)
+            } else {
+                stc.border
+            };
+            let fg = if active { stc.primary } else { stc.text };
+            View::new()
+                .key(key)
+                .role(Role::Button)
+                .label(text)
+                .a11y_checked(active)
+                .style(
+                    Style::new()
+                        .height(24.0)
+                        .padding_vh(Space::Px(0.0), Space::Px(9.0))
+                        .background(bg)
+                        .border(1.0, border)
+                        .corner_radius(Radius::Full)
+                        .row()
+                        .align(AlignItems::Center)
+                        .gap(Space::Px(5.0))
+                        .cursor(CursorStyle::Pointer)
+                        .flex_shrink(0.0),
+                )
+                .hover_style(StyleOverride::new().background(if active {
+                    stc.primary.with_alpha(0.24)
+                } else {
+                    stc.hover_overlay
+                }))
+                .children(vec![
+                    View::new().style(
+                        Style::new()
+                            .size(6.0, 6.0)
+                            .corner_radius(Radius::Full)
+                            .background(if active {
+                                stc.primary
+                            } else {
+                                stc.text_tertiary
+                            })
+                            .pointer_events_none(),
+                    ),
+                    label(text)
+                        .typography(caption)
+                        .color(fg)
+                        .weight(if active {
+                            FontWeight::SemiBold
+                        } else {
+                            FontWeight::Medium
+                        })
+                        .build()
+                        .with_style(|s| s.pointer_events_none()),
+                ])
+                .on_click(on_toggle)
+        };
+
+        let st_sr = self.clone();
+        let st_rm = self.clone();
+        let st_hc = self.clone();
+        let st_lt = self.clone();
+        let st_cvd = self.clone();
+        let st_reset = self.clone();
+
+        let cvd_idx = ColorVisionMode::ALL
+            .iter()
+            .position(|m| *m == sim.color_vision)
+            .unwrap_or(0);
+        let cvd_labels: Vec<&str> = ColorVisionMode::ALL
+            .iter()
+            .map(|m| m.short_label())
+            .collect();
+
+        let mut items = vec![
+            label("Accessibility Simulation")
+                .typography(caption)
+                .color(stc.text_secondary)
+                .weight(FontWeight::SemiBold)
+                .build()
+                .with_style(|s| s.flex_shrink(0.0)),
+            make_chip(
+                "preview-sim-screen-reader",
+                "Screen Reader",
+                sim.screen_reader,
+                Box::new(move || {
+                    let mut next = st_sr.simulation.get_untracked();
+                    next.screen_reader = !next.screen_reader;
+                    st_sr.set_simulation(next);
+                }),
+            ),
+            make_chip(
+                "preview-sim-reduced-motion",
+                "Reduced Motion",
+                sim.reduced_motion,
+                Box::new(move || {
+                    let mut next = st_rm.simulation.get_untracked();
+                    next.reduced_motion = !next.reduced_motion;
+                    st_rm.set_simulation(next);
+                }),
+            ),
+            make_chip(
+                "preview-sim-high-contrast",
+                "High Contrast",
+                sim.high_contrast,
+                Box::new(move || {
+                    let mut next = st_hc.simulation.get_untracked();
+                    next.high_contrast = !next.high_contrast;
+                    st_hc.set_simulation(next);
+                }),
+            ),
+            make_chip(
+                "preview-sim-large-text",
+                "200% Text",
+                sim.large_text,
+                Box::new(move || {
+                    let mut next = st_lt.simulation.get_untracked();
+                    next.large_text = !next.large_text;
+                    st_lt.set_simulation(next);
+                }),
+            ),
+            View::new().style(
+                Style::new()
+                    .width(1.0)
+                    .height(16.0)
+                    .background(stc.border)
+                    .flex_shrink(0.0),
+            ),
+            label("Vision")
+                .typography(caption)
+                .color(stc.text_secondary)
+                .build()
+                .with_style(|s| s.flex_shrink(0.0)),
+            widgets::segmented_control_controlled(&cvd_labels, Some(cvd_idx), move |idx| {
+                let mut next = st_cvd.simulation.get_untracked();
+                next.color_vision = ColorVisionMode::ALL
+                    .get(idx)
+                    .copied()
+                    .unwrap_or(ColorVisionMode::Normal);
+                st_cvd.set_simulation(next);
+            })
+            .key("preview-sim-cvd")
+            .label("Color vision simulation")
+            .size(ControlSize::Small)
+            .theme(studio)
+            .build(),
+            spacer().into(),
+        ];
+
+        if sim.is_any_active() {
+            items.push(
+                widgets::button("Reset")
+                    .key("preview-sim-reset")
+                    .variant(UiButtonVariant::Ghost)
+                    .size(ControlSize::Small)
+                    .build()
+                    .on_click(move || {
+                        st_reset.set_simulation(AccessibilitySimulation::default());
+                    }),
+            );
+        }
+
+        View::new()
+            .key("preview-a11y-sim-bar")
+            .role(Role::Toolbar)
+            .label("Accessibility simulation controls")
+            .style(
+                Style::new()
+                    .row()
+                    .width_percent(100.0)
+                    .height(36.0)
+                    .flex_shrink(0.0)
+                    .align(AlignItems::Center)
+                    .gap(Space::Sm)
+                    .padding_vh(Space::Px(0.0), Space::Px(12.0))
+                    .background(stc.surface),
+            )
+            .children(items)
+    }
+
+    /// Builds the VoiceOver-style Screen Reader caption panel anchored below
+    /// the Preview artboard when Screen Reader simulation is active (§4.3).
+    fn build_screen_reader_caption_bar(&self, studio: &dyn Theme) -> View {
+        let caption = studio.text_style(TextTier::Caption);
+        let body = studio.text_style(TextTier::Body);
+        let current = self.sr_current.get();
+        let log = self.sr_log.get();
+        let log_open = self.sr_log_open.get();
+        let sim = self.simulation.get();
+
+        let dark_bg = Color::hex(0x161513);
+        let dark_surface = Color::hex(0x23211E);
+        let dark_border = Color::hex(0x3D3A34);
+        let dark_text = Color::hex(0xF5F4F0);
+        let dark_muted = Color::hex(0xA8A49B);
+        let accent = Color::hex(0xF59E0B);
+        let warn = Color::hex(0xF87171);
+
+        let spoken_text = current
+            .as_ref()
+            .map(|a| a.spoken.as_str())
+            .unwrap_or("Press Tab to navigate focusable elements, Enter/Space to activate");
+        let needs_warn = current
+            .as_ref()
+            .is_some_and(|a| a.missing_label || a.missing_role);
+
+        let st_prev = self.clone();
+        let st_next = self.clone();
+        let st_act = self.clone();
+        let st_audio = self.clone();
+        let log_sig = self.sr_log_open.clone();
+
+        let make_sr_btn = |key: &'static str,
+                           text: String,
+                           active: bool,
+                           on_click: Box<dyn Fn() + 'static>|
+         -> View {
+            View::new()
+                .key(key)
+                .role(Role::Button)
+                .label(text.clone())
+                .style(
+                    Style::new()
+                        .height(22.0)
+                        .padding_vh(Space::Px(0.0), Space::Px(8.0))
+                        .background(if active {
+                            accent.with_alpha(0.22)
+                        } else {
+                            dark_surface
+                        })
+                        .border(
+                            1.0,
+                            if active {
+                                accent.with_alpha(0.7)
+                            } else {
+                                dark_border
+                            },
+                        )
+                        .corner_radius(Radius::Px(4.0))
+                        .center()
+                        .cursor(CursorStyle::Pointer)
+                        .flex_shrink(0.0),
+                )
+                .child(
+                    label(text)
+                        .typography(caption)
+                        .color(if active { accent } else { dark_text })
+                        .weight(FontWeight::Medium)
+                        .build()
+                        .with_style(|s| s.pointer_events_none()),
+                )
+                .on_click(on_click)
+        };
+
+        let header_row = View::new()
+            .style(
+                Style::new()
+                    .row()
+                    .width_percent(100.0)
+                    .align(AlignItems::Center)
+                    .gap(Space::Sm),
+            )
+            .children(vec![
+                View::new()
+                    .style(
+                        Style::new()
+                            .height(18.0)
+                            .padding_vh(Space::Px(0.0), Space::Px(6.0))
+                            .background(if needs_warn { warn } else { accent })
+                            .corner_radius(Radius::Px(4.0))
+                            .center()
+                            .flex_shrink(0.0),
+                    )
+                    .child(
+                        label(if needs_warn {
+                            "SCREEN READER \u{26A0}"
+                        } else {
+                            "SCREEN READER"
+                        })
+                        .typography(caption)
+                        .color(Color::hex(0x141311))
+                        .weight(FontWeight::Bold)
+                        .build(),
+                    ),
+                label("Keyboard-only \u{00B7} Tab / Shift+Tab / Enter / Esc")
+                    .typography(caption)
+                    .color(dark_muted)
+                    .build()
+                    .with_style(|s| s.flex_shrink(1.0).min_width(0.0)),
+                spacer().into(),
+                make_sr_btn(
+                    "preview-sr-prev",
+                    "\u{2190} Prev".to_string(),
+                    false,
+                    Box::new(move || st_prev.sr_step(true)),
+                ),
+                make_sr_btn(
+                    "preview-sr-next",
+                    "Next \u{2192}".to_string(),
+                    false,
+                    Box::new(move || st_next.sr_step(false)),
+                ),
+                make_sr_btn(
+                    "preview-sr-activate",
+                    "Activate \u{23CE}".to_string(),
+                    false,
+                    Box::new(move || {
+                        st_act.sr_activate_current();
+                    }),
+                ),
+                make_sr_btn(
+                    "preview-sr-audio",
+                    if sim.screen_reader_audio {
+                        "Audio: On".to_string()
+                    } else {
+                        "Audio: Off".to_string()
+                    },
+                    sim.screen_reader_audio,
+                    Box::new(move || {
+                        let mut next = st_audio.simulation.get_untracked();
+                        next.screen_reader_audio = !next.screen_reader_audio;
+                        st_audio.set_simulation(next);
+                    }),
+                ),
+                make_sr_btn(
+                    "preview-sr-log-toggle",
+                    format!("Log ({})", log.len()),
+                    log_open,
+                    Box::new(move || {
+                        log_sig.set(!log_sig.get_untracked());
+                    }),
+                ),
+            ]);
+
+        let mut panel_children = vec![
+            header_row,
+            label(format!("\"{spoken_text}\""))
+                .typography(body)
+                .color(if needs_warn { warn } else { dark_text })
+                .weight(FontWeight::SemiBold)
+                .build(),
+        ];
+
+        if log_open && !log.is_empty() {
+            let log_rows: Vec<View> = log
+                .iter()
+                .rev()
+                .take(6)
+                .map(|line| {
+                    label(format!("\u{2022} {line}"))
+                        .typography(caption)
+                        .color(dark_muted)
+                        .truncate()
+                        .build()
+                })
+                .collect();
+            panel_children.push(
+                View::new()
+                    .key("preview-sr-log-list")
+                    .style(
+                        Style::new()
+                            .column()
+                            .width_percent(100.0)
+                            .gap(Space::Px(2.0))
+                            .padding_top(Space::Xs)
+                            .border_top(1.0, dark_border),
+                    )
+                    .children(log_rows),
+            );
+        }
+
+        let mut bar_style = Style::new()
+            .column()
+            .width_percent(100.0)
+            .gap(Space::Px(6.0))
+            .padding_vh(Space::Px(8.0), Space::Px(12.0))
+            .background(dark_bg)
+            .border(
+                1.0,
+                if needs_warn {
+                    warn
+                } else {
+                    accent.with_alpha(0.65)
+                },
+            )
+            .corner_radius(Radius::Lg)
+            .flex_shrink(0.0);
+        bar_style.max_width = Dimension::Px(780.0);
+
+        View::new()
+            .key("preview-sr-caption-bar")
+            .role(Role::Status)
+            .label("Screen reader announcement preview")
+            .style(bar_style)
+            .children(panel_children)
+    }
+
     /// Renders the artboard-scoped preview overlay stack with spring transitions,
     /// backdrop-tap dismiss, and Sheet/Drawer swipe-to-dismiss gestures (§1.14).
     fn build_overlay_stack_layer(
@@ -1148,6 +1930,7 @@ impl PreviewState {
         let surface_bg = app_theme.colors().surface;
         let border_col = app_theme.colors().border;
 
+        let reduced_motion = self.simulation.get_untracked().reduced_motion;
         let mut layer_views = Vec::with_capacity(overlays.len());
         for (stack_idx, ov) in overlays.iter().enumerate() {
             let Some(screen) = proj.screens.get(ov.screen_idx) else {
@@ -1192,7 +1975,7 @@ impl PreviewState {
                     let mh = max_height
                         .map(|h| h.min(artboard_h))
                         .unwrap_or_else(|| (artboard_h - 48.0).max(80.0));
-                    let card = View::new()
+                    let mut card = View::new()
                         .key(format!("preview-ov-card-{ov_id}"))
                         .style(
                             Style::new()
@@ -1206,9 +1989,12 @@ impl PreviewState {
                                 .overflow(Overflow::Hidden)
                                 .pointer_events(true),
                         )
-                        .transition_in(ViewTransition::scale_and_fade(0.95))
-                        .transition_out(ViewTransition::scale_and_fade(0.95))
                         .child(body);
+                    if !reduced_motion {
+                        card = card
+                            .transition_in(ViewTransition::scale_and_fade(0.95))
+                            .transition_out(ViewTransition::scale_and_fade(0.95));
+                    }
                     View::new()
                         .style(
                             Style::new()
@@ -1278,11 +2064,9 @@ impl PreviewState {
                         .overflow(Overflow::Hidden);
 
                     let st_swipe = self.clone();
-                    View::new()
+                    let mut sheet = View::new()
                         .key(format!("preview-ov-card-{ov_id}"))
                         .style(sheet_style)
-                        .transition_in(ViewTransition::offset(0.0, sheet_h))
-                        .transition_out(ViewTransition::offset(0.0, sheet_h))
                         .on_pan(
                             PanGesture::new(PanAxis::Vertical),
                             move |phase| match phase {
@@ -1302,7 +2086,13 @@ impl PreviewState {
                                 PanPhase::Cancel => EventResult::Release,
                             },
                         )
-                        .children(children)
+                        .children(children);
+                    if !reduced_motion {
+                        sheet = sheet
+                            .transition_in(ViewTransition::offset(0.0, sheet_h))
+                            .transition_out(ViewTransition::offset(0.0, sheet_h));
+                    }
+                    sheet
                 }
 
                 ScreenPresentation::Drawer { edge, size } => {
@@ -1365,11 +2155,9 @@ impl PreviewState {
                         .overflow(Overflow::Hidden);
 
                     let st_swipe = self.clone();
-                    View::new()
+                    let mut drawer = View::new()
                         .key(format!("preview-ov-card-{ov_id}"))
                         .style(style)
-                        .transition_in(slide.clone())
-                        .transition_out(slide)
                         .on_pan(PanGesture::new(pan_axis), move |phase| match phase {
                             PanPhase::End {
                                 translation_x,
@@ -1392,7 +2180,11 @@ impl PreviewState {
                             }
                             PanPhase::Cancel => EventResult::Release,
                         })
-                        .child(body)
+                        .child(body);
+                    if !reduced_motion {
+                        drawer = drawer.transition_in(slide.clone()).transition_out(slide);
+                    }
+                    drawer
                 }
 
                 ScreenPresentation::Fullscreen | ScreenPresentation::Replace => View::new()
@@ -1769,7 +2561,16 @@ impl PreviewState {
         };
 
         let eff_widget = node.effective_widget(size_class);
-        let eff_style = node.effective_style(size_class);
+        let mut eff_style = node.effective_style(size_class);
+        let sim = self.simulation.get();
+        if (sim.font_scale() - 1.0).abs() > 0.001
+            && let Some(sz) = eff_style.font_size
+        {
+            eff_style.to_mut().font_size = Some(sz * sim.font_scale());
+        }
+        if sim.color_vision != ColorVisionMode::Normal {
+            crate::a11y_audit::simulate_node_style_colors(eff_style.to_mut(), sim.color_vision);
+        }
 
         let resolved_material = eff_style
             .material
@@ -1792,7 +2593,50 @@ impl PreviewState {
             resolved_material
         };
         let view = apply_node_style(view, &eff_style, apply_material);
-        let view = apply_outer_layout_style(view, &eff_widget, &eff_style, is_root);
+        let mut view = apply_outer_layout_style(view, &eff_widget, &eff_style, is_root);
+        // Apply GPU ColorMatrix filter directly on leaf Image views so raster photos
+        // also honor CVD simulation without triggering nested-clip layer filter issues.
+        if matches!(eff_widget.as_ref(), Widget::Image { .. })
+            && let Some(chain) = sim.color_vision.to_filter_chain()
+        {
+            view = view.with_style(move |s| s.filter(chain.clone()));
+        }
+
+        // Apply explicit accessibility metadata authored on the node (Phase 4).
+        if let Some(role) = node.accessibility.role {
+            view = view.role(role.to_lumina_role());
+        }
+        if let Some(lbl) = node.accessibility.effective_label() {
+            view = view.label(lbl);
+        }
+        if let Some(desc) = node.accessibility.effective_description() {
+            view = view.a11y_description(desc);
+        }
+        if node.accessibility.hidden {
+            view = view.a11y_hidden(true);
+        }
+        if node.accessibility.focusable
+            || node
+                .accessibility
+                .role
+                .is_some_and(crate::description::AccessibleRole::is_interactive)
+        {
+            view = view.focusable(true);
+        }
+
+        // Highlight the active Screen Reader focus target with a crisp ring (§4.3).
+        if sim.screen_reader {
+            let map = self.active_preview_focus_map();
+            let focused_id = self
+                .sr_focus_index
+                .get()
+                .and_then(|i| map.stops.get(i))
+                .map(|s| s.node_id.as_str());
+            if focused_id == Some(node.id.0.as_str()) {
+                view =
+                    view.with_style(|s| s.outline(3.0, Color::hex(0xF59E0B)).outline_offset(2.0));
+            }
+        }
         let tooltip_key = match item_ctx {
             Some(ctx) => format!("preview-tooltip-{}#{}", node.id.0, ctx.scope_key),
             None => format!("preview-tooltip-{}", node.id.0),
@@ -2370,6 +3214,28 @@ impl PreviewState {
             }
             Widget::ProgressBar { value, .. } => widgets::progress_bar(*value).theme(theme).build(),
             Widget::Spinner { label: lbl, size } => {
+                if self.simulation.get_untracked().reduced_motion {
+                    let text = lbl.as_deref().unwrap_or("Loading\u{2026}");
+                    return View::new()
+                        .role(Role::Status)
+                        .label(text)
+                        .style(
+                            Style::new()
+                                .row()
+                                .align(AlignItems::Center)
+                                .gap(Space::Xs)
+                                .padding_vh(Space::Px(4.0), Space::Px(8.0))
+                                .background(tc.surface_elevated)
+                                .border(1.0, tc.border)
+                                .corner_radius(Radius::Full),
+                        )
+                        .child(
+                            label(format!("\u{25CF} {text} (static)"))
+                                .typography(theme.text_style(TextTier::Caption))
+                                .color(tc.text_secondary)
+                                .build(),
+                        );
+                }
                 let mut sp = widgets::spinner().theme(theme);
                 if let Some(sz) = size {
                     sp = sp.size(*sz);
@@ -3629,5 +4495,70 @@ mod tests {
             before, after,
             "toggling Email digests must update the track fill color, not only the knob"
         );
+    }
+
+    #[test]
+    fn phase4_simulation_modes_render_screen_reader_reduced_motion_hc_large_text_and_cvd() {
+        let mut proj = Project::new("SimTest");
+        proj.screens[0].root.children.push(
+            WidgetNode::new(Widget::Checkbox {
+                label: "Agree".into(),
+                checked: false,
+            })
+            .with_name("AgreeCheck"),
+        );
+        proj.screens[0]
+            .root
+            .children
+            .push(WidgetNode::new(Widget::Spinner {
+                size: Some(24.0),
+                label: Some("Syncing".into()),
+            }));
+        proj.screens[0].root.children.push(
+            WidgetNode::new(Widget::Button {
+                text: "Continue".into(),
+                variant: ButtonVariant::Primary,
+                icon: None,
+            })
+            .with_event("on_click", "ContinueClicked"),
+        );
+
+        let project = Signal::new(proj);
+        let preview = PreviewState::new(project);
+        preview.open_at(Some(0));
+
+        // Enable all §4.3 simulation modes together.
+        preview.set_simulation(AccessibilitySimulation {
+            screen_reader: true,
+            screen_reader_audio: false,
+            reduced_motion: true,
+            high_contrast: true,
+            large_text: true,
+            color_vision: ColorVisionMode::Deuteranopia,
+        });
+
+        assert_eq!(
+            lumina_ui::preference_overrides().motion,
+            Some(lumina::MotionPreference::Reduce)
+        );
+        assert!(preview.sr_current.get_untracked().is_some());
+
+        // Step with Tab and activate checkbox with Space.
+        assert!(preview.handle_shortcut_key(Key::Space, Modifiers::default()));
+        assert!(preview.handle_shortcut_key(Key::Tab, Modifiers::default()));
+        let current = preview.sr_current.get_untracked().expect("second stop");
+        assert!(current.spoken.contains("Continue"));
+
+        // Build full Preview view and verify layout with simulation bar + SR caption panel + pointer shield.
+        let view = preview.build();
+        let mut tree = lumina::ViewTree::new(view).expect("preview tree");
+        tree.compute_layout(1280.0, 900.0).expect("preview layout");
+        assert!(tree.find_view_by_key("preview-a11y-sim-bar").is_some());
+        assert!(tree.find_view_by_key("preview-sr-caption-bar").is_some());
+        assert!(tree.find_view_by_key("preview-sr-pointer-shield").is_some());
+
+        // Closing Preview restores prior MotionPreference override cleanly.
+        preview.close();
+        assert_eq!(lumina_ui::preference_overrides().motion, None);
     }
 }
