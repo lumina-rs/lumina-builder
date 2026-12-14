@@ -489,7 +489,10 @@ impl Workspace {
             let canvas = canvas.clone();
             move || canvas.fit_active_artboard_to_content()
         });
-        let tree_panel = TreePanelState::new(canvas.clone());
+        let tree_panel = TreePanelState::new(canvas.clone()).with_on_inspect_responsive({
+            let inspector = inspector.clone();
+            move |class| inspector.inspect_responsive_class(class)
+        });
         let app_theme_idx = Signal::new(Some(project.get_untracked().app_theme.index()));
         let theme_view = ThemeViewState::new(
             project.clone(),

@@ -1448,8 +1448,13 @@ fn canvas_wraps_route_screen_in_dimmed_shell_frame_with_shell_badge() {
 
     // Dashboard (index 0) uses App Shell — canvas wraps it inside shell-frame-outlet
     // and labels the artboard header with the shell badge while keeping Dashboard editable.
+    // Offset pan so the floating artboard header (top: -26) sits inside the clipped viewport.
     ws.active_screen.set(0);
-    let view = ws.canvas.build_active();
+    ws.canvas.pan_x.set(80.0);
+    ws.canvas.pan_y.set(80.0);
+    let view = lumina::View::new()
+        .style(lumina::Style::new().width(1280.0).height(800.0).column())
+        .child(ws.canvas.build_active());
     let mut tree = ViewTree::new(view).expect("canvas tree");
     tree.compute_layout(1280.0, 800.0).expect("layout");
 
@@ -1470,8 +1475,38 @@ fn canvas_wraps_route_screen_in_dimmed_shell_frame_with_shell_badge() {
         "Dashboard's own interactive root node must remain mounted and selectable"
     );
 
-    // Switching to App Shell itself (index 4) edits the shell directly without double-wrapping.
-    ws.active_screen.set(4);
+    // Clicking the Shell badge in the artboard header jumps straight to editing App Shell
+    // and clears any active widget selection.
+    ws.canvas.selection.set(std::collections::HashSet::from([ws
+        .project
+        .get_untracked()
+        .screens[0]
+        .root
+        .id
+        .0
+        .clone()]));
+    let badge_id = tree
+        .find_view_by_key("artboard-shell-badge-0")
+        .expect("shell badge");
+    let badge_b = tree.get_bounds(badge_id).expect("shell badge bounds");
+    let mut ctx = lumina::InteractionContext::new();
+    let ev = lumina::PointerEvent::new(
+        badge_b.x + badge_b.width * 0.5,
+        badge_b.y + badge_b.height * 0.5,
+    );
+    tree.handle_pointer_event(&mut ctx, ev, lumina::PointerEventKind::Down);
+    tree.handle_pointer_event(&mut ctx, ev, lumina::PointerEventKind::Up);
+    assert_eq!(
+        ws.active_screen.get_untracked(),
+        4,
+        "clicking Shell badge should jump to App Shell screen"
+    );
+    assert!(
+        ws.canvas.selection.get_untracked().is_empty(),
+        "jumping to shell screen should clear previous screen selection"
+    );
+
+    // App Shell itself (index 4) edits directly without double-wrapping.
     let shell_view = ws.canvas.build_active();
     let shell_tree = ViewTree::new(shell_view).expect("shell canvas tree");
     assert!(shell_tree.find_view_by_key("shell-frame-outlet").is_none());
@@ -1479,5 +1514,38 @@ fn canvas_wraps_route_screen_in_dimmed_shell_frame_with_shell_badge() {
         shell_tree
             .find_view_by_key("artboard-shell-badge-0")
             .is_none()
+    );
+
+    // Clicking the `C` responsive badge on Desktop Sidebar in Layers selects the
+    // node, switches the Inspector scope to Compact, and expands Responsive Layout.
+    let sidebar_id = ws.project.get_untracked().screens[4].root.children[0]
+        .id
+        .0
+        .clone();
+    let layers_view = lumina::View::new()
+        .style(lumina::Style::new().width(280.0).height(600.0))
+        .child(ws.tree_panel.build());
+    let mut layers_tree = ViewTree::new(layers_view).expect("layers tree");
+    layers_tree.compute_layout(280.0, 600.0).expect("layout");
+    let resp_badge_id = layers_tree
+        .find_view_by_key(&format!("layer-resp-badge-{sidebar_id}"))
+        .expect("Desktop Sidebar C badge in Layers");
+    let rb = layers_tree
+        .get_bounds(resp_badge_id)
+        .expect("C badge bounds");
+    let mut lctx = lumina::InteractionContext::new();
+    let click = lumina::PointerEvent::new(rb.x + rb.width * 0.5, rb.y + rb.height * 0.5);
+    layers_tree.handle_pointer_event(&mut lctx, click, lumina::PointerEventKind::Down);
+    layers_tree.handle_pointer_event(&mut lctx, click, lumina::PointerEventKind::Up);
+
+    assert!(ws.canvas.selection.get_untracked().contains(&sidebar_id));
+    assert_eq!(
+        ws.inspector.active_breakpoint_scope.get_untracked(),
+        Some(crate::description::ResponsiveSizeClass::Compact)
+    );
+    let insp_tree = ViewTree::new(ws.inspector.build()).expect("inspector tree");
+    assert!(
+        insp_tree.find_view_by_key("inspector-bp-vis-2").is_some(),
+        "Responsive Layout should auto-expand so the Compact visibility control is immediately visible"
     );
 }

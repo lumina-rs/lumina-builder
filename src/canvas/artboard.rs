@@ -7,7 +7,7 @@ use std::rc::Rc;
 use web_time::Instant;
 
 use lumina::{
-    AlignItems, Color, ColorScheme, CursorStyle, EventResult, FontWeight, Overflow, Style,
+    AlignItems, Color, ColorScheme, CursorStyle, EventResult, FontWeight, Overflow, Role, Style,
     StyleOverride, View,
 };
 use lumina_ui::Radius;
@@ -119,11 +119,17 @@ impl CanvasState {
         #[cfg(feature = "profiler")]
         let tree_start = Instant::now();
 
-        let wrap_shell = if !screen.is_shell && !screen.is_overlay() && screen.use_shell {
-            proj.shell_screen().filter(|sh| sh.has_route_outlet())
-        } else {
-            None
-        };
+        let wrap_shell: Option<(usize, &Screen)> =
+            if !screen.is_shell && !screen.is_overlay() && screen.use_shell {
+                proj.shell_screen_index().and_then(|si| {
+                    proj.screens
+                        .get(si)
+                        .filter(|sh| sh.has_route_outlet())
+                        .map(|sh| (si, sh))
+                })
+            } else {
+                None
+            };
         #[cfg(not(target_arch = "wasm32"))]
         let proj_dir = self.project_dir();
 
@@ -139,7 +145,7 @@ impl CanvasState {
                 i,
                 is_active,
             );
-            let content = if let Some(shell) = wrap_shell {
+            let content = if let Some((_, shell)) = wrap_shell {
                 let shell_ctx = RenderContext {
                     theme: &*app_theme,
                     materials: &proj.materials,
@@ -170,7 +176,7 @@ impl CanvasState {
                 py,
                 content,
                 artboard_bg,
-                wrap_shell.map(|s| s.name.as_str()),
+                wrap_shell.map(|(si, s)| (si, s.name.as_str())),
             ));
         }
 
@@ -197,7 +203,7 @@ impl CanvasState {
         pos_y: f32,
         content: View,
         artboard_bg: Color,
-        shell_name: Option<&str>,
+        shell_target: Option<(usize, &str)>,
     ) -> View {
         let studio = ThemeContext::current_theme();
         let stc = studio.colors();
@@ -261,23 +267,40 @@ impl CanvasState {
                 .build(),
             size_badge,
         ];
-        if let Some(sh_name) = shell_name {
+        if let Some((shell_idx, sh_name)) = shell_target {
+            let (shell_bg, shell_fg) =
+                crate::theme::accent_pill(stc.secondary, stc.background, 0.16);
+            let (shell_hover_bg, _) =
+                crate::theme::accent_pill(stc.secondary, stc.background, 0.28);
+            let active_screen_sig = self.active_screen.clone();
+            let badge_sel = self.selection.clone();
             header_children.push(
                 View::new()
                     .key(format!("artboard-shell-badge-{ab_idx}"))
+                    .role(Role::Button)
+                    .label(format!("Edit shell screen {sh_name}"))
                     .style(
                         Style::new()
                             .padding_vh(Space::Px(1.0), Space::Px(5.0))
                             .corner_radius(Radius::Px(3.0))
-                            .background(stc.secondary.with_alpha(0.16)),
+                            .background(shell_bg)
+                            .cursor(CursorStyle::Pointer),
                     )
+                    .hover_style(StyleOverride::new().background(shell_hover_bg))
                     .child(
                         label(format!("Shell: {sh_name}"))
                             .font_size((small.size - 1.0).max(9.0))
-                            .color(stc.secondary)
+                            .color(shell_fg)
                             .weight(FontWeight::SemiBold)
                             .build(),
-                    ),
+                    )
+                    // Consume pointer-down so clicking the badge never initiates an artboard move drag.
+                    .on_pointer_down(|_| EventResult::Consume)
+                    .on_click_event(move |_| {
+                        active_screen_sig.set(shell_idx);
+                        badge_sel.set(HashSet::new());
+                        EventResult::Consume
+                    }),
             );
         }
 

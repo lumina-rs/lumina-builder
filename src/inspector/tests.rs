@@ -1547,3 +1547,86 @@ fn inspector_color_well_alpha_slider_persists_across_rebuild() {
         "expected ~25% opacity after rebuild, got {after_lbl}"
     );
 }
+
+#[test]
+fn clicking_breakpoint_scope_auto_expands_responsive_layout_section() {
+    let inspecting = Inspecting::new(Widget::HStack { gap: Some(12.0) });
+    assert!(
+        !inspecting
+            .inspector
+            .expanded_style_sections
+            .get_untracked()
+            .contains("Responsive Layout"),
+        "Responsive Layout starts collapsed before picking a breakpoint"
+    );
+
+    let root = View::new()
+        .style(Style::new().width(320.0).height(4000.0))
+        .child(inspecting.inspector.build());
+    let mut tree = ViewTree::new(root).expect("inspector view");
+    tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+        .expect("layout");
+
+    // Click the "Compact" segment (index 1 of All | Compact | Regular | Expanded).
+    let compact_id = tree
+        .find_view_by_key("inspector-bp-scope-1")
+        .expect("Compact segment button");
+    let b = tree.get_bounds(compact_id).expect("Compact segment bounds");
+    let mut ctx = InteractionContext::new();
+    let click = PointerEvent::new(b.x + b.width * 0.5, b.y + b.height * 0.5);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+
+    assert_eq!(
+        inspecting.inspector.active_breakpoint_scope.get_untracked(),
+        Some(ResponsiveSizeClass::Compact)
+    );
+    assert!(
+        inspecting
+            .inspector
+            .expanded_style_sections
+            .get_untracked()
+            .contains("Responsive Layout"),
+        "switching to a breakpoint scope should auto-expand Responsive Layout"
+    );
+}
+
+#[test]
+fn screen_inspector_edit_shell_button_jumps_to_shell_screen() {
+    let project = Signal::new(crate::workspace::sample_project());
+    let active_screen = Signal::new(0);
+    let selection = Signal::new(HashSet::new());
+    let undo = Rc::new(RefCell::new(UndoStack::new()));
+    let inspector = InspectorState::new(
+        project.clone(),
+        active_screen.clone(),
+        selection.clone(),
+        undo,
+        ToastHost::new(),
+    );
+
+    let root = View::new()
+        .style(Style::new().width(320.0).height(4000.0))
+        .child(inspector.build());
+    let mut tree = ViewTree::new(root).expect("screen inspector view");
+    tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+        .expect("layout");
+
+    let edit_id = tree
+        .find_view_by_key("inspector-edit-shell-screen")
+        .expect("Edit shell button");
+    let b = tree.get_bounds(edit_id).expect("Edit shell bounds");
+    let mut ctx = InteractionContext::new();
+    let click = PointerEvent::new(b.x + b.width * 0.5, b.y + b.height * 0.5);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+
+    assert_eq!(
+        active_screen.get_untracked(),
+        project
+            .get_untracked()
+            .shell_screen_index()
+            .expect("Taskflow has App Shell"),
+        "clicking Edit next to Wrap in shell should switch to the shell screen"
+    );
+}

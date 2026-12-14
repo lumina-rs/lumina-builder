@@ -775,24 +775,47 @@ pub(super) fn build_screen_inspector(
             );
         }
     } else if !is_overlay {
-        if let Some(shell) = proj.shell_screen() {
+        if let Some(shell_idx) = proj.shell_screen_index()
+            && let Some(shell) = proj.screens.get(shell_idx)
+        {
             let use_shell_sig = cache
                 .borrow_mut()
                 .bool_signal("__screen_use_shell__", screen.use_shell);
+            let active_screen_sig = inspector.active_screen.clone();
+            let sel_sig = inspector.selection.clone();
+            let edit_shell_btn = widgets::button("Edit")
+                .key("inspector-edit-shell-screen")
+                .variant(widgets::ButtonVariant::Ghost)
+                .size(ControlSize::Small)
+                .build()
+                .label(format!("Edit shell screen {}", shell.name))
+                .on_click_event(move |_| {
+                    active_screen_sig.set(shell_idx);
+                    sel_sig.set(std::collections::HashSet::new());
+                    EventResult::Consume
+                });
             identity_items.push(
-                widgets::toggle(&use_shell_sig, format!("Wrap in shell ({})", shell.name))
-                    .theme(theme)
-                    .on_change({
-                        let doc = doc.clone();
-                        move |checked: bool| {
-                            doc.update_project(move |proj| {
-                                if let Some(s) = proj.screens.get_mut(screen_idx) {
-                                    s.use_shell = checked;
-                                }
-                            });
-                        }
-                    })
-                    .build(),
+                hstack(vec![
+                    widgets::toggle(&use_shell_sig, format!("Wrap in shell ({})", shell.name))
+                        .theme(theme)
+                        .on_change({
+                            let doc = doc.clone();
+                            move |checked: bool| {
+                                doc.update_project(move |proj| {
+                                    if let Some(s) = proj.screens.get_mut(screen_idx) {
+                                        s.use_shell = checked;
+                                    }
+                                });
+                            }
+                        })
+                        .build(),
+                    spacer().into(),
+                    edit_shell_btn,
+                ])
+                .gap(Space::Xs)
+                .align(LuminaAlignItems::Center)
+                .build()
+                .with_style(|s| s.width_percent(100.0)),
             );
         } else if proj.screens.len() >= 2 {
             let shell_sig = cache.borrow_mut().bool_signal("__screen_is_shell__", false);

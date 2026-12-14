@@ -60,8 +60,10 @@ struct NodeData {
     repeater_count: Option<usize>,
     /// Compact state indicator for stateful nodes: active state name or state count (§1.16).
     state_badge: Option<String>,
-    /// Compact responsive override badge (e.g. `C`, `C/E`, `Hidden@C`, §1.10).
+    /// Compact responsive override badge (e.g. `C`, `C/E`, §1.10).
     responsive_badge: Option<String>,
+    /// First size class with an override on this node, used when clicking the badge.
+    first_responsive_class: Option<ResponsiveSizeClass>,
 }
 
 // =============================================================================
@@ -110,6 +112,9 @@ pub struct TreePanelState {
     /// Editable buffer backing the rename text input. Seeded from the node's
     /// current display name when rename starts, committed on Enter/blur.
     rename_buffer: TextFieldState,
+    /// Optional callback invoked when the user clicks a layer's responsive
+    /// override badge (`C`, `R`, `E`) to open that breakpoint in the Inspector.
+    on_inspect_responsive: Option<Rc<dyn Fn(ResponsiveSizeClass)>>,
 }
 
 impl TreePanelState {
@@ -125,7 +130,15 @@ impl TreePanelState {
             ctx_target: Signal::new(None),
             rename_target: Signal::new(None),
             rename_buffer: TextFieldState::new(""),
+            on_inspect_responsive: None,
         }
+    }
+
+    /// Registers a callback invoked when the user clicks a layer's responsive
+    /// override badge (`C` / `R` / `E`).
+    pub fn with_on_inspect_responsive(mut self, f: impl Fn(ResponsiveSizeClass) + 'static) -> Self {
+        self.on_inspect_responsive = Some(Rc::new(f));
+        self
     }
 
     /// Starts an inline rename for the given node. Seeds the rename buffer
@@ -383,7 +396,29 @@ impl TreePanelState {
                     row_items.push(make_badge(st_label.clone()));
                 }
                 if let Some(ref resp_label) = data.responsive_badge {
-                    row_items.push(make_badge(resp_label.clone()));
+                    let mut badge = make_badge(resp_label.clone());
+                    if let Some(class) = data.first_responsive_class {
+                        let panel = panel_for_row.clone();
+                        let nid = data.node_id.clone();
+                        badge = badge
+                            .key(format!("layer-resp-badge-{}", data.node_id))
+                            .role(Role::Button)
+                            .label(format!(
+                                "Inspect {} responsive override on {}",
+                                class.label(),
+                                data.display_name
+                            ))
+                            .with_style(|s| s.cursor(CursorStyle::Pointer))
+                            .on_click_event(move |_| {
+                                panel.commit_rename();
+                                panel.canvas.selection.set(HashSet::from([nid.clone()]));
+                                if let Some(cb) = &panel.on_inspect_responsive {
+                                    cb(class);
+                                }
+                                EventResult::Consume
+                            });
+                    }
+                    row_items.push(badge);
                 }
                 if let Some(count) = data.repeater_count {
                     row_items.push(make_badge(format!("\u{00D7}{count}")));
@@ -785,6 +820,16 @@ fn format_responsive_badge(node: &WidgetNode) -> Option<String> {
     }
 }
 
+fn first_responsive_class(node: &WidgetNode) -> Option<ResponsiveSizeClass> {
+    if !node.has_responsive_overrides() {
+        return None;
+    }
+    ResponsiveSizeClass::ALL
+        .iter()
+        .copied()
+        .find(|&c| node.has_override_for(c))
+}
+
 /// Recursively converts a `WidgetNode` tree to a `TreeNode<NodeData>` tree,
 /// resolving active node states so the Layers panel stays in lockstep with the canvas.
 fn convert_node(
@@ -817,6 +862,7 @@ fn convert_node(
         repeater_count: node.repeater.as_ref().map(|r| r.sample_count),
         state_badge,
         responsive_badge: format_responsive_badge(node),
+        first_responsive_class: first_responsive_class(node),
     };
 
     let children: Vec<TreeNode<NodeData>> = node

@@ -539,9 +539,15 @@ pub(super) fn build_responsive_scope_controls(
     let segmented_bar =
         widgets::segmented_control_controlled(&scope_labels, Some(active_scope_idx), {
             let sig = scope_sig.clone();
+            let expanded_sig = expanded_signal.clone();
             move |idx: usize| {
                 if let Some(&(opt, _)) = scope_options.get(idx) {
                     sig.set(opt);
+                    if opt.is_some() {
+                        expanded_sig.update(|set| {
+                            set.insert("Responsive Layout");
+                        });
+                    }
                 }
             }
         })

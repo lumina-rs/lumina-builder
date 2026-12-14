@@ -339,6 +339,15 @@ impl InspectorState {
         self
     }
 
+    /// Switches the Inspector to a responsive breakpoint scope and expands
+    /// `Responsive Layout` so visibility/direction/gap overrides are visible immediately.
+    pub fn inspect_responsive_class(&self, class: ResponsiveSizeClass) {
+        self.active_breakpoint_scope.set(Some(class));
+        self.expanded_style_sections.update(|set| {
+            set.insert("Responsive Layout");
+        });
+    }
+
     /// Connects the inspector to the shared custom widget registry (§1.12).
     pub fn with_custom_widgets(
         mut self,
