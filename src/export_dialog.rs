@@ -1259,6 +1259,17 @@ mod tests {
     use crate::description::{EventAction, Widget, WidgetNode};
     use lumina::ViewTree;
 
+    fn noop_on_exported() -> OnExportedCallback {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Rc::new(|_, _| None)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Rc::new(|_| {})
+        }
+    }
+
     #[test]
     fn export_dialog_starts_hidden_and_seeds_default_dir_on_open() {
         let state = ExportDialogState::new();
@@ -1280,8 +1291,9 @@ mod tests {
         let mut tree = ViewTree::new(build_dialog(
             &state,
             &project,
+            #[cfg(not(target_arch = "wasm32"))]
             None,
-            Rc::new(|_, _| None),
+            noop_on_exported(),
             Rc::new(|_| {}),
         ))
         .expect("dialog");
@@ -1347,8 +1359,9 @@ mod tests {
         let tree = ViewTree::new(build_dialog(
             &state,
             &project,
+            #[cfg(not(target_arch = "wasm32"))]
             None,
-            Rc::new(|_, _| None),
+            noop_on_exported(),
             Rc::new(|_| {}),
         ))
         .expect("dialog");
@@ -1381,8 +1394,9 @@ mod tests {
         let tree = ViewTree::new(build_dialog(
             &state,
             &project,
+            #[cfg(not(target_arch = "wasm32"))]
             None,
-            Rc::new(|_, _| None),
+            noop_on_exported(),
             Rc::new(move |errors_only| opened_cb.set(Some(errors_only))),
         ))
         .expect("dialog");
@@ -1433,8 +1447,9 @@ mod tests {
         let mut tree = ViewTree::new(build_dialog(
             &state,
             &project,
+            #[cfg(not(target_arch = "wasm32"))]
             None,
-            Rc::new(|_, _| None),
+            noop_on_exported(),
             Rc::new(|_| {}),
         ))
         .expect("dialog");
@@ -1467,8 +1482,9 @@ mod tests {
         let mut blocked_tree = ViewTree::new(build_dialog(
             &state,
             &project,
+            #[cfg(not(target_arch = "wasm32"))]
             None,
-            Rc::new(|_, _| None),
+            noop_on_exported(),
             Rc::new(|_| {}),
         ))
         .expect("blocked dialog");

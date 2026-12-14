@@ -3942,7 +3942,13 @@ mod tests {
             .with_child(chart_in_repeater)
             .with_child(slot_node);
 
-        let generated = generate_with_custom_widgets(&project, &registry, None).unwrap();
+        let generated = generate_with_custom_widgets(
+            &project,
+            &registry,
+            #[cfg(not(target_arch = "wasm32"))]
+            None,
+        )
+        .unwrap();
         assert!(
             generated
                 .ui_rs
@@ -3976,25 +3982,28 @@ mod tests {
         }
 
         // Verify write_to_dir writes src/slots.rs on first export and preserves user edits on re-export.
-        let out_dir = std::env::temp_dir().join(format!(
-            "lumina-builder-slots-export-{}",
-            uuid::Uuid::new_v4()
-        ));
-        let first = write_to_dir(&out_dir, &generated).unwrap();
-        assert_eq!(
-            first.action_for("src/slots.rs"),
-            Some(FileWriteAction::Created)
-        );
-        std::fs::write(out_dir.join("src/slots.rs"), "// user custom slot code\n").unwrap();
-        let second = write_to_dir(&out_dir, &generated).unwrap();
-        assert_eq!(
-            second.action_for("src/slots.rs"),
-            Some(FileWriteAction::Preserved)
-        );
-        assert_eq!(
-            std::fs::read_to_string(out_dir.join("src/slots.rs")).unwrap(),
-            "// user custom slot code\n"
-        );
-        let _ = std::fs::remove_dir_all(&out_dir);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let out_dir = std::env::temp_dir().join(format!(
+                "lumina-builder-slots-export-{}",
+                uuid::Uuid::new_v4()
+            ));
+            let first = write_to_dir(&out_dir, &generated).unwrap();
+            assert_eq!(
+                first.action_for("src/slots.rs"),
+                Some(FileWriteAction::Created)
+            );
+            std::fs::write(out_dir.join("src/slots.rs"), "// user custom slot code\n").unwrap();
+            let second = write_to_dir(&out_dir, &generated).unwrap();
+            assert_eq!(
+                second.action_for("src/slots.rs"),
+                Some(FileWriteAction::Preserved)
+            );
+            assert_eq!(
+                std::fs::read_to_string(out_dir.join("src/slots.rs")).unwrap(),
+                "// user custom slot code\n"
+            );
+            let _ = std::fs::remove_dir_all(&out_dir);
+        }
     }
 }

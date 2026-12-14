@@ -26,9 +26,11 @@ use crate::description::{
     AccessibleRole, NodeStyle, Project, ResponsiveSizeClass, Screen, ScreenPresentation,
     ValidationType, Widget, WidgetNode,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::design_lint::evaluate_project_with_screen_bounds;
 use crate::design_lint::{
     LayoutGeometry, LintIssue, LintRuleId, LintSeverity, LintTarget, evaluate_node_contrast,
-    evaluate_project, evaluate_project_with_screen_bounds,
+    evaluate_project,
 };
 use crate::focus_overlay::{FocusStopKind, analyze_screen_focus, is_reading_order_backtrack};
 
@@ -768,6 +770,7 @@ impl AuditStatus {
 }
 
 /// Threshold at which CI headless audits exit non-zero.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AuditFailThreshold {
@@ -874,6 +877,7 @@ pub struct AccessibilityAuditReport {
     pub global_findings: Vec<AuditFinding>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl AccessibilityAuditReport {
     /// Returns `true` when the report fails the requested CI threshold.
     pub fn fails_threshold(&self, threshold: AuditFailThreshold) -> bool {
@@ -899,6 +903,7 @@ impl AccessibilityAuditReport {
 }
 
 /// Regression diff between a current audit report and a checked-in baseline JSON.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BaselineComparison {
     pub new_failures: Vec<String>,
@@ -907,6 +912,7 @@ pub struct BaselineComparison {
     pub score_delta: i16,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl BaselineComparison {
     pub fn has_regressions(&self, threshold: AuditFailThreshold) -> bool {
         match threshold {
@@ -920,6 +926,7 @@ impl BaselineComparison {
 
 /// Compares `current` against a saved `baseline` report to detect newly
 /// introduced accessibility regressions in CI.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn compare_with_baseline(
     current: &AccessibilityAuditReport,
     baseline: &AccessibilityAuditReport,
@@ -1100,6 +1107,7 @@ fn lint_issue_to_finding(issue: &LintIssue, level: WcagLevel) -> AuditFinding {
 
 /// Evaluates `project` headlessly across all screens by computing layout bounds
 /// with `ViewTree::compute_layout` (no window or GPU required — for CI audits §4.4).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn generate_audit_report_headless(
     project: &Project,
     options: AuditReportOptions,
@@ -1469,6 +1477,7 @@ fn collect_widget_audit_rows(
 // =============================================================================
 
 /// Formats a concise human-readable CLI audit report.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn render_text_report(
     report: &AccessibilityAuditReport,
     baseline: Option<&BaselineComparison>,
@@ -1789,6 +1798,7 @@ tr:last-child td { border-bottom:none; }\n\
 
 /// Sanitizes Unicode text to printable WinAnsi / ASCII and escapes PDF string
 /// literals (`\`, `(`, `)`).
+#[cfg(not(target_arch = "wasm32"))]
 fn escape_pdf_text(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
@@ -1824,6 +1834,7 @@ fn escape_pdf_text(input: &str) -> String {
 }
 
 /// Word-wraps `text` into lines of at most `max_chars` characters.
+#[cfg(not(target_arch = "wasm32"))]
 fn wrap_pdf_lines(text: &str, max_chars: usize) -> Vec<String> {
     let limit = max_chars.max(16);
     let mut lines = Vec::new();
@@ -1848,12 +1859,14 @@ fn wrap_pdf_lines(text: &str, max_chars: usize) -> Vec<String> {
     lines
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct PdfBuilder {
     pages: Vec<String>,
     current: String,
     y: f32,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl PdfBuilder {
     const PAGE_W: f32 = 612.0;
     const PAGE_H: f32 = 792.0;
@@ -2034,6 +2047,7 @@ impl PdfBuilder {
 }
 
 /// Renders a standards-compliant multi-page PDF 1.4 accessibility audit report.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn render_pdf_report(report: &AccessibilityAuditReport) -> Vec<u8> {
     let mut pdf = PdfBuilder::new();
     let ink = (0.11, 0.11, 0.10);
@@ -2416,15 +2430,19 @@ mod tests {
         assert!(html.contains("Audit Demo &lt;Beta&gt;"));
         assert!(html.contains("Remediation") || html.contains("Fix:"));
 
-        let pdf = render_pdf_report(&report);
-        let pdf_str = String::from_utf8_lossy(&pdf);
-        assert!(pdf_str.starts_with("%PDF-1.4\n"));
-        assert!(pdf_str.contains("xref\n"));
-        assert!(pdf_str.contains("%%EOF\n"));
-        assert!(pdf_str.contains("Audit Demo <Beta>"));
-        assert!(pdf_str.contains("Page 1 of"));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let pdf = render_pdf_report(&report);
+            let pdf_str = String::from_utf8_lossy(&pdf);
+            assert!(pdf_str.starts_with("%PDF-1.4\n"));
+            assert!(pdf_str.contains("xref\n"));
+            assert!(pdf_str.contains("%%EOF\n"));
+            assert!(pdf_str.contains("Audit Demo <Beta>"));
+            assert!(pdf_str.contains("Page 1 of"));
+        }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn baseline_comparison_detects_new_regressions_and_resolutions() {
         let mut base_proj = Project::new("Baseline");

@@ -351,6 +351,7 @@ mod tests {
         assert_eq!(defaults["symbol"], serde_json::json!("BTC-USD"));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn registry_scans_and_reloads_widgets_dir_and_records_parse_errors() {
         let dir = std::env::temp_dir().join(format!(

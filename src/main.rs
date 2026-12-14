@@ -798,11 +798,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .action(keybindings::spec_for(keybindings::APP_QUIT), {
             let kbd = kbd_state.clone();
             move || {
-                if kbd.is_capturing() {
-                    return;
+                if !kbd.is_capturing() {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    lumina_ui::request_close();
                 }
-                #[cfg(not(target_arch = "wasm32"))]
-                lumina_ui::request_close();
             }
         })
         // ── File actions ───────────────────────────────────────────────

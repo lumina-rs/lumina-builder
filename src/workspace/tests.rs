@@ -2,7 +2,7 @@ use lumina::Role;
 
 use super::sample::{SAMPLE_SCREEN_HEIGHT, SAMPLE_SCREEN_WIDTH};
 use super::*;
-use crate::description::{AppTheme, AppearanceMode};
+use crate::description::{AppTheme, AppearanceMode, Widget, WidgetNode};
 use crate::keyboard_directory::KeyboardDirectoryState;
 use crate::preferences::{LiveAppearance, Settings};
 use crate::preferences_dialog::PreferencesState;

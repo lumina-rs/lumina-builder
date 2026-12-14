@@ -7,9 +7,10 @@ use std::collections::{BTreeMap, HashSet};
 use web_time::Instant;
 
 use lumina::{
-    ColorScheme, Dimension, DragData, EventResult, Overflow, Rect, Signal, Style, StyleOverride,
-    View, ViewTree,
+    ColorScheme, Dimension, DragData, EventResult, Overflow, Signal, Style, StyleOverride, View,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use lumina::{Rect, ViewTree};
 use lumina_ui::theme::{Space, Theme};
 use lumina_ui::widgets::{self, drop_zone};
 
@@ -727,6 +728,7 @@ pub(super) fn render_screen_with_theme_at_class(
 
 /// Measures logical-pixel layout bounds for every visible widget on `screen_idx`
 /// without initializing a window or GPU surface (used by headless CLI audits §4.4).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn measure_screen_bounds_headless(
     project: &Project,
     screen_idx: usize,

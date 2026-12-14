@@ -2629,6 +2629,7 @@ mod tests {
             &proj,
             &IdentMap::build(&proj),
             &crate::custom_widgets::CustomWidgetRegistry::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             None,
         )
         .unwrap();
@@ -2652,6 +2653,7 @@ mod tests {
             &proj,
             &IdentMap::build(&proj),
             &crate::custom_widgets::CustomWidgetRegistry::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             None,
         )
         .unwrap();
@@ -2693,6 +2695,7 @@ mod tests {
             &proj,
             &IdentMap::build(&proj),
             &crate::custom_widgets::CustomWidgetRegistry::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             None,
         )
         .unwrap();

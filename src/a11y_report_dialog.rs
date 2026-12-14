@@ -22,9 +22,11 @@ use lumina_ui::widgets::{
 };
 use lumina_ui::{Modal, ModalBackdrop, Radius};
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::a11y_audit::render_pdf_report;
 use crate::a11y_audit::{
     AccessibilityAuditReport, AuditReportOptions, AuditStatus, WcagLevel, WidgetAuditEntry,
-    generate_audit_report, render_html_report, render_json_report, render_pdf_report,
+    generate_audit_report, render_html_report, render_json_report,
 };
 use crate::description::Project;
 use crate::design_lint::LayoutGeometry;

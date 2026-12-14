@@ -997,6 +997,7 @@ pub fn evaluate_project(project: &Project, geometry: Option<LayoutGeometry<'_>>)
 
 /// Evaluates all design lint rules against `project` using per-screen headless
 /// layout bounds measured across every screen (used by CLI CI audits §4.4).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn evaluate_project_with_screen_bounds(
     project: &Project,
     bounds_by_screen: &HashMap<usize, HashMap<String, Rect>>,

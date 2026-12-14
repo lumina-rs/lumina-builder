@@ -8,11 +8,11 @@
 use crate::materials_view::WorkspaceMode;
 
 /// Default public base URL for the hosted Lumina Builder Manual on desktop.
-#[cfg(any(not(target_arch = "wasm32"), test))]
+#[cfg(not(target_arch = "wasm32"))]
 pub const DEFAULT_DOCS_BASE_URL: &str = "https://lumina-rs.github.io/docs/builder";
 
 /// Environment variable overriding [`DEFAULT_DOCS_BASE_URL`] on desktop.
-#[cfg(any(not(target_arch = "wasm32"), test))]
+#[cfg(not(target_arch = "wasm32"))]
 pub const DOCS_BASE_URL_ENV: &str = "LUMINA_DOCS_URL";
 
 /// Relative HTML filename inside `/docs/builder/` for each workspace mode.
