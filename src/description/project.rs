@@ -44,6 +44,10 @@ pub enum AppTheme {
     Vista,
     /// Vista Graphite — slate-tinted graphite variant of Vista.
     VistaGraphite,
+    /// Windows 11 Light — Fluent 2 / WinUI 3 light control language.
+    Win11Light,
+    /// Windows 11 Dark — Fluent 2 / WinUI 3 dark control language.
+    Win11Dark,
     /// Breeze Light — KDE Plasma's flat light control language.
     BreezeLight,
     /// Breeze Dark — KDE Plasma's flat dark control language.
@@ -166,6 +170,8 @@ impl AppTheme {
         AppTheme::AquaGraphite,
         AppTheme::Vista,
         AppTheme::VistaGraphite,
+        AppTheme::Win11Light,
+        AppTheme::Win11Dark,
         AppTheme::BreezeLight,
         AppTheme::BreezeDark,
         AppTheme::HighContrast,
@@ -185,6 +191,8 @@ impl AppTheme {
             Self::AquaGraphite => "Aqua Graphite",
             Self::Vista => "Vista",
             Self::VistaGraphite => "Vista Graphite",
+            Self::Win11Light => "Windows 11 Light",
+            Self::Win11Dark => "Windows 11 Dark",
             Self::BreezeLight => "Breeze Light",
             Self::BreezeDark => "Breeze Dark",
             Self::HighContrast => "High Contrast",
@@ -208,6 +216,7 @@ impl AppTheme {
             | Self::Glass
             | Self::Ember
             | Self::Solstice
+            | Self::Win11Dark
             | Self::BreezeDark
             | Self::HighContrastDark => lumina::ColorScheme::Dark,
             Self::Frosted
@@ -216,6 +225,7 @@ impl AppTheme {
             | Self::AquaGraphite
             | Self::Vista
             | Self::VistaGraphite
+            | Self::Win11Light
             | Self::BreezeLight
             | Self::HighContrast
             | Self::Custom => lumina::ColorScheme::Light,
@@ -240,12 +250,14 @@ impl AppTheme {
     /// Natural dark-mode built-in companion for this theme.
     pub fn default_dark_companion(&self) -> Self {
         match self {
+            Self::Win11Light => Self::Win11Dark,
             Self::BreezeLight => Self::BreezeDark,
             Self::HighContrast => Self::HighContrastDark,
             Self::Obsidian
             | Self::Glass
             | Self::Ember
             | Self::Solstice
+            | Self::Win11Dark
             | Self::BreezeDark
             | Self::HighContrastDark => self.clone(),
             _ => Self::Obsidian,
@@ -255,6 +267,7 @@ impl AppTheme {
     /// Natural light-mode built-in companion for this theme.
     pub fn default_light_companion(&self) -> Self {
         match self {
+            Self::Win11Dark => Self::Win11Light,
             Self::BreezeDark => Self::BreezeLight,
             Self::HighContrastDark => Self::HighContrast,
             Self::Frosted
@@ -263,6 +276,7 @@ impl AppTheme {
             | Self::AquaGraphite
             | Self::Vista
             | Self::VistaGraphite
+            | Self::Win11Light
             | Self::BreezeLight
             | Self::HighContrast => self.clone(),
             _ => Self::Frosted,

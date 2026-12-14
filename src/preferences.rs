@@ -85,6 +85,8 @@ impl BuilderTheme {
         ("aqua_graphite", "Aqua Graphite"),
         ("vista", "Vista"),
         ("vista_graphite", "Vista Graphite"),
+        ("win11_light", "Windows 11 Light"),
+        ("win11_dark", "Windows 11 Dark"),
         ("breeze_light", "Breeze Light"),
         ("breeze_dark", "Breeze Dark"),
         ("high_contrast", "High Contrast"),

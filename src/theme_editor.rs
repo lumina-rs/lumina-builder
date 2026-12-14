@@ -34,6 +34,8 @@ pub fn app_theme_to_base_name(theme: &AppTheme) -> &'static str {
         AppTheme::AquaGraphite => "aqua_graphite",
         AppTheme::Vista => "vista",
         AppTheme::VistaGraphite => "vista_graphite",
+        AppTheme::Win11Light => "win11_light",
+        AppTheme::Win11Dark => "win11_dark",
         AppTheme::BreezeLight => "breeze_light",
         AppTheme::BreezeDark => "breeze_dark",
         AppTheme::HighContrast => "high_contrast",
@@ -54,6 +56,8 @@ pub fn base_name_to_app_theme(slug: &str) -> Option<AppTheme> {
         "aqua_graphite" => Some(AppTheme::AquaGraphite),
         "vista" => Some(AppTheme::Vista),
         "vista_graphite" => Some(AppTheme::VistaGraphite),
+        "win11_light" | "win11" => Some(AppTheme::Win11Light),
+        "win11_dark" => Some(AppTheme::Win11Dark),
         "breeze_light" | "breeze" => Some(AppTheme::BreezeLight),
         "breeze_dark" => Some(AppTheme::BreezeDark),
         "high_contrast" | "high_contrast_light" => Some(AppTheme::HighContrast),
@@ -144,14 +148,17 @@ pub enum ThemePole {
 /// Maps a light built-in base slug to its natural dark companion slug.
 pub fn companion_dark_base(slug: &str) -> &'static str {
     match slug {
+        "win11_light" | "win11" => "win11_dark",
         "breeze_light" | "breeze" => "breeze_dark",
         "high_contrast" | "high_contrast_light" => "high_contrast_dark",
-        "obsidian" | "glass" | "ember" | "solstice" | "breeze_dark" | "high_contrast_dark" => {
+        "obsidian" | "glass" | "ember" | "solstice" | "win11_dark" | "breeze_dark"
+        | "high_contrast_dark" => {
             // Already dark; preserve canonical slug or fall back to obsidian.
             match slug {
                 "glass" => "glass",
                 "ember" => "ember",
                 "solstice" => "solstice",
+                "win11_dark" => "win11_dark",
                 "breeze_dark" => "breeze_dark",
                 "high_contrast_dark" => "high_contrast_dark",
                 _ => "obsidian",
@@ -164,15 +171,17 @@ pub fn companion_dark_base(slug: &str) -> &'static str {
 /// Maps a dark built-in base slug to its natural light companion slug.
 pub fn companion_light_base(slug: &str) -> &'static str {
     match slug {
+        "win11_dark" => "win11_light",
         "breeze_dark" => "breeze_light",
         "high_contrast_dark" => "high_contrast",
         "frosted" | "default" | "aqua" | "aqua_graphite" | "vista" | "vista_graphite"
-        | "breeze_light" | "high_contrast" => match slug {
+        | "win11_light" | "breeze_light" | "high_contrast" => match slug {
             "default" => "default",
             "aqua" => "aqua",
             "aqua_graphite" => "aqua_graphite",
             "vista" => "vista",
             "vista_graphite" => "vista_graphite",
+            "win11_light" => "win11_light",
             "breeze_light" => "breeze_light",
             "high_contrast" => "high_contrast",
             _ => "frosted",
