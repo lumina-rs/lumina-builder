@@ -37,6 +37,11 @@ pub(crate) const FOCUS_OVERLAY_Z: i32 = -8;
 const BADGE_HEIGHT: f32 = 20.0;
 const BADGE_OFFSET_X: f32 = 8.0;
 const BADGE_OFFSET_Y: f32 = 10.0;
+const SR_CALLOUT_HEIGHT: f32 = 24.0;
+const SR_CALLOUT_MIN_WIDTH: f32 = 140.0;
+const SR_CALLOUT_MAX_WIDTH: f32 = 420.0;
+const SR_CALLOUT_Z: f32 = 10.0;
+const SR_BADGE_CLEARANCE: f32 = 4.0;
 
 // =============================================================================
 // Focus Analysis Model
@@ -544,6 +549,12 @@ pub fn build_focus_overlay(snapshot: &FocusOverlaySnapshot, theme: &dyn Theme) -
     let viewport = snapshot.viewport;
     let caption_size = theme.text_style(TextTier::Caption).size;
     let mut children: Vec<View> = Vec::new();
+    let mut deferred_callout: Option<(usize, &FocusStopGeometry)> = None;
+    let all_stops: Vec<&FocusStopGeometry> = snapshot
+        .artboards
+        .iter()
+        .flat_map(|ab| ab.stops.iter())
+        .collect();
 
     for ab in &snapshot.artboards {
         let alpha_scale = if ab.is_active { 1.0 } else { 0.55 };
@@ -660,15 +671,10 @@ pub fn build_focus_overlay(snapshot: &FocusOverlaySnapshot, theme: &dyn Theme) -
                 pal,
                 theme,
             ));
-            // 3b. Live Screen Reader Announcement callout for the selected stop (§4.1).
+            // Defer the selected stop's Screen Reader callout until after all
+            // badges and trap banners so it never paints beneath another badge.
             if ab.is_active && stop.selected && !stop.announcement.is_empty() {
-                children.push(build_announcement_callout(
-                    ab.artboard_idx,
-                    stop,
-                    viewport,
-                    pal,
-                    theme,
-                ));
+                deferred_callout = Some((ab.artboard_idx, stop));
             }
         }
 
@@ -720,6 +726,19 @@ pub fn build_focus_overlay(snapshot: &FocusOverlaySnapshot, theme: &dyn Theme) -
         }
     }
 
+    // 5. Selected stop's live Screen Reader Announcement callout (§4.1), placed
+    //    to avoid numbered badges and rendered on top of all focus-order chrome.
+    if let Some((artboard_idx, stop)) = deferred_callout {
+        children.push(build_announcement_callout(
+            artboard_idx,
+            stop,
+            &all_stops,
+            viewport,
+            pal,
+            theme,
+        ));
+    }
+
     let clip = View::new()
         .key("canvas-focus-clip")
         .style(
@@ -769,11 +788,154 @@ fn badge_origin(stop: &FocusStopGeometry, viewport: Rect) -> (f32, f32) {
     (left, top)
 }
 
-fn badge_anchor_center(stop: &FocusStopGeometry, viewport: Rect, caption_size: f32) -> (f32, f32) {
+fn badge_rect(stop: &FocusStopGeometry, viewport: Rect, caption_size: f32) -> Rect {
     let text = badge_text_for(stop);
     let w = badge_width_for(&text, caption_size);
     let (left, top) = badge_origin(stop, viewport);
-    (left + w * 0.5, top + BADGE_HEIGHT * 0.5)
+    Rect {
+        x: left,
+        y: top,
+        width: w,
+        height: BADGE_HEIGHT,
+    }
+}
+
+fn badge_anchor_center(stop: &FocusStopGeometry, viewport: Rect, caption_size: f32) -> (f32, f32) {
+    let r = badge_rect(stop, viewport, caption_size);
+    (r.x + r.width * 0.5, r.y + r.height * 0.5)
+}
+
+fn estimated_callout_width(announcement: &str, caption_size: f32, viewport_width: f32) -> f32 {
+    let avail = (viewport_width - 12.0).max(80.0);
+    let char_w = (caption_size * 0.60).max(6.5);
+    // "SR" pill (~28 px) + padding/gap (~28 px) + surrounding quotes + message text.
+    let raw = 56.0 + (announcement.chars().count() as f32 + 2.0) * char_w;
+    let lo = SR_CALLOUT_MIN_WIDTH.min(avail);
+    let hi = SR_CALLOUT_MAX_WIDTH.min(avail).max(lo);
+    raw.clamp(lo, hi)
+}
+
+fn rect_overlap_area(a: Rect, b: Rect) -> f32 {
+    let ox = (a.x + a.width).min(b.x + b.width) - a.x.max(b.x);
+    let oy = (a.y + a.height).min(b.y + b.height) - a.y.max(b.y);
+    ox.max(0.0) * oy.max(0.0)
+}
+
+fn expand_rect(r: Rect, pad: f32) -> Rect {
+    Rect {
+        x: r.x - pad,
+        y: r.y - pad,
+        width: r.width + pad * 2.0,
+        height: r.height + pad * 2.0,
+    }
+}
+
+/// Computes `(left, top, max_width)` in viewport-local coordinates for the
+/// selected stop's SR announcement callout, choosing the candidate around
+/// `stop` with minimal (ideally zero) overlap against numbered focus badges
+/// and the selected widget itself.
+fn place_announcement_callout(
+    stop: &FocusStopGeometry,
+    all_stops: &[&FocusStopGeometry],
+    viewport: Rect,
+    caption_size: f32,
+) -> (f32, f32, f32) {
+    let sx = stop.rect.x - viewport.x;
+    let sy = stop.rect.y - viewport.y;
+    let sw = stop.rect.width;
+    let sh = stop.rect.height;
+
+    let est_w = estimated_callout_width(&stop.announcement, caption_size, viewport.width);
+    let max_x = (viewport.width - est_w - 6.0).max(6.0);
+    let max_y = (viewport.height - SR_CALLOUT_HEIGHT - 64.0).max(6.0);
+
+    let badge_rects: Vec<Rect> = all_stops
+        .iter()
+        .map(|s| expand_rect(badge_rect(s, viewport, caption_size), SR_BADGE_CLEARANCE))
+        .collect();
+    let self_rect = Rect {
+        x: sx,
+        y: sy,
+        width: sw,
+        height: sh,
+    };
+    let other_rects: Vec<Rect> = all_stops
+        .iter()
+        .filter(|s| s.node_id != stop.node_id)
+        .map(|s| Rect {
+            x: s.rect.x - viewport.x,
+            y: s.rect.y - viewport.y,
+            width: s.rect.width,
+            height: s.rect.height,
+        })
+        .collect();
+
+    let below_y = sy + sh + 8.0;
+    let above_y = sy - SR_CALLOUT_HEIGHT - 14.0;
+    let center_y = sy + (sh - SR_CALLOUT_HEIGHT) * 0.5;
+    let left_of_x = sx - est_w - 14.0;
+    let right_of_x = sx + sw + 10.0;
+    let right_aligned_x = sx + sw - est_w;
+    let center_x = sx + (sw - est_w) * 0.5;
+
+    let raw_candidates = [
+        (sx, below_y),
+        (sx, above_y),
+        (right_aligned_x, below_y),
+        (right_aligned_x, above_y),
+        (left_of_x, center_y),
+        (right_of_x, center_y),
+        (center_x, below_y),
+        (center_x, above_y),
+        (left_of_x, sy - SR_CALLOUT_HEIGHT - 6.0),
+        (left_of_x, below_y),
+    ];
+
+    let stop_cx = sx + sw * 0.5;
+    let stop_cy = sy + sh * 0.5;
+
+    let mut best = (sx.clamp(6.0, max_x), below_y.clamp(6.0, max_y));
+    let mut best_score = f32::INFINITY;
+
+    for (idx, (rx, ry)) in raw_candidates.into_iter().enumerate() {
+        let cx = rx.clamp(6.0, max_x);
+        let cy = ry.clamp(6.0, max_y);
+        let cand = Rect {
+            x: cx,
+            y: cy,
+            width: est_w,
+            height: SR_CALLOUT_HEIGHT,
+        };
+
+        let badge_overlap: f32 = badge_rects
+            .iter()
+            .map(|&br| rect_overlap_area(cand, br))
+            .sum();
+        let self_overlap = rect_overlap_area(cand, self_rect);
+        let other_overlap: f32 = other_rects
+            .iter()
+            .map(|&or| rect_overlap_area(cand, or))
+            .sum();
+        let dist = ((cx + est_w * 0.5 - stop_cx).abs()
+            + (cy + SR_CALLOUT_HEIGHT * 0.5 - stop_cy).abs())
+            * 0.001;
+        let clamp_drift = ((cx - rx).abs() + (cy - ry).abs()) * 0.05;
+        let score = badge_overlap * 1000.0
+            + self_overlap * 50.0
+            + other_overlap
+            + clamp_drift
+            + dist
+            + idx as f32 * 0.01;
+
+        if score < best_score {
+            best_score = score;
+            best = (cx, cy);
+        }
+    }
+
+    let max_width =
+        (viewport.width - best.0 - 8.0).clamp(SR_CALLOUT_MIN_WIDTH, SR_CALLOUT_MAX_WIDTH);
+    (best.0, best.1, max_width)
 }
 
 fn build_stop_badge(
@@ -833,18 +995,13 @@ fn build_stop_badge(
 fn build_announcement_callout(
     artboard_idx: usize,
     stop: &FocusStopGeometry,
+    all_stops: &[&FocusStopGeometry],
     viewport: Rect,
     pal: FocusOverlayPalette,
     theme: &dyn Theme,
 ) -> View {
     let caption = theme.text_style(TextTier::Caption);
-    let rx = (stop.rect.x - viewport.x).clamp(6.0, (viewport.width - 280.0).max(6.0));
-    let below_y = stop.rect.y - viewport.y + stop.rect.height + 6.0;
-    let top = if below_y + 28.0 <= viewport.height - 64.0 {
-        below_y
-    } else {
-        (stop.rect.y - viewport.y - 32.0).max(6.0)
-    };
+    let (rx, top, max_w) = place_announcement_callout(stop, all_stops, viewport, caption.size);
     let border_col = if stop.needs_attention {
         pal.warning.with_alpha(0.85)
     } else {
@@ -859,7 +1016,8 @@ fn build_announcement_callout(
         .absolute()
         .left(rx)
         .top(top)
-        .height(24.0)
+        .height(SR_CALLOUT_HEIGHT)
+        .z_index(SR_CALLOUT_Z)
         .padding_vh(Space::Px(0.0), Space::Px(8.0))
         .row()
         .align(AlignItems::Center)
@@ -868,7 +1026,7 @@ fn build_announcement_callout(
         .border(1.0, border_col)
         .corner_radius(Radius::Px(6.0))
         .pointer_events_none();
-    style.max_width = Dimension::Px((viewport.width - rx - 12.0).clamp(160.0, 420.0));
+    style.max_width = Dimension::Px(max_w);
 
     View::new()
         .key(format!("focus-sr-callout-{artboard_idx}-{}", stop.order))
@@ -1936,6 +2094,182 @@ mod tests {
         assert!(
             prev.x + prev.width <= next.x + 0.5,
             "prev and next buttons must not overlap"
+        );
+    }
+
+    #[test]
+    fn sr_callout_avoids_overlapping_adjacent_focus_badges() {
+        let viewport = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 900.0,
+            height: 620.0,
+        };
+        let caption_size = 11.0;
+
+        // Mirrors Taskflow's "View All" (stop 2) sitting right above "Design" (stop 4)
+        // and "Backend" (stop 6) along the right edge of the artboard.
+        let stop2 = FocusStopGeometry {
+            order: 2,
+            node_id: "view-all".into(),
+            kind: FocusStopKind::Control,
+            in_repeater: false,
+            rect: Rect {
+                x: 720.0,
+                y: 230.0,
+                width: 110.0,
+                height: 36.0,
+            },
+            selected: true,
+            announcement: "View All, button \u{00B7} 2 of 11".into(),
+            needs_attention: false,
+        };
+        let stop4 = FocusStopGeometry {
+            order: 4,
+            node_id: "design".into(),
+            kind: FocusStopKind::Control,
+            in_repeater: false,
+            rect: Rect {
+                x: 745.0,
+                y: 286.0,
+                width: 72.0,
+                height: 32.0,
+            },
+            selected: false,
+            announcement: "Design, button \u{00B7} 4 of 11".into(),
+            needs_attention: false,
+        };
+        let stop6 = FocusStopGeometry {
+            order: 6,
+            node_id: "backend".into(),
+            kind: FocusStopKind::Control,
+            in_repeater: false,
+            rect: Rect {
+                x: 745.0,
+                y: 328.0,
+                width: 72.0,
+                height: 32.0,
+            },
+            selected: false,
+            announcement: "Backend, button \u{00B7} 6 of 11".into(),
+            needs_attention: false,
+        };
+
+        let all = [&stop2, &stop4, &stop6];
+        let (x, y, _max_w) = place_announcement_callout(&stop2, &all, viewport, caption_size);
+        let est_w = estimated_callout_width(&stop2.announcement, caption_size, viewport.width);
+        let callout = Rect {
+            x,
+            y,
+            width: est_w,
+            height: SR_CALLOUT_HEIGHT,
+        };
+
+        for s in all {
+            let br = badge_rect(s, viewport, caption_size);
+            assert_eq!(
+                rect_overlap_area(callout, br),
+                0.0,
+                "SR callout {callout:?} must not overlap badge {} ({br:?})",
+                s.order
+            );
+        }
+        assert_eq!(
+            rect_overlap_area(callout, stop2.rect),
+            0.0,
+            "SR callout {callout:?} must not cover the selected widget {:?}",
+            stop2.rect
+        );
+    }
+
+    #[test]
+    fn sr_callout_renders_above_all_numbered_badges_in_overlay_tree() {
+        let theme = lumina_ui::theme::DefaultTheme::new();
+        let viewport = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 800.0,
+            height: 600.0,
+        };
+        let snapshot = FocusOverlaySnapshot {
+            window_size: (800.0, 600.0),
+            viewport,
+            palette: FocusOverlayPalette::from_theme(&theme),
+            artboards: vec![ArtboardFocusGeometry {
+                artboard_idx: 0,
+                is_active: true,
+                stops: vec![
+                    FocusStopGeometry {
+                        order: 1,
+                        node_id: "n1".into(),
+                        kind: FocusStopKind::Control,
+                        in_repeater: false,
+                        rect: Rect {
+                            x: 100.0,
+                            y: 100.0,
+                            width: 100.0,
+                            height: 36.0,
+                        },
+                        selected: true,
+                        announcement: "First, button \u{00B7} 1 of 2".into(),
+                        needs_attention: false,
+                    },
+                    FocusStopGeometry {
+                        order: 2,
+                        node_id: "n2".into(),
+                        kind: FocusStopKind::Control,
+                        in_repeater: false,
+                        rect: Rect {
+                            x: 100.0,
+                            y: 150.0,
+                            width: 100.0,
+                            height: 36.0,
+                        },
+                        selected: false,
+                        announcement: "Second, button \u{00B7} 2 of 2".into(),
+                        needs_attention: false,
+                    },
+                ],
+                selected_skipped: Vec::new(),
+                trap_banner: None,
+            }],
+        };
+
+        let root = build_focus_overlay(&snapshot, &theme);
+        let clip = &root.child_views()[0];
+        let badge2_idx = clip
+            .child_views()
+            .iter()
+            .position(|v| v.get_key() == Some("focus-badge-0-2"))
+            .expect("badge 2");
+        let callout_idx = clip
+            .child_views()
+            .iter()
+            .position(|v| v.get_key() == Some("focus-sr-callout-0-1"))
+            .expect("sr callout");
+        assert!(
+            callout_idx > badge2_idx,
+            "SR callout must be emitted after all numbered badges"
+        );
+
+        let mut tree = ViewTree::new(root).expect("overlay tree");
+        tree.compute_layout(800.0, 600.0).expect("overlay layout");
+        let scene = tree.generate_clipped_scene(&lumina::InteractionContext::new(), 1.0);
+        let badge2_text = scene
+            .text
+            .iter()
+            .find(|t| t.text == "2")
+            .expect("badge 2 text");
+        let sr_text = scene
+            .text
+            .iter()
+            .find(|t| t.text.contains("First, button"))
+            .expect("sr callout text");
+        assert!(
+            sr_text.z_index > badge2_text.z_index,
+            "SR callout z ({}) must exceed badge 2 z ({})",
+            sr_text.z_index,
+            badge2_text.z_index
         );
     }
 }
