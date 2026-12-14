@@ -1022,7 +1022,6 @@ impl CanvasState {
             scheme,
             size_class,
             font_scale: 1.0,
-            color_vision: crate::a11y_audit::ColorVisionMode::Normal,
             error_preview: None,
             assets: &self.assets,
             custom_widgets: Some(&self.custom_widgets),
@@ -1553,7 +1552,7 @@ impl CanvasState {
             format!("artboard-{ab_idx}")
         };
 
-        let ab_style = Style::new()
+        let mut ab_style = Style::new()
             .width(ab.width)
             .height(ab.height)
             .background(artboard_bg)
@@ -1562,6 +1561,9 @@ impl CanvasState {
             .overflow(Overflow::Hidden)
             .column()
             .gap(Space::Px(0.0));
+        if let Some(chain) = self.a11y_simulation.get().color_vision.to_filter_chain() {
+            ab_style = ab_style.filter(chain);
+        }
         let artboard_frame = View::new().key(artboard_key).style(ab_style).child(content);
 
         let mut layers = Vec::with_capacity(6);
@@ -2346,7 +2348,10 @@ impl CanvasState {
         artboard_bg: Color,
         pasteboard: Color,
     ) -> View {
-        let artboard = build_artboard(content, screen_width, screen_height, artboard_bg);
+        let mut artboard = build_artboard(content, screen_width, screen_height, artboard_bg);
+        if let Some(chain) = self.a11y_simulation.get().color_vision.to_filter_chain() {
+            artboard = artboard.with_style(move |s| s.filter(chain.clone()));
+        }
         self.compose_viewport_units(vec![artboard], screen_width, screen_height, pasteboard)
     }
 
@@ -3965,7 +3970,6 @@ impl CanvasState {
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
             size_class,
             font_scale: self.a11y_simulation.get_untracked().font_scale(),
-            color_vision: self.a11y_simulation.get_untracked().color_vision,
             error_preview: Some(&error_preview_nodes),
             assets: &self.assets,
             custom_widgets: Some(&self.custom_widgets),
@@ -4079,7 +4083,6 @@ impl CanvasState {
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
             size_class: self.active_size_class(),
             font_scale: self.a11y_simulation.get_untracked().font_scale(),
-            color_vision: self.a11y_simulation.get_untracked().color_vision,
             error_preview: None,
             assets: &self.assets,
             custom_widgets: Some(&self.custom_widgets),
@@ -5132,7 +5135,6 @@ struct RenderContext<'a> {
     scheme: ColorScheme,
     size_class: ResponsiveSizeClass,
     font_scale: f32,
-    color_vision: crate::a11y_audit::ColorVisionMode,
     error_preview: Option<&'a HashSet<String>>,
     assets: &'a RefCell<crate::assets::AssetStore>,
     custom_widgets: Option<&'a RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
@@ -5189,7 +5191,6 @@ fn render_screen_with_theme_at_class(
         scheme,
         size_class,
         font_scale: 1.0,
-        color_vision: crate::a11y_audit::ColorVisionMode::Normal,
         error_preview: None,
         assets: &assets,
         custom_widgets: None,
@@ -5290,9 +5291,6 @@ fn build_node_widget(
         && let Some(sz) = eff_style.font_size
     {
         eff_style.to_mut().font_size = Some(sz * ctx.font_scale);
-    }
-    if ctx.color_vision != crate::a11y_audit::ColorVisionMode::Normal {
-        crate::a11y_audit::simulate_node_style_colors(eff_style.to_mut(), ctx.color_vision);
     }
 
     // Render the widget visual (pointer-events disabled), themed with the app theme.
@@ -7104,7 +7102,6 @@ mod tests {
             scheme: ColorScheme::Light,
             size_class: ResponsiveSizeClass::Regular,
             font_scale: 1.0,
-            color_vision: crate::a11y_audit::ColorVisionMode::Normal,
             error_preview: None,
             assets: &assets,
             custom_widgets: None,
@@ -7135,7 +7132,6 @@ mod tests {
             scheme: ColorScheme::Light,
             size_class: ResponsiveSizeClass::Regular,
             font_scale: 1.0,
-            color_vision: crate::a11y_audit::ColorVisionMode::Normal,
             error_preview: None,
             assets: &assets,
             custom_widgets: None,

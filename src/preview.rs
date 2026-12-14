@@ -1277,6 +1277,9 @@ impl PreviewState {
             .background(app_theme.colors().background);
         frame_style.max_width = Dimension::Percent(96.0);
         frame_style.max_height = Dimension::Percent(94.0);
+        if let Some(chain) = sim.color_vision.to_filter_chain() {
+            frame_style = frame_style.filter(chain);
+        }
 
         let active_overlays = self.overlay_stack.get();
         let overlay_host = self.build_overlay_stack_layer(
@@ -2568,9 +2571,6 @@ impl PreviewState {
         {
             eff_style.to_mut().font_size = Some(sz * sim.font_scale());
         }
-        if sim.color_vision != ColorVisionMode::Normal {
-            crate::a11y_audit::simulate_node_style_colors(eff_style.to_mut(), sim.color_vision);
-        }
 
         let resolved_material = eff_style
             .material
@@ -2594,13 +2594,6 @@ impl PreviewState {
         };
         let view = apply_node_style(view, &eff_style, apply_material);
         let mut view = apply_outer_layout_style(view, &eff_widget, &eff_style, is_root);
-        // Apply GPU ColorMatrix filter directly on leaf Image views so raster photos
-        // also honor CVD simulation without triggering nested-clip layer filter issues.
-        if matches!(eff_widget.as_ref(), Widget::Image { .. })
-            && let Some(chain) = sim.color_vision.to_filter_chain()
-        {
-            view = view.with_style(move |s| s.filter(chain.clone()));
-        }
 
         // Apply explicit accessibility metadata authored on the node (Phase 4).
         if let Some(role) = node.accessibility.role {

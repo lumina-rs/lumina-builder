@@ -229,8 +229,9 @@ impl AccessibilitySimulation {
 }
 
 /// Resolves the rendered app theme for `project` with active accessibility
-/// simulation modes (`high_contrast`, `large_text` 200% scale, and
-/// `color_vision` linear-RGB transformation) applied.
+/// simulation modes (`high_contrast` and `large_text` 200% scale) applied.
+/// Color-vision deficiency simulation is applied at the compositor level via
+/// whole-artboard GPU [`Filter::ColorMatrix`] (`ColorVisionMode::to_filter_chain`).
 pub fn resolve_simulated_theme(
     project: &Project,
     dark: bool,
@@ -251,118 +252,18 @@ pub fn resolve_simulated_theme(
         crate::canvas::resolve_project_theme_for_pole(project, dark)
     };
 
-    if !sim.large_text && sim.color_vision == ColorVisionMode::Normal {
+    if !sim.large_text {
         return base;
     }
 
     let mut cfg = ThemeConfig::from_theme(base.as_ref());
-    if sim.large_text {
-        let k = sim.font_scale();
-        cfg.type_scale.ramp = cfg.type_scale.ramp.scaled(k);
-        // Keep control heights comfortably legible while preserving layout stress so
-        // designers immediately spot fixed-height clipping at 200% text scale.
-        cfg.list.item_height *= 1.45;
-        cfg.menu.item_height *= 1.45;
-    }
-    if sim.color_vision != ColorVisionMode::Normal {
-        cfg = simulate_theme_config_colors(cfg, sim.color_vision);
-    }
+    let k = sim.font_scale();
+    cfg.type_scale.ramp = cfg.type_scale.ramp.scaled(k);
+    // Keep control heights comfortably legible while preserving layout stress so
+    // designers immediately spot fixed-height clipping at 200% text scale.
+    cfg.list.item_height *= 1.45;
+    cfg.menu.item_height *= 1.45;
     Rc::new(cfg.into_theme())
-}
-
-/// Transforms all color fields in a [`ThemeConfig`] through `mode`'s linear-RGB
-/// dichromacy matrix so every semantic token and widget sub-theme updates without
-/// triggering whole-artboard offscreen filter layers over nested clips/backdrops.
-fn simulate_theme_config_colors(cfg: ThemeConfig, mode: ColorVisionMode) -> ThemeConfig {
-    let Ok(mut val) = serde_json::to_value(&cfg) else {
-        return cfg;
-    };
-    transform_json_colors(&mut val, mode);
-    serde_json::from_value(val).unwrap_or(cfg)
-}
-
-fn transform_json_colors(val: &mut serde_json::Value, mode: ColorVisionMode) {
-    match val {
-        serde_json::Value::String(s) => {
-            if let Some(c) = crate::description::ColorValue(s.clone()).to_color() {
-                *s = crate::description::ColorValue::from_color(mode.simulate_color(c)).0;
-            }
-        }
-        serde_json::Value::Array(arr) => {
-            for item in arr {
-                transform_json_colors(item, mode);
-            }
-        }
-        serde_json::Value::Object(map) => {
-            if map.len() == 4
-                && let (Some(r), Some(g), Some(b), Some(a)) = (
-                    map.get("r").and_then(|v| v.as_f64()),
-                    map.get("g").and_then(|v| v.as_f64()),
-                    map.get("b").and_then(|v| v.as_f64()),
-                    map.get("a").and_then(|v| v.as_f64()),
-                )
-            {
-                let sim =
-                    mode.simulate_color(Color::linear(r as f32, g as f32, b as f32, a as f32));
-                if let (Some(nr), Some(ng), Some(nb)) = (
-                    serde_json::Number::from_f64(f64::from(sim.r)),
-                    serde_json::Number::from_f64(f64::from(sim.g)),
-                    serde_json::Number::from_f64(f64::from(sim.b)),
-                ) {
-                    map.insert("r".to_string(), serde_json::Value::Number(nr));
-                    map.insert("g".to_string(), serde_json::Value::Number(ng));
-                    map.insert("b".to_string(), serde_json::Value::Number(nb));
-                }
-                return;
-            }
-            for v in map.values_mut() {
-                transform_json_colors(v, mode);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Transforms explicit hex colors on a [`NodeStyle`] through `mode`.
-pub fn simulate_node_style_colors(style: &mut NodeStyle, mode: ColorVisionMode) {
-    if mode == ColorVisionMode::Normal {
-        return;
-    }
-    let sim_cv = |cv: &mut crate::description::ColorValue| {
-        if let Some(c) = cv.to_color() {
-            *cv = crate::description::ColorValue::from_color(mode.simulate_color(c));
-        }
-    };
-    if let Some(bg) = style.background.as_mut() {
-        sim_cv(bg);
-    }
-    if let Some(tc) = style.text_color.as_mut() {
-        sim_cv(tc);
-    }
-    if let Some(bc) = style.border_color.as_mut() {
-        match bc {
-            crate::description::BorderColors::Uniform(cv) => sim_cv(cv),
-            crate::description::BorderColors::Individual {
-                top,
-                right,
-                bottom,
-                left,
-            } => {
-                if let Some(c) = top.as_mut() {
-                    sim_cv(c);
-                }
-                if let Some(c) = right.as_mut() {
-                    sim_cv(c);
-                }
-                if let Some(c) = bottom.as_mut() {
-                    sim_cv(c);
-                }
-                if let Some(c) = left.as_mut() {
-                    sim_cv(c);
-                }
-            }
-        }
-    }
 }
 
 // =============================================================================
@@ -2553,24 +2454,24 @@ mod tests {
     }
 
     #[test]
-    fn simulated_theme_transforms_semantic_colors_for_cvd() {
-        let proj = Project::new("CvdTheme");
+    fn simulated_theme_scales_typography_for_large_text() {
+        let proj = Project::new("LargeTextTheme");
         let normal = resolve_simulated_theme(&proj, false, &AccessibilitySimulation::default());
-        let deutan = resolve_simulated_theme(
+        let large = resolve_simulated_theme(
             &proj,
             false,
             &AccessibilitySimulation {
-                color_vision: ColorVisionMode::Deuteranopia,
+                large_text: true,
                 ..Default::default()
             },
         );
-        let expected_err = ColorVisionMode::Deuteranopia.simulate_color(normal.colors().error);
-        let got_err = deutan.colors().error;
+        let normal_body = normal.text_style(lumina_ui::TextTier::Body).size;
+        let large_body = large.text_style(lumina_ui::TextTier::Body).size;
         assert!(
-            (expected_err.r - got_err.r).abs() < 0.02
-                && (expected_err.g - got_err.g).abs() < 0.02
-                && (expected_err.b - got_err.b).abs() < 0.02,
-            "Deuteranopia theme error color mismatch: expected {expected_err:?}, got {got_err:?}"
+            (large_body - normal_body * 2.0).abs() < 0.01,
+            "200% text scale mismatch: expected {}, got {}",
+            normal_body * 2.0,
+            large_body
         );
     }
 }
