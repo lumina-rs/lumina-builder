@@ -65,6 +65,10 @@ const CATEGORIES: &[WidgetCategory] = &[
                 name: "Divider",
                 description: "Thin line separating content sections",
             },
+            WidgetEntry {
+                name: "RouteOutlet",
+                description: "Content slot inside a Shell screen where routed pages mount",
+            },
         ],
     },
     WidgetCategory {

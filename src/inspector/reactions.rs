@@ -140,6 +140,28 @@ pub(super) fn build_event_shortcut_row(
         if let Some(warn) = sc.platform_conflict_warning() {
             out.push(label(warn).typography(small).color(tc.warning).build());
         }
+        if let Some(nid) = node_id
+            && let Some(screen) = proj.screens.get(doc.active_screen.get_untracked())
+            && let Some(node) = screen.root.find_node(nid)
+            && node.widget.supports_shortcut_hint()
+        {
+            let show_hint = node.show_shortcut_hint;
+            let nid_owned = nid.to_string();
+            let doc_toggle = doc.clone();
+            out.push(
+                widgets::checkbox(show_hint, "Show shortcut hint on widget")
+                    .build()
+                    .key(format!("inspector-shortcut-hint-{slot_key}"))
+                    .on_click(move || {
+                        let nid_c = nid_owned.clone();
+                        doc_toggle.update_active_root(move |root| {
+                            if let Some(n) = root.find_node_mut(&nid_c) {
+                                n.show_shortcut_hint = !n.show_shortcut_hint;
+                            }
+                        });
+                    }),
+            );
+        }
     }
 
     out

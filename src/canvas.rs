@@ -1021,6 +1021,7 @@ impl CanvasState {
         let ctx = RenderContext {
             theme: &*app_theme,
             materials: &proj.materials,
+            keyboard_shortcuts: &proj.keyboard_shortcuts,
             scheme,
             size_class,
             font_scale: 1.0,

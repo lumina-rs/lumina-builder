@@ -51,6 +51,7 @@ pub const VIEW_CYCLE_THEME: ActionId = ActionId("view.cycle_theme");
 pub const VIEW_CYCLE_ARTBOARD_PRESET: ActionId = ActionId("view.cycle_artboard_preset");
 pub const VIEW_FLIP_ARTBOARD_ORIENTATION: ActionId = ActionId("view.flip_artboard_orientation");
 pub const VIEW_FOCUS_OVERLAY: ActionId = ActionId("view.focus_overlay");
+pub const VIEW_CYCLE_COLOR_VISION: ActionId = ActionId("view.cycle_color_vision");
 pub const VIEW_DESIGN_LINT: ActionId = ActionId("view.design_lint");
 pub const VIEW_LINT_BADGES: ActionId = ActionId("view.lint_badges");
 
@@ -168,6 +169,11 @@ pub fn spec_for(id: ActionId) -> ActionSpec {
         "view.focus_overlay" => ActionSpec::new(VIEW_FOCUS_OVERLAY, "Keyboard navigation overlay")
             .category("View")
             .default_shortcut(shortcuts::focus_overlay()),
+        "view.cycle_color_vision" => {
+            ActionSpec::new(VIEW_CYCLE_COLOR_VISION, "Cycle color vision profile")
+                .category("View")
+                .default_shortcut(shortcuts::cycle_color_vision())
+        }
         "view.design_lint" => ActionSpec::new(VIEW_DESIGN_LINT, "Design Lint panel")
             .category("View")
             .default_shortcut(shortcuts::design_lint()),
@@ -241,6 +247,7 @@ pub const ALL_ACTION_IDS: &[ActionId] = &[
     VIEW_CYCLE_ARTBOARD_PRESET,
     VIEW_FLIP_ARTBOARD_ORIENTATION,
     VIEW_FOCUS_OVERLAY,
+    VIEW_CYCLE_COLOR_VISION,
     VIEW_DESIGN_LINT,
     VIEW_LINT_BADGES,
     ALIGN_LEFT,

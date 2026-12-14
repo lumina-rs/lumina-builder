@@ -895,6 +895,7 @@ pub(super) fn widget_uses_text(widget: &Widget) -> bool {
             | Widget::ZStack
             | Widget::Spacer { .. }
             | Widget::Divider { .. }
+            | Widget::RouteOutlet
             | Widget::ScrollView
             | Widget::SplitView { .. }
             | Widget::Panel { .. }

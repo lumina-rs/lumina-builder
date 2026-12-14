@@ -3178,6 +3178,140 @@ mod tests {
     }
 
     #[test]
+    fn widget_shortcut_hint_exports_when_enabled_and_stays_rustfmt_clean() {
+        use crate::description::{KeyboardShortcut, ShortcutModifier};
+
+        let mut project = Project::new("ShortcutHintApp");
+        let mut save_btn = WidgetNode::new(Widget::Button {
+            text: "Save".into(),
+            variant: ButtonVariant::Primary,
+            icon: None,
+        })
+        .with_show_shortcut_hint(true);
+        save_btn
+            .events
+            .insert("on_click".into(), EventAction::handler("SaveDoc"));
+
+        let mut quiet_btn = WidgetNode::new(Widget::Button {
+            text: "Quiet Save".into(),
+            variant: ButtonVariant::Secondary,
+            icon: None,
+        });
+        quiet_btn
+            .events
+            .insert("on_click".into(), EventAction::handler("SaveDoc"));
+
+        project.screens[0].root.children.push(save_btn);
+        project.screens[0].root.children.push(quiet_btn);
+        project.keyboard_shortcuts.push(KeyboardShortcut::new(
+            "s",
+            vec![ShortcutModifier::Cmd],
+            "SaveDoc",
+        ));
+
+        let generated = generate(&project).expect("export succeeds");
+        assert!(
+            generated
+                .ui_rs
+                .contains(".shortcut(Shortcut::new(Modifier::Primary, Key::S))"),
+            "enabled button should emit .shortcut(..), got:\n{}",
+            generated.ui_rs
+        );
+        assert_eq!(
+            generated
+                .ui_rs
+                .matches(".shortcut(Shortcut::new(Modifier::Primary, Key::S))")
+                .count(),
+            1,
+            "only the opted-in button should emit .shortcut(..)"
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("use lumina::{Key, Modifier, Shortcut};"),
+            "ui.rs should import Key, Modifier, Shortcut when used, got:\n{}",
+            generated.ui_rs
+        );
+        if let Some(formatted) = rustfmt(&generated.ui_rs) {
+            assert_eq!(
+                generated.ui_rs, formatted,
+                "shortcut-hint ui.rs must be rustfmt-clean"
+            );
+        }
+    }
+
+    #[test]
+    fn shared_shell_screen_and_route_outlet_export_rustfmt_clean() {
+        let mut project = Project::new("ShellApp");
+        let mut home = Screen::start("Home");
+        home.root.children.push(WidgetNode::new(Widget::Label {
+            text: "Home Page".into(),
+        }));
+        let mut settings = Screen::new("Settings");
+        settings.root.children.push(WidgetNode::new(Widget::Label {
+            text: "Settings Page".into(),
+        }));
+        let mut shell = Screen::new_shell("App Shell");
+        // Wire a persistent nav button in the shell header.
+        let nav_btn = button("on_click", EventAction::navigate_to("Settings"));
+        shell.root.children[0].children.push(nav_btn);
+
+        project.screens = vec![home, settings, shell];
+
+        // Case 1: all route screens use the shared shell.
+        let generated = generate(&project).expect("all-shell export succeeds");
+        assert!(
+            !generated.ui_rs.contains("Screen::AppShell"),
+            "shell screen must not become a Screen route variant:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("fn app_shell_view(state: &AppState, outlet: View) -> View"),
+            "shell should lower to (state, outlet) function:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains("app_shell_view(state, nav)"),
+            "view() should wrap NavigationStack inside the shell:\n{}",
+            generated.ui_rs
+        );
+        if let Some(formatted) = rustfmt(&generated.ui_rs) {
+            assert_eq!(
+                generated.ui_rs, formatted,
+                "all-shell ui.rs must be rustfmt-clean"
+            );
+        }
+
+        // Case 2: Login opts out of the shared shell (use_shell = false).
+        let mut login = Screen::new("Login");
+        login.use_shell = false;
+        login.root.children.push(WidgetNode::new(Widget::Label {
+            text: "Sign In".into(),
+        }));
+        project.screens.push(login);
+
+        let mixed = generate(&project).expect("mixed-shell export succeeds");
+        assert!(
+            mixed.ui_rs.contains("match state.nav.top()"),
+            "mixed shell/standalone project should branch on state.nav.top():\n{}",
+            mixed.ui_rs
+        );
+        assert!(
+            mixed.ui_rs.contains("Some(Screen::Login) => nav,"),
+            "opt-out route should bypass shell:\n{}",
+            mixed.ui_rs
+        );
+        if let Some(formatted) = rustfmt(&mixed.ui_rs) {
+            assert_eq!(
+                mixed.ui_rs, formatted,
+                "mixed-shell ui.rs must be rustfmt-clean"
+            );
+        }
+    }
+
+    #[test]
     fn overlay_screens_and_navigate_back_export_is_rustfmt_clean() {
         use crate::description::{DrawerEdgeKind, ScreenPresentation, SheetDetent};
 

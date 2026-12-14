@@ -790,22 +790,76 @@ impl Project {
         }
     }
 
-    /// Returns the start screen (or the first screen as fallback).
+    /// Returns the start screen (or the first non-shell screen as fallback).
     pub fn start_screen(&self) -> Option<&Screen> {
         self.screens
             .iter()
-            .find(|s| s.is_start)
+            .find(|s| s.is_start && !s.is_shell)
+            .or_else(|| self.screens.iter().find(|s| !s.is_shell))
             .or(self.screens.first())
     }
 
     /// Returns the start screen mutably.
     pub fn start_screen_mut(&mut self) -> Option<&mut Screen> {
-        // Check for is_start first, fall back to first screen.
-        let has_start = self.screens.iter().any(|s| s.is_start);
-        if has_start {
-            self.screens.iter_mut().find(|s| s.is_start)
-        } else {
-            self.screens.first_mut()
+        let idx = self
+            .screens
+            .iter()
+            .position(|s| s.is_start && !s.is_shell)
+            .or_else(|| self.screens.iter().position(|s| !s.is_shell))
+            .unwrap_or(0);
+        self.screens.get_mut(idx)
+    }
+
+    /// Returns the project's designated shared layout shell screen, if any (§1.1).
+    pub fn shell_screen(&self) -> Option<&Screen> {
+        self.screens.iter().find(|s| s.is_shell)
+    }
+
+    /// Returns the index of the project's shared layout shell screen, if any (§1.1).
+    pub fn shell_screen_index(&self) -> Option<usize> {
+        self.screens.iter().position(|s| s.is_shell)
+    }
+
+    /// Designates `index` as the project's single shared layout shell screen (§1.1).
+    ///
+    /// Clears `is_shell` on every other screen, resets the shell to `Replace`
+    /// presentation, and promotes another non-shell screen to `is_start` if
+    /// needed. Returns `false` if `index` is out of bounds or no other route
+    /// screen exists to remain the start route.
+    pub fn set_shell_screen(&mut self, index: usize) -> bool {
+        if index >= self.screens.len() || self.screens.len() < 2 {
+            return false;
+        }
+        let fallback_start = self
+            .screens
+            .iter()
+            .enumerate()
+            .find(|(i, s)| *i != index && !s.is_overlay())
+            .or_else(|| self.screens.iter().enumerate().find(|(i, _)| *i != index))
+            .map(|(i, _)| i);
+        let Some(fallback_start) = fallback_start else {
+            return false;
+        };
+        let was_start = self.screens[index].is_start;
+        for (i, s) in self.screens.iter_mut().enumerate() {
+            s.is_shell = i == index;
+            if i == index {
+                s.is_start = false;
+                s.use_shell = false;
+                s.presentation = ScreenPresentation::Replace;
+            }
+        }
+        if was_start && !self.screens.iter().any(|s| s.is_start && !s.is_shell) {
+            self.screens[fallback_start].is_start = true;
+        }
+        true
+    }
+
+    /// Converts a shell screen back into a normal full-page screen (§1.1).
+    pub fn unset_shell_screen(&mut self, index: usize) {
+        if let Some(s) = self.screens.get_mut(index) {
+            s.is_shell = false;
+            s.use_shell = true;
         }
     }
 
@@ -1046,17 +1100,24 @@ impl Project {
         self.keyboard_shortcuts.iter().find(|sc| sc.event == event)
     }
 
-    /// Returns the first configured app shortcut for any `Handler` event on
-    /// `node`, formatted for display (used to auto-populate §1.20 tooltips).
-    pub fn auto_shortcut_hint_for_node(&self, node: &WidgetNode) -> Option<String> {
+    /// Returns the first configured app shortcut matching any `Handler` event
+    /// wired on `node`, if any (§1.19).
+    pub fn shortcut_for_node(&self, node: &WidgetNode) -> Option<&KeyboardShortcut> {
         for action in node.events.values() {
             if let EventAction::Handler { name, .. } = action
                 && let Some(sc) = self.shortcut_for_event(name)
             {
-                return Some(sc.display_string());
+                return Some(sc);
             }
         }
         None
+    }
+
+    /// Returns the first configured app shortcut for any `Handler` event on
+    /// `node`, formatted for display (used to auto-populate §1.20 tooltips).
+    pub fn auto_shortcut_hint_for_node(&self, node: &WidgetNode) -> Option<String> {
+        self.shortcut_for_node(node)
+            .map(KeyboardShortcut::display_string)
     }
 
     /// Returns all design lints across toast reactions, confirmation guards,

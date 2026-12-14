@@ -299,6 +299,7 @@ fn render_widget_label() {
     let ctx = RenderContext {
         theme: &theme,
         materials: &mats,
+        keyboard_shortcuts: &[],
         scheme: ColorScheme::Light,
         size_class: ResponsiveSizeClass::Regular,
         font_scale: 1.0,
@@ -329,6 +330,7 @@ fn render_widget_vstack_with_children() {
     let ctx = RenderContext {
         theme: &theme,
         materials: &mats,
+        keyboard_shortcuts: &[],
         scheme: ColorScheme::Light,
         size_class: ResponsiveSizeClass::Regular,
         font_scale: 1.0,

@@ -226,6 +226,35 @@ impl Workspace {
                         .width_percent(100.0),
                 )
                 .children(vec![dot, lbl, hint])
+        } else if screen.is_shell {
+            let dot = View::new().style(
+                Style::new()
+                    .width(6.0)
+                    .height(6.0)
+                    .flex_shrink(0.0)
+                    .corner_radius(Radius::Px(2.0))
+                    .background(tc.secondary),
+            );
+            let lbl = label(&screen.name)
+                .typography(body)
+                .color(text_color)
+                .truncate()
+                .build()
+                .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+            let hint = label("shell")
+                .typography(small)
+                .color(tc.text_secondary)
+                .build()
+                .with_style(|s| s.flex_shrink(0.0));
+            View::new()
+                .style(
+                    Style::new()
+                        .row()
+                        .gap(Space::Px(6.0))
+                        .align(lumina::AlignItems::Center)
+                        .width_percent(100.0),
+                )
+                .children(vec![dot, lbl, hint])
         } else if let Some(overlay_icon) =
             crate::icons::overlay_presentation_icon(&screen.presentation)
         {
@@ -381,6 +410,7 @@ impl Workspace {
             let proj = self.project.get_untracked();
             let screen_count = proj.screens.len();
             let is_start = proj.screens.get(idx).is_some_and(|s| s.is_start);
+            let is_shell = proj.screens.get(idx).is_some_and(|s| s.is_shell);
             let is_overlay = proj.screens.get(idx).is_some_and(|s| s.is_overlay());
             let is_only = screen_count <= 1;
             let is_first = idx == 0;
@@ -389,9 +419,22 @@ impl Workspace {
             let rename_ws = self.clone();
             let dup_ws = self.clone();
             let start_ws = self.clone();
+            let shell_ws = self.clone();
+            let add_shell_ws = self.clone();
             let up_ws = self.clone();
             let down_ws = self.clone();
             let del_ws = self.clone();
+
+            let shell_item = if is_shell {
+                menu_item("Remove Shared Shell Role")
+                    .action(move || shell_ws.unset_shell_screen(idx))
+                    .into()
+            } else {
+                menu_item("Set as Shared Shell")
+                    .disabled(is_overlay || is_only)
+                    .action(move || shell_ws.set_shell_screen(idx))
+                    .into()
+            };
 
             vec![
                 menu_item("Rename\u{2026}")
@@ -402,8 +445,13 @@ impl Workspace {
                     .into(),
                 menu_separator(),
                 menu_item("Set as Start Screen")
-                    .disabled(is_start || is_overlay)
+                    .disabled(is_start || is_overlay || is_shell)
                     .action(move || start_ws.set_start_screen(idx))
+                    .into(),
+                shell_item,
+                menu_item("Add Shared Shell Screen")
+                    .disabled(proj.shell_screen().is_some())
+                    .action(move || add_shell_ws.add_shell_screen())
                     .into(),
                 menu_separator(),
                 menu_item("Move Up")
@@ -421,9 +469,11 @@ impl Workspace {
                     .into(),
             ]
         } else {
-            // Nothing targeted — fall back to Add Screen / Add Overlay Screen.
+            // Nothing targeted — fall back to Add Screen / Overlay / Shell.
             let add_ws = self.clone();
             let add_overlay_ws = self.clone();
+            let add_shell_ws = self.clone();
+            let has_shell = self.project.get_untracked().shell_screen().is_some();
             vec![
                 menu_item("Add Screen")
                     .action(move || add_ws.add_screen())
@@ -433,6 +483,10 @@ impl Workspace {
                         add_overlay_ws
                             .add_overlay_screen(crate::description::ScreenPresentation::modal())
                     })
+                    .into(),
+                menu_item("Add Shared Shell Screen")
+                    .disabled(has_shell)
+                    .action(move || add_shell_ws.add_shell_screen())
                     .into(),
             ]
         };

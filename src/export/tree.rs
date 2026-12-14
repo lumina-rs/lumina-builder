@@ -89,6 +89,8 @@ pub(super) struct LoweredTree {
     /// Whether the body needs `let theme = ThemeContext::current_theme();`,
     /// which a control resolving a type-ramp tier does.
     pub(super) needs_theme: bool,
+    /// Whether this shell screen's body consumed its `outlet: View` parameter (§1.1).
+    pub(super) uses_outlet: bool,
 }
 
 /// The named steps of the spacing scale, largest last, with the source they
@@ -140,6 +142,7 @@ pub(super) struct Lowerer<'a> {
     is_adaptive: bool,
     transitions: &'a TransitionPlan,
     materials: &'a std::collections::BTreeMap<String, MaterialDef>,
+    keyboard_shortcuts: &'a [crate::description::KeyboardShortcut],
     custom_widgets: &'a crate::custom_widgets::CustomWidgetRegistry,
     fields: Vec<UiField>,
     field_names: Deduper,
@@ -186,6 +189,7 @@ impl<'a> Lowerer<'a> {
             is_adaptive: project.is_adaptive(),
             transitions,
             materials: &project.materials,
+            keyboard_shortcuts: &project.keyboard_shortcuts,
             custom_widgets,
             fields: Vec::new(),
             field_names: Deduper::new(),
@@ -213,6 +217,21 @@ impl<'a> Lowerer<'a> {
     /// Whether any lowered image used a tint color requiring `fn tint_matrix`.
     pub(super) fn needs_tint_helper(&self) -> bool {
         self.needs_tint_helper
+    }
+
+    /// Returns a `Shortcut::…` expression for `node` when it opted into
+    /// displaying an inline shortcut hint and has a bound project shortcut (§1.19).
+    fn inline_shortcut_expr(&self, node: &WidgetNode) -> Option<String> {
+        if !node.show_shortcut_hint {
+            return None;
+        }
+        node.events.values().find_map(|action| {
+            let crate::description::EventAction::Handler { name, .. } = action else {
+                return None;
+            };
+            let sc = self.keyboard_shortcuts.iter().find(|s| s.event == *name)?;
+            super::codegen::shortcut_rust_expr(sc)
+        })
     }
 
     /// Claims (or reuses) an embedded icon asset constant for `icon_name`,
@@ -371,6 +390,8 @@ impl<'a> Lowerer<'a> {
             screen: &screen.name,
             needs_theme: false,
             uses_state: false,
+            is_shell: screen.is_shell,
+            uses_outlet: false,
         };
         let view = if screen.root.is_hidden_everywhere() {
             Expr::call0("View::new")
@@ -390,6 +411,7 @@ impl<'a> Lowerer<'a> {
             view,
             uses_state: ctx.uses_state || self.fields.len() > before,
             needs_theme: ctx.needs_theme,
+            uses_outlet: ctx.uses_outlet,
         })
     }
 
@@ -966,6 +988,14 @@ impl<'a> Lowerer<'a> {
                     .method0("build"),
                 None => Expr::call0("spacer").method0("build"),
             },
+            Widget::RouteOutlet => {
+                if ctx.is_shell && !ctx.uses_outlet {
+                    ctx.uses_outlet = true;
+                    Expr::atom("outlet")
+                } else {
+                    Expr::call0("View::new")
+                }
+            }
             Widget::Divider {
                 vertical,
                 thickness,
@@ -1039,6 +1069,9 @@ impl<'a> Lowerer<'a> {
                 if let Some(name) = icon_name.as_deref().filter(|s| !s.trim().is_empty()) {
                     let src = self.lower_icon_source(name);
                     e = e.method("icon", vec![src]);
+                }
+                if let Some(sc_expr) = self.inline_shortcut_expr(node) {
+                    e = e.method("shortcut", vec![Expr::atom(sc_expr)]);
                 }
                 e = control_typography(e, style);
                 if disabled {
@@ -1762,6 +1795,7 @@ impl<'a> Lowerer<'a> {
             }
             Widget::Menu { items, item_icons } => {
                 let select = wired.take("on_select");
+                let inline_sc = self.inline_shortcut_expr(node);
                 let entries: Vec<Expr> = items
                     .iter()
                     .enumerate()
@@ -1774,6 +1808,11 @@ impl<'a> Lowerer<'a> {
                         {
                             let src = self.lower_icon_source(icon_name);
                             entry = entry.method("icon", vec![src]);
+                        }
+                        if i == 0
+                            && let Some(ref sc_expr) = inline_sc
+                        {
+                            entry = entry.method("shortcut", vec![Expr::atom(sc_expr.clone())]);
                         }
                         match &select {
                             Some(event) => entry
@@ -2199,6 +2238,8 @@ struct NodeContext<'a> {
     screen: &'a str,
     needs_theme: bool,
     uses_state: bool,
+    is_shell: bool,
+    uses_outlet: bool,
 }
 
 /// A node's wired events, handed out one at a time so that an event the widget

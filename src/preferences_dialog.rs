@@ -67,6 +67,7 @@ pub struct PreferencesState {
     // ── Project signals ─────────────────────────────────────────────────
     save_dir: TextFieldState,
     show_welcome_on_startup: Signal<bool>,
+    remember_project_template: Signal<bool>,
     autosave_enabled: Signal<bool>,
     autosave_interval_secs: NumberInputState,
 
@@ -146,6 +147,7 @@ impl PreferencesState {
             accent_enabled: Signal::new(settings.appearance.accent_color.is_some()),
             save_dir: TextFieldState::new(&settings.project.default_save_dir),
             show_welcome_on_startup: Signal::new(settings.project.show_welcome_on_startup),
+            remember_project_template: Signal::new(settings.project.remember_project_template),
             autosave_enabled: Signal::new(settings.project.autosave_enabled),
             autosave_interval_secs: NumberInputState::new(
                 settings.project.effective_autosave_interval_secs() as f32,
@@ -218,6 +220,7 @@ impl PreferencesState {
 
         target.project.default_save_dir = self.save_dir.get_untracked();
         target.project.show_welcome_on_startup = self.show_welcome_on_startup.get_untracked();
+        target.project.remember_project_template = self.remember_project_template.get_untracked();
         target.project.autosave_enabled = self.autosave_enabled.get_untracked();
         target.project.autosave_interval_secs =
             self.autosave_interval_secs.get_untracked().round().clamp(
@@ -465,12 +468,15 @@ impl PreferencesState {
     fn build_appearance(&self, theme: &dyn lumina_ui::theme::Theme) -> View {
         let tc = theme.colors();
         let small = theme.text_style(TextTier::Caption);
+        let defaults = Settings::default();
 
         let mut items = Vec::new();
 
         // Builder Chrome Theme (Studio, any built-in lumina-ui theme, or TOML/JSON file)
+        let active_theme_idx = self.builder_theme_idx.get().unwrap_or(0);
         let theme_labels = BuilderTheme::selector_labels();
-        items.push(pref_row(
+        let theme_modified = active_theme_idx != defaults.appearance.builder_theme.to_index();
+        items.push(pref_row_resettable(
             "Builder Theme",
             widgets::select(
                 &theme_labels,
@@ -488,9 +494,18 @@ impl PreferencesState {
             .build(),
             tc.text_secondary,
             small,
+            field_reset_btn("builder-theme", "Builder Theme", theme_modified, {
+                let idx_sig = self.builder_theme_idx.clone();
+                let path_field = self.theme_file_path.clone();
+                let live = self.live.clone();
+                move || {
+                    idx_sig.set(Some(BuilderTheme::Studio.to_index()));
+                    path_field.set("");
+                    live.set_builder_theme(BuilderTheme::Studio);
+                }
+            }),
         ));
 
-        let active_theme_idx = self.builder_theme_idx.get().unwrap_or(0);
         if active_theme_idx == BuilderTheme::CUSTOM_FILE_INDEX {
             let path_input = widgets::text_input(&self.theme_file_path)
                 .placeholder("/path/to/my.theme.toml or .json")
@@ -607,7 +622,9 @@ impl PreferencesState {
 
         // UI Size applies to every builder theme (Studio, built-ins, and custom files).
         let size_labels = ["Compact", "Default", "Large", "Extra Large"];
-        items.push(pref_row(
+        let default_size_idx = defaults.appearance.size_preset.to_index();
+        let size_modified = self.size_idx.get().unwrap_or(default_size_idx) != default_size_idx;
+        items.push(pref_row_resettable(
             "UI Size",
             widgets::select(&size_labels, &self.size_idx, &self.size_open)
                 .on_change({
@@ -617,12 +634,24 @@ impl PreferencesState {
                 .build(),
             tc.text_secondary,
             small,
+            field_reset_btn("ui-size", "UI Size", size_modified, {
+                let idx_sig = self.size_idx.clone();
+                let live = self.live.clone();
+                move || {
+                    let def = SizePreset::default();
+                    idx_sig.set(Some(def.to_index()));
+                    live.set_size(def);
+                }
+            }),
         ));
 
         if active_theme_idx == 0 {
             // Color Scheme (Studio)
             let scheme_labels = ["System", "Light", "Dark", "True Black", "High Contrast"];
-            items.push(pref_row(
+            let default_scheme_idx = defaults.appearance.scheme.to_index();
+            let scheme_modified =
+                self.scheme_idx.get().unwrap_or(default_scheme_idx) != default_scheme_idx;
+            items.push(pref_row_resettable(
                 "Color Scheme",
                 widgets::select(&scheme_labels, &self.scheme_idx, &self.scheme_open)
                     .on_change({
@@ -632,10 +661,20 @@ impl PreferencesState {
                     .build(),
                 tc.text_secondary,
                 small,
+                field_reset_btn("color-scheme", "Color Scheme", scheme_modified, {
+                    let idx_sig = self.scheme_idx.clone();
+                    let live = self.live.clone();
+                    move || {
+                        let def = SchemePreference::default();
+                        idx_sig.set(Some(def.to_index()));
+                        live.set_scheme(&def);
+                    }
+                }),
             ));
 
             // Custom Accent Color (live-previewed via StudioTheme)
-            items.push(
+            let accent_modified = self.accent_enabled.get();
+            items.push(toggle_row_resettable(
                 widgets::toggle(&self.accent_enabled, "Custom accent color")
                     .on_change({
                         let live = self.live.clone();
@@ -649,7 +688,17 @@ impl PreferencesState {
                         }
                     })
                     .build(),
-            );
+                field_reset_btn("accent-color", "Custom accent color", accent_modified, {
+                    let enabled_sig = self.accent_enabled.clone();
+                    let swatch = self.accent_swatch.clone();
+                    let live = self.live.clone();
+                    move || {
+                        enabled_sig.set(false);
+                        swatch.seed(DEFAULT_CUSTOM_ACCENT);
+                        live.set_accent_color(None);
+                    }
+                }),
+            ));
             if self.accent_enabled.get() {
                 let current_hex = format_hex_color(self.accent_swatch.color());
                 let picker = widgets::color_swatch(&self.accent_swatch)
@@ -681,7 +730,9 @@ impl PreferencesState {
 
         // Canvas Background (live-previewed on the canvas pasteboard)
         let bg_labels = ["Theme Default", "System Window", "Custom"];
-        items.push(pref_row(
+        let default_bg_idx = defaults.appearance.canvas_background.index();
+        let bg_modified = self.canvas_bg_idx.get().unwrap_or(default_bg_idx) != default_bg_idx;
+        items.push(pref_row_resettable(
             "Canvas Background",
             widgets::select(&bg_labels, &self.canvas_bg_idx, &self.canvas_bg_open)
                 .on_change({
@@ -699,6 +750,16 @@ impl PreferencesState {
                 .build(),
             tc.text_secondary,
             small,
+            field_reset_btn("canvas-bg", "Canvas Background", bg_modified, {
+                let idx_sig = self.canvas_bg_idx.clone();
+                let swatch = self.canvas_bg_swatch.clone();
+                let live = self.live.clone();
+                move || {
+                    idx_sig.set(Some(CanvasBackground::ThemeDefault.index()));
+                    swatch.seed(DEFAULT_CUSTOM_CANVAS_BG);
+                    live.set_canvas_background(CanvasBackground::ThemeDefault);
+                }
+            }),
         ));
         if self.canvas_bg_idx.get() == Some(2) {
             let current_hex = format_hex_color(self.canvas_bg_swatch.color());
@@ -740,8 +801,9 @@ impl PreferencesState {
         let tc = theme.colors();
         let body = theme.text_style(TextTier::Body);
         let small = theme.text_style(TextTier::Caption);
+        let defaults = Settings::default();
 
-        // Subscribe to revision so clearing recent projects refreshes the count.
+        // Subscribe to revision so clearing recent projects or templates refreshes live.
         let _ = self.settings_revision.get();
 
         let dir_input = widgets::text_input(&self.save_dir)
@@ -749,6 +811,14 @@ impl PreferencesState {
             .placeholder("Documents/Lumina Projects")
             .build()
             .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+
+        let save_dir_modified = self.save_dir.get() != defaults.project.default_save_dir;
+        let save_dir_reset =
+            field_reset_btn("save-dir", "Default Save Directory", save_dir_modified, {
+                let field = self.save_dir.clone();
+                let def_dir = defaults.project.default_save_dir.clone();
+                move || field.set(&def_dir)
+            });
 
         #[cfg(not(target_arch = "wasm32"))]
         let dir_row = {
@@ -769,7 +839,11 @@ impl PreferencesState {
                         save_dir.set(&chosen.to_string_lossy());
                     }
                 });
-            hstack(vec![dir_input, browse_btn])
+            let mut row = vec![dir_input, browse_btn];
+            if let Some(btn) = save_dir_reset {
+                row.push(btn);
+            }
+            hstack(row)
                 .gap(Space::Sm)
                 .align(AlignItems::Center)
                 .build()
@@ -777,14 +851,129 @@ impl PreferencesState {
         };
 
         #[cfg(target_arch = "wasm32")]
-        let dir_row = dir_input.with_style(|s| s.width_percent(100.0));
+        let dir_row = {
+            let mut row = vec![dir_input];
+            if let Some(btn) = save_dir_reset {
+                row.push(btn);
+            }
+            hstack(row)
+                .gap(Space::Sm)
+                .align(AlignItems::Center)
+                .build()
+                .with_style(|s| s.width_percent(100.0))
+        };
 
         let dir_hint = label("Used as the starting folder when saving or opening projects.")
             .typography(small)
             .color(tc.text_tertiary)
             .build();
 
+        let welcome_modified =
+            self.show_welcome_on_startup.get() != defaults.project.show_welcome_on_startup;
+        let welcome_row = toggle_row_resettable(
+            widgets::toggle(
+                &self.show_welcome_on_startup,
+                "Show welcome screen on startup",
+            )
+            .build(),
+            field_reset_btn(
+                "show-welcome",
+                "Show welcome screen on startup",
+                welcome_modified,
+                {
+                    let sig = self.show_welcome_on_startup.clone();
+                    let def = defaults.project.show_welcome_on_startup;
+                    move || sig.set(def)
+                },
+            ),
+        );
+
+        let remember_tpl_modified =
+            self.remember_project_template.get() != defaults.project.remember_project_template;
+        let remember_tpl_row = toggle_row_resettable(
+            widgets::toggle(
+                &self.remember_project_template,
+                "Remember last-used theme & canvas size",
+            )
+            .build(),
+            field_reset_btn(
+                "remember-template",
+                "Remember last-used theme & canvas size",
+                remember_tpl_modified,
+                {
+                    let sig = self.remember_project_template.clone();
+                    let def = defaults.project.remember_project_template;
+                    move || sig.set(def)
+                },
+            ),
+        );
+
+        let remembered_tpl = self
+            .shared_settings
+            .borrow()
+            .project
+            .last_project_template
+            .clone();
+        let tpl_summary = match &remembered_tpl {
+            Some(tpl) => format!("Next new project: {}", tpl.summary()),
+            None => "No project template remembered yet (defaults to Frosted / Obsidian \u{00B7} 480\u{00D7}720).".to_string(),
+        };
+        let clear_tpl_btn = widgets::button("Clear")
+            .variant(widgets::ButtonVariant::Secondary)
+            .size(widgets::ControlSize::Small)
+            .disabled(remembered_tpl.is_none())
+            .build()
+            .key("prefs-clear-template")
+            .on_click({
+                let shared = self.shared_settings.clone();
+                let rev = self.settings_revision.clone();
+                move || {
+                    {
+                        let mut s = shared.borrow_mut();
+                        s.project.clear_project_template();
+                        #[cfg(not(test))]
+                        if let Err(e) = s.save() {
+                            eprintln!("Failed to save preferences: {e}");
+                        }
+                    }
+                    rev.update(|r| *r = r.wrapping_add(1));
+                }
+            });
+        let tpl_status_row = hstack(vec![
+            label(&tpl_summary)
+                .typography(small)
+                .color(tc.text_secondary)
+                .wrap()
+                .build()
+                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+            clear_tpl_btn,
+        ])
+        .gap(Space::Sm)
+        .align(AlignItems::Center)
+        .build()
+        .with_style(|s| s.width_percent(100.0));
+
         let autosave_on = self.autosave_enabled.get();
+        let autosave_modified = autosave_on != defaults.project.autosave_enabled;
+        let autosave_row = toggle_row_resettable(
+            widgets::toggle(
+                &self.autosave_enabled,
+                "Save automatic crash-recovery drafts",
+            )
+            .build(),
+            field_reset_btn(
+                "autosave-enabled",
+                "Save automatic crash-recovery drafts",
+                autosave_modified,
+                {
+                    let sig = self.autosave_enabled.clone();
+                    let def = defaults.project.autosave_enabled;
+                    move || sig.set(def)
+                },
+            ),
+        );
+        let default_interval = defaults.project.effective_autosave_interval_secs() as f32;
+        let interval_modified = (self.autosave_interval_secs.get() - default_interval).abs() >= 0.5;
         let autosave_hint = {
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -801,19 +990,13 @@ impl PreferencesState {
             section_heading("Default Save Directory", tc.text, body),
             dir_row,
             dir_hint,
-            section_heading("Startup", tc.text, body),
-            widgets::toggle(
-                &self.show_welcome_on_startup,
-                "Show welcome screen on startup",
-            )
-            .build(),
+            section_heading("Startup & New Projects", tc.text, body),
+            welcome_row,
+            remember_tpl_row,
+            tpl_status_row,
             section_heading("Autosave & Recovery", tc.text, body),
-            widgets::toggle(
-                &self.autosave_enabled,
-                "Save automatic crash-recovery drafts",
-            )
-            .build(),
-            pref_row(
+            autosave_row,
+            pref_row_resettable(
                 "Max interval (s)",
                 widgets::number_input(&self.autosave_interval_secs)
                     .key("prefs-autosave-interval")
@@ -830,6 +1013,15 @@ impl PreferencesState {
                     tc.text_tertiary
                 },
                 small,
+                field_reset_btn(
+                    "autosave-interval",
+                    "Max interval (s)",
+                    interval_modified,
+                    {
+                        let num = self.autosave_interval_secs.clone();
+                        move || num.set(default_interval)
+                    },
+                ),
             ),
             label(autosave_hint)
                 .typography(small)
@@ -934,9 +1126,14 @@ impl PreferencesState {
         .build()
         .with_style(|s| s.width_percent(100.0));
 
+        let defaults = Settings::default();
+        let default_zoom_pct = defaults.editor.default_zoom * 100.0;
+        let zoom_modified = (self.default_zoom.get() - default_zoom_pct).abs() >= 0.5;
+        let badges_modified = self.lint_badges_visible.get() != defaults.editor.lint_badges_visible;
+
         let items = vec![
             section_heading("Canvas Zoom", tc.text, body),
-            pref_row(
+            pref_row_resettable(
                 "Default zoom (%)",
                 widgets::number_input(&self.default_zoom)
                     .key("prefs-default-zoom")
@@ -952,18 +1149,43 @@ impl PreferencesState {
                     .build(),
                 tc.text_secondary,
                 small,
+                field_reset_btn("default-zoom", "Default zoom (%)", zoom_modified, {
+                    let zoom_num = self.default_zoom.clone();
+                    let live = self.live.clone();
+                    let def_factor = defaults.editor.default_zoom;
+                    move || {
+                        zoom_num.set(default_zoom_pct);
+                        live.set_default_zoom(def_factor);
+                    }
+                }),
             ),
             label("Applied when creating or opening a project, and on Zoom to Fit.")
                 .typography(small)
                 .color(tc.text_tertiary)
                 .build(),
             section_heading("Design Lint", tc.text, body),
-            widgets::toggle(&self.lint_badges_visible, "Show canvas lint badges")
-                .on_change({
-                    let live = self.live.clone();
-                    move |visible: bool| live.set_lint_badges_visible(visible)
-                })
-                .build(),
+            toggle_row_resettable(
+                widgets::toggle(&self.lint_badges_visible, "Show canvas lint badges")
+                    .on_change({
+                        let live = self.live.clone();
+                        move |visible: bool| live.set_lint_badges_visible(visible)
+                    })
+                    .build(),
+                field_reset_btn(
+                    "lint-badges",
+                    "Show canvas lint badges",
+                    badges_modified,
+                    {
+                        let sig = self.lint_badges_visible.clone();
+                        let live = self.live.clone();
+                        let def = defaults.editor.lint_badges_visible;
+                        move || {
+                            sig.set(def);
+                            live.set_lint_badges_visible(def);
+                        }
+                    },
+                ),
+            ),
             label("Overlay warning and error badges on flagged widgets in the canvas. Disabling hides only the canvas overlay; the Design Lint panel, status bar, and export checks stay active.")
                 .typography(small)
                 .color(tc.text_tertiary)
@@ -1036,6 +1258,8 @@ impl PreferencesState {
         self.save_dir.set(&s.project.default_save_dir);
         self.show_welcome_on_startup
             .set(s.project.show_welcome_on_startup);
+        self.remember_project_template
+            .set(s.project.remember_project_template);
         self.autosave_enabled.set(s.project.autosave_enabled);
         self.autosave_interval_secs
             .set(s.project.effective_autosave_interval_secs() as f32);
@@ -1061,23 +1285,69 @@ fn section_heading(text: &str, color: lumina::Color, style: TextMetrics) -> View
         .with_style(|s| s.padding_top(Space::Px(4.0)))
 }
 
+fn field_reset_btn(
+    slug: &str,
+    field_label: &str,
+    modified: bool,
+    on_reset: impl Fn() + 'static,
+) -> Option<View> {
+    if !modified {
+        return None;
+    }
+    Some(
+        widgets::button("Reset")
+            .variant(widgets::ButtonVariant::Ghost)
+            .size(widgets::ControlSize::Small)
+            .build()
+            .key(format!("prefs-reset-{slug}"))
+            .label(format!("Reset {field_label} to default"))
+            .on_click(on_reset),
+    )
+}
+
 fn pref_row(
     lbl: &str,
     control: View,
     label_color: lumina::Color,
     label_style: TextMetrics,
 ) -> View {
-    hstack(vec![
+    pref_row_resettable(lbl, control, label_color, label_style, None)
+}
+
+fn pref_row_resettable(
+    lbl: &str,
+    control: View,
+    label_color: lumina::Color,
+    label_style: TextMetrics,
+    reset_btn: Option<View>,
+) -> View {
+    let mut children = vec![
         label(lbl)
             .typography(label_style)
             .color(label_color)
             .build()
             .with_style(|s| s.min_width(120.0).flex_shrink(0.0)),
-        control.with_style(|s| s.flex_grow(1.0)),
-    ])
-    .gap(Space::Md)
-    .build()
-    .with_style(|s| s.width_percent(100.0).align(lumina::AlignItems::Center))
+        control.with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+    ];
+    if let Some(btn) = reset_btn {
+        children.push(btn);
+    }
+    hstack(children)
+        .gap(Space::Sm)
+        .build()
+        .with_style(|s| s.width_percent(100.0).align(lumina::AlignItems::Center))
+}
+
+fn toggle_row_resettable(toggle_view: View, reset_btn: Option<View>) -> View {
+    let mut children = vec![toggle_view.with_style(|s| s.flex_grow(1.0).min_width(0.0))];
+    if let Some(btn) = reset_btn {
+        children.push(btn);
+    }
+    hstack(children)
+        .gap(Space::Sm)
+        .align(AlignItems::Center)
+        .build()
+        .with_style(|s| s.width_percent(100.0))
 }
 
 #[cfg(test)]
@@ -1260,5 +1530,130 @@ mod tests {
             .view_by_key("prefs-content-scroll-viewport")
             .expect("projects scroller");
         assert!(pane.height > 250.0, "projects pane collapsed: {pane:?}");
+    }
+
+    #[test]
+    fn per_field_reset_buttons_show_when_modified_and_revert_individually() {
+        use crate::description::{AppTheme, AppearanceMode};
+        use crate::preferences::ProjectTemplateDefaults;
+        use lumina::{InteractionContext, PointerEvent, PointerEventKind};
+
+        let mut settings = Settings::default();
+        settings.appearance.scheme = SchemePreference::Fixed(Scheme::Dark);
+        settings.appearance.size_preset = SizePreset::Large;
+        settings.appearance.accent_color = Some("#3366FF".into());
+        settings.appearance.canvas_background = CanvasBackground::Custom("#222222".into());
+        settings.project.default_save_dir = "/custom/projects".into();
+        settings.project.show_welcome_on_startup = false;
+        settings.project.remember_project_template = false;
+        settings.project.last_project_template = Some(ProjectTemplateDefaults {
+            app_theme: AppTheme::Obsidian,
+            appearance_mode: AppearanceMode::Single,
+            dark_app_theme: None,
+            canvas_width: 1280.0,
+            canvas_height: 800.0,
+        });
+        settings.project.autosave_enabled = false;
+        settings.project.autosave_interval_secs = 120;
+        settings.editor.default_zoom = 1.5;
+        settings.editor.lint_badges_visible = false;
+
+        let state = PreferencesState::new(&settings, LiveAppearance::from_settings(&settings));
+
+        // Category 0 (Appearance): all modified fields show non-collapsed Reset buttons
+        // and the primary scroll viewport retains usable height.
+        let mut tree = ViewTree::new(state.build_dialog()).expect("appearance dialog");
+        tree.compute_layout_with_text(1400.0, 900.0, &mut FlatMeasurer)
+            .expect("layout");
+        let (_, pane) = tree
+            .view_by_key("prefs-content-scroll-viewport")
+            .expect("appearance scroller");
+        assert!(
+            pane.height > 250.0,
+            "appearance scroller collapsed: {pane:?}"
+        );
+        for key in [
+            "prefs-reset-ui-size",
+            "prefs-reset-color-scheme",
+            "prefs-reset-accent-color",
+            "prefs-reset-canvas-bg",
+        ] {
+            let (_, b) = tree
+                .view_by_key(key)
+                .unwrap_or_else(|| panic!("expected reset button {key}"));
+            assert!(b.width > 16.0 && b.height > 12.0, "{key} collapsed: {b:?}");
+        }
+
+        // Click UI Size Reset and confirm ONLY UI Size reverted (live + state).
+        let (_, size_reset_bounds) = tree.view_by_key("prefs-reset-ui-size").unwrap();
+        let mut ctx = InteractionContext::new();
+        let pt = PointerEvent::new(
+            size_reset_bounds.x + size_reset_bounds.width / 2.0,
+            size_reset_bounds.y + size_reset_bounds.height / 2.0,
+        );
+        tree.handle_pointer_event(&mut ctx, pt, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, pt, PointerEventKind::Up);
+
+        assert_eq!(
+            state.live().size_preset.get_untracked(),
+            SizePreset::default()
+        );
+        assert_eq!(
+            state.size_idx.get_untracked(),
+            Some(SizePreset::default().to_index())
+        );
+        assert!(
+            state.accent_enabled.get_untracked(),
+            "resetting UI Size must not touch Custom Accent"
+        );
+
+        // Category 1 (Projects): worst-case modified state with template summary + all resets.
+        state.select_category(1);
+        let mut proj_tree = ViewTree::new(state.build_dialog()).expect("projects dialog");
+        proj_tree
+            .compute_layout_with_text(1400.0, 900.0, &mut FlatMeasurer)
+            .expect("layout");
+        let (_, proj_pane) = proj_tree
+            .view_by_key("prefs-content-scroll-viewport")
+            .expect("projects scroller");
+        assert!(
+            proj_pane.height > 250.0,
+            "projects scroller collapsed: {proj_pane:?}"
+        );
+        for key in [
+            "prefs-reset-save-dir",
+            "prefs-reset-show-welcome",
+            "prefs-reset-remember-template",
+            "prefs-clear-template",
+            "prefs-reset-autosave-enabled",
+            "prefs-reset-autosave-interval",
+        ] {
+            let (_, b) = proj_tree
+                .view_by_key(key)
+                .unwrap_or_else(|| panic!("expected button {key}"));
+            assert!(b.width > 16.0 && b.height > 12.0, "{key} collapsed: {b:?}");
+        }
+
+        // Category 2 (Editor): zoom + lint badges resets.
+        state.select_category(2);
+        let mut ed_tree = ViewTree::new(state.build_dialog()).expect("editor dialog");
+        ed_tree
+            .compute_layout_with_text(1400.0, 900.0, &mut FlatMeasurer)
+            .expect("layout");
+        let (_, zoom_reset) = ed_tree
+            .view_by_key("prefs-reset-default-zoom")
+            .expect("zoom reset");
+        assert!(zoom_reset.width > 16.0 && zoom_reset.height > 12.0);
+        let pt = PointerEvent::new(
+            zoom_reset.x + zoom_reset.width / 2.0,
+            zoom_reset.y + zoom_reset.height / 2.0,
+        );
+        ed_tree.handle_pointer_event(&mut ctx, pt, PointerEventKind::Down);
+        ed_tree.handle_pointer_event(&mut ctx, pt, PointerEventKind::Up);
+        assert!((state.live().default_zoom.get_untracked() - 1.0).abs() < 1e-4);
+        assert!(
+            !state.lint_badges_visible.get_untracked(),
+            "resetting zoom must not touch lint badges"
+        );
     }
 }

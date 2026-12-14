@@ -160,6 +160,10 @@ pub fn focus_overlay() -> Shortcut {
     Shortcut::new(Modifier::Shift, Key::T)
 }
 
+pub fn cycle_color_vision() -> Shortcut {
+    Shortcut::new(Modifier::Shift, Key::C)
+}
+
 pub fn design_lint() -> Shortcut {
     primary_shift(Key::L)
 }

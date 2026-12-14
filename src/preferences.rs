@@ -11,7 +11,7 @@ use lumina::{Color, ColorScheme, Signal};
 use lumina_ui::CustomTheme;
 use serde::{Deserialize, Serialize};
 
-use crate::description::ColorValue;
+use crate::description::{AppTheme, AppearanceMode, ColorValue, Project};
 use crate::materials_view::WorkspaceMode;
 use crate::theme::{Scheme, SizePreset};
 
@@ -500,6 +500,103 @@ pub const MAX_AUTOSAVE_INTERVAL_SECS: u32 = 600;
 #[cfg(not(target_arch = "wasm32"))]
 pub const MAX_RECENT_PROJECTS: usize = 10;
 
+/// Remembered starter theme and canvas dimensions for `File > New Project` (§1.7).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectTemplateDefaults {
+    /// Built-in app theme (Light slot when `appearance_mode == Adaptive`).
+    #[serde(default)]
+    pub app_theme: AppTheme,
+
+    /// Single vs. Follow-OS Adaptive appearance mode.
+    #[serde(default)]
+    pub appearance_mode: AppearanceMode,
+
+    /// Paired built-in dark-mode theme when `appearance_mode == Adaptive`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dark_app_theme: Option<AppTheme>,
+
+    /// Default initial screen width in logical pixels.
+    pub canvas_width: f32,
+
+    /// Default initial screen height in logical pixels.
+    pub canvas_height: f32,
+}
+
+impl ProjectTemplateDefaults {
+    /// Captures the built-in theme and active screen dimensions from `project`.
+    pub fn from_project(project: &Project, active_screen: usize) -> Self {
+        let screen = project
+            .screens
+            .get(active_screen)
+            .or_else(|| project.screens.first());
+        let width = screen
+            .map_or(480.0, |s| s.width)
+            .clamp(160.0, 4096.0)
+            .round();
+        let height = screen
+            .map_or(720.0, |s| s.height)
+            .clamp(160.0, 4096.0)
+            .round();
+        let app_theme = if project.app_theme == AppTheme::Custom {
+            AppTheme::Frosted
+        } else {
+            project.app_theme.clone()
+        };
+        let dark_app_theme = project
+            .dark_app_theme
+            .clone()
+            .filter(|t| *t != AppTheme::Custom);
+        Self {
+            app_theme,
+            appearance_mode: project.appearance_mode,
+            dark_app_theme,
+            canvas_width: width,
+            canvas_height: height,
+        }
+    }
+
+    /// Applies the remembered theme and canvas dimensions to a fresh project.
+    pub fn apply_to(&self, project: &mut Project) {
+        if self.app_theme != AppTheme::Custom {
+            project.app_theme = self.app_theme.clone();
+        }
+        project.appearance_mode = self.appearance_mode;
+        project.dark_app_theme = match self.appearance_mode {
+            AppearanceMode::Adaptive => self
+                .dark_app_theme
+                .clone()
+                .filter(|t| *t != AppTheme::Custom)
+                .or(Some(AppTheme::Obsidian)),
+            AppearanceMode::Single => None,
+        };
+        let w = self.canvas_width.clamp(160.0, 4096.0).round();
+        let h = self.canvas_height.clamp(160.0, 4096.0).round();
+        if let Some(screen) = project.screens.first_mut() {
+            screen.width = w;
+            screen.height = h;
+        }
+    }
+
+    /// Short human-readable summary shown in Preferences (e.g. `"Obsidian · 1280×800"`).
+    pub fn summary(&self) -> String {
+        let theme_part = match self.appearance_mode {
+            AppearanceMode::Adaptive => {
+                let dark = self
+                    .dark_app_theme
+                    .as_ref()
+                    .map_or(AppTheme::Obsidian.name(), AppTheme::name);
+                format!("{} / {dark}", self.app_theme.name())
+            }
+            AppearanceMode::Single => self.app_theme.name().to_string(),
+        };
+        format!(
+            "{theme_part} \u{00B7} {}\u{00D7}{}",
+            self.canvas_width.round() as i32,
+            self.canvas_height.round() as i32
+        )
+    }
+}
+
 /// Project-related settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectSettings {
@@ -510,6 +607,14 @@ pub struct ProjectSettings {
     /// Whether to show the Welcome screen when the builder launches.
     #[serde(default = "default_true")]
     pub show_welcome_on_startup: bool,
+
+    /// Whether `New Project` inherits the last-used built-in theme and canvas size (§1.7).
+    #[serde(default = "default_true")]
+    pub remember_project_template: bool,
+
+    /// Last-used built-in theme and screen dimensions applied to new projects (§1.7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_project_template: Option<ProjectTemplateDefaults>,
 
     /// Recently opened projects, most-recent first. Capped at
     /// [`MAX_RECENT_PROJECTS`]; older entries are dropped on insert.
@@ -576,6 +681,29 @@ impl ProjectSettings {
         self.autosave_interval_secs
             .clamp(MIN_AUTOSAVE_INTERVAL_SECS, MAX_AUTOSAVE_INTERVAL_SECS)
     }
+
+    /// Records `project`'s built-in theme and active screen dimensions as the
+    /// starter template for future new projects when `remember_project_template`
+    /// is enabled. Returns `true` if the stored template changed.
+    pub fn record_project_template(&mut self, project: &Project, active_screen: usize) -> bool {
+        if !self.remember_project_template {
+            return false;
+        }
+        let next = Some(ProjectTemplateDefaults::from_project(
+            project,
+            active_screen,
+        ));
+        if self.last_project_template == next {
+            return false;
+        }
+        self.last_project_template = next;
+        true
+    }
+
+    /// Clears any remembered new-project template defaults.
+    pub fn clear_project_template(&mut self) {
+        self.last_project_template = None;
+    }
 }
 
 fn default_autosave_interval_secs() -> u32 {
@@ -612,6 +740,8 @@ impl Default for ProjectSettings {
         Self {
             default_save_dir: default_save_dir(),
             show_welcome_on_startup: true,
+            remember_project_template: true,
+            last_project_template: None,
             recent_projects: Vec::new(),
             autosave_enabled: true,
             autosave_interval_secs: default_autosave_interval_secs(),

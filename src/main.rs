@@ -1015,6 +1015,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         })
+        .action(keybindings::spec_for(keybindings::VIEW_CYCLE_COLOR_VISION), {
+            let ws = ws.clone();
+            move || {
+                if !ws.has_open_modal()
+                    && (ws.preview.active.get_untracked()
+                        || ws.mode.get_untracked() == crate::materials_view::WorkspaceMode::Screens)
+                {
+                    ws.cycle_color_vision();
+                }
+            }
+        })
         .action(keybindings::spec_for(keybindings::VIEW_DESIGN_LINT), {
             let ws = ws.clone();
             move || {
@@ -1053,6 +1064,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ws.cancel_screen_rename();
                 } else if ws.tree_panel.rename_target.get_untracked().is_some() {
                     ws.tree_panel.cancel_rename();
+                } else if ws.a11y_sim_popover_open.get_untracked() {
+                    ws.a11y_sim_popover_open.set(false);
                 } else if ws.canvas.focus_overlay.get_untracked() {
                     ws.canvas.set_focus_overlay(false);
                 } else if !ws.has_open_modal()

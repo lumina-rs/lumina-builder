@@ -114,7 +114,7 @@ A project contains one or more **screens** — each screen is a named `WidgetNod
 - [x] `Project::rename_screen()` updates all `NavigateTo` references across the project
 - [x] `Project::broken_nav_refs()` detects references to non-existent screens
 - [x] `Project::start_screen()` / `start_screen_mut()` with fallback to first screen
-- [ ] Shared layouts (e.g., a persistent nav bar across screens) are handled by component instances (see `VISION.md`) or by a designated "shell" screen that wraps the routed content — not by duplicating widgets across screens
+- [x] Shared layouts (e.g., a persistent nav bar across screens) via a designated shared layout **Shell screen** (`Screen::is_shell`, `Screen::use_shell`) and `Widget::RouteOutlet` slot that wraps `NavigationStack` in Live Preview and Export without remounting shell chrome across route transitions. Reusable component instances (`ComponentDef` / `ComponentInstance`, see `VISION.md`) remain a separate future feature.
 
 #### Overlay Screens
 
@@ -235,7 +235,6 @@ The top-level application layout.
 - [x] **Undo/redo**: snapshot-based `UndoStack` (200-level depth, `Rc<RefCell>` shared across components) — every project mutation snapshots before applying. Cmd+Z / Cmd+Shift+Z wired as app shortcuts and Edit menu items with dynamic enable/disable. Canvas, palette, inspector, screen management, and tree panel operations all undoable.
 - [x] **Keyboard shortcuts for editing** (partial): Delete/Backspace (delete), Cmd+X/C/V/D (cut/copy/paste/duplicate), Cmd+G/Shift+Cmd+G (wrap/unwrap)
 - [x] **Keyboard shortcuts for editing** (zoom): Cmd+0 (zoom to fit), Cmd+1 (zoom to selection)
-- [ ] **Keyboard shortcuts for alignment**: Cmd+Opt+← / → / ↑ / ↓ for align left/right/top/bottom, Cmd+Opt+H / V for center horizontal/vertical. Wired to the same `AlignAction` path as the toolbar buttons, disabled on the same conditions.
 - Arrow-key widget-tree navigation (previous/next sibling, select parent) belongs in the layers panel's `tree_view` focus handling, not as global editing shortcuts — struck from this list. The original "nudge in tree order" item was pixel-canvas muscle memory that doesn't map onto a constraint-layout tool; sibling reorder is a drag gesture in the layers panel (see above).
 - [x] **Search in project**: Cmd+F opens a floating search palette anchored near the top of the main area. Live-filters widgets across every screen by display name, widget type, and embedded text content (`Widget::searchable_text` covers all text-bearing variants). Results show display name plus a subtitle of `type • screen • snippet`, are clickable (jumps to the right screen, selects the widget, zooms to selection, closes the palette), and cap at 50 visible rows with an overflow hint. Enter picks the first hit, Escape dismisses.
 - [x] **Welcome screen**: shown on launch — quick start (New / Open / Sample) and recent projects list. Modal overlay; dismissable via Escape or "Continue without a project". Re-summonable via File > Welcome. Recent projects also exposed via File > Open Recent submenu.
@@ -266,7 +265,7 @@ Persistent settings that survive across sessions. The builder should feel like y
 - [x] **Default save directory**: where new projects are created (cross-platform via `dirs::document_dir` → `home_dir` → `.` fallback chain, defaults to `Documents/Lumina Projects`)
 - [x] **Recent projects list**: ordered by last-opened timestamp, capped at 10. Updated on save and open. Surfaced in the welcome screen's right column and in `File > Open Recent`. Stored in `settings.json`. Self-heals — entries that 404 when clicked are dropped from the list.
 - [x] **Auto-save & crash recovery**: on by default, 5s settle debounce with configurable periodic cap (default 60s, range 10–600s) in Preferences > Projects; on desktop writes validated atomic JSON drafts into `<data_local_dir>/lumina-builder/recovery/` with OS file locks (`File::try_lock`) covering both saved and untitled projects without polluting user folders or overwriting `.lumina` files; on web (`wasm32`) persists drafts and settings in browser `localStorage` with `sessionStorage` reload-handoff, `pagehide` cleanup, and multi-tab heartbeat exclusion; surfaces a startup Recovery dialog (and `File > Recover Unsaved Work…` plus open-time detection for matching saved files)
-- [ ] **Project templates**: remember the last-used theme and canvas size for new projects
+- [x] **Project templates**: remember the last-used built-in theme and canvas size for new projects (`ProjectSettings::remember_project_template` + `last_project_template`)
 
 #### Editor
 
@@ -288,7 +287,7 @@ Persistent settings that survive across sessions. The builder should feel like y
 - [x] Modal dialog with fixed sidebar categories: Appearance, Projects, Editor (scrollable content, density-scaled)
 - [x] Save/Cancel buttons with snapshot-on-open revert; "Reset all to defaults" button
 - [x] Keyboard navigation (arrow keys) and accessibility (Role::Dialog, Tab, TabPanel, Navigation)
-- [ ] Per-field "Reset to default" buttons
+- [x] Per-field "Reset to default" buttons (shown inline whenever a preference differs from its factory default)
 - [ ] Shortcuts category panel (blocked on keybindings implementation)
 
 ### 1.8 Design Linting
@@ -1109,7 +1108,7 @@ A keyboard shortcut maps a key combination to a named event. When the user press
   ```
   Construction: no modifiers → `Shortcut::key_only(Key::X)`; one → `Shortcut::new(Modifier::_, Key::X)`; many → `Shortcut::with_modifiers([..], Key::X)`. The `key: String` maps to a `Key::` variant via a known table (unknown key ⇒ `ExportError::UnknownShortcutKey`). Default `.shortcut` (text-input-aware); `.global_shortcut` opt-in is a later refinement. Doc §4.7.
 - [x] **Shortcuts inherit reactions for free** — because they call `fire_<event>`, a shortcut on a guarded/toasted event gets the same dialog/toast a widget firing that event would (doc §4.8).
-- [ ] **Shortcut labels in UI**: widgets whose events also have keyboard shortcuts can optionally display the shortcut hint (lumina's `Shortcut::display()` is platform-aware). Export can generate this for menu items/buttons sharing an event with a shortcut — a later refinement.
+- [x] **Shortcut labels in UI**: widgets whose events also have keyboard shortcuts can optionally display the shortcut hint via `WidgetNode::show_shortcut_hint` (toggle in the Inspector Event card). Canvas, Live Preview, and Export render platform-aware hints via `Button::shortcut(Shortcut)` / `MenuItem::shortcut(Shortcut)`.
 
 #### Live Preview (§1.11 integration)
 

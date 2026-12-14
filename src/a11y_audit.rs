@@ -81,6 +81,16 @@ impl ColorVisionMode {
         }
     }
 
+    /// Advances to the next color vision profile, wrapping back to [`Self::Normal`].
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Normal => Self::Deuteranopia,
+            Self::Deuteranopia => Self::Protanopia,
+            Self::Protanopia => Self::Tritanopia,
+            Self::Tritanopia => Self::Normal,
+        }
+    }
+
     /// Linear-RGB 3×3 dichromacy simulation matrix (Viénot 1999 / Machado 2009).
     ///
     /// Both `lumina::Color` and `lumina::ColorMatrix` operate in linear light,
@@ -570,6 +580,7 @@ pub fn synthesize_announcement(
         }
         Widget::Divider { .. } => ("separator", None, false),
         Widget::Spacer { .. } => ("spacer", None, false),
+        Widget::RouteOutlet => ("route outlet", None, false),
         Widget::Custom { type_name, .. } => (
             "custom widget",
             non_empty(type_name),

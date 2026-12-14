@@ -191,6 +191,9 @@ pub struct Workspace {
     /// Collapsible per-view explanatory guide state (backed by shared settings).
     pub view_guide: ViewGuideState,
 
+    /// Whether the toolbar Accessibility & Color Vision simulation popover is open.
+    pub a11y_sim_popover_open: Signal<bool>,
+
     /// Export to Rust modal state.
     pub export_dialog: crate::export_dialog::ExportDialogState,
     pub a11y_report_dialog: crate::a11y_report_dialog::A11yReportDialogState,
@@ -636,6 +639,7 @@ impl Workspace {
             prefs,
             keyboard_directory,
             view_guide,
+            a11y_sim_popover_open: Signal::new(false),
             export_dialog: crate::export_dialog::ExportDialogState::new(),
             a11y_report_dialog,
             undo,
@@ -895,6 +899,48 @@ impl Workspace {
         self.canvas.selection.update(|s| s.clear());
     }
 
+    /// Adds a new designated shared layout shell screen (§1.1) containing a
+    /// persistent header bar and a [`Widget::RouteOutlet`] content slot.
+    pub fn add_shell_screen(&self) {
+        let (next_idx, base_w, base_h) = {
+            let proj = self.project.get_untracked();
+            let active = self.active_screen.get_untracked();
+            let (w, h) = proj
+                .screens
+                .get(active)
+                .or_else(|| proj.screens.first())
+                .map(|s| (s.width, s.height))
+                .unwrap_or((480.0, 720.0));
+            (proj.screens.len(), w, h)
+        };
+        self.do_action(move |proj| {
+            for s in &mut proj.screens {
+                s.is_shell = false;
+            }
+            let name = unique_screen_name(proj, "App Shell");
+            let mut screen = Screen::new_shell(&name);
+            screen.width = base_w;
+            screen.height = base_h;
+            proj.screens.push(screen);
+        });
+        self.active_screen.set_unchecked(next_idx);
+        self.canvas.selection.update(|s| s.clear());
+    }
+
+    /// Designates the screen at `idx` as the project's shared layout shell (§1.1).
+    pub fn set_shell_screen(&self, idx: usize) {
+        self.do_action(move |proj| {
+            proj.set_shell_screen(idx);
+        });
+    }
+
+    /// Converts the shell screen at `idx` back into a normal full-page screen (§1.1).
+    pub fn unset_shell_screen(&self, idx: usize) {
+        self.do_action(move |proj| {
+            proj.unset_shell_screen(idx);
+        });
+    }
+
     /// Renames the screen at `idx`. Trims surrounding whitespace and no-ops
     /// on empty or unchanged names. Updates all navigation references.
     pub fn rename_screen(&self, idx: usize, new_name: &str) {
@@ -944,9 +990,10 @@ impl Workspace {
         self.do_action(move |proj| {
             let mut copy = screen.clone();
             copy.name = copy_name;
-            // A duplicated screen is never the start screen — the original
-            // keeps that role to avoid two "start" screens in the project.
+            // A duplicated screen is never the start or shell screen — the
+            // original keeps that role to avoid duplicate roles in the project.
             copy.is_start = false;
+            copy.is_shell = false;
             // Refresh node IDs inside the cloned tree so selection/undo
             // don't collide with the source screen.
             copy.root = copy.root.deep_clone();
@@ -984,9 +1031,15 @@ impl Workspace {
             }
             proj.screens.remove(idx);
             // If the removed screen was the start screen, promote the first
-            // remaining screen so the project still has a designated entry.
+            // remaining non-shell screen so the project still has a designated entry.
             if was_start && !proj.screens.is_empty() {
-                proj.screens[0].is_start = true;
+                let target = proj
+                    .screens
+                    .iter()
+                    .position(|s| !s.is_shell && !s.is_overlay())
+                    .or_else(|| proj.screens.iter().position(|s| !s.is_shell))
+                    .unwrap_or(0);
+                proj.screens[target].is_start = true;
             }
         });
         // Clamp active screen and clear selection since the active tree
@@ -1284,6 +1337,23 @@ impl Workspace {
         self.prefs
             .settings_revision()
             .update(|r| *r = r.wrapping_add(1));
+    }
+
+    /// Advances the active color-vision deficiency simulation profile
+    /// (`Normal -> Deuteranopia -> Protanopia -> Tritanopia -> Normal`).
+    ///
+    /// Operates on Live Preview when preview is open, and on the Design Canvas
+    /// otherwise.
+    pub fn cycle_color_vision(&self) {
+        if self.preview.active.get_untracked() {
+            let mut next = self.preview.simulation.get_untracked();
+            next.color_vision = next.color_vision.next();
+            self.preview.set_simulation(next);
+        } else {
+            self.canvas.a11y_simulation.update(|s| {
+                s.color_vision = s.color_vision.next();
+            });
+        }
     }
 
     /// Opens the hosted Lumina Builder Manual (either the chapter for `mode` or

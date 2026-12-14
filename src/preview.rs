@@ -428,9 +428,22 @@ impl PreviewState {
     /// immediately presented on top so it can be tested in context.
     pub fn open_at(&self, screen_idx: Option<usize>) {
         let proj = self.project.get_untracked();
-        let idx = screen_idx
+        let default_start = proj
+            .screens
+            .iter()
+            .position(|s| s.is_start && !s.is_shell)
+            .or_else(|| proj.screens.iter().position(|s| !s.is_shell))
+            .unwrap_or(0);
+        let requested = screen_idx
             .filter(|&i| i < proj.screens.len())
-            .unwrap_or_else(|| proj.screens.iter().position(|s| s.is_start).unwrap_or(0));
+            .unwrap_or(default_start);
+        // Launching Preview while editing the shared shell opens on the start
+        // route so the shell wraps live routed content immediately.
+        let idx = if proj.screens.get(requested).is_some_and(|s| s.is_shell) {
+            default_start
+        } else {
+            requested
+        };
         *self.edge_replay.borrow_mut() = None;
         self.pending_edge_fire.set(false);
         self.widget_state.borrow_mut().clear();
@@ -1291,7 +1304,29 @@ impl PreviewState {
             app_scheme,
         );
 
-        let mut frame_children = vec![nav_stack, overlay_host];
+        let active_route_uses_shell = proj
+            .screens
+            .get(current_idx)
+            .is_some_and(|s| !s.is_shell && !s.is_overlay() && s.use_shell);
+        let root_content = if active_route_uses_shell
+            && let Some(shell) = proj.shell_screen()
+            && shell.has_route_outlet()
+        {
+            let outlet_slot = std::cell::RefCell::new(Some(nav_stack));
+            self.render_interactive_node_scoped(
+                &shell.root,
+                true,
+                &proj,
+                &*app_theme,
+                app_scheme,
+                None,
+                Some(&outlet_slot),
+            )
+        } else {
+            nav_stack
+        };
+
+        let mut frame_children = vec![root_content, overlay_host];
         // Keyboard-only pointer shield while Screen Reader simulation is active (§4.3).
         if sim.screen_reader {
             let st_shield = self.clone();
@@ -2502,10 +2537,11 @@ impl PreviewState {
         theme: &dyn Theme,
         scheme: ColorScheme,
     ) -> View {
-        self.render_interactive_node_scoped(raw_node, is_root, proj, theme, scheme, None)
+        self.render_interactive_node_scoped(raw_node, is_root, proj, theme, scheme, None, None)
     }
 
     #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
     fn render_interactive_node_scoped(
         &self,
         raw_node: &WidgetNode,
@@ -2514,6 +2550,7 @@ impl PreviewState {
         theme: &dyn Theme,
         scheme: ColorScheme,
         item_ctx: Option<&PreviewRepeaterCtx>,
+        outlet_slot: Option<&std::cell::RefCell<Option<View>>>,
     ) -> View {
         let size_class = proj.breakpoints.classify(self.viewport_size.get().0);
         if raw_node.is_hidden_at(size_class) {
@@ -2548,6 +2585,7 @@ impl PreviewState {
                             theme,
                             scheme,
                             Some(&child_ctx),
+                            outlet_slot,
                         ));
                     }
                 }
@@ -2558,7 +2596,15 @@ impl PreviewState {
                 .iter()
                 .filter(|c| !c.is_hidden_at(size_class))
                 .map(|c| {
-                    self.render_interactive_node_scoped(c, false, proj, theme, scheme, item_ctx)
+                    self.render_interactive_node_scoped(
+                        c,
+                        false,
+                        proj,
+                        theme,
+                        scheme,
+                        item_ctx,
+                        outlet_slot,
+                    )
                 })
                 .collect()
         };
@@ -2585,6 +2631,7 @@ impl PreviewState {
             theme,
             resolved_material.as_ref(),
             item_ctx,
+            outlet_slot,
         );
 
         let apply_material = if matches!(eff_widget.as_ref(), Widget::Panel { .. }) {
@@ -2659,6 +2706,7 @@ impl PreviewState {
         theme: &dyn Theme,
         material: Option<&lumina::Material>,
         item_ctx: Option<&PreviewRepeaterCtx>,
+        outlet_slot: Option<&std::cell::RefCell<Option<View>>>,
     ) -> View {
         let scoped_id = match item_ctx {
             Some(ctx) => format!("{}#{}", node.id.0, ctx.scope_key),
@@ -2675,6 +2723,14 @@ impl PreviewState {
             )
         });
         let effective_widget = bound_widget.as_ref().unwrap_or(widget);
+        let inline_shortcut = if node.show_shortcut_hint {
+            self.project
+                .get_untracked()
+                .shortcut_for_node(node)
+                .and_then(crate::description::KeyboardShortcut::to_lumina_shortcut)
+        } else {
+            None
+        };
 
         match effective_widget {
             // ── Layout ──────────────────────────────────────────────────
@@ -2697,6 +2753,22 @@ impl PreviewState {
                 Some(min) => spacer().min(*min).into(),
                 None => spacer().into(),
             },
+            Widget::RouteOutlet => {
+                if let Some(outlet_view) = outlet_slot.and_then(|slot| slot.borrow_mut().take()) {
+                    View::new()
+                        .style(
+                            Style::new()
+                                .flex_grow(1.0)
+                                .width_percent(100.0)
+                                .min_width(0.0)
+                                .min_height(0.0)
+                                .overflow(Overflow::Hidden),
+                        )
+                        .child(outlet_view)
+                } else {
+                    placeholder_box("Route Outlet", theme)
+                }
+            }
             Widget::Divider {
                 vertical,
                 thickness,
@@ -2755,7 +2827,10 @@ impl PreviewState {
                     .as_deref()
                     .filter(|s| !s.trim().is_empty())
                     .and_then(|name| self.assets.borrow().icons.resolve(name));
-                let mut b = widgets::button(text).variant(ui_variant).theme(theme);
+                let mut b = widgets::button(text)
+                    .variant(ui_variant)
+                    .theme(theme)
+                    .shortcut_opt(inline_shortcut);
                 if let Some(ref res) = resolved_icon
                     && let Some(src) = res.as_icon_source()
                 {
@@ -3299,6 +3374,11 @@ impl PreviewState {
                         if let Some(ref f) = cb {
                             let f = f.clone();
                             entry = entry.action(move || f());
+                        }
+                        if i == 0
+                            && let Some(ref sc) = inline_shortcut
+                        {
+                            entry = entry.shortcut(sc.clone());
                         }
                         entry.into()
                     })
@@ -4566,5 +4646,66 @@ mod tests {
         // Closing Preview restores prior MotionPreference override cleanly.
         preview.close();
         assert_eq!(lumina_ui::preference_overrides().motion, None);
+    }
+
+    #[test]
+    fn preview_wraps_routes_in_shared_shell_and_respects_opt_out() {
+        let mut proj = Project::new("ShellPreview");
+        let mut home = Screen::start("Home");
+        home.root.children.push(WidgetNode::new(Widget::Label {
+            text: "Home Body Content".into(),
+        }));
+        let mut login = Screen::new("Login");
+        login.use_shell = false;
+        login.root.children.push(WidgetNode::new(Widget::Label {
+            text: "Standalone Login".into(),
+        }));
+        let mut shell = Screen::new_shell("App Shell");
+        shell.root.children[0]
+            .children
+            .push(WidgetNode::new(Widget::Label {
+                text: "Persistent Shell Banner".into(),
+            }));
+        proj.screens = vec![home, login, shell];
+
+        let preview = PreviewState::new(Signal::new(proj));
+        // Opening preview while editing the shell jumps to the start route (Home)
+        // wrapped inside App Shell.
+        preview.open_at(Some(2));
+        assert_eq!(preview.nav.top(), Some(0));
+
+        let collect_texts = |tree: &lumina::ViewTree| -> Vec<String> {
+            let mut out = Vec::new();
+            tree.for_each_view(|v| {
+                if let Some(t) = v.text_content() {
+                    out.push(t.text.clone());
+                }
+            });
+            out
+        };
+
+        let home_tree = lumina::ViewTree::new(preview.build()).expect("home preview");
+        let home_texts = collect_texts(&home_tree);
+        assert!(
+            home_texts.iter().any(|t| t == "Persistent Shell Banner"),
+            "shell chrome should render around Home: {home_texts:?}"
+        );
+        assert!(
+            home_texts.iter().any(|t| t == "Home Body Content"),
+            "Home route content should mount inside RouteOutlet: {home_texts:?}"
+        );
+
+        // Navigating to Login (use_shell = false) omits the shell chrome.
+        preview.nav.push_with_transition(1, NavTransition::None);
+        let login_tree = lumina::ViewTree::new(preview.build()).expect("login preview");
+        let login_texts = collect_texts(&login_tree);
+        assert!(
+            !login_texts.iter().any(|t| t == "Persistent Shell Banner"),
+            "standalone Login must not render shell chrome: {login_texts:?}"
+        );
+        assert!(
+            login_texts.iter().any(|t| t == "Standalone Login"),
+            "Login content should render directly: {login_texts:?}"
+        );
     }
 }

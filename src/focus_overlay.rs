@@ -175,6 +175,7 @@ fn classify_widget(
         | Widget::ZStack
         | Widget::Spacer { .. }
         | Widget::Divider { .. }
+        | Widget::RouteOutlet
         | Widget::ScrollView
         | Widget::SplitView { .. }
         | Widget::Panel { .. }

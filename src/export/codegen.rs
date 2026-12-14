@@ -230,9 +230,13 @@ struct ResolvedScreen {
     view_fn: String,
     /// Whether this screen is a `NavigationStack` route (all `Replace` pages,
     /// the start screen, and any screen explicitly targeted by `NavigateTo`).
-    /// Pure overlay screens omit a route variant so generated apps stay free
-    /// of dead-code warnings.
+    /// Pure overlay and shell screens omit a route variant so generated apps
+    /// stay free of dead-code warnings.
     is_route: bool,
+    /// Whether this screen is the project's shared layout shell (§1.1).
+    is_shell: bool,
+    /// Whether this route screen wraps itself in the project's shared shell (§1.1).
+    use_shell: bool,
     /// The lowered widget tree and what its function must bind.
     body: LoweredTree,
 }
@@ -476,14 +480,17 @@ fn resolve_screens(
 
     let mut screens = Vec::with_capacity(project.screens.len());
     for (screen_idx, (screen, ident)) in project.screens.iter().zip(idents.screens()).enumerate() {
-        let is_route = !screen.is_overlay()
-            || start_name == Some(screen.name.as_str())
-            || nav_targets.contains(&screen.name);
+        let is_route = !screen.is_shell
+            && (!screen.is_overlay()
+                || start_name == Some(screen.name.as_str())
+                || nav_targets.contains(&screen.name));
         screens.push(ResolvedScreen {
             name: screen.name.clone(),
             variant: ident.variant.clone(),
             view_fn: ident.view_fn.clone(),
             is_route,
+            is_shell: screen.is_shell,
+            use_shell: screen.use_shell,
             body: lowerer.screen(screen_idx, screen, &overlay_plan)?,
         });
     }
@@ -589,7 +596,7 @@ fn resolve_screens(
     // Resolve app keyboard shortcuts for `main.rs`.
     let mut shortcuts = Vec::with_capacity(project.keyboard_shortcuts.len());
     for sc in &project.keyboard_shortcuts {
-        let Some((_, key_variant)) = sc.resolve_key() else {
+        let Some(shortcut_expr) = shortcut_rust_expr(sc) else {
             return Err(ExportError::UnknownShortcutKey {
                 key: sc.key.clone(),
                 event: sc.event.clone(),
@@ -605,18 +612,6 @@ fn resolve_screens(
                 event_name: sc.display_string(),
                 action_name: sc.event.clone(),
             });
-        };
-        let shortcut_expr = match sc.modifiers.as_slice() {
-            [] => format!("Shortcut::key_only(Key::{key_variant})"),
-            [m] => format!("Shortcut::new({}, Key::{key_variant})", m.rust_expr()),
-            many => {
-                let list = many
-                    .iter()
-                    .map(|m| m.rust_expr())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("Shortcut::with_modifiers([{list}], Key::{key_variant})")
-            }
         };
         shortcuts.push(ResolvedShortcut {
             shortcut_expr,
@@ -895,7 +890,7 @@ const UI_HEADER_PLACEHOLDERS: &str = "\
 /// re-export, paired with the module they come from. The import list is built
 /// by looking for them in the emitted source, so it can never name something
 /// the bodies stopped using.
-const EXTRA_IMPORTS: [(&str, &str); 23] = [
+const EXTRA_IMPORTS: [(&str, &str); 26] = [
     ("lumina", "AdaptiveVibrancyConfig"),
     ("lumina", "AlignItems"),
     ("lumina", "BackdropConfig"),
@@ -910,16 +905,37 @@ const EXTRA_IMPORTS: [(&str, &str); 23] = [
     ("lumina", "GlassVariant"),
     ("lumina", "ImageFit"),
     ("lumina", "JustifyContent"),
+    ("lumina", "Key"),
     ("lumina", "LightingMode"),
     ("lumina", "Material"),
+    ("lumina", "Modifier"),
     ("lumina", "RichText"),
     ("lumina", "Role"),
     ("lumina", "Shadow"),
     ("lumina", "ShadowMode"),
+    ("lumina", "Shortcut"),
     ("lumina", "SurfaceEffect"),
     ("lumina", "VibrancyBlendMode"),
     ("lumina_ui::theme", "TextTier"),
 ];
+
+/// Formats a project [`KeyboardShortcut`] as a `lumina::Shortcut` constructor
+/// expression (`Shortcut::key_only`, `Shortcut::new`, or `Shortcut::with_modifiers`).
+pub(super) fn shortcut_rust_expr(sc: &crate::description::KeyboardShortcut) -> Option<String> {
+    let (_, key_variant) = sc.resolve_key()?;
+    Some(match sc.modifiers.as_slice() {
+        [] => format!("Shortcut::key_only(Key::{key_variant})"),
+        [m] => format!("Shortcut::new({}, Key::{key_variant})", m.rust_expr()),
+        many => {
+            let list = many
+                .iter()
+                .map(|m| m.rust_expr())
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("Shortcut::with_modifiers([{list}], Key::{key_variant})")
+        }
+    })
+}
 
 /// The `use` lines `body` needs beyond the prelude: the `lumina` line and the
 /// `lumina_ui::theme` line, either of which may be empty.
@@ -1018,48 +1034,121 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
     emit_ui_state(&mut out, &resolved.ui_fields);
 
     // view().
-    out.push_str("/// The app's root view: the navigation stack over the screens.\n");
-    out.push_str("pub fn view(state: &AppState) -> View {\n");
-    out.push_str("    NavigationStack::new(&state.nav)\n");
-    out.push_str("        .destination({\n");
-    out.push_str("            let state = state.clone();\n");
-    out.push_str("            move |route, _scope| match route {\n");
-    for screen in &route_screens {
-        let _ = writeln!(
-            out,
-            "                Screen::{} => {}(&state),",
-            screen.variant, screen.view_fn
-        );
-    }
-    out.push_str("            }\n");
-    out.push_str("        })\n");
-    if !resolved.transitions.pair_overrides.is_empty() {
-        out.push_str("        .transition_for(|from, to| match (from, to) {\n");
-        for (from_var, to_var, kind) in &resolved.transitions.pair_overrides {
-            let _ = writeln!(
-                out,
-                "            (Screen::{from_var}, Screen::{to_var}) => {},",
-                kind.rust_expr()
-            );
-        }
-        let _ = writeln!(
-            out,
-            "            _ => {},",
-            resolved.transitions.default.rust_expr()
-        );
-        out.push_str("        })\n");
-    } else if !resolved.transitions.default.is_default() {
-        let _ = writeln!(
-            out,
-            "        .transition({})",
-            resolved.transitions.default.rust_expr()
-        );
-    }
-    out.push_str("        .screen_label(screen_label)\n");
-    out.push_str("        .build()\n");
+    let active_shell = screens
+        .iter()
+        .find(|s| s.is_shell)
+        .filter(|_| route_screens.iter().any(|r| r.use_shell));
     let has_overlays = !resolved.overlays.is_empty();
     let has_guards = resolved.reactions.iter().any(|r| r.guard.is_some());
-    if has_overlays || has_guards || resolved.toast_host_field.is_some() {
+    let has_attachments = has_overlays || has_guards || resolved.toast_host_field.is_some();
+
+    out.push_str("/// The app's root view: the navigation stack over the screens.\n");
+    out.push_str("pub fn view(state: &AppState) -> View {\n");
+    if let Some(shell) = active_shell {
+        out.push_str("    let nav = NavigationStack::new(&state.nav)\n");
+        out.push_str("        .destination({\n");
+        out.push_str("            let state = state.clone();\n");
+        out.push_str("            move |route, _scope| match route {\n");
+        for screen in &route_screens {
+            let _ = writeln!(
+                out,
+                "                Screen::{} => {}(&state),",
+                screen.variant, screen.view_fn
+            );
+        }
+        out.push_str("            }\n");
+        out.push_str("        })\n");
+        if !resolved.transitions.pair_overrides.is_empty() {
+            out.push_str("        .transition_for(|from, to| match (from, to) {\n");
+            for (from_var, to_var, kind) in &resolved.transitions.pair_overrides {
+                let _ = writeln!(
+                    out,
+                    "            (Screen::{from_var}, Screen::{to_var}) => {},",
+                    kind.rust_expr()
+                );
+            }
+            let _ = writeln!(
+                out,
+                "            _ => {},",
+                resolved.transitions.default.rust_expr()
+            );
+            out.push_str("        })\n");
+        } else if !resolved.transitions.default.is_default() {
+            let _ = writeln!(
+                out,
+                "        .transition({})",
+                resolved.transitions.default.rust_expr()
+            );
+        }
+        out.push_str("        .screen_label(screen_label)\n");
+        out.push_str("        .build();\n");
+
+        let opt_out_variants: Vec<&str> = route_screens
+            .iter()
+            .filter(|r| !r.use_shell)
+            .map(|r| r.variant.as_str())
+            .collect();
+        if opt_out_variants.is_empty() {
+            let _ = writeln!(out, "    {}(state, nav)", shell.view_fn);
+        } else {
+            let pat = opt_out_variants
+                .iter()
+                .map(|v| format!("Screen::{v}"))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            if has_attachments {
+                out.push_str("    let root = match state.nav.top() {\n");
+                let _ = writeln!(out, "        Some({pat}) => nav,");
+                let _ = writeln!(out, "        _ => {}(state, nav),", shell.view_fn);
+                out.push_str("    };\n");
+                out.push_str("    root\n");
+            } else {
+                out.push_str("    match state.nav.top() {\n");
+                let _ = writeln!(out, "        Some({pat}) => nav,");
+                let _ = writeln!(out, "        _ => {}(state, nav),", shell.view_fn);
+                out.push_str("    }\n");
+            }
+        }
+    } else {
+        out.push_str("    NavigationStack::new(&state.nav)\n");
+        out.push_str("        .destination({\n");
+        out.push_str("            let state = state.clone();\n");
+        out.push_str("            move |route, _scope| match route {\n");
+        for screen in &route_screens {
+            let _ = writeln!(
+                out,
+                "                Screen::{} => {}(&state),",
+                screen.variant, screen.view_fn
+            );
+        }
+        out.push_str("            }\n");
+        out.push_str("        })\n");
+        if !resolved.transitions.pair_overrides.is_empty() {
+            out.push_str("        .transition_for(|from, to| match (from, to) {\n");
+            for (from_var, to_var, kind) in &resolved.transitions.pair_overrides {
+                let _ = writeln!(
+                    out,
+                    "            (Screen::{from_var}, Screen::{to_var}) => {},",
+                    kind.rust_expr()
+                );
+            }
+            let _ = writeln!(
+                out,
+                "            _ => {},",
+                resolved.transitions.default.rust_expr()
+            );
+            out.push_str("        })\n");
+        } else if !resolved.transitions.default.is_default() {
+            let _ = writeln!(
+                out,
+                "        .transition({})",
+                resolved.transitions.default.rust_expr()
+            );
+        }
+        out.push_str("        .screen_label(screen_label)\n");
+        out.push_str("        .build()\n");
+    }
+    if has_attachments {
         for ov in &resolved.overlays {
             emit_overlay_presentation(&mut out, ov);
         }
@@ -1076,7 +1165,7 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
         if let Some(ref toast_field) = resolved.toast_host_field {
             let _ = writeln!(out, "        .toasts(&state.ui.{toast_field})");
         }
-    } else {
+    } else if active_shell.is_none() {
         out.push_str(
             "    // Overlay presentations (sheets, drawers, modals) attach here when you\n",
         );
@@ -1628,27 +1717,44 @@ fn material_fns(resolved: &ResolvedProject) -> String {
 /// Emits every `{name}_view` function, separated by a blank line and preceded
 /// by one, in the order the screens are declared.
 fn screen_views(resolved: &ResolvedProject) -> String {
+    let any_route_uses_shell = resolved.screens.iter().any(|s| s.is_route && s.use_shell);
     let mut out = String::new();
     for screen in &resolved.screens {
         out.push('\n');
-        emit_screen_view(&mut out, screen);
+        emit_screen_view(&mut out, screen, any_route_uses_shell);
     }
     out
 }
 
 /// Emits one `{name}_view` function: the screen's widget tree, preceded by the
 /// bindings its body reaches for.
-fn emit_screen_view(out: &mut String, screen: &ResolvedScreen) {
+fn emit_screen_view(out: &mut String, screen: &ResolvedScreen, any_route_uses_shell: bool) {
     let state_param = if screen.body.uses_state {
         "state"
     } else {
         "_state"
     };
-    let _ = writeln!(
-        out,
-        "fn {}({state_param}: &AppState) -> View {{",
-        screen.view_fn
-    );
+    if screen.is_shell {
+        if !any_route_uses_shell {
+            out.push_str("#[allow(dead_code)]\n");
+        }
+        let outlet_param = if screen.body.uses_outlet {
+            "outlet"
+        } else {
+            "_outlet"
+        };
+        let _ = writeln!(
+            out,
+            "fn {}({state_param}: &AppState, {outlet_param}: View) -> View {{",
+            screen.view_fn
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "fn {}({state_param}: &AppState) -> View {{",
+            screen.view_fn
+        );
+    }
     if screen.body.needs_theme {
         out.push_str("    let theme = ThemeContext::current_theme();\n");
     }

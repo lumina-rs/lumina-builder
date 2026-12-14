@@ -1217,3 +1217,202 @@ fn toggling_design_lint_panel_animates_vertical_split_smoothly() {
         "expected closed drawer to settle at 0px, got {settled_closed}"
     );
 }
+
+#[test]
+fn color_vision_cycle_and_toolbar_popover_layout() {
+    use crate::a11y_audit::ColorVisionMode;
+    use lumina::ViewTree;
+
+    let ws = test_workspace();
+    assert_eq!(
+        ws.canvas.a11y_simulation.get_untracked().color_vision,
+        ColorVisionMode::Normal
+    );
+
+    // Cycling on the canvas steps through all four profiles and wraps.
+    ws.cycle_color_vision();
+    assert_eq!(
+        ws.canvas.a11y_simulation.get_untracked().color_vision,
+        ColorVisionMode::Deuteranopia
+    );
+    ws.cycle_color_vision();
+    assert_eq!(
+        ws.canvas.a11y_simulation.get_untracked().color_vision,
+        ColorVisionMode::Protanopia
+    );
+    ws.cycle_color_vision();
+    assert_eq!(
+        ws.canvas.a11y_simulation.get_untracked().color_vision,
+        ColorVisionMode::Tritanopia
+    );
+    ws.cycle_color_vision();
+    assert_eq!(
+        ws.canvas.a11y_simulation.get_untracked().color_vision,
+        ColorVisionMode::Normal
+    );
+
+    // When Live Preview is open, cycling operates on the preview simulation instead.
+    ws.preview.open_at(None);
+    ws.cycle_color_vision();
+    assert_eq!(
+        ws.preview.simulation.get_untracked().color_vision,
+        ColorVisionMode::Deuteranopia
+    );
+    assert_eq!(
+        ws.canvas.a11y_simulation.get_untracked().color_vision,
+        ColorVisionMode::Normal
+    );
+    ws.preview.close();
+
+    // Open the toolbar Accessibility Simulation popover in populated active state
+    // and verify trigger + popover overlay lay out with non-collapsed bounds.
+    ws.canvas.a11y_simulation.update(|s| {
+        s.color_vision = ColorVisionMode::Deuteranopia;
+        s.high_contrast = true;
+    });
+    ws.a11y_sim_popover_open.set(true);
+    struct ApproxText;
+    impl lumina::TextMeasurer for ApproxText {
+        fn measure_text(
+            &mut self,
+            text: &str,
+            font_size: f32,
+            line_height: f32,
+            _max_width: Option<f32>,
+            _font_weight: Option<u16>,
+            _font_family: Option<&str>,
+        ) -> (f32, f32) {
+            (
+                text.len() as f32 * font_size * 0.55,
+                line_height.max(font_size),
+            )
+        }
+    }
+
+    let root = ws.build();
+    let mut tree = ViewTree::new(root).expect("workspace tree");
+    tree.set_overlay_resolver(Some(Box::new(lumina_ui::StandardResolver::new())));
+    tree.compute_layout_with_text(1280.0, 800.0, &mut ApproxText)
+        .expect("layout");
+
+    let trigger_id = tree
+        .find_view_by_key("tb-a11y-sim-tip")
+        .expect("toolbar a11y sim trigger present");
+    let trigger_bounds = tree.get_bounds(trigger_id).expect("trigger bounds");
+    assert!(trigger_bounds.width > 20.0 && trigger_bounds.height >= 20.0);
+
+    let popover_layer = tree
+        .overlays()
+        .find(|layer| {
+            layer
+                .tree
+                .find_view_by_key("a11y-sim-popover-cvd")
+                .is_some()
+        })
+        .expect("a11y simulation popover overlay resolved");
+    let ptree = &popover_layer.tree;
+
+    let cvd_id = ptree
+        .find_view_by_key("a11y-sim-popover-cvd")
+        .expect("segmented color vision picker mounted when popover open");
+    let hc_id = ptree
+        .find_view_by_key("a11y-sim-popover-hc")
+        .expect("high contrast checkbox mounted");
+    let lt_id = ptree
+        .find_view_by_key("a11y-sim-popover-lt")
+        .expect("large text checkbox mounted");
+    let reset_id = ptree
+        .find_view_by_key("a11y-sim-popover-reset")
+        .expect("reset button mounted while active");
+
+    for (name, id) in [
+        ("cvd", cvd_id),
+        ("hc", hc_id),
+        ("lt", lt_id),
+        ("reset", reset_id),
+    ] {
+        let b = ptree
+            .get_bounds(id)
+            .unwrap_or_else(|| panic!("{name} bounds"));
+        assert!(
+            b.width > 10.0 && b.height > 10.0,
+            "{name} should have non-collapsed bounds, got {b:?}"
+        );
+    }
+    let cvd_b = ptree.get_bounds(cvd_id).unwrap();
+    let hc_b = ptree.get_bounds(hc_id).unwrap();
+    let lt_b = ptree.get_bounds(lt_id).unwrap();
+    assert!(
+        hc_b.y >= cvd_b.y + cvd_b.height,
+        "checkboxes must sit below the CVD segmented picker without overlap"
+    );
+    assert!(
+        lt_b.y >= hc_b.y + hc_b.height,
+        "large text toggle must sit below high contrast without overlap"
+    );
+}
+
+#[test]
+fn new_project_remembers_last_used_theme_and_canvas_size() {
+    use crate::description::{AppTheme, AppearanceMode};
+
+    let ws = test_workspace();
+    // Modify the current project's theme and screen size so it becomes dirty.
+    ws.do_action(|p| {
+        p.app_theme = AppTheme::Obsidian;
+        p.appearance_mode = AppearanceMode::Single;
+        p.dark_app_theme = None;
+        p.screens[0].width = 1280.0;
+        p.screens[0].height = 800.0;
+    });
+    // Mark clean on the modified project so new_project() doesn't trigger a native confirm dialog,
+    // after recording its template as save/theme-picker would.
+    let snap = ws.project.get_untracked();
+    ws.record_project_template(&snap, 0);
+    ws.file.borrow_mut().mark_clean(&snap);
+
+    assert!(ws.new_project(), "clean workspace creates a new project");
+    let created = ws.project.get_untracked();
+    assert_eq!(created.app_theme, AppTheme::Obsidian);
+    assert_eq!(created.appearance_mode, AppearanceMode::Single);
+    assert_eq!(created.screens[0].width, 1280.0);
+    assert_eq!(created.screens[0].height, 800.0);
+
+    // Disabling remember_project_template restores factory defaults on New Project.
+    ws.settings.borrow_mut().project.remember_project_template = false;
+    assert!(ws.new_project());
+    let fresh = ws.project.get_untracked();
+    assert_eq!(fresh.app_theme, AppTheme::Frosted);
+    assert_eq!(fresh.appearance_mode, AppearanceMode::Adaptive);
+    assert_eq!(fresh.screens[0].width, 480.0);
+    assert_eq!(fresh.screens[0].height, 720.0);
+}
+
+#[test]
+fn shell_screen_workflow_is_undoable_and_roundtrips_serde() {
+    let ws = test_workspace();
+    let initial_len = ws.project.get_untracked().screens.len();
+    assert!(ws.project.get_untracked().shell_screen().is_none());
+
+    ws.add_shell_screen();
+    let proj = ws.project.get_untracked();
+    assert_eq!(proj.screens.len(), initial_len + 1);
+    let shell = proj.shell_screen().expect("shell screen created");
+    assert!(shell.is_shell);
+    assert!(shell.has_route_outlet());
+
+    // Serde round-trip preserves is_shell, use_shell, and Widget::RouteOutlet.
+    let json = serde_json::to_string(&proj).expect("serialize");
+    let parsed: crate::description::Project = serde_json::from_str(&json).expect("deserialize");
+    assert_eq!(parsed, proj);
+
+    // Unset and undo restore shell cleanly.
+    let shell_idx = proj.shell_screen_index().unwrap();
+    ws.unset_shell_screen(shell_idx);
+    assert!(ws.project.get_untracked().shell_screen().is_none());
+    ws.undo();
+    assert_eq!(
+        ws.project.get_untracked().shell_screen_index(),
+        Some(shell_idx)
+    );
+}

@@ -191,7 +191,25 @@ impl Workspace {
         if !self.confirm_discard_unsaved("New Project") {
             return false;
         }
-        let project = Project::new("Untitled");
+        // If the user customized the current project (saved or dirty), capture
+        // its theme and canvas size before resetting to a blank project.
+        #[cfg(not(target_arch = "wasm32"))]
+        let has_saved_file = self.file.borrow().path.is_some();
+        #[cfg(target_arch = "wasm32")]
+        let has_saved_file = false;
+        if has_saved_file || self.is_dirty() {
+            let current = self.project.get_untracked();
+            self.record_project_template(&current, self.active_screen.get_untracked());
+        }
+        let mut project = Project::new("Untitled");
+        {
+            let settings = self.settings.borrow();
+            if settings.project.remember_project_template
+                && let Some(ref tpl) = settings.project.last_project_template
+            {
+                tpl.apply_to(&mut project);
+            }
+        }
         let file = ProjectFile::untitled(&project);
         self.replace_project(project, file);
         true
@@ -448,6 +466,7 @@ impl Workspace {
                 self.file_revision.update(|r| *r += 1);
                 self.bump_assets();
                 self.touch_recent(path);
+                self.record_project_template(&project, self.active_screen.get_untracked());
 
                 // Snapshot the just-saved state into version history.
                 if let Err(e) = crate::version_history::write_snapshot(path, &project) {
@@ -489,6 +508,20 @@ impl Workspace {
         self.settings.borrow_mut().project.show_welcome_on_startup = show;
         self.persist_settings();
         self.settings_revision.update(|r| *r += 1);
+    }
+
+    /// Remembers `project`'s built-in theme and active screen dimensions as the
+    /// starter template for future new projects (§1.7) and persists settings.
+    pub(super) fn record_project_template(&self, project: &Project, active_screen: usize) {
+        let changed = self
+            .settings
+            .borrow_mut()
+            .project
+            .record_project_template(project, active_screen);
+        if changed {
+            self.persist_settings();
+            self.settings_revision.update(|r| *r = r.wrapping_add(1));
+        }
     }
 
     /// Writes the current settings to disk (desktop) or `localStorage` (web).

@@ -10,7 +10,7 @@ use lumina_ui::Radius;
 use lumina_ui::component;
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::{divider, label, vstack};
-use lumina_ui::overlay::{Alignment as OverlayAlignment, Tooltip};
+use lumina_ui::overlay::{Alignment as OverlayAlignment, Popover, Tooltip};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     self, IconSource, MenuEntry, ToolbarItem, icon, menu_bar, menu_bar_item, menu_item,
@@ -489,22 +489,38 @@ impl Workspace {
                         }
                     })
                     .into(),
+                    menu_item("Cycle Color Vision")
+                        .shortcut_opt(actions.shortcut(keybindings::VIEW_CYCLE_COLOR_VISION))
+                        .disabled(not_screens)
+                        .action({
+                            let ws_cvd = self.clone();
+                            move || ws_cvd.cycle_color_vision()
+                        })
+                        .into(),
                     menu_item({
                         let cvd = self.canvas.a11y_simulation.get().color_vision;
-                        format!("Color Vision: {} (Cycle)", cvd.label())
+                        format!("Color Vision ({})", cvd.short_label())
                     })
                     .disabled(not_screens)
-                    .action({
-                        let sim_sig = self.canvas.a11y_simulation.clone();
-                        move || {
-                            sim_sig.update(|s| {
-                                let all = crate::a11y_audit::ColorVisionMode::ALL;
-                                let idx =
-                                    all.iter().position(|m| *m == s.color_vision).unwrap_or(0);
-                                s.color_vision = all[(idx + 1) % all.len()];
-                            });
-                        }
-                    })
+                    .submenu(
+                        crate::a11y_audit::ColorVisionMode::ALL
+                            .iter()
+                            .map(|&mode| {
+                                let active = self.canvas.a11y_simulation.get().color_vision == mode;
+                                let text = if active {
+                                    format!("\u{2713} {}", mode.label())
+                                } else {
+                                    mode.label().to_string()
+                                };
+                                let sim_sig = self.canvas.a11y_simulation.clone();
+                                menu_item(text)
+                                    .action(move || {
+                                        sim_sig.update(|s| s.color_vision = mode);
+                                    })
+                                    .into()
+                            })
+                            .collect(),
+                    )
                     .into(),
                     menu_separator(),
                     menu_item("Zoom In")
@@ -1247,7 +1263,12 @@ impl Workspace {
             )
         };
 
+        let a11y_sim_btn = self.build_a11y_sim_toolbar_button(
+            actions, btn_size, icon_size, btn_radius, active_bg, &*theme,
+        );
+
         items.push(ToolbarItem::Spacer);
+        items.push(a11y_sim_btn);
         items.push(focus_overlay_btn);
         items.push(ToolbarItem::Separator);
         items.push(guide_btn);
@@ -1255,6 +1276,224 @@ impl Workspace {
         items.push(preview_btn);
 
         toolbar(items).build()
+    }
+
+    /// Builds the toolbar Accessibility & Color Vision simulation popover button.
+    fn build_a11y_sim_toolbar_button(
+        &self,
+        actions: &lumina_ui::ActionRegistry,
+        btn_size: f32,
+        icon_size: f32,
+        btn_radius: f32,
+        active_bg: lumina::Color,
+        theme: &dyn lumina_ui::theme::Theme,
+    ) -> ToolbarItem {
+        use crate::a11y_audit::{AccessibilitySimulation, ColorVisionMode};
+
+        let tc = theme.colors();
+        let focus = theme.focus_ring();
+        let small = theme.text_style(TextTier::Caption);
+        let sim = self.canvas.a11y_simulation.get();
+        let popover_open = self.a11y_sim_popover_open.get();
+        let sim_active = sim.is_canvas_simulation_active();
+        let highlighted = sim_active || popover_open;
+
+        let fg = if highlighted { tc.primary } else { tc.text };
+        let bg = if highlighted {
+            active_bg
+        } else {
+            lumina::Color::TRANSPARENT
+        };
+
+        let mut trigger_children = vec![
+            icon(crate::icons::COLOR_VISION_ICON)
+                .size(icon_size)
+                .color(fg)
+                .build(),
+        ];
+        if sim_active {
+            trigger_children.push(
+                label(sim.active_summary())
+                    .typography(small)
+                    .color(tc.primary)
+                    .weight(lumina::FontWeight::SemiBold)
+                    .build(),
+            );
+        }
+
+        let trigger = View::new()
+            .key("tb-a11y-sim-btn")
+            .style(if sim_active {
+                Style::new()
+                    .row()
+                    .height(btn_size)
+                    .padding_edges(Space::Px(0.0), Space::Sm, Space::Px(0.0), Space::Sm)
+                    .align(AlignItems::Center)
+                    .gap(Space::Xs)
+                    .corner_radius(Radius::Px(btn_radius))
+                    .background(bg)
+                    .cursor(CursorStyle::Pointer)
+            } else {
+                Style::new()
+                    .width(btn_size)
+                    .height(btn_size)
+                    .center()
+                    .corner_radius(Radius::Px(btn_radius))
+                    .background(bg)
+                    .cursor(CursorStyle::Pointer)
+            })
+            .hover_style(StyleOverride::new().background(if highlighted {
+                active_bg
+            } else {
+                tc.hover_overlay
+            }))
+            .focused_style(
+                StyleOverride::new()
+                    .outline(focus.width, tc.focus_ring)
+                    .outline_offset(focus.offset),
+            )
+            .children(trigger_children)
+            .role(Role::Button)
+            .label(if sim_active {
+                format!("Accessibility simulation: {}", sim.active_summary())
+            } else {
+                "Accessibility & color vision simulation".to_string()
+            })
+            .a11y_checked(sim_active);
+
+        let sim_sig = self.canvas.a11y_simulation.clone();
+        let actions_for_pop = actions.clone();
+        let popover = Popover::new(&self.a11y_sim_popover_open)
+            .key("tb-a11y-sim-popover")
+            .placement(OverlayAlignment::BottomEnd)
+            .offset(6.0)
+            .trap_focus(true)
+            .trigger(trigger)
+            .content(move || {
+                let theme = ThemeContext::current_theme();
+                let tc = theme.colors();
+                let density = theme.density().scale;
+                let body = theme.text_style(TextTier::Body);
+                let caption = theme.text_style(TextTier::Caption);
+                let cur = sim_sig.get();
+                let _ = actions_for_pop.revision().get();
+
+                let mut header_items = vec![
+                    label("Accessibility Simulation")
+                        .typography(body)
+                        .color(tc.text)
+                        .weight(lumina::FontWeight::SemiBold)
+                        .build()
+                        .with_style(|s| s.flex_grow(1.0)),
+                ];
+                if cur.is_canvas_simulation_active() {
+                    let s_reset = sim_sig.clone();
+                    header_items.push(
+                        widgets::button("Reset")
+                            .variant(widgets::ButtonVariant::Ghost)
+                            .size(widgets::ControlSize::Small)
+                            .build()
+                            .key("a11y-sim-popover-reset")
+                            .on_click(move || s_reset.set(AccessibilitySimulation::default())),
+                    );
+                }
+                let header = lumina_ui::layout::hstack(header_items)
+                    .gap(Space::Sm)
+                    .align(AlignItems::Center)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0));
+
+                let cvd_labels: Vec<&str> = ColorVisionMode::ALL
+                    .iter()
+                    .map(|m| m.short_label())
+                    .collect();
+                let cvd_idx = ColorVisionMode::ALL
+                    .iter()
+                    .position(|m| *m == cur.color_vision)
+                    .unwrap_or(0);
+                let s_cvd = sim_sig.clone();
+                let cvd_picker =
+                    widgets::segmented_control_controlled(&cvd_labels, Some(cvd_idx), move |idx| {
+                        let mode = ColorVisionMode::ALL
+                            .get(idx)
+                            .copied()
+                            .unwrap_or(ColorVisionMode::Normal);
+                        s_cvd.update(|s| s.color_vision = mode);
+                    })
+                    .key("a11y-sim-popover-cvd")
+                    .size(widgets::ControlSize::Small)
+                    .full_width(true)
+                    .build()
+                    .key("a11y-sim-popover-cvd");
+
+                let sc_hint = actions_for_pop
+                    .shortcut(keybindings::VIEW_CYCLE_COLOR_VISION)
+                    .map(|sc| sc.display());
+                let mut cvd_header_items = vec![
+                    label("Color Vision")
+                        .typography(caption)
+                        .color(tc.text_secondary)
+                        .weight(lumina::FontWeight::SemiBold)
+                        .build()
+                        .with_style(|s| s.flex_grow(1.0)),
+                ];
+                if let Some(ref sc) = sc_hint {
+                    cvd_header_items.push(
+                        label(format!("{sc} to cycle"))
+                            .typography(caption)
+                            .color(tc.text_tertiary)
+                            .build(),
+                    );
+                }
+                let cvd_header = lumina_ui::layout::hstack(cvd_header_items)
+                    .gap(Space::Sm)
+                    .align(AlignItems::Center)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0));
+
+                let s_hc = sim_sig.clone();
+                let hc_toggle = widgets::checkbox(cur.high_contrast, "High Contrast")
+                    .build()
+                    .key("a11y-sim-popover-hc")
+                    .on_click(move || s_hc.update(|s| s.high_contrast = !s.high_contrast));
+
+                let s_lt = sim_sig.clone();
+                let lt_toggle = widgets::checkbox(cur.large_text, "Large Text (200%)")
+                    .build()
+                    .key("a11y-sim-popover-lt")
+                    .on_click(move || s_lt.update(|s| s.large_text = !s.large_text));
+
+                vstack(vec![
+                    header,
+                    cvd_header,
+                    cvd_picker,
+                    divider().build(),
+                    hc_toggle,
+                    lt_toggle,
+                ])
+                .gap(Space::Sm)
+                .build()
+                .with_style(move |s| s.width((284.0 * density).round()).padding(Space::Md))
+            })
+            .build();
+
+        let base_tip = if sim_active {
+            format!("Accessibility simulation: {}", sim.active_summary())
+        } else {
+            "Accessibility & color vision simulation".to_string()
+        };
+        let tip = keybindings::tooltip_with_shortcut(
+            &base_tip,
+            actions,
+            keybindings::VIEW_CYCLE_COLOR_VISION,
+        );
+        ToolbarItem::custom(
+            Tooltip::new(tip)
+                .key("tb-a11y-sim-tip")
+                .trigger(popover)
+                .placement(OverlayAlignment::Bottom)
+                .build(),
+        )
     }
 
     /// Builds the status bar: file state, selection count, screen name,
@@ -1307,11 +1546,14 @@ impl Workspace {
                 let idx_sig = self.app_theme_idx.clone();
                 let undo = self.undo.clone();
                 let toasts = self.toasts.clone();
+                let ws_tpl = self.clone();
                 move |idx: usize, _label: &str| {
                     idx_sig.set(Some(idx));
                     edit::commit(&project, &undo, &toasts, |p| {
                         p.app_theme = AppTheme::from_picker_index(idx, has_custom);
                     });
+                    let updated = project.get_untracked();
+                    ws_tpl.record_project_template(&updated, ws_tpl.active_screen.get_untracked());
                 }
             })
             .build();

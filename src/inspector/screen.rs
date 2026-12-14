@@ -92,6 +92,26 @@ pub(super) fn build_screen_inspector(
                 ),
         );
     }
+    if screen.is_shell {
+        header_children.push(
+            View::new()
+                .style(
+                    Style::new()
+                        .padding_left(Space::Px(6.0))
+                        .padding_right(Space::Px(6.0))
+                        .padding_top(Space::Px(1.0))
+                        .padding_bottom(Space::Px(1.0))
+                        .corner_radius(Radius::Px(4.0))
+                        .background(tc.secondary.with_alpha(0.18)),
+                )
+                .child(
+                    label("Shell")
+                        .font_size((small.size - 1.0).max(9.0))
+                        .color(tc.secondary)
+                        .build(),
+                ),
+        );
+    }
     if let Some(badge) = screen.presentation.short_badge() {
         header_children.push(
             View::new()
@@ -663,20 +683,21 @@ pub(super) fn build_screen_inspector(
         );
     }
 
-    // Start screen toggle (screen-level identity property; disabled for overlays)
+    // Start screen toggle (screen-level identity property; disabled for overlays and shells)
     let is_start = screen.is_start;
+    let is_shell = screen.is_shell;
     let is_overlay = screen.is_overlay();
     let start_sig = cache
         .borrow_mut()
         .bool_signal("__screen_is_start__", is_start);
     let start_toggle = widgets::toggle(&start_sig, "Start screen")
         .theme(theme)
-        .disabled(is_overlay)
+        .disabled(is_overlay || is_shell)
         .on_change({
             let doc = doc.clone();
             let sig = start_sig.clone();
             move |checked: bool| {
-                if checked && !is_start && !is_overlay {
+                if checked && !is_start && !is_overlay && !is_shell {
                     doc.update_project(move |proj| {
                         for (i, s) in proj.screens.iter_mut().enumerate() {
                             s.is_start = i == screen_idx;
@@ -689,6 +710,107 @@ pub(super) fn build_screen_inspector(
             }
         })
         .build();
+
+    let mut identity_items = vec![title_row, name_field, start_toggle];
+
+    // Shared layout shell controls (§1.1)
+    if is_shell {
+        let shell_sig = cache.borrow_mut().bool_signal("__screen_is_shell__", true);
+        identity_items.push(
+            widgets::toggle(&shell_sig, "Shared layout shell")
+                .theme(theme)
+                .on_change({
+                    let doc = doc.clone();
+                    move |checked: bool| {
+                        if !checked {
+                            doc.update_project(move |proj| {
+                                proj.unset_shell_screen(screen_idx);
+                            });
+                        }
+                    }
+                })
+                .build(),
+        );
+        if !screen.has_route_outlet() {
+            identity_items.push(
+                label("Add a RouteOutlet widget so routed screens mount inside this shell.")
+                    .typography(small)
+                    .color(tc.warning)
+                    .wrap()
+                    .build(),
+            );
+            identity_items.push(
+                widgets::button("+ Insert Route Outlet")
+                    .variant(widgets::ButtonVariant::Secondary)
+                    .size(ControlSize::Small)
+                    .build()
+                    .key("inspector-insert-route-outlet")
+                    .with_style(|s| s.width_percent(100.0))
+                    .on_click_event({
+                        let doc = doc.clone();
+                        move |_| {
+                            doc.update_project(move |proj| {
+                                if let Some(s) = proj.screens.get_mut(screen_idx) {
+                                    let outlet = crate::description::WidgetNode::new(
+                                        crate::description::Widget::RouteOutlet,
+                                    )
+                                    .with_name("Route Content")
+                                    .with_style(
+                                        crate::description::NodeStyle {
+                                            width: Some(crate::description::Dimension::Percent(
+                                                100.0,
+                                            )),
+                                            flex_grow: Some(1.0),
+                                            ..Default::default()
+                                        },
+                                    );
+                                    s.root.children.push(outlet);
+                                }
+                            });
+                            EventResult::Consume
+                        }
+                    }),
+            );
+        }
+    } else if !is_overlay {
+        if let Some(shell) = proj.shell_screen() {
+            let use_shell_sig = cache
+                .borrow_mut()
+                .bool_signal("__screen_use_shell__", screen.use_shell);
+            identity_items.push(
+                widgets::toggle(&use_shell_sig, format!("Wrap in shell ({})", shell.name))
+                    .theme(theme)
+                    .on_change({
+                        let doc = doc.clone();
+                        move |checked: bool| {
+                            doc.update_project(move |proj| {
+                                if let Some(s) = proj.screens.get_mut(screen_idx) {
+                                    s.use_shell = checked;
+                                }
+                            });
+                        }
+                    })
+                    .build(),
+            );
+        } else if proj.screens.len() >= 2 {
+            let shell_sig = cache.borrow_mut().bool_signal("__screen_is_shell__", false);
+            identity_items.push(
+                widgets::toggle(&shell_sig, "Use as shared layout shell")
+                    .theme(theme)
+                    .on_change({
+                        let doc = doc.clone();
+                        move |checked: bool| {
+                            if checked {
+                                doc.update_project(move |proj| {
+                                    proj.set_shell_screen(screen_idx);
+                                });
+                            }
+                        }
+                    })
+                    .build(),
+            );
+        }
+    }
 
     // Multi-Artboards manager section (§1.10)
     let artboards_items = build_artboards_manager_section(
@@ -722,7 +844,7 @@ pub(super) fn build_screen_inspector(
     let presentation_items =
         build_presentation_section(doc, cache, screen_idx, screen, proj, theme);
 
-    let identity = vstack(vec![title_row, name_field, start_toggle])
+    let identity = vstack(identity_items)
         .gap(Space::Sm)
         .build()
         .with_style(|s| s.width_percent(100.0));

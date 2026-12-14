@@ -260,6 +260,15 @@ pub(super) fn build_property_editors(
                 },
             )]
         }
+        Widget::RouteOutlet => {
+            vec![
+                label("Mounted content slot inside a Shared Shell screen. Routed screens with 'Wrap in Shared Shell' enabled render here during Preview and Export.")
+                    .typography(theme.text_style(TextTier::Caption))
+                    .color(theme.colors().text_secondary)
+                    .wrap()
+                    .build(),
+            ]
+        }
         Widget::Divider {
             vertical,
             thickness,

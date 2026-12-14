@@ -44,6 +44,9 @@ pub enum Widget {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         color: Option<ColorValue>,
     },
+    /// Content slot inside a shared layout shell screen where the active routed
+    /// screen mounts (§1.1).
+    RouteOutlet,
 
     // ── Containers (3) ──────────────────────────────────────────────────
     /// Scrollable container.
@@ -345,6 +348,12 @@ impl Widget {
         )
     }
 
+    /// Returns `true` if this widget can display an inline keyboard shortcut
+    /// hint when bound to an event with a project shortcut (§1.19).
+    pub fn supports_shortcut_hint(&self) -> bool {
+        matches!(self, Widget::Button { .. } | Widget::Menu { .. })
+    }
+
     /// Creates a default widget instance for the given type name.
     pub fn default_for_type(type_name: &str) -> Option<Widget> {
         Some(match type_name {
@@ -357,6 +366,7 @@ impl Widget {
                 thickness: None,
                 color: None,
             },
+            "RouteOutlet" => Widget::RouteOutlet,
             "ScrollView" => Widget::ScrollView,
             "SplitView" => Widget::SplitView {
                 ratio: 0.5,
@@ -494,6 +504,7 @@ impl Widget {
             Widget::ZStack => "ZStack",
             Widget::Spacer { .. } => "Spacer",
             Widget::Divider { .. } => "Divider",
+            Widget::RouteOutlet => "RouteOutlet",
             Widget::ScrollView => "ScrollView",
             Widget::SplitView { .. } => "SplitView",
             Widget::Panel { .. } => "Panel",
@@ -620,6 +631,7 @@ impl Widget {
             | Widget::ZStack
             | Widget::Spacer { .. }
             | Widget::Divider { .. }
+            | Widget::RouteOutlet
             | Widget::ScrollView
             | Widget::SplitView { .. }
             | Widget::Panel { .. }

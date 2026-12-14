@@ -185,6 +185,11 @@ pub(super) fn wrapper_layout_style(widget: &Widget, style: &NodeStyle, is_root: 
                 s.min_height = Dimension::Px(*min);
             }
         }
+        Widget::RouteOutlet => {
+            s.flex_grow = 1.0;
+            s.min_width = Dimension::Px(0.0);
+            s.min_height = Dimension::Px(120.0);
+        }
         Widget::Divider { vertical, .. } => {
             if *vertical {
                 s.height = Dimension::Percent(100.0);
@@ -250,7 +255,7 @@ pub(super) fn render_widget(
     children: Vec<View>,
     ctx: &RenderContext<'_>,
 ) -> View {
-    render_widget_with_validation(widget, style, children, ctx, None)
+    render_widget_with_validation(widget, style, children, ctx, None, None)
 }
 
 #[inline(never)]
@@ -260,6 +265,7 @@ pub(super) fn render_widget_with_validation(
     children: Vec<View>,
     ctx: &RenderContext<'_>,
     validation: Option<lumina_ui::ValidationResult>,
+    shortcut_hint: Option<lumina::Shortcut>,
 ) -> View {
     let theme = ctx.theme;
     let resolved_material = style
@@ -272,6 +278,7 @@ pub(super) fn render_widget_with_validation(
         | Widget::ZStack
         | Widget::Spacer { .. }
         | Widget::Divider { .. }
+        | Widget::RouteOutlet
         | Widget::ScrollView
         | Widget::SplitView { .. }
         | Widget::Panel { .. }
@@ -289,7 +296,9 @@ pub(super) fn render_widget_with_validation(
         | Widget::TextArea { .. }
         | Widget::NumberInput { .. }
         | Widget::ColorPicker
-        | Widget::Select { .. } => render_input_widget(widget, style, ctx, validation),
+        | Widget::Select { .. } => {
+            render_input_widget(widget, style, ctx, validation, shortcut_hint)
+        }
 
         Widget::Label { .. }
         | Widget::Image { .. }
@@ -304,7 +313,9 @@ pub(super) fn render_widget_with_validation(
         | Widget::Menu { .. }
         | Widget::Breadcrumb { .. }
         | Widget::MenuBar { .. }
-        | Widget::Custom { .. } => render_display_and_chrome_widget(widget, style, ctx),
+        | Widget::Custom { .. } => {
+            render_display_and_chrome_widget(widget, style, ctx, shortcut_hint)
+        }
 
         Widget::Table { columns, row_count } => render_table_widget(columns, *row_count, theme),
         Widget::TreeView {
@@ -364,6 +375,35 @@ fn render_layout_widget(
             Some(min) => spacer().min(*min).into(),
             None => spacer().into(),
         },
+        Widget::RouteOutlet => {
+            let tc = theme.colors();
+            let body = theme.text_style(TextTier::Body);
+            let small = theme.text_style(TextTier::Caption);
+            vstack(vec![
+                label("Route Outlet")
+                    .typography(body)
+                    .weight(FontWeight::SemiBold)
+                    .color(tc.primary)
+                    .build(),
+                label("Routed screens render here")
+                    .typography(small)
+                    .color(tc.text_secondary)
+                    .build(),
+            ])
+            .gap(Space::Xs)
+            .build()
+            .with_style(move |s| {
+                s.width_percent(100.0)
+                    .min_height(120.0)
+                    .flex_grow(1.0)
+                    .center()
+                    .padding(Space::Md)
+                    .background(tc.primary.with_alpha(0.06))
+                    .border(1.5, tc.primary.with_alpha(0.45))
+                    .stroke_pattern(StrokePattern::dashed(6.0, 4.0))
+                    .corner_radius(Radius::Md)
+            })
+        }
         Widget::Divider {
             vertical,
             thickness,
@@ -422,6 +462,7 @@ fn render_input_widget(
     style: &NodeStyle,
     ctx: &RenderContext<'_>,
     validation: Option<lumina_ui::ValidationResult>,
+    shortcut_hint: Option<lumina::Shortcut>,
 ) -> View {
     let theme = ctx.theme;
     match widget {
@@ -440,7 +481,10 @@ fn render_input_widget(
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
                 .and_then(|name| ctx.assets.borrow().icons.resolve(name));
-            let mut b = widgets::button(text).variant(ui_variant).theme(theme);
+            let mut b = widgets::button(text)
+                .variant(ui_variant)
+                .theme(theme)
+                .shortcut_opt(shortcut_hint);
             if let Some(ref res) = resolved_icon
                 && let Some(src) = res.as_icon_source()
             {
@@ -599,6 +643,7 @@ fn render_display_and_chrome_widget(
     widget: &Widget,
     style: &NodeStyle,
     ctx: &RenderContext<'_>,
+    shortcut_hint: Option<lumina::Shortcut>,
 ) -> View {
     let theme = ctx.theme;
     match widget {
@@ -772,6 +817,11 @@ fn render_display_and_chrome_widget(
                             .and_then(|r| r.as_icon_source())
                     {
                         entry = entry.icon(src);
+                    }
+                    if i == 0
+                        && let Some(ref sc) = shortcut_hint
+                    {
+                        entry = entry.shortcut(sc.clone());
                     }
                     entry.into()
                 })

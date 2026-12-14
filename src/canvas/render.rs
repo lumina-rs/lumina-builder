@@ -15,7 +15,7 @@ use lumina_ui::theme::{Space, Theme};
 use lumina_ui::widgets::{self, drop_zone};
 
 use crate::description::{
-    MaterialDef, NodeStyle, Project, ResponsiveSizeClass, Widget, WidgetNode,
+    KeyboardShortcut, MaterialDef, NodeStyle, Project, ResponsiveSizeClass, Widget, WidgetNode,
 };
 use crate::edit;
 
@@ -72,6 +72,7 @@ impl CanvasState {
         let ctx = RenderContext {
             theme: app_theme,
             materials: &project_snapshot.materials,
+            keyboard_shortcuts: &project_snapshot.keyboard_shortcuts,
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
             size_class,
             font_scale: self.a11y_simulation.get_untracked().font_scale(),
@@ -185,6 +186,7 @@ impl CanvasState {
         let ctx = RenderContext {
             theme: app_theme,
             materials: &project_snapshot.materials,
+            keyboard_shortcuts: &project_snapshot.keyboard_shortcuts,
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
             size_class: self.active_size_class(),
             font_scale: self.a11y_simulation.get_untracked().font_scale(),
@@ -644,6 +646,7 @@ impl CanvasState {
 pub(super) struct RenderContext<'a> {
     pub(super) theme: &'a dyn Theme,
     pub(super) materials: &'a BTreeMap<String, MaterialDef>,
+    pub(super) keyboard_shortcuts: &'a [KeyboardShortcut],
     pub(super) scheme: ColorScheme,
     pub(super) size_class: ResponsiveSizeClass,
     pub(super) font_scale: f32,
@@ -700,6 +703,7 @@ pub(super) fn render_screen_with_theme_at_class(
     let ctx = RenderContext {
         theme,
         materials: &project.materials,
+        keyboard_shortcuts: &project.keyboard_shortcuts,
         scheme,
         size_class,
         font_scale: 1.0,
@@ -806,12 +810,33 @@ pub(super) fn build_node_widget(
         eff_style.to_mut().font_size = Some(sz * ctx.font_scale);
     }
 
+    let inline_shortcut = if node.show_shortcut_hint {
+        node.events.values().find_map(|action| {
+            let crate::description::EventAction::Handler { name, .. } = action else {
+                return None;
+            };
+            ctx.keyboard_shortcuts
+                .iter()
+                .find(|sc| sc.event == *name)
+                .and_then(KeyboardShortcut::to_lumina_shortcut)
+        })
+    } else {
+        None
+    };
+
     // Render the widget visual (pointer-events disabled), themed with the app theme.
     // Empty containers get a placeholder instead of the invisible zero-sized widget.
     let mut widget_view = if eff_widget.is_container() && node.children.is_empty() {
         build_empty_container_placeholder(eff_widget.type_name(), is_root, ctx.theme)
     } else {
-        render_widget_with_validation(eff_widget, &eff_style, child_views, ctx, preview_validation)
+        render_widget_with_validation(
+            eff_widget,
+            &eff_style,
+            child_views,
+            ctx,
+            preview_validation,
+            inline_shortcut,
+        )
     };
 
     // Containers stretch to fill their wrapper's height when the wrapper is

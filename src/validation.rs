@@ -880,6 +880,7 @@ impl Checker<'_> {
         match widget {
             Widget::VStack { gap } | Widget::HStack { gap } => self.optional("gap", *gap, NUMBER),
             Widget::Spacer { min_size } => self.optional("min_size", *min_size, NUMBER),
+            Widget::RouteOutlet => {}
             Widget::Divider {
                 thickness, color, ..
             } => {

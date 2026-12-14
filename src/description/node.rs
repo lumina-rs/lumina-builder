@@ -8,7 +8,7 @@ use super::{
     AccessibilityConfig, AccessibleRole, ButtonVariant, Dimension, Edges, EventAction, FontWeight,
     NodeId, NodeStyle, RepeaterBinding, ResponsiveOverride, ResponsiveSizeClass,
     ScreenPresentation, StackDirection, TextTier, TooltipConfig, ValidationRule, ValidationTrigger,
-    Widget, is_default_validation_trigger, is_false,
+    Widget, default_true, is_default_validation_trigger, is_false, is_true,
 };
 
 // =============================================================================
@@ -60,6 +60,12 @@ pub struct WidgetNode {
     /// Optional hover tooltip configuration (§1.20).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tooltip: Option<TooltipConfig>,
+
+    /// When `true` and a project keyboard shortcut is bound to one of this
+    /// node's handler events, render the platform-aware shortcut hint inline
+    /// on supported widgets (`Button`, `Menu`, §1.19).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub show_shortcut_hint: bool,
 
     /// Explicit accessibility role, label, description, and focusability (Phase 4).
     #[serde(default, skip_serializing_if = "AccessibilityConfig::is_empty")]
@@ -175,6 +181,7 @@ impl WidgetNode {
             repeater: None,
             bindings: BTreeMap::new(),
             tooltip: None,
+            show_shortcut_hint: false,
             accessibility: AccessibilityConfig::default(),
             validation: Vec::new(),
             validation_trigger: ValidationTrigger::default(),
@@ -793,6 +800,12 @@ impl WidgetNode {
         self
     }
 
+    /// Opts this widget into showing its bound keyboard shortcut hint inline (§1.19).
+    pub fn with_show_shortcut_hint(mut self, show: bool) -> Self {
+        self.show_shortcut_hint = show;
+        self
+    }
+
     /// Attaches form validation rules (§1.21).
     pub fn with_validation(mut self, rules: Vec<ValidationRule>) -> Self {
         self.validation = rules;
@@ -849,6 +862,13 @@ impl WidgetNode {
     pub fn has_validation(&self) -> bool {
         self.widget.supports_validation() && !self.validation.is_empty()
     }
+
+    /// Returns `true` if this subtree contains at least one [`Widget::RouteOutlet`] node (§1.1).
+    pub fn contains_route_outlet(&self) -> bool {
+        matches!(self.widget, Widget::RouteOutlet)
+            || self.children.iter().any(Self::contains_route_outlet)
+            || self.states.values().any(Self::contains_route_outlet)
+    }
 }
 
 /// Recursively assigns fresh IDs to every node in the subtree (including state subtrees).
@@ -881,6 +901,20 @@ pub struct Screen {
     /// Whether this is the start screen (shown on app launch).
     #[serde(default)]
     pub is_start: bool,
+
+    /// Whether this screen is the project's shared layout shell (§1.1).
+    ///
+    /// A shell screen wraps routed full-page screens around its
+    /// [`Widget::RouteOutlet`] slot so persistent chrome (nav bars, sidebars,
+    /// status bars) stays mounted across navigation transitions.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_shell: bool,
+
+    /// Whether this full-page screen renders inside the project's shared shell
+    /// when one exists (defaults to `true`; set `false` for standalone routes
+    /// like Login or Onboarding, §1.1).
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub use_shell: bool,
 
     /// Viewport width in logical pixels.
     #[serde(default = "default_screen_width")]
@@ -926,6 +960,8 @@ impl Screen {
             name: name.to_string(),
             root: WidgetNode::new(Widget::VStack { gap: Some(8.0) }),
             is_start: false,
+            is_shell: false,
+            use_shell: true,
             width: default_screen_width(),
             height: default_screen_height(),
             flow_position: None,
@@ -941,6 +977,61 @@ impl Screen {
             is_start: true,
             ..Self::new(name)
         }
+    }
+
+    /// Creates a new shared layout shell screen pre-populated with a persistent
+    /// header bar and a [`Widget::RouteOutlet`] slot (§1.1).
+    pub fn new_shell(name: &str) -> Self {
+        let header = WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+            .with_name("Shell Nav Bar")
+            .with_style(NodeStyle {
+                width: Some(Dimension::Percent(100.0)),
+                padding: Some(Edges::Individual {
+                    top: 8.0,
+                    right: 12.0,
+                    bottom: 8.0,
+                    left: 12.0,
+                }),
+                ..Default::default()
+            })
+            .with_children(vec![
+                WidgetNode::new(Widget::Label {
+                    text: "App".to_string(),
+                })
+                .with_name("App Title")
+                .with_style(NodeStyle {
+                    font_weight: Some(FontWeight::Bold),
+                    text_tier: Some(TextTier::Subheading),
+                    ..Default::default()
+                }),
+                WidgetNode::new(Widget::Spacer { min_size: None }),
+            ]);
+
+        let outlet = WidgetNode::new(Widget::RouteOutlet)
+            .with_name("Route Content")
+            .with_style(NodeStyle {
+                width: Some(Dimension::Percent(100.0)),
+                flex_grow: Some(1.0),
+                ..Default::default()
+            });
+
+        let root = WidgetNode::new(Widget::VStack { gap: Some(0.0) })
+            .with_name("Shell Root")
+            .with_children(vec![header, outlet]);
+
+        Self {
+            name: name.to_string(),
+            root,
+            is_start: false,
+            is_shell: true,
+            use_shell: false,
+            ..Self::new(name)
+        }
+    }
+
+    /// Returns `true` if this screen's widget tree contains a [`Widget::RouteOutlet`].
+    pub fn has_route_outlet(&self) -> bool {
+        self.root.contains_route_outlet()
     }
 
     /// Creates a new overlay screen with the given [`ScreenPresentation`] and a
@@ -1007,6 +1098,8 @@ impl Screen {
             name: name.to_string(),
             root,
             is_start: false,
+            is_shell: false,
+            use_shell: false,
             width: default_screen_width(),
             height: default_screen_height(),
             flow_position: None,
