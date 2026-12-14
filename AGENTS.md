@@ -190,6 +190,14 @@ Add to your MCP configuration:
 - **Never screenshot in a loop.** If iterating on visual tweaks, use `list_elements` between screenshots to check structure, and only screenshot at milestones.
 - **Describe what you see immediately** after viewing a screenshot, then move on. Don't take another screenshot to "double-check" unless something was ambiguous.
 
+### Performance Smoke Check
+
+When adding or modifying a workspace view, `after_layout` hook, canvas/inspector panel, or per-frame reactive signal read, include a quick release+profiler smoke pass during MCP verification:
+
+1. Build/launch with `--release --features devtools,profiler` (never judge frame timing from a debug build).
+2. Run a single `batch` with `capture_frames: true` exercising the touched surface (idle, interact/scroll, and resize if layout-affecting), plus `check_continuity` for animated drawers or transitions.
+3. Check the returned CPU phase and damage summary for regressions: any `layout:*` sub-phase > ~1 ms p50 at idle/scroll, spikes > 16.67 ms (60 Hz), or unexpected full-frame damage / blur-pass jumps on a localized edit. If a regression appears, investigate or run a paired alternating A/B comparison before merging.
+
 ## Git Worktrees
 
 **Worktrees must be created in `<workspace>/` as siblings to the real project directories.** The projects depend on each other by relative path: `lumina` needs `../fontdf`, `lumina-ui` needs `../lumina` and `../lumina-devtools`, `lumina-builder` needs `../lumina` and `../lumina-ui`, `lumina-devtools` needs `../lumina`, and `lumina-website/demo` reaches two levels up for `lumina` and `lumina-ui`. A worktree in a nested or unrelated directory breaks those paths and the project won't compile.
