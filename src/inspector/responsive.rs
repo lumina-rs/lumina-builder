@@ -40,11 +40,12 @@ pub(super) fn build_artboards_manager_section(
     let small = theme.text_style(TextTier::Caption);
     let mut items: Vec<View> = Vec::new();
 
+    let (ab_active_bg, ab_active_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.14);
     for (i, ab) in effective_abs.iter().enumerate() {
         let is_active = i == active_ab_idx;
         let cls = proj.breakpoints.classify(ab.width);
         let row_bg = if is_active {
-            tc.primary.with_alpha(0.14)
+            ab_active_bg
         } else {
             Color::TRANSPARENT
         };
@@ -58,7 +59,7 @@ pub(super) fn build_artboards_manager_section(
                 cls.label()
             ))
             .typography(small)
-            .color(if is_active { tc.primary } else { tc.text })
+            .color(if is_active { ab_active_fg } else { tc.text })
             .weight(if is_active {
                 FontWeight::SemiBold
             } else {
@@ -487,11 +488,12 @@ pub(super) fn build_responsive_scope_controls(
         .unwrap_or(0);
 
     // Single unified heading row: "STYLE & LAYOUT" + right-aligned context & Clear action
+    let scope_accent = crate::theme::accent_ink(tc.primary, tc.surface);
     let mut heading_row = vec![
         label("STYLE & LAYOUT")
             .typography(small)
             .color(if active_scope.is_some() {
-                tc.primary
+                scope_accent
             } else {
                 tc.text_secondary
             })
@@ -513,7 +515,7 @@ pub(super) fn build_responsive_scope_controls(
             heading_row.push(
                 label(breakpoints.range_label(class))
                     .typography(small)
-                    .color(tc.primary)
+                    .color(scope_accent)
                     .build(),
             );
             if node.has_override_for(class) {

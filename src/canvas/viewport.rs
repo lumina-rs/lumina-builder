@@ -447,7 +447,7 @@ impl CanvasState {
             .children(vec![
                 widgets::icon(widgets::IconSource::Svg(lumina_ui::icons::UPLOAD_SVG))
                     .size(20.0)
-                    .color(tc.primary)
+                    .color(crate::theme::accent_ink(tc.primary, tc.surface))
                     .build(),
                 label(format!("Drop image to add to canvas: {filename}"))
                     .typography(theme.text_style(TextTier::Subheading))
@@ -516,7 +516,7 @@ impl CanvasState {
             hstack(vec![
                 widgets::icon(crate::icons::STATES_BADGE_ICON)
                     .size(12.0)
-                    .color(tc.primary)
+                    .color(crate::theme::accent_ink(tc.primary, tc.surface))
                     .build(),
                 label(&owner_label)
                     .typography(theme.text_style(TextTier::Caption))

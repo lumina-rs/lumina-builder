@@ -1072,21 +1072,14 @@ fn build_code_preview(
     ]);
     let active_tab = state.preview_tab.get().min(files.len() - 1);
 
+    let (tab_bg, tab_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
     let tab_buttons: Vec<View> = files
         .iter()
         .enumerate()
         .map(|(i, (name, _))| {
             let active = active_tab == i;
-            let text_color = if active {
-                tc.primary
-            } else {
-                tc.text_secondary
-            };
-            let bg = if active {
-                tc.primary.with_alpha(0.12)
-            } else {
-                Color::TRANSPARENT
-            };
+            let text_color = if active { tab_fg } else { tc.text_secondary };
+            let bg = if active { tab_bg } else { Color::TRANSPARENT };
             label(*name)
                 .typography(small)
                 .color(text_color)

@@ -1263,19 +1263,20 @@ impl FlowViewState {
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
         ];
         if screen.is_start {
+            let (start_bg, start_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.18);
             header_children.push(
                 View::new()
                     .style(
                         Style::new()
                             .padding_vh(Space::Px(1.0), Space::Px(6.0))
                             .corner_radius(Radius::Px(4.0))
-                            .background(tc.primary.with_alpha(0.18))
+                            .background(start_bg)
                             .flex_shrink(0.0),
                     )
                     .child(
                         label("Start")
                             .font_size((small.size - 1.0).max(9.0))
-                            .color(tc.primary)
+                            .color(start_fg)
                             .weight(FontWeight::SemiBold)
                             .build(),
                     ),
@@ -2114,7 +2115,7 @@ impl FlowViewState {
                     .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
                     label(edge.effective_transition.short_label())
                         .font_size((small.size - 1.0).max(9.0))
-                        .color(tc.primary)
+                        .color(crate::theme::accent_ink(tc.primary, tc.surface))
                         .build(),
                 ])
                 .gap(Space::Xs)

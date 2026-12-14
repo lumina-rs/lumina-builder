@@ -321,28 +321,36 @@ impl PreferencesState {
         let focus = theme.focus_ring();
         let categories = ["Appearance", "Projects", "Editor"];
         let cat_count = categories.len();
+        let (sel_bg, sel_fg, sel_bar) = crate::theme::selected_row_colors(&*theme);
+        let list_hover = theme.list().hover_background.unwrap_or(tc.hover_overlay);
         let sidebar_items: Vec<View> = categories
             .iter()
             .enumerate()
             .map(|(i, name)| {
                 let is_active = self.category.get() == i;
-                let text_color = if is_active { tc.primary } else { tc.text };
+                let text_color = if is_active { sel_fg } else { tc.text };
                 let bg = if is_active {
-                    tc.primary.with_alpha(0.1)
+                    sel_bg
                 } else {
                     lumina::Color::TRANSPARENT
                 };
-                let hover_bg = tc.primary.with_alpha(if is_active { 0.14 } else { 0.06 });
+                let hover_bg = if is_active { sel_bg } else { list_hover };
                 label(*name)
                     .typography(body)
                     .color(text_color)
                     .build()
                     .with_style(move |s| {
-                        s.padding_vh(Space::Px(6.0), Space::Px(8.0))
+                        let s = s
+                            .padding_vh(Space::Px(6.0), Space::Px(8.0))
                             .width_percent(100.0)
                             .background(bg)
                             .corner_radius(Radius::Px(4.0))
-                            .cursor(CursorStyle::Pointer)
+                            .cursor(CursorStyle::Pointer);
+                        if is_active {
+                            s.border_left(2.0, sel_bar)
+                        } else {
+                            s
+                        }
                     })
                     .hover_style(StyleOverride::new().background(hover_bg))
                     .focused_style(

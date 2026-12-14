@@ -541,11 +541,12 @@ impl ThemeViewState {
         .build()
         .with_style(|s| s.width(150.0).flex_shrink(0.0));
 
+        let header_accent = crate::theme::accent_ink(tc.primary, tc.surface);
         let diff_header = hstack([
             label("REFERENCE")
                 .typography(caption)
                 .weight(FontWeight::SemiBold)
-                .color(tc.primary)
+                .color(header_accent)
                 .build(),
             diff_target_select,
             label(&ref_label)
@@ -566,7 +567,7 @@ impl ThemeViewState {
             label("ACTIVE")
                 .typography(caption)
                 .weight(FontWeight::SemiBold)
-                .color(tc.primary)
+                .color(header_accent)
                 .build(),
         ])
         .gap(Space::Sm)

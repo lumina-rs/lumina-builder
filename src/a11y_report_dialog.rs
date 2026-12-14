@@ -784,7 +784,7 @@ fn build_widget_audit_row(
                 .child(
                     label("Show me")
                         .typography(caption)
-                        .color(tc.primary)
+                        .color(crate::theme::accent_ink(tc.primary, tc.surface))
                         .weight(FontWeight::Medium)
                         .build()
                         .with_style(|s| s.pointer_events_none()),

@@ -861,15 +861,17 @@ impl InspectorState {
             let enc_owner_id = enc_owner.id.0.clone();
             let enc_owner_name = enc_owner.display_name().to_string();
             let insp = self.clone();
+            let (enc_bg, enc_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.10);
+            let enc_border = enc_fg.with_alpha(0.45);
             sections.push(
                 hstack(vec![
                     widgets::icon(crate::icons::STATES_BADGE_ICON)
                         .size(12.0)
-                        .color(tc.primary)
+                        .color(enc_fg)
                         .build(),
                     label(format!("{enc_owner_name} \u{00B7} {enc_state}"))
                         .typography(small)
-                        .color(tc.primary)
+                        .color(enc_fg)
                         .weight(FontWeight::Medium)
                         .build(),
                     spacer().into(),
@@ -882,11 +884,11 @@ impl InspectorState {
                 ])
                 .gap(Space::Xs)
                 .build()
-                .with_style(|s| {
+                .with_style(move |s| {
                     s.width_percent(100.0)
                         .padding_vh(Space::Xs, Space::Sm)
-                        .background(tc.primary.with_alpha(0.10))
-                        .border(1.0, tc.primary.with_alpha(0.28))
+                        .background(enc_bg)
+                        .border(1.0, enc_border)
                         .corner_radius(Radius::Md)
                 }),
             );

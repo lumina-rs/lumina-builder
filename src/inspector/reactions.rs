@@ -1325,13 +1325,15 @@ pub(super) fn build_project_shortcut_list(
     }) = active_rec
     {
         let rec_sig = inspector.recording_shortcut.clone();
+        let (rec_bg, rec_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.10);
+        let rec_border = rec_fg.with_alpha(0.55);
         items.push(
             hstack(vec![
                 label(format!(
                     "Press keys for \"{event}\"\u{2026} (Esc to cancel)"
                 ))
                 .typography(small)
-                .color(tc.primary)
+                .color(rec_fg)
                 .weight(FontWeight::Medium)
                 .build()
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
@@ -1344,11 +1346,11 @@ pub(super) fn build_project_shortcut_list(
             .gap(Space::Xs)
             .align(lumina::AlignItems::Center)
             .build()
-            .with_style(|s| {
+            .with_style(move |s| {
                 s.width_percent(100.0)
                     .padding_vh(Space::Xs, Space::Sm)
-                    .background(tc.primary.with_alpha(0.10))
-                    .border(1.0, tc.primary.with_alpha(0.35))
+                    .background(rec_bg)
+                    .border(1.0, rec_border)
                     .corner_radius(Radius::Sm)
             }),
         );

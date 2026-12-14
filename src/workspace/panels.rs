@@ -167,13 +167,18 @@ impl Workspace {
         let tc = theme.colors().clone();
         let body = theme.text_style(TextTier::Body);
         let small = theme.text_style(TextTier::Caption);
-        let text_color = if is_active { tc.primary } else { tc.text };
+        let (sel_bg, sel_fg, sel_accent) = crate::theme::selected_row_colors(&*theme);
+        let text_color = if is_active { sel_fg } else { tc.text };
         let bg = if is_active {
-            tc.primary.with_alpha(0.1)
+            sel_bg
         } else {
             lumina::Color::TRANSPARENT
         };
-        let hover_bg = tc.text.with_alpha(0.06);
+        let hover_bg = if is_active {
+            sel_bg
+        } else {
+            theme.list().hover_background.unwrap_or(tc.hover_overlay)
+        };
         let a11y_label = screen.name.clone();
 
         // Body content: either an inline text_input (rename mode) or a
@@ -202,7 +207,7 @@ impl Workspace {
                     .height(6.0)
                     .flex_shrink(0.0)
                     .corner_radius(Radius::Px(3.0))
-                    .background(tc.primary),
+                    .background(sel_accent),
             );
             let lbl = label(&screen.name)
                 .typography(body)
@@ -261,7 +266,7 @@ impl Workspace {
             let icon_view = widgets::icon(overlay_icon)
                 .size(13.0)
                 .color(if is_active {
-                    tc.primary
+                    sel_accent
                 } else {
                     tc.text_secondary
                 })
@@ -301,17 +306,19 @@ impl Workspace {
                 .with_style(|s| s.flex_grow(1.0))
         };
 
+        let mut row_style = Style::new()
+            .row()
+            .align(lumina::AlignItems::Center)
+            .padding_vh(Space::Px(4.0), Space::Px(8.0))
+            .width_percent(100.0)
+            .background(bg)
+            .corner_radius(Radius::Px(4.0))
+            .cursor(CursorStyle::Pointer);
+        if is_active {
+            row_style = row_style.border_left(2.0, sel_accent);
+        }
         let mut row = View::new()
-            .style(
-                Style::new()
-                    .row()
-                    .align(lumina::AlignItems::Center)
-                    .padding_vh(Space::Px(4.0), Space::Px(8.0))
-                    .width_percent(100.0)
-                    .background(bg)
-                    .corner_radius(Radius::Px(4.0))
-                    .cursor(CursorStyle::Pointer),
-            )
+            .style(row_style)
             .child(content)
             .role(Role::ListItem)
             .label(&a11y_label);
@@ -754,7 +761,12 @@ impl Workspace {
             None => format!("{} \u{2022} {}", hit.type_name, hit.screen_name),
         };
 
-        let main_line = label(&display).typography(body).color(tc.text).build();
+        let theme = ThemeContext::current_theme();
+        let (sel_bg, sel_fg, sel_bar) = crate::theme::selected_row_colors(&*theme);
+        let main_line = label(&display)
+            .typography(body)
+            .color(if is_selected { sel_fg } else { tc.text })
+            .build();
         let sub_line = label(&subtitle)
             .typography(small)
             .color(tc.text_secondary)
@@ -766,26 +778,29 @@ impl Workspace {
             .with_style(|s| s.width_percent(100.0));
 
         let bg = if is_selected {
-            tc.primary.with_alpha(0.14)
+            sel_bg
         } else {
             lumina::Color::TRANSPARENT
         };
         let hover_bg = if is_selected {
-            tc.primary.with_alpha(0.18)
+            sel_bg
         } else {
-            tc.text.with_alpha(0.06)
+            theme.list().hover_background.unwrap_or(tc.hover_overlay)
         };
 
+        let mut row_style = Style::new()
+            .row()
+            .align(lumina::AlignItems::Center)
+            .width_percent(100.0)
+            .padding_vh(Space::Px(8.0), Space::Px(12.0))
+            .background(bg)
+            .cursor(CursorStyle::Pointer);
+        if is_selected {
+            row_style = row_style.border_left(2.0, sel_bar);
+        }
+
         View::new()
-            .style(
-                Style::new()
-                    .row()
-                    .align(lumina::AlignItems::Center)
-                    .width_percent(100.0)
-                    .padding_vh(Space::Px(8.0), Space::Px(12.0))
-                    .background(bg)
-                    .cursor(CursorStyle::Pointer),
-            )
+            .style(row_style)
             .child(content)
             .hover_style(StyleOverride::new().background(hover_bg))
             .on_click_event({

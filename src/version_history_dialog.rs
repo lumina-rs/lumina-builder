@@ -270,8 +270,10 @@ fn snapshot_row(
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
+    let (sel_bg, _) = crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
+    let (sel_hover_bg, _) = crate::theme::accent_pill(tc.primary, tc.surface, 0.18);
     let bg = if is_selected {
-        tc.primary.with_alpha(0.12)
+        sel_bg
     } else {
         Color::TRANSPARENT
     };
@@ -286,7 +288,7 @@ fn snapshot_row(
                 .cursor(CursorStyle::Pointer)
         })
         .hover_style(StyleOverride::new().background(if is_selected {
-            tc.primary.with_alpha(0.18)
+            sel_hover_bg
         } else {
             tc.hover_overlay
         }))

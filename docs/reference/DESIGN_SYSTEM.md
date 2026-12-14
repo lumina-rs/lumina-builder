@@ -43,20 +43,22 @@ The builder uses **warm stone neutrals** — not the blue-gray that every develo
 | `surface-1` | `#FEFDFC` | Panel backgrounds — lifted with shadow above surface-0 |
 | `surface-2` | `#F0EEEA` | Recessed areas (input fields, wells, code blocks) |
 | `surface-3` | `#E8E6E1` | Hover backgrounds, subtle highlights |
-| `border` | `#D8D5CF` | Panel dividers, input borders |
+| `border` | `#D8D5CF` | Panel dividers |
 | `border-subtle` | `#E8E6E1` | Lighter borders within panels |
+| `control-border` | `#8A867E` | Interactive control rims (inputs, checkboxes, radios, toggle off-track) — 3.1:1+ |
 | `text-primary` | `#1C1B19` | Headlines, labels, primary content |
-| `text-secondary` | `#6B6862` | Descriptions, secondary labels — 5.5:1 contrast |
-| `text-tertiary` | `#9C9891` | Placeholders, hints — 3.5:1 contrast |
-| `accent` | `#E2BA5A` | Primary actions, selected states, focus rings |
+| `text-secondary` | `#63605A` | Descriptions, secondary labels — 5.0:1+ even on hover |
+| `text-tertiary` | `#76726C` | Placeholders, hints — 4.1:1+ on inputs |
+| `accent` | `#E2BA5A` | Primary button fills, active state fills |
 | `accent-hover` | `#D4AD4F` | Hovered accent elements |
-| `accent-subtle` | `#FEFBF5` | Accent background tint (selected sidebar item, active tab bg) |
+| `accent-subtle` | `#F3E2B5` | Accent background tint (selected sidebar item, active tab bg) |
 | `accent-text` | `#1C1B19` | Text on accent-colored backgrounds — dark for AA contrast on amber |
-| `danger` | `#C4442D` | Destructive actions, error states |
+| `accent-ui` | `#9C7100` | Non-text UI indicators (focus rings, carets, tab bars, sliders) — 3.5:1+ |
+| `danger` | `#B93B25` | Destructive actions, error states |
 | `danger-subtle` | `#FEF8F7` | Error background tint |
 | `success` | `#3D7C3F` | Validation passed, success states |
 | `success-subtle` | `#F7FBF7` | Success background tint |
-| `warning` | `#B8860B` | Warnings, caution states |
+| `warning` | `#8E6400` | Warnings, caution states — 5.1:1+ on light surfaces |
 | `warning-subtle` | `#FEFBF3` | Warning background tint |
 
 #### Studio Dark
@@ -71,11 +73,11 @@ The builder uses **warm stone neutrals** — not the blue-gray that every develo
 | `border` | `#504D47` | Panel dividers |
 | `border-subtle` | `#3D3B36` | Lighter borders within panels |
 | `text-primary` | `#EDECE9` | Primary content — warm off-white, not pure white |
-| `text-secondary` | `#B0AEA8` | Secondary labels |
-| `text-tertiary` | `#837F78` | Placeholders, disabled text |
+| `text-secondary` | `#B8B6B0` | Secondary labels — 4.7:1+ even on hover |
+| `text-tertiary` | `#8C8881` | Placeholders, hints — 3.1:1+ on inputs |
 | `accent` | `#F1CF88` | Primary actions, selected states, focus rings |
 | `accent-hover` | `#F6DBA0` | Hovered accent elements |
-| `accent-subtle` | `#3D3828` | Accent background tint — amber-tinted dark surface |
+| `accent-subtle` | `#4F452B` | Accent background tint — amber-tinted dark surface |
 | `accent-text` | `#171613` | Text on accent-colored backgrounds |
 | `danger` | `#F1A18C` | Destructive actions, error states |
 | `danger-subtle` | `#382824` | Error background tint |

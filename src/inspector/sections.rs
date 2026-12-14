@@ -1221,24 +1221,28 @@ pub(super) fn build_states_editors(
     }
 
     // Default state row (always first, cannot be renamed or removed).
+    let (state_active_bg, state_active_fg) =
+        crate::theme::accent_pill(tc.primary, tc.surface, 0.14);
+    let (state_active_hover_bg, _) = crate::theme::accent_pill(tc.primary, tc.surface, 0.18);
+    let state_active_border = state_active_fg.with_alpha(0.55);
     {
         let is_active = active_state.is_none();
         let insp = inspector.clone();
         let oid = owner_id.clone();
         let row_bg = if is_active {
-            tc.primary.with_alpha(0.14)
+            state_active_bg
         } else {
             Color::TRANSPARENT
         };
         let row_border = if is_active {
-            tc.primary.with_alpha(0.45)
+            state_active_border
         } else {
             tc.border.with_alpha(0.5)
         };
         let dot_color = if is_active {
-            tc.primary
+            state_active_fg
         } else {
-            tc.text_secondary.with_alpha(0.4)
+            tc.text_tertiary
         };
         items.push(
             View::new()
@@ -1259,7 +1263,7 @@ pub(super) fn build_states_editors(
                         .cursor(CursorStyle::Pointer),
                 )
                 .hover_style(StyleOverride::new().background(if is_active {
-                    tc.primary.with_alpha(0.18)
+                    state_active_hover_bg
                 } else {
                     tc.hover_overlay
                 }))
@@ -1273,7 +1277,7 @@ pub(super) fn build_states_editors(
                     ),
                     label("Default")
                         .typography(body)
-                        .color(if is_active { tc.primary } else { tc.text })
+                        .color(if is_active { state_active_fg } else { tc.text })
                         .weight(if is_active {
                             FontWeight::SemiBold
                         } else {
@@ -1381,26 +1385,26 @@ pub(super) fn build_states_editors(
                 s.width_percent(100.0)
                     .padding(Space::Sm)
                     .background(tc.surface_elevated)
-                    .border(1.0, tc.primary.with_alpha(0.5))
+                    .border(1.0, state_active_border)
                     .corner_radius(Radius::Md)
             }));
             continue;
         }
 
         let row_bg = if is_active {
-            tc.primary.with_alpha(0.14)
+            state_active_bg
         } else {
             Color::TRANSPARENT
         };
         let row_border = if is_active {
-            tc.primary.with_alpha(0.45)
+            state_active_border
         } else {
             tc.border.with_alpha(0.5)
         };
         let dot_color = if is_active {
-            tc.primary
+            state_active_fg
         } else {
-            tc.text_secondary.with_alpha(0.4)
+            tc.text_tertiary
         };
         let is_modified = owner.is_state_modified(state_name);
 
@@ -1440,7 +1444,7 @@ pub(super) fn build_states_editors(
                 ),
                 label(state_name)
                     .typography(body)
-                    .color(if is_active { tc.primary } else { tc.text })
+                    .color(if is_active { state_active_fg } else { tc.text })
                     .weight(if is_active {
                         FontWeight::SemiBold
                     } else {
@@ -1493,7 +1497,7 @@ pub(super) fn build_states_editors(
                         .corner_radius(Radius::Md),
                 )
                 .hover_style(StyleOverride::new().background(if is_active {
-                    tc.primary.with_alpha(0.18)
+                    state_active_hover_bg
                 } else {
                     tc.hover_overlay
                 }))

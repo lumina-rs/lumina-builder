@@ -1147,7 +1147,7 @@ impl MaterialsViewState {
                 }
 
                 let row_bg = if is_selected {
-                    tc.primary.with_alpha(0.14)
+                    crate::theme::accent_pill(tc.primary, tc.surface, 0.14).0
                 } else {
                     Color::TRANSPARENT
                 };
@@ -1300,7 +1300,7 @@ impl MaterialsViewState {
                 }
                 let is_selected = matches!(active_sel, MaterialSelection::Preset(p) if p == preset);
                 let row_bg = if is_selected {
-                    tc.primary.with_alpha(0.14)
+                    crate::theme::accent_pill(tc.primary, tc.surface, 0.14).0
                 } else {
                     Color::TRANSPARENT
                 };

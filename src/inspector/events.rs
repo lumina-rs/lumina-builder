@@ -327,18 +327,20 @@ pub(super) fn build_event_editors(
                                     let id_c = node_id.to_string();
                                     let ev_c = event_name.clone();
                                     let expr_c = expr.clone();
+                                    let (pill_bg, pill_fg) =
+                                        crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
                                     View::new()
                                         .style(
                                             Style::new()
                                                 .padding_vh(Space::Px(2.0), Space::Px(6.0))
                                                 .background(if already {
-                                                    tc.primary.with_alpha(0.12)
+                                                    pill_bg
                                                 } else {
                                                     tc.surface
                                                 })
                                                 .border(
                                                     1.0,
-                                                    if already { tc.primary } else { tc.border },
+                                                    if already { pill_fg } else { tc.border },
                                                 )
                                                 .corner_radius(Radius::Px(4.0))
                                                 .cursor(CursorStyle::Pointer),
@@ -353,7 +355,7 @@ pub(super) fn build_event_editors(
                                             })
                                             .typography(small)
                                             .color(if already {
-                                                tc.primary
+                                                pill_fg
                                             } else {
                                                 tc.text_secondary
                                             })

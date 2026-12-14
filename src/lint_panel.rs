@@ -251,18 +251,18 @@ impl LintPanelState {
                 })
         };
 
+        let (pill_bg, pill_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.16);
+        let (pill_hover_bg, _) = crate::theme::accent_pill(tc.primary, tc.surface, 0.22);
+        let pill_border = pill_fg.with_alpha(0.55);
+
         let make_cat_chip = |cat: Option<LintCategory>, text: &str| -> View {
             let active = !show_suppressed && cat_filter == cat;
             let bg = if active {
-                tc.primary.with_alpha(0.16)
+                pill_bg
             } else {
                 lumina::Color::TRANSPARENT
             };
-            let fg = if active {
-                tc.primary
-            } else {
-                tc.text_secondary
-            };
+            let fg = if active { pill_fg } else { tc.text_secondary };
             let cat_sig = self.category_filter.clone();
             let sup_sig = self.show_suppressed.clone();
             View::new()
@@ -327,8 +327,8 @@ impl LintPanelState {
                     .style(
                         Style::new()
                             .padding_vh(Space::Px(2.0), Space::Px(7.0))
-                            .background(tc.primary.with_alpha(0.16))
-                            .border(1.0, tc.primary.with_alpha(0.45))
+                            .background(pill_bg)
+                            .border(1.0, pill_border)
                             .corner_radius(Radius::Full)
                             .cursor(CursorStyle::Pointer)
                             .flex_shrink(0.0),
@@ -336,7 +336,7 @@ impl LintPanelState {
                     .child(
                         label("Widget filter \u{00D7}")
                             .typography(caption)
-                            .color(tc.primary)
+                            .color(pill_fg)
                             .build()
                             .with_style(|s| s.pointer_events(false)),
                     )
@@ -349,17 +349,17 @@ impl LintPanelState {
         // Direct toggle for on-canvas lint badges right where lint issues are reviewed.
         let badges_on = self.badges_visible.get();
         let badges_bg = if badges_on {
-            tc.primary.with_alpha(0.16)
+            pill_bg
         } else {
             tc.surface_elevated
         };
         let badges_border = if badges_on {
-            tc.primary.with_alpha(0.45)
+            pill_border
         } else {
             tc.border.with_alpha(0.5)
         };
         let badges_fg = if badges_on {
-            tc.primary
+            pill_fg
         } else {
             tc.text_secondary
         };
@@ -376,11 +376,7 @@ impl LintPanelState {
             Style::new()
                 .size(6.0, 6.0)
                 .corner_radius(Radius::Full)
-                .background(if badges_on {
-                    tc.primary
-                } else {
-                    tc.text_tertiary
-                })
+                .background(if badges_on { pill_fg } else { tc.text_tertiary })
                 .flex_shrink(0.0)
                 .pointer_events(false),
         );
@@ -398,7 +394,7 @@ impl LintPanelState {
                     .flex_shrink(0.0),
             )
             .hover_style(StyleOverride::new().background(if badges_on {
-                tc.primary.with_alpha(0.22)
+                pill_hover_bg
             } else {
                 tc.hover_overlay
             }))
@@ -475,12 +471,12 @@ impl LintPanelState {
         if suppressed_count > 0 || show_suppressed {
             let sup_sig = self.show_suppressed.clone();
             let sup_bg = if show_suppressed {
-                tc.primary.with_alpha(0.16)
+                pill_bg
             } else {
                 tc.surface_elevated
             };
             let sup_fg = if show_suppressed {
-                tc.primary
+                pill_fg
             } else {
                 tc.text_secondary
             };

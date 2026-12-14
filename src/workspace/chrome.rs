@@ -716,7 +716,7 @@ impl Workspace {
                 tc.text_secondary
             };
             let bg = if is_active {
-                tc.primary.with_alpha(0.14)
+                crate::theme::accent_pill(tc.primary, tc.surface, 0.14).0
             } else {
                 lumina::Color::TRANSPARENT
             };
@@ -831,7 +831,7 @@ impl Workspace {
         let toolbar_icons = ToolbarIcons::builtin();
 
         // Active tool highlight color.
-        let active_bg = tc.primary.with_alpha(0.15);
+        let (active_bg, active_accent_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.15);
         let focus = theme.focus_ring();
         let icon_size = theme.toolbar().icon_size;
         let btn_size = theme.toolbar().height - 8.0;
@@ -1217,7 +1217,7 @@ impl Workspace {
             keybindings::VIEW_FOCUS_OVERLAY,
         );
         let focus_overlay_btn = {
-            let color = if focus_on { tc.primary } else { tc.text };
+            let color = if focus_on { active_accent_fg } else { tc.text };
             let bg = if focus_on {
                 active_bg
             } else {
@@ -1585,9 +1585,13 @@ impl Workspace {
             .placement(OverlayAlignment::Top)
             .build();
 
-        // File label uses primary color when dirty so the bullet glyph reads
-        // as a state indicator, not just punctuation.
-        let file_color = if dirty { tc.primary } else { tc.text_secondary };
+        // File label uses accessible accent ink when dirty so the bullet glyph
+        // reads as a state indicator with AA contrast on every theme.
+        let file_color = if dirty {
+            crate::theme::accent_ink(tc.primary, tc.surface)
+        } else {
+            tc.text_secondary
+        };
 
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut center_items = vec![label(screen_name).typography(small).build()];
@@ -1597,18 +1601,22 @@ impl Workspace {
             match self.build_runner.state.get() {
                 crate::ship::BuildState::Running { stage, .. } => {
                     let ws_open = self.clone();
+                    let (build_bg, build_fg) =
+                        crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
+                    let (build_hover_bg, _) =
+                        crate::theme::accent_pill(tc.primary, tc.surface, 0.20);
                     let status_pill = label(format!("Building: {stage}\u{2026}"))
                         .typography(small)
-                        .color(tc.primary)
+                        .color(build_fg)
                         .weight(lumina::FontWeight::SemiBold)
                         .build()
-                        .with_style(|s| {
+                        .with_style(move |s| {
                             s.padding_vh(Space::Px(1.0), Space::Px(6.0))
-                                .background(tc.primary.with_alpha(0.12))
+                                .background(build_bg)
                                 .corner_radius(Radius::Px(4.0))
                                 .cursor(CursorStyle::Pointer)
                         })
-                        .hover_style(StyleOverride::new().background(tc.primary.with_alpha(0.20)))
+                        .hover_style(StyleOverride::new().background(build_hover_bg))
                         .role(Role::Button)
                         .label("Open Distribute build progress")
                         .on_click(move || ws_open.switch_mode(WorkspaceMode::Distribute));
@@ -1654,25 +1662,25 @@ impl Workspace {
             if sim.is_canvas_simulation_active() {
                 let sim_sig = self.canvas.a11y_simulation.clone();
                 let summary = sim.active_summary();
+                let (sim_bg, sim_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.16);
+                let (sim_hover_bg, _) = crate::theme::accent_pill(tc.primary, tc.surface, 0.24);
                 right_items.push(
                     Tooltip::new("Canvas accessibility simulation active — click to reset")
                         .key("sb-a11y-sim-tip")
                         .trigger(
                             label(format!("A11y Sim: {summary} \u{00D7}"))
                                 .typography(small)
-                                .color(tc.primary)
+                                .color(sim_fg)
                                 .weight(lumina::FontWeight::SemiBold)
                                 .build()
                                 .key("sb-a11y-sim-pill")
-                                .with_style(|s| {
+                                .with_style(move |s| {
                                     s.padding_vh(Space::Px(1.0), Space::Px(6.0))
-                                        .background(tc.primary.with_alpha(0.16))
+                                        .background(sim_bg)
                                         .corner_radius(Radius::Px(4.0))
                                         .cursor(CursorStyle::Pointer)
                                 })
-                                .hover_style(
-                                    StyleOverride::new().background(tc.primary.with_alpha(0.24)),
-                                )
+                                .hover_style(StyleOverride::new().background(sim_hover_bg))
                                 .on_click(move || {
                                     sim_sig
                                         .set(crate::a11y_audit::AccessibilitySimulation::default());
@@ -1709,7 +1717,7 @@ impl Workspace {
                     format!("Lint \u{00B7} {infos}"),
                     tc.text_secondary,
                     if lint_open {
-                        tc.primary.with_alpha(0.16)
+                        crate::theme::accent_pill(tc.primary, tc.surface, 0.16).0
                     } else {
                         lumina::Color::TRANSPARENT
                     },
@@ -1786,21 +1794,23 @@ impl Workspace {
                 "Preview Dark mode on canvas"
             };
             let pole_sig = self.theme_view.active_pole.clone();
+            let (app_bg, app_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
+            let (app_hover_bg, _) = crate::theme::accent_pill(tc.primary, tc.surface, 0.20);
             Tooltip::new(tip_text)
                 .key("sb-appearance-tip")
                 .trigger(
                     label(pill_text)
                         .typography(small)
-                        .color(tc.primary)
+                        .color(app_fg)
                         .weight(lumina::FontWeight::Medium)
                         .build()
-                        .with_style(|s| {
+                        .with_style(move |s| {
                             s.padding_vh(Space::Px(1.0), Space::Px(6.0))
-                                .background(tc.primary.with_alpha(0.12))
+                                .background(app_bg)
                                 .corner_radius(Radius::Px(4.0))
                                 .cursor(CursorStyle::Pointer)
                         })
-                        .hover_style(StyleOverride::new().background(tc.primary.with_alpha(0.20)))
+                        .hover_style(StyleOverride::new().background(app_hover_bg))
                         .role(Role::Button)
                         .label(tip_text)
                         .on_click(move || pole_sig.set(next_pole)),

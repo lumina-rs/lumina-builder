@@ -409,8 +409,9 @@ pub fn build_guide_toolbar_button(
     } else {
         tc.text_secondary
     };
+    let accent_fg = crate::theme::accent_ink(tc.primary, tc.surface);
     let guide_icon_color = if guide_open || has_unseen {
-        tc.primary
+        accent_fg
     } else {
         guide_fg
     };
@@ -438,7 +439,7 @@ pub fn build_guide_toolbar_button(
                     .width(6.0)
                     .height(6.0)
                     .corner_radius(Radius::Full)
-                    .background(tc.primary)
+                    .background(accent_fg)
                     .flex_shrink(0.0),
             ),
         );
@@ -586,7 +587,7 @@ fn build_header(
 ) -> View {
     let help_icon = icon(ToolbarIcons::builtin().help)
         .size(14.0)
-        .color(tc.primary)
+        .color(crate::theme::accent_ink(tc.primary, tc.surface))
         .build()
         .with_style(|s| s.flex_shrink(0.0));
 
@@ -640,6 +641,7 @@ fn build_header(
 }
 
 fn build_steps_rows(steps: &[&'static str], tc: &ThemeColors, small: TextMetrics) -> Vec<View> {
+    let (badge_bg, badge_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.14);
     steps
         .iter()
         .enumerate()
@@ -654,14 +656,14 @@ fn build_steps_rows(steps: &[&'static str], tc: &ThemeColors, small: TextMetrics
                         .width(18.0)
                         .height(18.0)
                         .center()
-                        .background(tc.primary.with_alpha(0.14))
+                        .background(badge_bg)
                         .corner_radius(Radius::Full)
                         .flex_shrink(0.0),
                 )
                 .child(
                     label(format!("{}", i + 1))
                         .typography(small)
-                        .color(tc.primary)
+                        .color(badge_fg)
                         .weight(FontWeight::SemiBold)
                         .build()
                         .key(format!("view-guide-step-digit-{}", i + 1)),
@@ -726,11 +728,12 @@ fn build_zones_rows(zones: &[ZoneItem], tc: &ThemeColors, small: TextMetrics) ->
 }
 
 fn build_tips_rows(tips: &[String], tc: &ThemeColors, small: TextMetrics) -> Vec<View> {
+    let bullet_color = crate::theme::accent_ink(tc.primary, tc.surface);
     tips.iter()
         .map(|tip| {
             let dot = label("\u{2022}")
                 .typography(small)
-                .color(tc.primary)
+                .color(bullet_color)
                 .build()
                 .with_style(|s| s.flex_shrink(0.0));
 

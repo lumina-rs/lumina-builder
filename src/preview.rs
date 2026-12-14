@@ -1535,6 +1535,10 @@ impl PreviewState {
     fn build_simulation_toolbar(&self, sim: AccessibilitySimulation, studio: &dyn Theme) -> View {
         let stc = studio.colors();
         let caption = studio.text_style(TextTier::Caption);
+        let (chip_active_bg, chip_active_fg) =
+            crate::theme::accent_pill(stc.primary, stc.surface, 0.18);
+        let (chip_active_hover_bg, _) = crate::theme::accent_pill(stc.primary, stc.surface, 0.24);
+        let chip_active_border = chip_active_fg.with_alpha(0.65);
 
         let make_chip = |key: &'static str,
                          text: &'static str,
@@ -1542,16 +1546,16 @@ impl PreviewState {
                          on_toggle: Box<dyn Fn() + 'static>|
          -> View {
             let bg = if active {
-                stc.primary.with_alpha(0.18)
+                chip_active_bg
             } else {
                 stc.surface_elevated
             };
             let border = if active {
-                stc.primary.with_alpha(0.65)
+                chip_active_border
             } else {
                 stc.border
             };
-            let fg = if active { stc.primary } else { stc.text };
+            let fg = if active { chip_active_fg } else { stc.text };
             View::new()
                 .key(key)
                 .role(Role::Button)
@@ -1571,7 +1575,7 @@ impl PreviewState {
                         .flex_shrink(0.0),
                 )
                 .hover_style(StyleOverride::new().background(if active {
-                    stc.primary.with_alpha(0.24)
+                    chip_active_hover_bg
                 } else {
                     stc.hover_overlay
                 }))
@@ -1581,7 +1585,7 @@ impl PreviewState {
                             .size(6.0, 6.0)
                             .corner_radius(Radius::Full)
                             .background(if active {
-                                stc.primary
+                                chip_active_fg
                             } else {
                                 stc.text_tertiary
                             })
@@ -3584,7 +3588,7 @@ impl PreviewState {
             hstack(vec![
                 widgets::icon(crate::icons::STATES_BADGE_ICON)
                     .size(12.0)
-                    .color(stc.primary)
+                    .color(crate::theme::accent_ink(stc.primary, stc.surface))
                     .build(),
                 label("States")
                     .typography(caption)

@@ -875,12 +875,10 @@ impl DistributeViewState {
                 );
             }
 
-            let bg = if selected {
-                tc.primary.with_alpha(0.12)
-            } else {
-                tc.background
-            };
-            let border_color = if selected { tc.primary } else { tc.border };
+            let (sel_bg, sel_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
+            let (sel_hover_bg, _) = crate::theme::accent_pill(tc.primary, tc.surface, 0.16);
+            let bg = if selected { sel_bg } else { tc.background };
+            let border_color = if selected { sel_fg } else { tc.border };
 
             let sel_sig = self.selected_platform.clone();
             let row = vstack(row_lines)
@@ -896,7 +894,7 @@ impl DistributeViewState {
                         .cursor(CursorStyle::Pointer)
                 })
                 .hover_style(StyleOverride::new().background(if selected {
-                    tc.primary.with_alpha(0.16)
+                    sel_hover_bg
                 } else {
                     tc.hover_overlay
                 }))
@@ -919,15 +917,12 @@ impl DistributeViewState {
         if !available_formats.is_empty() {
             let active_formats = selected_formats(proj, platform);
             let mut chips: Vec<View> = Vec::new();
+            let (chip_on_bg, chip_on_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.15);
             for fmt in available_formats {
                 let is_on = active_formats.iter().any(|f| f.eq_ignore_ascii_case(fmt));
-                let bg = if is_on {
-                    tc.primary.with_alpha(0.15)
-                } else {
-                    tc.background
-                };
-                let fg = if is_on { tc.primary } else { tc.text_secondary };
-                let border = if is_on { tc.primary } else { tc.border };
+                let bg = if is_on { chip_on_bg } else { tc.background };
+                let fg = if is_on { chip_on_fg } else { tc.text_secondary };
+                let border = if is_on { chip_on_fg } else { tc.border };
                 let fmt_str = (*fmt).to_string();
                 let key_str = platform.as_str().to_string();
                 let project_sig = self.project.clone();
@@ -1420,8 +1415,9 @@ impl DistributeViewState {
         } else {
             Radius::Px(10.0)
         };
+        let (drop_bg, drop_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.10);
         let (frame_bg, frame_border) = if is_dropping {
-            (tc.primary.with_alpha(0.10), tc.primary)
+            (drop_bg, drop_fg)
         } else if icon_status.is_blocker() {
             (tc.error.with_alpha(0.08), tc.error.with_alpha(0.55))
         } else {
@@ -1447,7 +1443,7 @@ impl DistributeViewState {
             _ => icon(IconSource::Svg(ui_icons::DOCUMENT_SVG))
                 .size(22.0)
                 .color(if is_dropping {
-                    tc.primary
+                    drop_fg
                 } else {
                     tc.text_tertiary
                 })
@@ -1979,16 +1975,17 @@ impl DistributeViewState {
 
                     let ctx_path = artifact.path.clone();
                     let st_ctx = self.clone();
+                    let (fmt_bg, fmt_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
                     let card = vstack(vec![
                         hstack(vec![
                             label(artifact.format.to_uppercase())
                                 .typography(small)
-                                .color(tc.primary)
+                                .color(fmt_fg)
                                 .weight(FontWeight::SemiBold)
                                 .build()
-                                .with_style(|s| {
+                                .with_style(move |s| {
                                     s.padding_vh(Space::Px(2.0), Space::Px(6.0))
-                                        .background(tc.primary.with_alpha(0.12))
+                                        .background(fmt_bg)
                                         .corner_radius(Radius::Px(4.0))
                                 }),
                             label(size_str)
@@ -2169,12 +2166,13 @@ impl DistributeViewState {
                             .build(),
                     ]
                 } else {
+                    let stage_color = crate::theme::accent_ink(tc.primary, tc.background);
                     log_lines
                         .iter()
                         .enumerate()
                         .map(|(i, line)| {
                             let color = match line.kind {
-                                LogKind::Stage => tc.primary,
+                                LogKind::Stage => stage_color,
                                 LogKind::Warning => tc.warning,
                                 LogKind::Hook => tc.text_secondary,
                                 LogKind::Stderr => {

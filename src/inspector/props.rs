@@ -68,14 +68,15 @@ fn bindable_prop(
         let state = cache
             .borrow_mut()
             .text_state(&format!("__bind_{prop_key}__"), expr);
+        let (bound_bg, bound_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
         let unbind_btn = button("\u{1F517} Bound")
             .variant(UiButtonVariant::Ghost)
             .size(ControlSize::Small)
             .theme(theme)
             .build()
-            .with_style(|s| {
-                s.background(tc.primary.with_alpha(0.12))
-                    .border(1.0, tc.primary)
+            .with_style(move |s| {
+                s.background(bound_bg)
+                    .border(1.0, bound_fg)
                     .corner_radius(Radius::Px(4.0))
                     .flex_shrink(0.0)
             })
@@ -94,7 +95,7 @@ fn bindable_prop(
         let header = hstack(vec![
             label(label_text)
                 .typography(body)
-                .color(tc.primary)
+                .color(crate::theme::accent_ink(tc.primary, tc.surface))
                 .weight(FontWeight::SemiBold)
                 .build(),
             spacer().into(),

@@ -1006,6 +1006,7 @@ pub(super) fn collapsible_style_section(
     .theme(theme);
 
     if override_count > 0 {
+        let (badge_bg, badge_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.18);
         let badge = View::new()
             .style(
                 Style::new()
@@ -1014,13 +1015,13 @@ pub(super) fn collapsible_style_section(
                     .padding_top(Space::Px(1.0))
                     .padding_bottom(Space::Px(1.0))
                     .corner_radius(Radius::Px(4.0))
-                    .background(tc.primary.with_alpha(0.18))
+                    .background(badge_bg)
                     .pointer_events(false),
             )
             .child(
                 label(override_count.to_string())
                     .font_size((small.size - 1.0).max(9.0))
-                    .color(tc.primary)
+                    .color(badge_fg)
                     .build()
                     .with_style(|s| s.pointer_events(false)),
             );

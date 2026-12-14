@@ -340,7 +340,7 @@ impl TreePanelState {
             }
 
             let color = if data.hidden {
-                tc.text_secondary.with_alpha(0.5)
+                tc.text_tertiary
             } else if is_selected {
                 selected_text
             } else {
@@ -354,15 +354,10 @@ impl TreePanelState {
                 || data.state_badge.is_some()
                 || data.responsive_badge.is_some()
             {
-                let badge_bg = if is_selected {
-                    selected_text.with_alpha(0.14)
+                let (badge_bg, badge_fg) = if is_selected {
+                    (selected_text.with_alpha(0.14), selected_text)
                 } else {
-                    tc.primary.with_alpha(0.18)
-                };
-                let badge_fg = if is_selected {
-                    selected_text
-                } else {
-                    tc.primary
+                    crate::theme::accent_pill(tc.primary, tc.surface, 0.18)
                 };
                 let make_badge = |text: String| {
                     View::new()
@@ -453,7 +448,7 @@ impl TreePanelState {
                         ActionIcon::Eye
                     },
                     if data.hidden {
-                        tc.text_secondary.with_alpha(0.35)
+                        tc.text_tertiary
                     } else {
                         tc.text_secondary
                     },
@@ -468,7 +463,7 @@ impl TreePanelState {
                     if data.locked {
                         tc.text_secondary
                     } else {
-                        tc.text_secondary.with_alpha(0.35)
+                        tc.text_tertiary
                     },
                 );
 

@@ -1265,7 +1265,7 @@ pub fn build_focus_hud(props: FocusHudProps<'_>, theme: &dyn Theme) -> View {
         hstack(vec![
             widgets::icon(crate::icons::FOCUS_ORDER_ICON)
                 .size(13.0)
-                .color(tc.primary)
+                .color(crate::theme::accent_ink(tc.primary, tc.surface))
                 .build(),
             label("Focus Order")
                 .typography(caption)
@@ -1472,12 +1472,11 @@ pub fn build_focus_hud(props: FocusHudProps<'_>, theme: &dyn Theme) -> View {
     let mut container_children = vec![top_row];
     if let Some(sr) = active_sr {
         let warn = sr.missing_label || sr.missing_role;
-        let badge_bg = if warn {
-            tc.warning.with_alpha(0.20)
+        let (badge_bg, badge_fg) = if warn {
+            crate::theme::accent_pill(tc.warning, tc.surface, 0.20)
         } else {
-            tc.primary.with_alpha(0.16)
+            crate::theme::accent_pill(tc.primary, tc.surface, 0.16)
         };
-        let badge_fg = if warn { tc.warning } else { tc.primary };
         let sr_row = View::new()
             .key("canvas-focus-hud-sr")
             .style(

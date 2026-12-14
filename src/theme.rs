@@ -25,7 +25,65 @@ use lumina_ui::theme::{
     ShortcutTheme, SliderTheme, SpacingScale, SplitViewTheme, StatusBarTheme, TableTheme,
     TabsTheme, TextInputTheme, TextTier, Theme, ThemeColors, ThemeTiming, ThumbMaterial,
     ThumbVisuals, ToastTheme, ToggleTheme, ToolbarTheme, TooltipTheme, TypeRamp, TypeScale,
+    accessible_ink, composite_over, contrast_ratio, derive_focus_ring,
 };
+
+// =============================================================================
+// Accessible Chrome Color Helpers
+// =============================================================================
+
+/// Returns an opaque ink color derived from `accent` that meets WCAG AA
+/// (`>= 4.5:1`) over `surface`.
+///
+/// Leaves accents that already clear `4.5:1` untouched (e.g. Studio Dark amber
+/// on dark surfaces) and minimally nudges lightness via OKLCH when a bright
+/// fill accent (such as Studio Light's `#E2BA5A`) would otherwise be unreadable
+/// as foreground text or iconography.
+pub fn accent_ink(accent: Color, surface: Color) -> Color {
+    accessible_ink(accent, surface, 4.5)
+}
+
+/// Returns `(background, foreground)` for a tinted accent badge/pill over
+/// `surface`, ensuring both a perceptible tint step and WCAG AA (`>= 4.5:1`)
+/// foreground ink contrast across light, dark, and high-contrast themes.
+pub fn accent_pill(accent: Color, surface: Color, base_alpha: f32) -> (Color, Color) {
+    let opaque_surface = Color::linear(
+        surface.r.clamp(0.0, 1.0),
+        surface.g.clamp(0.0, 1.0),
+        surface.b.clamp(0.0, 1.0),
+        1.0,
+    );
+    let mut alpha = base_alpha.clamp(0.0, 1.0);
+    // Bright accents on light surfaces wash out at low linear alpha (e.g.
+    // #E2BA5A@0.12 over #FEFDFC is only 1.06:1). Boost tint opacity until the
+    // pill separates visibly from the surrounding surface.
+    if contrast_ratio(accent.with_alpha(alpha), opaque_surface) < 1.16 {
+        alpha = (alpha * 2.6).clamp(0.32, 0.48);
+    }
+    let bg = accent.with_alpha(alpha);
+    let eff_bg = composite_over(bg, opaque_surface);
+    let fg = accessible_ink(accent, eff_bg, 4.5);
+    (bg, fg)
+}
+
+/// Returns `(background, foreground, indicator)` for an active sidebar/list
+/// row (Screens list, Preferences categories, search results), respecting the
+/// active theme's `list.selected_background` / `list.selected_text` while
+/// guaranteeing a WCAG 1.4.11 (`>= 3.0:1`) accent bar and readable label ink.
+pub fn selected_row_colors(theme: &dyn Theme) -> (Color, Color, Color) {
+    let tc = theme.colors();
+    let list = theme.list();
+    let bg = list.selected_background.unwrap_or(tc.selection);
+    let eff_bg = composite_over(bg, tc.surface);
+    let raw_fg = list.selected_text.unwrap_or(tc.text);
+    let fg = if contrast_ratio(raw_fg, eff_bg) >= 4.5 {
+        raw_fg
+    } else {
+        accessible_ink(raw_fg, eff_bg, 4.5)
+    };
+    let bar = accessible_ink(tc.primary, eff_bg, 3.0);
+    (bg, fg, bar)
+}
 
 // =============================================================================
 // Studio Light Palette
@@ -46,34 +104,37 @@ pub mod light {
     pub const SURFACE_3: Color = Color::hex(0xE8E6E1); // #E8E6E1 — hover
 
     // Borders
-    pub const BORDER: Color = Color::hex(0xD8D5CF); // #D8D5CF
+    pub const BORDER: Color = Color::hex(0xD8D5CF); // #D8D5CF — decorative panel hairlines
     pub const BORDER_SUBTLE: Color = Color::hex(0xE8E6E1); // #E8E6E1
+    pub const CONTROL_BORDER: Color = Color::hex(0x8A867E); // #8A867E — >= 3.1:1 interactive control rims
 
     // Text
     pub const TEXT_PRIMARY: Color = Color::hex(0x1C1B19); // #1C1B19
-    pub const TEXT_SECONDARY: Color = Color::hex(0x6B6862); // #6B6862 — 5.5:1 on white
-    pub const TEXT_TERTIARY: Color = Color::hex(0x9C9891); // #9C9891 — 3.5:1 on white
+    pub const TEXT_SECONDARY: Color = Color::hex(0x63605A); // #63605A — >= 5.0:1 even on SURFACE_3 hover
+    pub const TEXT_TERTIARY: Color = Color::hex(0x76726C); // #76726C — >= 4.1:1 on SURFACE_2
 
     // Accent (amber / golden light)
-    pub const ACCENT: Color = Color::hex(0xE2BA5A); // #E2BA5A — warm golden amber
+    pub const ACCENT: Color = Color::hex(0xE2BA5A); // #E2BA5A — warm golden amber fill
     pub const ACCENT_HOVER: Color = Color::hex(0xD4AD4F); // #D4AD4F
     pub const ACCENT_PRESSED: Color = Color::hex(0xC59F45); // #C59F45
-    pub const ACCENT_SUBTLE: Color = Color::hex(0xFEFBF5); // #FEFBF5
+    pub const ACCENT_SUBTLE: Color = Color::hex(0xF3E2B5); // #F3E2B5 — distinct warm selection tint
     pub const ACCENT_TEXT: Color = Color::hex(0x1C1B19); // #1C1B19 — dark text for AA contrast on amber
+    pub const ACCENT_SHORTCUT: Color = Color::hex(0x3B3219); // #3B3219 — >= 6.8:1 shortcut ink on amber
+    pub const ACCENT_UI: Color = Color::hex(0x9C7100); // #9C7100 — >= 3.5:1 non-text UI amber on light surfaces
 
-    // Semantic
-    pub const DANGER: Color = Color::hex(0xC4442D); // #C4442D
+    // Semantic (all >= 4.5:1 on light surfaces and CVD-safe)
+    pub const DANGER: Color = Color::hex(0xB93B25); // #B93B25
     pub const DANGER_SUBTLE: Color = Color::hex(0xFEF8F7); // #FEF8F7
     pub const SUCCESS: Color = Color::hex(0x3D7C3F); // #3D7C3F
     pub const SUCCESS_SUBTLE: Color = Color::hex(0xF7FBF7); // #F7FBF7
-    pub const WARNING: Color = Color::hex(0xB8860B); // #B8860B
+    pub const WARNING: Color = Color::hex(0x8E6400); // #8E6400 — >= 5.1:1 on light & warning tint
     pub const WARNING_SUBTLE: Color = Color::hex(0xFEFBF3); // #FEFBF3
 
-    // Focus
-    pub const FOCUS_RING: Color = Color::hex(0xE2BA5A).with_alpha(0.5);
+    // Focus (>= 3.6:1 on SURFACE_2, >= 4.1:1 on SURFACE_1)
+    pub const FOCUS_RING: Color = Color::hex(0x835D00).with_alpha(0.90);
 
-    // Selection
-    pub const SELECTION: Color = Color::hex(0xE2BA5A).with_alpha(0.2);
+    // Selection (distinct warm highlight on SURFACE_2 with 12.4:1 primary text contrast)
+    pub const SELECTION: Color = Color::hex(0xE2BA5A).with_alpha(0.45);
 
     // Overlays
     pub const HOVER_OVERLAY: Color = Color::hex(0x000000).with_alpha(0.04);
@@ -82,6 +143,7 @@ pub mod light {
     // Disabled
     pub const DISABLED_BG: Color = Color::hex(0xF0EEEA); // #F0EEEA
     pub const DISABLED_TEXT: Color = Color::hex(0xB5B1AA); // #B5B1AA
+    pub const TOGGLE_OFF: Color = Color::hex(0x8A867E); // #8A867E — >= 3.6:1 against white knob
 }
 
 // =============================================================================
@@ -108,18 +170,21 @@ pub mod dark {
     // Borders
     pub const BORDER: Color = Color::hex(0x504D47); // #504D47
     pub const BORDER_SUBTLE: Color = Color::hex(0x3D3B36); // #3D3B36
+    pub const CONTROL_BORDER: Color = Color::hex(0x8A867E); // #8A867E — >= 3.1:1 interactive control rims
 
     // Text (warm off-white, pulled back from pure white for comfort)
     pub const TEXT_PRIMARY: Color = Color::hex(0xEDECE9); // #EDECE9
-    pub const TEXT_SECONDARY: Color = Color::hex(0xB0AEA8); // #B0AEA8
-    pub const TEXT_TERTIARY: Color = Color::hex(0x837F78); // #837F78
+    pub const TEXT_SECONDARY: Color = Color::hex(0xB8B6B0); // #B8B6B0 — >= 4.7:1 even on SURFACE_3 hover
+    pub const TEXT_TERTIARY: Color = Color::hex(0x8C8881); // #8C8881 — >= 3.1:1 on SURFACE_2
 
     // Accent (warmer/brighter amber for dark backgrounds)
     pub const ACCENT: Color = Color::hex(0xF1CF88); // #F1CF88
     pub const ACCENT_HOVER: Color = Color::hex(0xF6DBA0); // #F6DBA0
     pub const ACCENT_PRESSED: Color = Color::hex(0xE5C47A); // #E5C47A
-    pub const ACCENT_SUBTLE: Color = Color::hex(0x3D3828); // #3D3828 — amber-tinted dark surface
+    pub const ACCENT_SUBTLE: Color = Color::hex(0x4F452B); // #4F452B — distinct amber-tinted dark surface
     pub const ACCENT_TEXT: Color = Color::hex(0x171613); // #171613 — dark for contrast on light amber
+    pub const ACCENT_SHORTCUT: Color = Color::hex(0x2E2714); // #2E2714 — >= 9.5:1 shortcut ink on amber
+    pub const ACCENT_UI: Color = Color::hex(0xF1CF88); // #F1CF88 — >= 5.6:1 on dark surfaces
 
     // Semantic
     pub const DANGER: Color = Color::hex(0xF1A18C); // #F1A18C
@@ -132,8 +197,8 @@ pub mod dark {
     // Focus
     pub const FOCUS_RING: Color = Color::hex(0xF1CF88).with_alpha(0.5);
 
-    // Selection
-    pub const SELECTION: Color = Color::hex(0xF1CF88).with_alpha(0.25);
+    // Selection (keeps TEXT_PRIMARY >= 4.9:1 on composited SURFACE_2)
+    pub const SELECTION: Color = Color::hex(0xF1CF88).with_alpha(0.14);
 
     // Overlays
     pub const HOVER_OVERLAY: Color = Color::hex(0xFFFFFF).with_alpha(0.07);
@@ -142,6 +207,7 @@ pub mod dark {
     // Disabled
     pub const DISABLED_BG: Color = Color::hex(0x353330); // #353330
     pub const DISABLED_TEXT: Color = Color::hex(0x6B6862); // #6B6862
+    pub const TOGGLE_OFF: Color = Color::hex(0x504D47); // #504D47 — >= 8.4:1 against white knob
 }
 
 // =============================================================================
@@ -163,49 +229,53 @@ pub mod trueblack {
     // Canvas — pure black, OLED pixels off
     pub const CANVAS: Color = Color::hex(0x000000); // #000000
 
-    // Chrome surfaces — visible steps above black
+    // Chrome surfaces — deep OLED steps above pure black
     pub const SURFACE_0: Color = Color::hex(0x000000); // #000000 — same as canvas
-    pub const SURFACE_1: Color = Color::hex(0x4F4D47); // #4F4D47 — panels
-    pub const SURFACE_2: Color = Color::hex(0x5D5C56); // #5D5C56 — input wells
-    pub const SURFACE_3: Color = Color::hex(0x6A6963); // #6A6963 — hover
+    pub const SURFACE_1: Color = Color::hex(0x161513); // #161513 — panels
+    pub const SURFACE_2: Color = Color::hex(0x22201D); // #22201D — input wells
+    pub const SURFACE_3: Color = Color::hex(0x2E2C28); // #2E2C28 — hover
 
-    // Borders — brighter than dark mode (primary separation on black)
-    pub const BORDER: Color = Color::hex(0x908D86); // #908D86 — stronger
-    pub const BORDER_SUBTLE: Color = Color::hex(0x7A7872); // #7A7872
+    // Borders — visible separation on OLED where shadows are disabled
+    pub const BORDER: Color = Color::hex(0x6E6C66); // #6E6C66 — >= 3.0:1 on SURFACE_2
+    pub const BORDER_SUBTLE: Color = Color::hex(0x3E3C37); // #3E3C37
+    pub const CONTROL_BORDER: Color = Color::hex(0x6E6C66); // #6E6C66
 
     // Text — dimmer than dark mode to reduce harsh contrast on pure black
     pub const TEXT_PRIMARY: Color = Color::hex(0xECEBEA); // #ECEBEA
     pub const TEXT_SECONDARY: Color = Color::hex(0xC1BFBB); // #C1BFBB
-    pub const TEXT_TERTIARY: Color = Color::hex(0xA4A29E); // #A4A29E
+    pub const TEXT_TERTIARY: Color = Color::hex(0x9A9894); // #9A9894
 
     // Accent — same amber family, slightly less saturated for OLED
     pub const ACCENT: Color = Color::hex(0xECCB88); // #ECCB88
     pub const ACCENT_HOVER: Color = Color::hex(0xF1D69C); // #F1D69C
     pub const ACCENT_PRESSED: Color = Color::hex(0xDFC07A); // #DFC07A
-    pub const ACCENT_SUBTLE: Color = Color::hex(0x5F5842); // #5F5842
+    pub const ACCENT_SUBTLE: Color = Color::hex(0x3D3520); // #3D3520
     pub const ACCENT_TEXT: Color = Color::hex(0x000000); // #000000
+    pub const ACCENT_SHORTCUT: Color = Color::hex(0x292210); // #292210
+    pub const ACCENT_UI: Color = Color::hex(0xECCB88); // #ECCB88
 
     // Semantic
     pub const DANGER: Color = Color::hex(0xEC9E89); // #EC9E89
-    pub const DANGER_SUBTLE: Color = Color::hex(0x665149); // #665149
+    pub const DANGER_SUBTLE: Color = Color::hex(0x38211C); // #38211C
     pub const SUCCESS: Color = Color::hex(0x9ECB9F); // #9ECB9F
-    pub const SUCCESS_SUBTLE: Color = Color::hex(0x4B664B); // #4B664B
+    pub const SUCCESS_SUBTLE: Color = Color::hex(0x1D331E); // #1D331E
     pub const WARNING: Color = Color::hex(0xE6CB53); // #E6CB53
-    pub const WARNING_SUBTLE: Color = Color::hex(0x5F583D); // #5F583D
+    pub const WARNING_SUBTLE: Color = Color::hex(0x382E14); // #382E14
 
     // Focus
-    pub const FOCUS_RING: Color = Color::hex(0xECCB88).with_alpha(0.5);
+    pub const FOCUS_RING: Color = Color::hex(0xECCB88).with_alpha(0.75);
 
-    // Selection
-    pub const SELECTION: Color = Color::hex(0xECCB88).with_alpha(0.2);
+    // Selection (keeps TEXT_PRIMARY >= 5.8:1 on composited SURFACE_2)
+    pub const SELECTION: Color = Color::hex(0xECCB88).with_alpha(0.14);
 
     // Overlays
     pub const HOVER_OVERLAY: Color = Color::hex(0xFFFFFF).with_alpha(0.05);
     pub const PRESS_OVERLAY: Color = Color::hex(0xFFFFFF).with_alpha(0.08);
 
     // Disabled
-    pub const DISABLED_BG: Color = Color::hex(0x56554F); // #56554F
-    pub const DISABLED_TEXT: Color = Color::hex(0xA4A29E); // #A4A29E
+    pub const DISABLED_BG: Color = Color::hex(0x1E1D1A); // #1E1D1A
+    pub const DISABLED_TEXT: Color = Color::hex(0x7A7873); // #7A7873
+    pub const TOGGLE_OFF: Color = Color::hex(0x4A4842); // #4A4842 — >= 9.1:1 against white knob
 }
 
 // =============================================================================
@@ -226,18 +296,19 @@ pub mod trueblack {
 pub mod highcontrast {
     use lumina::Color;
 
-    // Canvas — near-black
-    pub const CANVAS: Color = Color::hex(0x272727); // #272727
+    // Canvas — pure black for maximum AAA legibility
+    pub const CANVAS: Color = Color::hex(0x000000); // #000000
 
-    // Surfaces — clear dark steps, neutral gray
-    pub const SURFACE_0: Color = Color::hex(0x272727); // #272727
-    pub const SURFACE_1: Color = Color::hex(0x5A5A5A); // #5A5A5A
-    pub const SURFACE_2: Color = Color::hex(0x717171); // #717171
-    pub const SURFACE_3: Color = Color::hex(0x838383); // #838383
+    // Surfaces — true near-black neutral steps so every text level clears AAA (7:1+)
+    pub const SURFACE_0: Color = Color::hex(0x000000); // #000000
+    pub const SURFACE_1: Color = Color::hex(0x141414); // #141414
+    pub const SURFACE_2: Color = Color::hex(0x222222); // #222222
+    pub const SURFACE_3: Color = Color::hex(0x303030); // #303030
 
-    // Borders — bright, strong visual separation
+    // Borders — bright, strong visual separation (>= 8.8:1 on SURFACE_2)
     pub const BORDER: Color = Color::hex(0xC1C1C1); // #C1C1C1
-    pub const BORDER_SUBTLE: Color = Color::hex(0xAAAAAA); // #AAAAAA
+    pub const BORDER_SUBTLE: Color = Color::hex(0x9E9E9E); // #9E9E9E
+    pub const CONTROL_BORDER: Color = Color::hex(0xC1C1C1); // #C1C1C1
 
     // Text — maximum contrast, pure white primary
     pub const TEXT_PRIMARY: Color = Color::WHITE; // #FFFFFF
@@ -248,30 +319,33 @@ pub mod highcontrast {
     pub const ACCENT: Color = Color::hex(0xFFD863); // #FFD863
     pub const ACCENT_HOVER: Color = Color::hex(0xFFE189); // #FFE189
     pub const ACCENT_PRESSED: Color = Color::hex(0xF1C647); // #F1C647
-    pub const ACCENT_SUBTLE: Color = Color::hex(0x716347); // #716347
+    pub const ACCENT_SUBTLE: Color = Color::hex(0x3B321A); // #3B321A — >= 12.2:1 with white text
     pub const ACCENT_TEXT: Color = Color::hex(0x000000); // #000000
+    pub const ACCENT_SHORTCUT: Color = Color::hex(0x000000); // #000000 — 15.25:1 on amber
+    pub const ACCENT_UI: Color = Color::hex(0xFFD863); // #FFD863
 
-    // Semantic — color-blind safe: blue replaces green for success
+    // Semantic — color-blind safe: blue replaces green for success (all >= 9.2:1 on SURFACE_1)
     pub const DANGER: Color = Color::hex(0xFF9C9C); // #FF9C9C
-    pub const DANGER_SUBTLE: Color = Color::hex(0x7C4949); // #7C4949
+    pub const DANGER_SUBTLE: Color = Color::hex(0x421818); // #421818
     pub const SUCCESS: Color = Color::hex(0x8DD5FF); // #8DD5FF — blue, safe for color blindness
-    pub const SUCCESS_SUBTLE: Color = Color::hex(0x385A7C); // #385A7C
+    pub const SUCCESS_SUBTLE: Color = Color::hex(0x142B42); // #142B42
     pub const WARNING: Color = Color::hex(0xFFED00); // #FFED00
-    pub const WARNING_SUBTLE: Color = Color::hex(0x7C7400); // #7C7400
+    pub const WARNING_SUBTLE: Color = Color::hex(0x3D3600); // #3D3600
 
-    // Focus — high opacity for maximum visibility
-    pub const FOCUS_RING: Color = Color::hex(0xFFD863).with_alpha(0.7);
+    // Focus — full opacity for maximum AAA visibility (>= 11.5:1 on SURFACE_2)
+    pub const FOCUS_RING: Color = Color::hex(0xFFD863);
 
-    // Selection
-    pub const SELECTION: Color = Color::hex(0xFFD863).with_alpha(0.3);
+    // Selection — solid high-contrast amber-tinted dark fill (12.2:1 with white text)
+    pub const SELECTION: Color = Color::hex(0x3B321A);
 
     // Overlays — more pronounced
     pub const HOVER_OVERLAY: Color = Color::hex(0xFFFFFF).with_alpha(0.10);
     pub const PRESS_OVERLAY: Color = Color::hex(0xFFFFFF).with_alpha(0.15);
 
     // Disabled — still readable
-    pub const DISABLED_BG: Color = Color::hex(0x5A5A5A); // #5A5A5A
-    pub const DISABLED_TEXT: Color = Color::hex(0xAAAAAA); // #AAAAAA
+    pub const DISABLED_BG: Color = Color::hex(0x222222); // #222222
+    pub const DISABLED_TEXT: Color = Color::hex(0xA8A8A8); // #A8A8A8
+    pub const TOGGLE_OFF: Color = Color::hex(0x3A3A3A); // #3A3A3A — >= 11.3:1 against white knob
 }
 
 // =============================================================================
@@ -801,6 +875,8 @@ impl StudioTheme {
             accent_pressed,
             accent_subtle,
             accent_text,
+            accent_shortcut,
+            accent_ui,
             focus_ring,
             selection,
         ) = if let Some(c) = custom_accent {
@@ -819,23 +895,45 @@ impl StudioTheme {
             };
             let pressed = mix(c, Color::BLACK, 0.16);
             let surface = pal!(SURFACE_1);
-            let subtle = mix(surface, c, if is_dark { 0.22 } else { 0.14 });
-            // Relative luminance in linear RGB for accessible text contrast.
-            let lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
-            let text = if lum > 0.35 {
-                Color::hex(0x171613)
-            } else {
+            let surface_2 = pal!(SURFACE_2);
+            let subtle = mix(surface, c, if is_dark { 0.22 } else { 0.26 });
+            let dark_ink = Color::hex(0x171613);
+            let text = if contrast_ratio(dark_ink, c) >= 4.5
+                && contrast_ratio(dark_ink, c) >= contrast_ratio(Color::WHITE, c)
+            {
+                dark_ink
+            } else if contrast_ratio(Color::WHITE, c) >= 4.5 {
                 Color::WHITE
-            };
-            let ring_alpha = if scheme == Scheme::HighContrast {
-                0.7
             } else {
-                0.5
+                // Pure black guarantees >= sqrt(21) ≈ 4.58:1 whenever white < 4.5:1.
+                Color::BLACK
             };
-            let sel_alpha = match scheme {
-                Scheme::HighContrast => 0.30,
-                Scheme::Dark => 0.25,
-                Scheme::Light | Scheme::TrueBlack => 0.20,
+            let shortcut_ink = accessible_ink(
+                text,
+                c,
+                if scheme == Scheme::HighContrast {
+                    7.0
+                } else {
+                    4.5
+                },
+            );
+            let ui_target = if scheme == Scheme::HighContrast {
+                4.5
+            } else {
+                3.0
+            };
+            let ui_accent = accessible_ink(c, surface_2, ui_target);
+            let ring = if scheme == Scheme::HighContrast {
+                ui_accent
+            } else {
+                derive_focus_ring(c, surface_2)
+            };
+            let sel = if scheme == Scheme::HighContrast {
+                mix(surface_2, c, 0.12)
+            } else if is_dark {
+                c.with_alpha(0.14)
+            } else {
+                c.with_alpha(0.35)
             };
             (
                 c,
@@ -843,8 +941,10 @@ impl StudioTheme {
                 pressed,
                 subtle,
                 text,
-                c.with_alpha(ring_alpha),
-                c.with_alpha(sel_alpha),
+                shortcut_ink,
+                ui_accent,
+                ring,
+                sel,
             )
         } else {
             (
@@ -853,6 +953,8 @@ impl StudioTheme {
                 pal!(ACCENT_PRESSED),
                 pal!(ACCENT_SUBTLE),
                 pal!(ACCENT_TEXT),
+                pal!(ACCENT_SHORTCUT),
+                pal!(ACCENT_UI),
                 pal!(FOCUS_RING),
                 pal!(SELECTION),
             )
@@ -1013,12 +1115,12 @@ impl StudioTheme {
                 corner_radius: 4.0,
                 border_width: 1.0,
                 background: Some(pal!(SURFACE_2)),
-                border_color: Some(pal!(BORDER)),
-                focus_border_color: Some(accent),
+                border_color: Some(pal!(CONTROL_BORDER)),
+                focus_border_color: Some(accent_ui),
                 text_color: Some(pal!(TEXT_PRIMARY)),
                 placeholder_color: Some(pal!(TEXT_TERTIARY)),
                 selection_color: Some(selection),
-                cursor_color: Some(accent),
+                cursor_color: Some(accent_ui),
                 cursor_width: 1.5,
                 cursor_blink_ms: 530,
                 text: TextTier::Control,
@@ -1034,7 +1136,7 @@ impl StudioTheme {
                 border_width: m.checkbox_border,
                 label_gap: m.checkbox_gap,
                 unchecked_background: Some(pal!(SURFACE_2)),
-                unchecked_border: Some(pal!(BORDER)),
+                unchecked_border: Some(pal!(CONTROL_BORDER)),
                 checked_background: Some(accent),
                 check_color: Some(accent_text),
                 hover_background: Some(pal!(HOVER_OVERLAY)),
@@ -1047,7 +1149,7 @@ impl StudioTheme {
                 track_height: m.track_height,
                 track_radius: m.track_height / 2.0,
                 track_background: Some(pal!(BORDER)),
-                track_fill: Some(accent),
+                track_fill: Some(accent_ui),
                 thumb: InteractionStates {
                     idle: ThumbVisuals {
                         size: m.thumb_size,
@@ -1057,11 +1159,11 @@ impl StudioTheme {
                             Scheme::TrueBlack => trueblack::TEXT_PRIMARY,
                             Scheme::HighContrast => highcontrast::TEXT_PRIMARY,
                         },
-                        border_width: if is_dark { 0.0 } else { 0.5 },
+                        border_width: if is_dark { 0.0 } else { 1.5 },
                         border_color: if is_dark {
                             Color::TRANSPARENT
                         } else {
-                            light::BORDER
+                            light::CONTROL_BORDER
                         },
                         shadow_softness: if matches!(
                             scheme,
@@ -1120,6 +1222,7 @@ impl StudioTheme {
                     }),
                     focused: None,
                 },
+                ..Default::default()
             },
 
             label: LabelTheme {
@@ -1158,6 +1261,7 @@ impl StudioTheme {
             // the menu (above) and the field trigger.
             select: SelectTheme {
                 trigger_min_width: m.menu_min_width,
+                ..Default::default()
             },
 
             scroll_view: ScrollViewTheme {
@@ -1165,15 +1269,15 @@ impl StudioTheme {
                 min_thumb_height: m.scroll_min_thumb,
                 scrollbar_radius: m.scrollbar_width / 2.0,
                 track_color: Some(Color::TRANSPARENT),
-                thumb_color: Some(if is_dark {
-                    Color::hex(0xFFFFFF).with_alpha(0.15)
-                } else {
-                    Color::hex(0x000000).with_alpha(0.2)
+                thumb_color: Some(match scheme {
+                    Scheme::Light => Color::hex(0x000000).with_alpha(0.72),
+                    Scheme::Dark | Scheme::TrueBlack => Color::hex(0xFFFFFF).with_alpha(0.20),
+                    Scheme::HighContrast => Color::hex(0xFFFFFF).with_alpha(0.35),
                 }),
-                thumb_hover_color: Some(if is_dark {
-                    Color::hex(0xFFFFFF).with_alpha(0.25)
-                } else {
-                    Color::hex(0x000000).with_alpha(0.35)
+                thumb_hover_color: Some(match scheme {
+                    Scheme::Light => Color::hex(0x000000).with_alpha(0.84),
+                    Scheme::Dark | Scheme::TrueBlack => Color::hex(0xFFFFFF).with_alpha(0.35),
+                    Scheme::HighContrast => Color::hex(0xFFFFFF).with_alpha(0.55),
                 }),
                 track_gloss: None,
                 thumb_gloss: None,
@@ -1187,7 +1291,7 @@ impl StudioTheme {
                 padding_horizontal: m.tab_padding_h,
                 gap: 0.0,
                 indicator_height: m.tab_indicator,
-                indicator_color: Some(accent),
+                indicator_color: Some(accent_ui),
                 active_text: Some(pal!(TEXT_PRIMARY)),
                 inactive_text: Some(pal!(TEXT_SECONDARY)),
                 hover_background: Some(pal!(SURFACE_3)),
@@ -1202,6 +1306,7 @@ impl StudioTheme {
                 active_border: None,
                 tab_corner_radii: [0.0; 4],
                 text: TextTier::Control,
+                ..Default::default()
             },
 
             toast: ToastTheme {
@@ -1267,7 +1372,7 @@ impl StudioTheme {
 
                 shortcut_color: Some(pal!(TEXT_TERTIARY)),
                 hover_shortcut_color: Some(pal!(TEXT_SECONDARY)),
-                selected_shortcut_color: Some(accent_text.with_alpha(0.7)),
+                selected_shortcut_color: Some(accent_shortcut),
 
                 chevron_color: Some(pal!(TEXT_TERTIARY)),
                 hover_chevron_color: Some(pal!(TEXT_SECONDARY)),
@@ -1304,15 +1409,16 @@ impl StudioTheme {
             toggle: ToggleTheme {
                 on_color: Some(accent),
                 on_hover_color: Some(accent_hover),
-                off_color: Some(pal!(BORDER)),
+                off_color: Some(pal!(TOGGLE_OFF)),
                 knob_color: Some(Color::WHITE),
+                on_knob_color: Some(accent_text),
                 ..ToggleTheme::default()
             },
 
             radio: RadioTheme {
-                unchecked_border: Some(pal!(BORDER)),
-                checked_border: Some(accent),
-                dot_color: Some(accent),
+                unchecked_border: Some(pal!(CONTROL_BORDER)),
+                checked_border: Some(accent_ui),
+                dot_color: Some(accent_ui),
                 hover_color: Some(pal!(HOVER_OVERLAY)),
                 text: TextTier::Control,
                 ..RadioTheme::default()
@@ -1320,14 +1426,14 @@ impl StudioTheme {
 
             progress: ProgressTheme {
                 track_color: Some(pal!(SURFACE_3)),
-                fill_color: Some(accent),
-                spinner_color: Some(accent),
+                fill_color: Some(accent_ui),
+                spinner_color: Some(accent_ui),
                 ..ProgressTheme::default()
             },
 
             split_view: SplitViewTheme {
                 divider_color: Some(pal!(BORDER)),
-                divider_hover_color: Some(accent),
+                divider_hover_color: Some(accent_ui),
                 handle_color: Some(pal!(TEXT_TERTIARY)),
                 ..SplitViewTheme::default()
             },
@@ -2246,6 +2352,175 @@ mod tests {
                 Some(t.colors().text_secondary),
                 "Ghost button text uses secondary ink for {scheme:?}"
             );
+        }
+    }
+
+    #[test]
+    fn studio_schemes_meet_wcag_contrast_audit() {
+        for &scheme in &ALL_SCHEMES {
+            let t = StudioTheme::from_scheme(scheme, SizePreset::Compact);
+            let tc = t.colors();
+            let is_hc = scheme == Scheme::HighContrast;
+            let text_min = if is_hc { 7.0 } else { 4.5 };
+            let ui_min = if is_hc { 4.5 } else { 3.0 };
+            let tertiary_min = if is_hc { 7.0 } else { 3.0 };
+
+            let s0 = tc.background;
+            let s1 = tc.surface;
+            let s2 = t.text_input().background.expect("input bg");
+            let s3 = t.list().hover_background.expect("hover bg");
+
+            // Text on every chrome surface (including hover).
+            for (label, bg) in [("S0", s0), ("S1", s1), ("S2", s2), ("S3", s3)] {
+                let r1 = contrast_ratio(tc.text, bg);
+                assert!(
+                    r1 >= text_min,
+                    "{scheme:?}: text on {label} = {r1:.2} < {text_min}"
+                );
+                let r2 = contrast_ratio(tc.text_secondary, bg);
+                assert!(
+                    r2 >= text_min,
+                    "{scheme:?}: text_secondary on {label} = {r2:.2} < {text_min}"
+                );
+            }
+            for (label, bg) in [("S1", s1), ("S2", s2)] {
+                let r3 = contrast_ratio(tc.text_tertiary, bg);
+                assert!(
+                    r3 >= tertiary_min,
+                    "{scheme:?}: text_tertiary on {label} = {r3:.2} < {tertiary_min}"
+                );
+            }
+
+            // Semantic text on panel surface.
+            for (label, fg) in [
+                ("error", tc.error),
+                ("success", tc.success),
+                ("warning", tc.warning),
+            ] {
+                let r = contrast_ratio(fg, s1);
+                assert!(
+                    r >= text_min,
+                    "{scheme:?}: {label} on S1 = {r:.2} < {text_min}"
+                );
+            }
+
+            // Primary button, menu selection, and selected shortcut ink.
+            let btn_bg = t.button().primary_background.expect("primary_bg");
+            let btn_fg = t.button().primary_text.expect("primary_text");
+            assert!(
+                contrast_ratio(btn_fg, btn_bg) >= text_min,
+                "{scheme:?}: button ink"
+            );
+            let menu_sel_bg = t.menu().selected_background.expect("menu sel bg");
+            let menu_sel_sc = t.menu().selected_shortcut_color.expect("menu sel sc");
+            assert!(
+                contrast_ratio(menu_sel_sc, menu_sel_bg) >= text_min,
+                "{scheme:?}: menu selected shortcut"
+            );
+
+            // List selection: both readable text AND visible separation from panel surface.
+            let list_sel_bg = t.list().selected_background.expect("list sel bg");
+            let list_sel_fg = t.list().selected_text.expect("list sel fg");
+            assert!(
+                contrast_ratio(list_sel_fg, list_sel_bg) >= text_min,
+                "{scheme:?}: list selected text"
+            );
+            assert!(
+                contrast_ratio(list_sel_bg, s1) >= 1.20,
+                "{scheme:?}: list selected bg vs S1 = {:.2} < 1.20",
+                contrast_ratio(list_sel_bg, s1)
+            );
+
+            // Text input selection keeps primary text readable and visible.
+            let input_sel = composite_over(tc.selection, s2);
+            assert!(
+                contrast_ratio(tc.text, input_sel) >= text_min,
+                "{scheme:?}: text on input selection = {:.2}",
+                contrast_ratio(tc.text, input_sel)
+            );
+
+            // Focus ring & interactive control rims (WCAG 1.4.11).
+            for (label, bg) in [("S0", s0), ("S1", s1), ("S2", s2)] {
+                let r = contrast_ratio(t.focus_ring().color, bg);
+                assert!(
+                    r >= ui_min,
+                    "{scheme:?}: focus_ring on {label} = {r:.2} < {ui_min}"
+                );
+            }
+            let input_border = t.text_input().border_color.expect("input border");
+            assert!(
+                contrast_ratio(input_border, s2) >= ui_min,
+                "{scheme:?}: input border on S2 = {:.2}",
+                contrast_ratio(input_border, s2)
+            );
+
+            // Toggle knob contrast in BOTH off and on states.
+            let tg = t.toggle();
+            let off_bg = tg.off_color.expect("toggle off");
+            let off_knob = tg.knob_color.expect("toggle knob");
+            let on_bg = tg.on_color.expect("toggle on");
+            let on_knob = tg.on_knob_color.unwrap_or(off_knob);
+            assert!(
+                contrast_ratio(off_knob, off_bg) >= ui_min,
+                "{scheme:?}: toggle off knob = {:.2}",
+                contrast_ratio(off_knob, off_bg)
+            );
+            assert!(
+                contrast_ratio(on_knob, on_bg) >= ui_min,
+                "{scheme:?}: toggle on knob = {:.2}",
+                contrast_ratio(on_knob, on_bg)
+            );
+
+            // Accent chrome helpers guarantee AA across all schemes.
+            let (pill_bg, pill_fg) = accent_pill(tc.primary, s1, 0.14);
+            let pill_eff = composite_over(pill_bg, s1);
+            assert!(
+                contrast_ratio(pill_fg, pill_eff) >= 4.49,
+                "{scheme:?}: accent_pill text = {:.2}",
+                contrast_ratio(pill_fg, pill_eff)
+            );
+            assert!(
+                contrast_ratio(pill_eff, s1) >= 1.15,
+                "{scheme:?}: accent_pill visibility = {:.2}",
+                contrast_ratio(pill_eff, s1)
+            );
+            let (row_bg, row_fg, row_bar) = selected_row_colors(&t);
+            let row_eff = composite_over(row_bg, s1);
+            assert!(
+                contrast_ratio(row_fg, row_eff) >= 4.49,
+                "{scheme:?}: selected_row fg"
+            );
+            assert!(
+                contrast_ratio(row_bar, row_eff) >= 2.99,
+                "{scheme:?}: selected_row bar"
+            );
+        }
+    }
+
+    #[test]
+    fn custom_accent_derivation_maintains_button_and_focus_contrast() {
+        for &scheme in &ALL_SCHEMES {
+            for &hex in &[0x0A84FF_u32, 0x22C55E, 0xE2BA5A, 0xEC4899, 0x6366F1] {
+                let t = StudioTheme::from_scheme_with_accent(
+                    scheme,
+                    SizePreset::Compact,
+                    Some(Color::hex(hex)),
+                );
+                let btn_bg = t.button().primary_background.expect("primary_bg");
+                let btn_fg = t.button().primary_text.expect("primary_text");
+                assert!(
+                    contrast_ratio(btn_fg, btn_bg) >= 4.5,
+                    "{scheme:?} custom #{hex:06X}: button ink {:.2} < 4.5",
+                    contrast_ratio(btn_fg, btn_bg)
+                );
+                let s2 = t.text_input().background.expect("input bg");
+                let ring = t.focus_ring().color;
+                assert!(
+                    contrast_ratio(ring, s2) >= 3.0,
+                    "{scheme:?} custom #{hex:06X}: focus ring on S2 {:.2} < 3.0",
+                    contrast_ratio(ring, s2)
+                );
+            }
         }
     }
 }

@@ -269,23 +269,25 @@ fn draft_row(
     body: TextMetrics,
     small: TextMetrics,
 ) -> View {
+    let (sel_bg, sel_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.14);
+    let (sel_hover_bg, _) = crate::theme::accent_pill(tc.primary, tc.surface, 0.18);
     let bg = if is_selected {
-        tc.primary.with_alpha(0.14)
+        sel_bg
     } else {
         Color::TRANSPARENT
     };
     let hover_bg = if is_selected {
-        tc.primary.with_alpha(0.18)
+        sel_hover_bg
     } else {
         tc.hover_overlay
     };
     let border = if is_selected {
-        tc.primary.with_alpha(0.45)
+        sel_fg.with_alpha(0.55)
     } else {
         Color::TRANSPARENT
     };
 
-    let title_color = if is_selected { tc.primary } else { tc.text };
+    let title_color = if is_selected { sel_fg } else { tc.text };
     let title = label(&entry.project_name)
         .typography(body)
         .color(title_color)

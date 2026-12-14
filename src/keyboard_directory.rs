@@ -713,10 +713,12 @@ fn shortcut_row(
                     .unwrap_or_else(|| "\u{2014}".to_string())
             };
 
+            let (cap_bg, cap_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.18);
+            let (cust_bg, cust_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.10);
             let (bg, border_col, text_col) = if is_capturing {
-                (tc.primary.with_alpha(0.18), tc.primary, tc.primary)
+                (cap_bg, cap_fg, cap_fg)
             } else if is_custom {
-                (tc.primary.with_alpha(0.10), tc.primary, tc.text)
+                (cust_bg, cust_fg, tc.text)
             } else {
                 (tc.surface.with_alpha(0.6), tc.border, tc.text)
             };

@@ -73,6 +73,7 @@ pub(super) fn build_screen_inspector(
             .build(),
     ];
     if screen.is_start {
+        let (start_bg, start_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.18);
         header_children.push(
             View::new()
                 .style(
@@ -82,12 +83,12 @@ pub(super) fn build_screen_inspector(
                         .padding_top(Space::Px(1.0))
                         .padding_bottom(Space::Px(1.0))
                         .corner_radius(Radius::Px(4.0))
-                        .background(tc.primary.with_alpha(0.18)),
+                        .background(start_bg),
                 )
                 .child(
                     label("Start")
                         .font_size((small.size - 1.0).max(9.0))
-                        .color(tc.primary)
+                        .color(start_fg)
                         .build(),
                 ),
         );
@@ -202,11 +203,12 @@ pub(super) fn build_screen_inspector(
     .build();
 
     // Active SizeClass badge row inside Artboard section
-    let class_color = match active_class {
+    let raw_class_color = match active_class {
         ResponsiveSizeClass::Compact => tc.warning,
         ResponsiveSizeClass::Regular => tc.primary,
         ResponsiveSizeClass::Expanded => tc.secondary,
     };
+    let (class_bg, class_fg) = crate::theme::accent_pill(raw_class_color, tc.surface, 0.16);
     let size_class_row = hstack(vec![
         label("Size Class")
             .typography(small)
@@ -218,7 +220,7 @@ pub(super) fn build_screen_inspector(
                 Style::new()
                     .padding_vh(Space::Px(1.0), Space::Px(6.0))
                     .corner_radius(Radius::Px(4.0))
-                    .background(class_color.with_alpha(0.16)),
+                    .background(class_bg),
             )
             .child(
                 label(format!(
@@ -227,7 +229,7 @@ pub(super) fn build_screen_inspector(
                     proj.breakpoints.range_label(active_class)
                 ))
                 .font_size((small.size - 1.0).max(9.0))
-                .color(class_color)
+                .color(class_fg)
                 .weight(FontWeight::SemiBold)
                 .build(),
             ),

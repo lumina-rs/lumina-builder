@@ -173,14 +173,15 @@ impl CanvasState {
         let stc = studio.colors();
         let small = studio.text_style(TextTier::Caption);
 
-        let badge_color = match size_class {
+        let raw_badge_color = match size_class {
             ResponsiveSizeClass::Compact => stc.warning,
             ResponsiveSizeClass::Regular => stc.primary,
             ResponsiveSizeClass::Expanded => stc.secondary,
         };
+        let (badge_bg, badge_fg) = crate::theme::accent_pill(raw_badge_color, stc.background, 0.16);
 
         let header_text_color = if is_active && multi {
-            stc.primary
+            crate::theme::accent_ink(stc.primary, stc.background)
         } else {
             stc.text_secondary
         };
@@ -195,12 +196,12 @@ impl CanvasState {
                 Style::new()
                     .padding_vh(Space::Px(1.0), Space::Px(5.0))
                     .corner_radius(Radius::Px(3.0))
-                    .background(badge_color.with_alpha(0.16)),
+                    .background(badge_bg),
             )
             .child(
                 label(size_class.label())
                     .font_size((small.size - 1.0).max(9.0))
-                    .color(badge_color)
+                    .color(badge_fg)
                     .weight(FontWeight::SemiBold)
                     .build(),
             );
