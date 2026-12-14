@@ -343,6 +343,10 @@ pub struct Project {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub materials: BTreeMap<String, MaterialDef>,
 
+    /// Custom project design tokens (spacing, radii, and opacity vocabulary, §3.1).
+    #[serde(default, skip_serializing_if = "super::ProjectTokens::is_empty")]
+    pub tokens: super::ProjectTokens,
+
     /// Default screen-to-screen transition animation for the app's
     /// `NavigationStack`. Per-binding `NavigateTo::transition` overrides take
     /// precedence.
@@ -559,6 +563,7 @@ impl Project {
             export: ExportSettings::default(),
             ship: ShipSettings::default(),
             materials: BTreeMap::new(),
+            tokens: super::ProjectTokens::default(),
             default_transition: NavTransitionKind::SlidePush,
             toast_reactions: BTreeMap::new(),
             confirmation_guards: BTreeMap::new(),

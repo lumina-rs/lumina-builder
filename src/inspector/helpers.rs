@@ -383,7 +383,15 @@ pub(super) fn widget_color_editor(
     let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
 
-    let color = value.as_ref().and_then(|c| c.to_color()).unwrap_or(default);
+    let proj_snap = doc.project.get_untracked();
+    let resolved_tokens = crate::tokens::ResolvedTokens::from_project(
+        &proj_snap,
+        crate::theme_editor::ThemePole::Light,
+    );
+    let color = value
+        .as_ref()
+        .and_then(|c| c.resolve(&resolved_tokens))
+        .unwrap_or(default);
     let key = format!("__widget_color_{label_text}__");
     let swatch_state = cache.borrow_mut().swatch_state(&key, color);
 

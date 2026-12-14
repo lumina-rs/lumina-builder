@@ -388,6 +388,7 @@ struct ResolvedProject {
     transitions: TransitionPlan,
     assets: Vec<ExportAssetEntry>,
     needs_tint_helper: bool,
+    token_consts: BTreeMap<String, (String, String)>,
 }
 
 /// Lowers every screen's widget tree, in project order. Fails on the first
@@ -626,6 +627,7 @@ fn resolve_screens(
     let placeholders = lowerer.has_placeholders();
     let assets = lowerer.assets().to_vec();
     let needs_tint_helper = lowerer.needs_tint_helper();
+    let token_consts = lowerer.token_consts().clone();
 
     Ok(ResolvedProject {
         screens,
@@ -642,6 +644,7 @@ fn resolve_screens(
         transitions,
         assets,
         needs_tint_helper,
+        token_consts,
     })
 }
 
@@ -890,7 +893,7 @@ const UI_HEADER_PLACEHOLDERS: &str = "\
 /// re-export, paired with the module they come from. The import list is built
 /// by looking for them in the emitted source, so it can never name something
 /// the bodies stopped using.
-const EXTRA_IMPORTS: [(&str, &str); 26] = [
+const EXTRA_IMPORTS: [(&str, &str); 27] = [
     ("lumina", "AdaptiveVibrancyConfig"),
     ("lumina", "AlignItems"),
     ("lumina", "BackdropConfig"),
@@ -916,6 +919,7 @@ const EXTRA_IMPORTS: [(&str, &str); 26] = [
     ("lumina", "Shortcut"),
     ("lumina", "SurfaceEffect"),
     ("lumina", "VibrancyBlendMode"),
+    ("lumina_ui::theme", "ShadowLevel"),
     ("lumina_ui::theme", "TextTier"),
 ];
 
@@ -961,6 +965,16 @@ fn extra_imports(body: &str) -> (String, String) {
 }
 
 const TINT_MATRIX_FN: &str = "\n/// Multiplicative tint colour filter blended by the tint alpha.\nfn tint_filter(color: Color) -> Filter {\n    let a = color.a.clamp(0.0, 1.0);\n    let r = 1.0 - a + color.r * a;\n    let g = 1.0 - a + color.g * a;\n    let b = 1.0 - a + color.b * a;\n    Filter::ColorMatrix(ColorMatrix {\n        matrix: [\n            [r, 0.0, 0.0, 0.0],\n            [0.0, g, 0.0, 0.0],\n            [0.0, 0.0, b, 0.0],\n            [0.0, 0.0, 0.0, 1.0],\n        ],\n        offset: [0.0; 4],\n    })\n}\n";
+
+fn emit_token_consts(out: &mut String, consts: &BTreeMap<String, (String, String)>) {
+    if consts.is_empty() {
+        return;
+    }
+    for (name, (ty, expr)) in consts {
+        let _ = writeln!(out, "const {name}: {ty} = {expr};");
+    }
+    out.push('\n');
+}
 
 fn emit_asset_consts(out: &mut String, assets: &[ExportAssetEntry]) {
     if assets.is_empty() {
@@ -1015,6 +1029,7 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
     out.push('\n');
 
     emit_asset_consts(&mut out, &resolved.assets);
+    emit_token_consts(&mut out, &resolved.token_consts);
 
     let screens = &resolved.screens;
     let route_screens: Vec<&ResolvedScreen> = screens.iter().filter(|s| s.is_route).collect();

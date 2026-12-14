@@ -664,6 +664,10 @@ impl Workspace {
                 let asset_sidebar = self.asset_sidebar.clone();
                 move || asset_sidebar.build()
             }),
+            LeftBottomTab::Tokens => component("token_inspector", {
+                let token_inspector = self.token_inspector.clone();
+                move || token_inspector.build()
+            }),
         };
 
         vstack(vec![divider().build(), tab_bar, divider().build(), body])
@@ -708,6 +712,7 @@ impl Workspace {
         let make_tab = |tab: LeftBottomTab, text: String, warn: bool| -> View {
             let is_active = active_tab == tab;
             let sig = self.left_bottom_tab.clone();
+            let clear_hl = self.token_inspector.store.highlighted_token.clone();
             let text_col = if is_active {
                 tc.text
             } else if warn {
@@ -724,6 +729,7 @@ impl Workspace {
                 LeftBottomTab::Widgets => "left-bottom-tab-widgets",
                 LeftBottomTab::Icons => "left-bottom-tab-icons",
                 LeftBottomTab::Assets => "left-bottom-tab-assets",
+                LeftBottomTab::Tokens => "left-bottom-tab-tokens",
             };
             View::new()
                 .key(key)
@@ -753,7 +759,12 @@ impl Workspace {
                         .build()
                         .with_style(|s| s.pointer_events(false)),
                 )
-                .on_click(move || sig.set(tab))
+                .on_click(move || {
+                    sig.set(tab);
+                    if tab != LeftBottomTab::Tokens {
+                        clear_hl.set(None);
+                    }
+                })
         };
 
         let assets_label = if broken_count > 0 {
@@ -766,6 +777,7 @@ impl Workspace {
             make_tab(LeftBottomTab::Widgets, "Widgets".to_string(), false),
             make_tab(LeftBottomTab::Icons, "Icons".to_string(), false),
             make_tab(LeftBottomTab::Assets, assets_label, broken_count > 0),
+            make_tab(LeftBottomTab::Tokens, "Tokens".to_string(), false),
         ])
         .gap(Space::Px(2.0))
         .align(AlignItems::Center)

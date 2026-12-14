@@ -39,6 +39,8 @@ mod shortcuts;
 mod theme;
 mod theme_editor;
 mod theme_view;
+mod token_inspector;
+mod tokens;
 mod tree_panel;
 mod undo;
 mod validation;

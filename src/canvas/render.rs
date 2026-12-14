@@ -59,8 +59,24 @@ impl CanvasState {
         let project_snapshot = self.project.get_untracked();
         let _ = self.assets_revision.get();
         let _ = self.custom_widgets_revision.get();
-        let preview_dark =
-            self.preview_pole.get_untracked() == crate::theme_editor::ThemePole::Dark;
+        let active_pole = self.preview_pole.get_untracked();
+        let preview_dark = active_pole == crate::theme_editor::ThemePole::Dark;
+        let sim = self.a11y_simulation.get_untracked();
+        let theme_transition = if sim.reduced_motion {
+            lumina::Transition::INSTANT
+        } else {
+            app_theme.motion_profile().transition()
+        };
+        let resolved_tokens = crate::tokens::ResolvedTokens::from_project_with_theme(
+            &project_snapshot,
+            app_theme,
+            active_pole,
+        );
+        let active_screen_idx = self.active_screen.get_untracked();
+        let highlighted_nodes: Option<HashSet<String>> = self.highlighted_token.get().map(|tok| {
+            let usages = crate::tokens::scan_token_usages(&project_snapshot);
+            usages.matching_nodes_on_screen(&tok, active_screen_idx)
+        });
         let error_preview_nodes = self.error_preview_nodes.get();
         let active_states = self.active_states.get();
         #[cfg(not(target_arch = "wasm32"))]
@@ -71,7 +87,7 @@ impl CanvasState {
             .sync_project(&project_snapshot, proj_dir.as_deref());
         let active_route_name = project_snapshot
             .screens
-            .get(self.active_screen.get_untracked())
+            .get(active_screen_idx)
             .and_then(|s| {
                 if s.is_shell {
                     project_snapshot.start_screen().map(|st| st.name.as_str())
@@ -81,12 +97,14 @@ impl CanvasState {
             });
         let ctx = RenderContext {
             theme: app_theme,
+            tokens: &resolved_tokens,
+            theme_transition,
             materials: &project_snapshot.materials,
             keyboard_shortcuts: &project_snapshot.keyboard_shortcuts,
             active_route_name,
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
             size_class,
-            font_scale: self.a11y_simulation.get_untracked().font_scale(),
+            font_scale: sim.font_scale(),
             error_preview: Some(&error_preview_nodes),
             assets: &self.assets,
             custom_widgets: Some(&self.custom_widgets),
@@ -167,6 +185,9 @@ impl CanvasState {
                     Some(&self.selection),
                 );
             }
+            let is_token_highlighted = highlighted_nodes
+                .as_ref()
+                .is_some_and(|set| set.contains(&current.node.id.0));
             let view = self.node_view_for_artboard(
                 current.node,
                 current.child_views,
@@ -174,6 +195,7 @@ impl CanvasState {
                 current.is_root,
                 artboard_idx,
                 is_active_artboard,
+                is_token_highlighted,
                 current.repeater_ctx,
             );
             if let Some(mut parent) = parents.pop() {
@@ -190,12 +212,19 @@ impl CanvasState {
     #[cfg(test)]
     pub(super) fn render_children(&self, node: &WidgetNode, app_theme: &dyn Theme) -> Vec<View> {
         let project_snapshot = self.project.get_untracked();
-        let preview_dark =
-            self.preview_pole.get_untracked() == crate::theme_editor::ThemePole::Dark;
+        let active_pole = self.preview_pole.get_untracked();
+        let preview_dark = active_pole == crate::theme_editor::ThemePole::Dark;
+        let resolved_tokens = crate::tokens::ResolvedTokens::from_project_with_theme(
+            &project_snapshot,
+            app_theme,
+            active_pole,
+        );
         #[cfg(not(target_arch = "wasm32"))]
         let proj_dir = self.project_dir();
         let ctx = RenderContext {
             theme: app_theme,
+            tokens: &resolved_tokens,
+            theme_transition: lumina::Transition::INSTANT,
             materials: &project_snapshot.materials,
             keyboard_shortcuts: &project_snapshot.keyboard_shortcuts,
             active_route_name: None,
@@ -235,28 +264,38 @@ impl CanvasState {
         is_root: bool,
         artboard_idx: usize,
         is_active_artboard: bool,
+        is_token_highlighted: bool,
         repeater_ctx: Option<RepeaterSampleCtx<'_>>,
     ) -> View {
-        let widget_view = build_node_widget(node, child_views, ctx, is_root, repeater_ctx);
+        let mut widget_view = build_node_widget(node, child_views, ctx, is_root, repeater_ctx);
+        if widget_view.get_key().is_none() {
+            widget_view = widget_view.key(format!("cvw-{artboard_idx}-{}", node.id.0));
+        }
+        widget_view = widget_view.style_transition(ctx.theme_transition);
         self.wrap_node_view_for_artboard(
             node,
             widget_view,
+            ctx.tokens,
             ctx.size_class,
             is_root,
             artboard_idx,
             is_active_artboard,
+            is_token_highlighted,
         )
     }
 
     #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
     fn wrap_node_view_for_artboard(
         &self,
         node: &WidgetNode,
         widget_view: View,
+        tokens: &crate::tokens::ResolvedTokens,
         size_class: ResponsiveSizeClass,
         is_root: bool,
         artboard_idx: usize,
         is_active_artboard: bool,
+        is_token_highlighted: bool,
     ) -> View {
         let id = node.id.0.clone();
         let eff_widget = node.effective_widget(size_class);
@@ -264,7 +303,12 @@ impl CanvasState {
         let is_container = eff_widget.is_container();
         let is_locked = node.locked;
 
-        let mut wrapper_style = wrapper_layout_style(&eff_widget, &eff_style, is_root);
+        let mut wrapper_style = wrapper_layout_style(&eff_widget, &eff_style, is_root, tokens);
+        if is_token_highlighted {
+            wrapper_style = wrapper_style
+                .outline(2.0, lumina::Color::hex(0xF59E0B))
+                .outline_offset(1.0);
+        }
         // Keep an unsized `Widget::Image` wrapper matched to the image's own
         // intrinsic width so a default `Stretch` `VStack` does not pull the
         // selection box wider than the image.
@@ -657,6 +701,8 @@ impl CanvasState {
 /// Shared project context needed while rendering canvas widgets.
 pub(super) struct RenderContext<'a> {
     pub(super) theme: &'a dyn Theme,
+    pub(super) tokens: &'a crate::tokens::ResolvedTokens,
+    pub(super) theme_transition: lumina::Transition,
     pub(super) materials: &'a BTreeMap<String, MaterialDef>,
     pub(super) keyboard_shortcuts: &'a [KeyboardShortcut],
     pub(super) active_route_name: Option<&'a str>,
@@ -713,8 +759,17 @@ pub(super) fn render_screen_with_theme_at_class(
         .screens
         .get(screen_idx)
         .or_else(|| project.screens.first());
+    let pole = if scheme == ColorScheme::Dark {
+        crate::theme_editor::ThemePole::Dark
+    } else {
+        crate::theme_editor::ThemePole::Light
+    };
+    let resolved_tokens =
+        crate::tokens::ResolvedTokens::from_project_with_theme(project, theme, pole);
     let ctx = RenderContext {
         theme,
+        tokens: &resolved_tokens,
+        theme_transition: lumina::Transition::INSTANT,
         materials: &project.materials,
         keyboard_shortcuts: &project.keyboard_shortcuts,
         active_route_name: screen.map(|s| s.name.as_str()),

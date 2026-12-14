@@ -107,7 +107,7 @@ fn build_preview_node(
     repeater_ctx: Option<RepeaterSampleCtx<'_>>,
 ) -> View {
     let widget_view = build_node_widget(node, child_views, ctx, false, repeater_ctx);
-    let wrapped = wrap_preview_node(node, widget_view, ctx.size_class);
+    let wrapped = wrap_preview_node(node, widget_view, ctx.size_class, ctx.tokens);
     if repeater_ctx.is_none() {
         wrapped.key(format!("preview-node-{}", node.id.0))
     } else {
@@ -120,10 +120,11 @@ fn wrap_preview_node(
     node: &WidgetNode,
     widget_view: View,
     size_class: ResponsiveSizeClass,
+    tokens: &crate::tokens::ResolvedTokens,
 ) -> View {
     let eff_widget = node.effective_widget(size_class);
     let eff_style = node.effective_style(size_class);
-    let mut style = wrapper_layout_style(&eff_widget, &eff_style, false);
+    let mut style = wrapper_layout_style(&eff_widget, &eff_style, false, tokens);
     style.inert = true;
     View::new().style(style).child(widget_view)
 }
@@ -167,7 +168,12 @@ pub(super) fn preview_copy_view(
 /// and intrinsic fill rules for `Spacer`/`Divider`/`Slider`/`ProgressBar`),
 /// a bare `View::new()` wrapper breaks `Spacer`, `width: 100%`, and `flex_grow`.
 #[inline(never)]
-pub(super) fn wrapper_layout_style(widget: &Widget, style: &NodeStyle, is_root: bool) -> Style {
+pub(super) fn wrapper_layout_style(
+    widget: &Widget,
+    style: &NodeStyle,
+    is_root: bool,
+    tokens: &crate::tokens::ResolvedTokens,
+) -> Style {
     let mut s = Style::new().gap(Space::Px(0.0));
     s.flex_direction = lumina::FlexDirection::Column;
     s.align_items = lumina::AlignItems::Stretch;
@@ -226,8 +232,7 @@ pub(super) fn wrapper_layout_style(widget: &Widget, style: &NodeStyle, is_root: 
     if let Some(mh) = style.max_height {
         s.max_height = mh;
     }
-    if let Some(ref m) = style.margin {
-        let [top, right, bottom, left] = m.to_array();
+    if let Some([top, right, bottom, left]) = tokens.effective_margin(style) {
         s = s.margin_edges(top, right, bottom, left);
     }
     if let Some(fg) = style.flex_grow {
@@ -273,7 +278,7 @@ fn render_shell_frame_node(
     let eff_style = node.effective_style(ctx.size_class);
 
     if matches!(eff_widget.as_ref(), Widget::RouteOutlet) {
-        let mut slot_style = wrapper_layout_style(&eff_widget, &eff_style, is_root);
+        let mut slot_style = wrapper_layout_style(&eff_widget, &eff_style, is_root, ctx.tokens);
         slot_style.flex_grow = eff_style.flex_grow.unwrap_or(1.0);
         slot_style.min_width = Dimension::Px(0.0);
         slot_style.min_height = Dimension::Px(0.0);
@@ -303,7 +308,7 @@ fn render_shell_frame_node(
         .map(|c| render_shell_frame_node(c, false, outlet_slot, ctx))
         .collect();
     let container_view = build_node_widget(node, child_views, ctx, is_root, None);
-    let wrapper_style = wrapper_layout_style(&eff_widget, &eff_style, is_root);
+    let wrapper_style = wrapper_layout_style(&eff_widget, &eff_style, is_root, ctx.tokens);
     View::new()
         .key(format!("shell-frame-{}", node.id.0))
         .style(wrapper_style)
@@ -346,9 +351,14 @@ pub(super) fn render_widget_with_validation(
         | Widget::SplitView { .. }
         | Widget::Panel { .. }
         | Widget::Toolbar
-        | Widget::StatusBar => {
-            render_layout_widget(widget, children, theme, resolved_material.as_ref())
-        }
+        | Widget::StatusBar => render_layout_widget(
+            widget,
+            style,
+            children,
+            theme,
+            ctx.tokens,
+            resolved_material.as_ref(),
+        ),
 
         Widget::Button { .. }
         | Widget::Checkbox { .. }
@@ -398,7 +408,7 @@ pub(super) fn render_widget_with_validation(
     } else {
         resolved_material
     };
-    let mut view = apply_node_style(view, style, apply_material);
+    let mut view = apply_node_style(view, style, apply_material, ctx.tokens);
     if is_active_route && !matches!(widget, Widget::Button { .. } | Widget::IconButton { .. }) {
         let active_bg = theme.colors().primary.with_alpha(0.14);
         view = view.with_style(move |s| s.background(active_bg));
@@ -423,22 +433,24 @@ pub(super) fn render_widget_with_validation(
 #[inline(never)]
 fn render_layout_widget(
     widget: &Widget,
+    style: &NodeStyle,
     children: Vec<View>,
     theme: &dyn Theme,
+    tokens: &crate::tokens::ResolvedTokens,
     material: Option<&lumina::Material>,
 ) -> View {
     match widget {
         Widget::VStack { gap } => {
             let mut s = vstack(children);
-            if let Some(g) = gap {
-                s = s.gap(Space::Px(*g));
+            if let Some(g) = tokens.effective_gap(style, *gap) {
+                s = s.gap(Space::Px(g));
             }
             s.build()
         }
         Widget::HStack { gap } => {
             let mut s = hstack(children);
-            if let Some(g) = gap {
-                s = s.gap(Space::Px(*g));
+            if let Some(g) = tokens.effective_gap(style, *gap) {
+                s = s.gap(Space::Px(g));
             }
             s.build()
         }
@@ -489,7 +501,7 @@ fn render_layout_widget(
             if let Some(t) = thickness {
                 d = d.thickness(*t);
             }
-            if let Some(c) = color.as_ref().and_then(|cv| cv.to_color()) {
+            if let Some(c) = color.as_ref().and_then(|cv| cv.resolve(tokens)) {
                 d = d.color(c);
             }
             d.build()
@@ -738,7 +750,7 @@ fn render_display_and_chrome_widget(
             let color = style
                 .text_color
                 .as_ref()
-                .and_then(|c| c.to_color())
+                .and_then(|c| c.resolve(ctx.tokens))
                 .unwrap_or(theme.colors().text);
             l = l.color(color);
             l.build()
@@ -755,7 +767,7 @@ fn render_display_and_chrome_widget(
             #[cfg(target_arch = "wasm32")]
             let status = ctx.assets.borrow_mut().load_image(source);
             let sizing = crate::assets::ImageBoxSizing::for_canvas_node(style, &status);
-            crate::assets::render_image_view(
+            crate::assets::render_image_view_with_tokens(
                 &status,
                 source,
                 alt,
@@ -764,13 +776,14 @@ fn render_display_and_chrome_widget(
                 *corner_radius,
                 sizing,
                 theme,
+                Some(ctx.tokens),
             )
         }
         Widget::Icon { name, size, color } => {
             let sz = size.unwrap_or(24.0);
             let tint = color
                 .as_ref()
-                .and_then(|c| c.to_color())
+                .and_then(|c| c.resolve(ctx.tokens))
                 .unwrap_or(theme.colors().text);
             let store = ctx.assets.borrow();
             crate::assets::render_icon_by_name(&store.icons, name, sz, tint)
@@ -1149,27 +1162,33 @@ pub(crate) fn apply_node_style(
     view: View,
     style: &NodeStyle,
     material: Option<lumina::Material>,
+    tokens: &crate::tokens::ResolvedTokens,
 ) -> View {
     if style.is_empty() && material.is_none() {
         return view;
     }
 
-    // Pre-resolve color values outside the closure (ColorValue isn't Copy).
-    let opacity = style.opacity;
-    let corner_radius = style.corner_radius;
+    // Pre-resolve token and color values outside the closure (non-Copy).
+    let opacity = tokens.effective_opacity(style);
+    let corner_radius = tokens.effective_corner_radius(style);
+    let shadow = style.shadow.map(|lvl| tokens.resolve_shadow(lvl));
     let border_widths = style.border_width.as_ref().map(|e| e.to_array());
-    let default_border = Color::hex(0x888888);
+    let default_border = tokens
+        .colors
+        .get("border")
+        .copied()
+        .unwrap_or(Color::hex(0x888888));
     let border_colors: [Color; 4] = match &style.border_color {
         Some(bc) => bc
             .to_array()
-            .map(|c| c.and_then(|v| v.to_color()).unwrap_or(default_border)),
+            .map(|c| c.and_then(|v| v.resolve(tokens)).unwrap_or(default_border)),
         None => [default_border; 4],
     };
-    let background = style.background.as_ref().and_then(|c| c.to_color());
-    let text_color = style.text_color.as_ref().and_then(|c| c.to_color());
+    let background = style.background.as_ref().and_then(|c| c.resolve(tokens));
+    let text_color = style.text_color.as_ref().and_then(|c| c.resolve(tokens));
 
     // Spacing: [top, right, bottom, left] or None.
-    let padding = style.padding.as_ref().map(|e| e.to_array());
+    let padding = tokens.effective_padding(style);
 
     // Alignment — lumina's types used directly.
     let align_items = style.align_items;
@@ -1193,6 +1212,13 @@ pub(crate) fn apply_node_style(
         }
         if let Some(r) = corner_radius {
             s = s.corner_radius(Radius::Px(r));
+        }
+        if let Some(preset) = shadow {
+            if preset.softness > 0.0 || preset.color.a > 0.0 {
+                s = s.shadow(preset.softness, preset.color, preset.offset);
+            } else {
+                s.box_shadows.clear();
+            }
         }
         let apply_mat_border = |mut mat: lumina::Material, widths: [f32; 4]| {
             let uniform = widths.iter().all(|&w| (w - widths[0]).abs() < 1e-4)

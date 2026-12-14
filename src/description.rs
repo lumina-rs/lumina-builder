@@ -24,6 +24,7 @@ mod tests;
 mod widget;
 
 pub use crate::materials::{MaterialDef, MaterialPreset, MaterialPresetCategory, MaterialRef};
+pub use crate::tokens::{ProjectTokens, ShadowToken, TokenBindings};
 
 pub use binding::{
     RepeaterBinding, json_value_to_display_string, resolve_binding_value, resolve_bound_widget,
@@ -119,6 +120,17 @@ impl ColorValue {
     /// Returns `true` if this is a hex color (starts with `#`).
     pub fn is_hex(&self) -> bool {
         self.0.starts_with('#')
+    }
+
+    /// Returns `true` if this is a design-token reference (non-empty and not hex).
+    pub fn is_token(&self) -> bool {
+        !self.0.trim().is_empty() && !self.is_hex()
+    }
+
+    /// Resolves this color value against `tokens` — handling both `#RRGGBB` /
+    /// `#RRGGBBAA` hex literals and named theme / `$palette` color tokens.
+    pub fn resolve(&self, tokens: &crate::tokens::ResolvedTokens) -> Option<lumina::Color> {
+        tokens.resolve_color(self)
     }
 
     /// Attempts to parse this value as an RGBA color.
@@ -235,7 +247,7 @@ pub enum FontWeight {
 /// A role in the app theme's type ramp; the text takes that tier's size,
 /// weight, leading, and tracking. Mirrors `lumina_ui::theme::TextTier` so
 /// a design file names the role rather than a size.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum TextTier {
     Display,
     Title,
@@ -510,6 +522,13 @@ pub struct NodeStyle {
     /// engine preset, or one-off inline definition).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<MaterialRef>,
+    /// Elevation shadow token resolved via `theme.shadow_preset(level)` (§3.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<ShadowToken>,
+    /// Named design-token bindings for padding, margin, gap, corner radius,
+    /// and opacity (§3.1). Resolved through the active theme and [`ProjectTokens`].
+    #[serde(default, skip_serializing_if = "TokenBindings::is_empty")]
+    pub tokens: TokenBindings,
 
     // ── Text ────────────────────────────────────────────────────────────
     /// Ramp tier the text is set in. `font_size` overrides the tier's size
@@ -578,6 +597,8 @@ impl NodeStyle {
                 .material
                 .clone()
                 .or_else(|| self.material.clone()),
+            shadow: override_style.shadow.or(self.shadow),
+            tokens: self.tokens.merged_with(&override_style.tokens),
             text_tier: override_style.text_tier.or(self.text_tier),
             font_size: override_style.font_size.or(self.font_size),
             text_color: override_style

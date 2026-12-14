@@ -1855,9 +1855,37 @@ pub fn render_image_view(
     sizing: ImageBoxSizing,
     theme: &dyn Theme,
 ) -> View {
+    render_image_view_with_tokens(
+        status,
+        source,
+        alt,
+        fit,
+        tint,
+        corner_radius,
+        sizing,
+        theme,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_image_view_with_tokens(
+    status: &ImageAssetStatus,
+    source: &str,
+    alt: &str,
+    fit: Option<ImageFit>,
+    tint: Option<&ColorValue>,
+    corner_radius: Option<f32>,
+    sizing: ImageBoxSizing,
+    theme: &dyn Theme,
+    tokens: Option<&crate::tokens::ResolvedTokens>,
+) -> View {
     let tc = theme.colors();
     let radius = corner_radius.map(Radius::Px).unwrap_or(Radius::Px(4.0));
-    let resolved_tint = tint.and_then(ColorValue::to_color);
+    let resolved_tint = tint.and_then(|cv| match tokens {
+        Some(t) => cv.resolve(t),
+        None => cv.to_color(),
+    });
     let lumina_fit = to_lumina_fit(fit);
 
     let apply_sizing = move |mut s: Style| -> Style {

@@ -1357,9 +1357,15 @@ impl PreviewState {
             );
         }
 
+        let theme_transition = if sim.reduced_motion {
+            lumina::Transition::INSTANT
+        } else {
+            app_theme.motion_profile().transition()
+        };
         let artboard_frame = View::new()
             .key("preview-artboard")
             .style(frame_style)
+            .style_transition(theme_transition)
             .role(Role::Group)
             .label("Preview artboard")
             .children(frame_children);
@@ -2622,6 +2628,19 @@ impl PreviewState {
             eff_style.to_mut().font_size = Some(sz * sim.font_scale());
         }
 
+        let pole = if scheme == ColorScheme::Dark {
+            crate::theme_editor::ThemePole::Dark
+        } else {
+            crate::theme_editor::ThemePole::Light
+        };
+        let resolved_tokens =
+            crate::tokens::ResolvedTokens::from_project_with_theme(proj, theme, pole);
+        let theme_transition = if sim.reduced_motion {
+            lumina::Transition::INSTANT
+        } else {
+            theme.motion_profile().transition()
+        };
+
         let resolved_material = eff_style
             .material
             .as_ref()
@@ -2633,6 +2652,7 @@ impl PreviewState {
             &eff_style,
             children,
             theme,
+            &resolved_tokens,
             resolved_material.as_ref(),
             item_ctx,
             outlet_slot,
@@ -2643,8 +2663,17 @@ impl PreviewState {
         } else {
             resolved_material
         };
-        let view = apply_node_style(view, &eff_style, apply_material);
-        let mut view = apply_outer_layout_style(view, &eff_widget, &eff_style, is_root);
+        let view = apply_node_style(view, &eff_style, apply_material, &resolved_tokens);
+        let mut view =
+            apply_outer_layout_style(view, &eff_widget, &eff_style, is_root, &resolved_tokens);
+        if view.get_key().is_none() {
+            let scoped_key = match item_ctx {
+                Some(ctx) => format!("pv-{}#{}", node.id.0, ctx.scope_key),
+                None => format!("pv-{}", node.id.0),
+            };
+            view = view.key(scoped_key);
+        }
+        view = view.style_transition(theme_transition);
         if node.highlight_active_route
             && !matches!(
                 eff_widget.as_ref(),
@@ -2725,6 +2754,7 @@ impl PreviewState {
         style: &NodeStyle,
         children: Vec<View>,
         theme: &dyn Theme,
+        tokens: &crate::tokens::ResolvedTokens,
         material: Option<&lumina::Material>,
         item_ctx: Option<&PreviewRepeaterCtx>,
         outlet_slot: Option<&std::cell::RefCell<Option<View>>>,
@@ -2764,15 +2794,15 @@ impl PreviewState {
             // ── Layout ──────────────────────────────────────────────────
             Widget::VStack { gap } => {
                 let mut s = vstack(children);
-                if let Some(g) = gap {
-                    s = s.gap(Space::Px(*g));
+                if let Some(g) = tokens.effective_gap(style, *gap) {
+                    s = s.gap(Space::Px(g));
                 }
                 s.build()
             }
             Widget::HStack { gap } => {
                 let mut s = hstack(children);
-                if let Some(g) = gap {
-                    s = s.gap(Space::Px(*g));
+                if let Some(g) = tokens.effective_gap(style, *gap) {
+                    s = s.gap(Space::Px(g));
                 }
                 s.build()
             }
@@ -2810,7 +2840,7 @@ impl PreviewState {
                 if let Some(t) = thickness {
                     d = d.thickness(*t);
                 }
-                if let Some(c) = color.as_ref().and_then(|cv| cv.to_color()) {
+                if let Some(c) = color.as_ref().and_then(|cv| cv.resolve(tokens)) {
                     d = d.color(c);
                 }
                 d.build()
@@ -3305,7 +3335,7 @@ impl PreviewState {
                         DescFontWeight::Bold => FontWeight::Bold,
                     });
                 }
-                if let Some(c) = style.text_color.as_ref().and_then(|cv| cv.to_color()) {
+                if let Some(c) = style.text_color.as_ref().and_then(|cv| cv.resolve(tokens)) {
                     l = l.color(c);
                 }
                 l.build()
@@ -3372,7 +3402,7 @@ impl PreviewState {
                 #[cfg(target_arch = "wasm32")]
                 let status = self.assets.borrow_mut().load_image(source);
                 let sizing = crate::assets::ImageBoxSizing::for_preview_node(&node.style, &status);
-                crate::assets::render_image_view(
+                crate::assets::render_image_view_with_tokens(
                     &status,
                     source,
                     alt,
@@ -3381,12 +3411,16 @@ impl PreviewState {
                     *corner_radius,
                     sizing,
                     theme,
+                    Some(tokens),
                 )
             }
             Widget::Icon { name, size, color } => {
                 let _ = self.assets_revision.get();
                 let sz = size.unwrap_or(24.0);
-                let tint = color.as_ref().and_then(|c| c.to_color()).unwrap_or(tc.text);
+                let tint = color
+                    .as_ref()
+                    .and_then(|c| c.resolve(tokens))
+                    .unwrap_or(tc.text);
                 let store = self.assets.borrow();
                 crate::assets::render_icon_by_name(&store.icons, name, sz, tint)
             }
@@ -3820,7 +3854,13 @@ fn apply_nav_op(
     }
 }
 
-fn apply_outer_layout_style(view: View, widget: &Widget, style: &NodeStyle, is_root: bool) -> View {
+fn apply_outer_layout_style(
+    view: View,
+    widget: &Widget,
+    style: &NodeStyle,
+    is_root: bool,
+    tokens: &crate::tokens::ResolvedTokens,
+) -> View {
     let w = style.width;
     let h = style.height;
     let min_w = style.min_width;
@@ -3829,7 +3869,7 @@ fn apply_outer_layout_style(view: View, widget: &Widget, style: &NodeStyle, is_r
     let max_h = style.max_height;
     let fg = style.flex_grow;
     let fs = style.flex_shrink;
-    let margin = style.margin.as_ref().map(|m| m.to_array());
+    let margin = tokens.effective_margin(style);
     let fill_width = matches!(
         widget,
         Widget::ProgressBar { .. } | Widget::Slider { .. } | Widget::Table { .. }

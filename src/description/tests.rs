@@ -537,6 +537,7 @@ fn screen_start_screen_falls_back_to_first() {
         export: ExportSettings::default(),
         ship: ShipSettings::default(),
         materials: BTreeMap::new(),
+        tokens: crate::description::ProjectTokens::default(),
         default_transition: NavTransitionKind::SlidePush,
         toast_reactions: BTreeMap::new(),
         confirmation_guards: BTreeMap::new(),

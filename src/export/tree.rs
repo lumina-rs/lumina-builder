@@ -168,6 +168,10 @@ pub(super) struct Lowerer<'a> {
     asset_rel_paths: Deduper,
     /// True if any lowered image uses a tint color (emits `fn tint_matrix`).
     needs_tint_helper: bool,
+    /// Resolved design tokens for the project's active theme + custom tokens (§3.1).
+    tokens: crate::tokens::ResolvedTokens,
+    /// Referenced custom design-token constants (`const_name -> (rust_type, rust_expr)`).
+    token_consts: BTreeMap<String, (String, String)>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -206,7 +210,101 @@ impl<'a> Lowerer<'a> {
             asset_const_names: Deduper::new(),
             asset_rel_paths: Deduper::new(),
             needs_tint_helper: false,
+            tokens: crate::tokens::ResolvedTokens::from_project(
+                project,
+                crate::theme_editor::ThemePole::Light,
+            ),
+            token_consts: BTreeMap::new(),
         }
+    }
+
+    /// Custom design-token constants referenced during lowering (`const_name -> (ty, expr)`).
+    pub(super) fn token_consts(&self) -> &BTreeMap<String, (String, String)> {
+        &self.token_consts
+    }
+
+    /// Registers a custom `f32` token constant and returns its Rust identifier.
+    fn claim_f32_token_const(&mut self, prefix: &str, name: &str, value: f32) -> String {
+        let ident = crate::tokens::token_const_ident(prefix, name);
+        self.token_consts
+            .entry(ident.clone())
+            .or_insert_with(|| ("f32".to_string(), float(value)));
+        ident
+    }
+
+    /// Registers a `$palette` color token constant and returns its Rust identifier.
+    fn claim_color_token_const(&mut self, name: &str, color: lumina::Color) -> String {
+        let ident = crate::tokens::token_const_ident("TOKEN_COLOR_", name);
+        let expr = color_literal_expr(color);
+        self.token_consts
+            .entry(ident.clone())
+            .or_insert_with(|| ("Color".to_string(), expr));
+        ident
+    }
+
+    /// Lowers a [`ColorValue`] to a Rust expression: literal `Color::hex(...)`,
+    /// live `theme.colors().<role>` (setting `ctx.needs_theme = true`), or a
+    /// `TOKEN_COLOR_*` constant for `$palette` tokens.
+    fn color_source(
+        &mut self,
+        value: Option<&ColorValue>,
+        ctx: &mut NodeContext,
+    ) -> Option<String> {
+        let cv = value?;
+        if cv.is_hex() {
+            return hex_color_source(Some(cv));
+        }
+        let raw = cv.0.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let role_candidate = raw.strip_prefix('$').unwrap_or(raw);
+        if !raw.starts_with('$')
+            && let Some(role) = crate::tokens::color_role_from_token_name(role_candidate)
+        {
+            ctx.needs_theme = true;
+            return Some(format!(
+                "theme.colors().{}",
+                crate::tokens::color_role_rust_field(role)
+            ));
+        }
+        if let Some(col) = self.tokens.resolve_color(cv) {
+            if let Some(role) = crate::tokens::color_role_from_token_name(role_candidate)
+                && !self.tokens.colors.contains_key(raw)
+            {
+                ctx.needs_theme = true;
+                return Some(format!(
+                    "theme.colors().{}",
+                    crate::tokens::color_role_rust_field(role)
+                ));
+            }
+            return Some(self.claim_color_token_const(raw, col));
+        }
+        None
+    }
+
+    fn color_expr(&mut self, value: Option<&ColorValue>, ctx: &mut NodeContext) -> Option<Expr> {
+        self.color_source(value, ctx).map(Expr::atom)
+    }
+
+    /// Resolves a spacing token name to a `Space::*` expression (theme step or custom const).
+    fn space_token_expr(&mut self, name: &str) -> Option<String> {
+        if let Some(slot) = crate::tokens::SpacingTokenSlot::parse(name) {
+            return Some(slot.space_expr().to_string());
+        }
+        let px = self.tokens.resolve_spacing(name)?;
+        let ident = self.claim_f32_token_const("TOKEN_SPACE_", name, px);
+        Some(format!("Space::Px({ident})"))
+    }
+
+    /// Resolves a radius token name to a `Radius::*` expression (theme step or custom const).
+    fn radius_token_expr(&mut self, name: &str) -> Option<String> {
+        if let Some(slot) = crate::tokens::RadiusTokenSlot::parse(name) {
+            return Some(slot.radius_expr().to_string());
+        }
+        let px = self.tokens.resolve_radius(name)?;
+        let ident = self.claim_f32_token_const("TOKEN_RADIUS_", name, px);
+        Some(format!("Radius::Px({ident})"))
     }
 
     /// Deduplicated image & icon assets collected across lowered screens.
@@ -548,7 +646,7 @@ impl<'a> Lowerer<'a> {
             let expr = self.widget(node, children, &mut wired, ctx)?;
             wired.finish()?;
 
-            let style_stmts = self.responsive_style_stmts(node);
+            let style_stmts = self.responsive_style_stmts(node, ctx);
             let expr = match style_closure(&style_stmts) {
                 Some(closure) => expr.method("with_style", vec![closure]),
                 None => expr,
@@ -619,7 +717,7 @@ impl<'a> Lowerer<'a> {
             self.lower_container_with_hoisted_children(node, overlays, ctx)?
         };
 
-        let style_stmts = self.responsive_style_stmts(node);
+        let style_stmts = self.responsive_style_stmts(node, ctx);
         let style_cl = style_closure(&style_stmts);
 
         let expr = if prelude.is_empty() {
@@ -837,7 +935,7 @@ impl<'a> Lowerer<'a> {
                 thickness, color, ..
             } => {
                 let thickness = *thickness;
-                let color = color.clone();
+                let color_expr = self.color_expr(color.as_ref(), ctx);
                 let build_arm = |class: ResponsiveSizeClass| -> Expr {
                     let eff = node.effective_widget(class);
                     let vertical = matches!(eff.as_ref(), Widget::Divider { vertical: true, .. });
@@ -849,8 +947,8 @@ impl<'a> Lowerer<'a> {
                     if let Some(t) = thickness {
                         e = e.method("thickness", vec![num(t)]);
                     }
-                    if let Some(c) = hex_color(color.as_ref()) {
-                        e = e.method("color", vec![c]);
+                    if let Some(ref c) = color_expr {
+                        e = e.method("color", vec![c.clone()]);
                     }
                     e.method0("build")
                 };
@@ -933,14 +1031,14 @@ impl<'a> Lowerer<'a> {
 
     /// Combines base `NodeStyle` statements with any per-size-class `NodeStyle`
     /// overrides inside a `match width_class()` statement (§1.10).
-    fn responsive_style_stmts(&self, node: &WidgetNode) -> Vec<String> {
-        let mut stmts = self.style_stmts(&node.style, node);
+    fn responsive_style_stmts(&mut self, node: &WidgetNode, ctx: &mut NodeContext) -> Vec<String> {
+        let mut stmts = self.style_stmts(&node.style, node, ctx);
         let mut class_blocks: Vec<(ResponsiveSizeClass, Vec<String>)> = Vec::new();
         for class in ResponsiveSizeClass::ALL {
             if let Some(ov) = node.responsive_override(class)
                 && !ov.style.is_empty()
             {
-                let ov_stmts = self.style_stmts(&ov.style, node);
+                let ov_stmts = self.style_stmts(&ov.style, node, ctx);
                 if !ov_stmts.is_empty() {
                     class_blocks.push((class, ov_stmts));
                 }
@@ -986,8 +1084,18 @@ impl<'a> Lowerer<'a> {
         let disabled = matches!(style.disabled, Some(true));
         let expr = match &node.widget {
             // ── Layout ──────────────────────────────────────────────────
-            Widget::VStack { gap } => self.stack("vstack", *gap, children.into_vec_expr()),
-            Widget::HStack { gap } => self.stack("hstack", *gap, children.into_vec_expr()),
+            Widget::VStack { gap } => self.stack_with_token(
+                "vstack",
+                *gap,
+                style.tokens.gap.as_deref(),
+                children.into_vec_expr(),
+            ),
+            Widget::HStack { gap } => self.stack_with_token(
+                "hstack",
+                *gap,
+                style.tokens.gap.as_deref(),
+                children.into_vec_expr(),
+            ),
             Widget::ZStack => Expr::call("zstack", vec![children.into_vec_expr()]).method0("build"),
             Widget::Spacer { min_size } => match min_size {
                 Some(min) => Expr::call0("spacer")
@@ -1016,7 +1124,7 @@ impl<'a> Lowerer<'a> {
                 if let Some(t) = thickness {
                     e = e.method("thickness", vec![num(*t)]);
                 }
-                if let Some(c) = hex_color(color.as_ref()) {
+                if let Some(c) = self.color_expr(color.as_ref(), ctx) {
                     e = e.method("color", vec![c]);
                 }
                 e.method0("build")
@@ -1488,7 +1596,7 @@ impl<'a> Lowerer<'a> {
                 if matches!(style.font_weight, Some(FontWeight::Bold)) {
                     e = e.method("weight", vec![Expr::atom("FontWeight::Bold")]);
                 }
-                if let Some(color) = hex_color(style.text_color.as_ref()) {
+                if let Some(color) = self.color_expr(style.text_color.as_ref(), ctx) {
                     e = e.method("color", vec![color]);
                 }
                 e.method0("build")
@@ -1501,7 +1609,7 @@ impl<'a> Lowerer<'a> {
                 corner_radius,
             } => {
                 if let Some((const_name, is_svg)) = self.claim_image_asset(source) {
-                    let tint_expr = hex_color(tint.as_ref());
+                    let tint_expr = self.color_expr(tint.as_ref(), ctx);
                     if tint_expr.is_some() {
                         self.needs_tint_helper = true;
                     }
@@ -1571,7 +1679,7 @@ impl<'a> Lowerer<'a> {
                 if let Some(sz) = bound_opt_val(node, "size", size.map(num)) {
                     e = e.method("size", vec![sz]);
                 }
-                if let Some(c) = hex_color(color.as_ref()) {
+                if let Some(c) = self.color_expr(color.as_ref(), ctx) {
                     e = e.method("color", vec![c]);
                 }
                 e.method0("build")
@@ -1944,9 +2052,20 @@ impl<'a> Lowerer<'a> {
         Ok(expr)
     }
 
-    /// `vstack`/`hstack` with the designed gap resolved back to a named step.
-    fn stack(&self, name: &str, gap: Option<f32>, children: Expr) -> Expr {
+    /// `vstack`/`hstack` with either an explicit spacing token or designed gap.
+    fn stack_with_token(
+        &mut self,
+        name: &str,
+        gap: Option<f32>,
+        gap_token: Option<&str>,
+        children: Expr,
+    ) -> Expr {
         let stack = Expr::call(name, vec![children]);
+        if let Some(tok) = gap_token
+            && let Some(expr) = self.space_token_expr(tok)
+        {
+            return stack.method("gap", vec![Expr::atom(expr)]).method0("build");
+        }
         match gap {
             Some(g) => stack.method("gap", vec![Expr::atom(self.space(g))]),
             None => stack,
@@ -2033,7 +2152,12 @@ impl<'a> Lowerer<'a> {
     /// mirroring `canvas::apply_node_style` field for field. Fields left `None`
     /// contribute nothing, so the theme's defaults apply exactly as they do on
     /// the canvas.
-    fn style_stmts(&self, style: &NodeStyle, node: &WidgetNode) -> Vec<String> {
+    fn style_stmts(
+        &mut self,
+        style: &NodeStyle,
+        node: &WidgetNode,
+        ctx: &mut NodeContext,
+    ) -> Vec<String> {
         if style.is_empty() {
             return Vec::new();
         }
@@ -2050,23 +2174,67 @@ impl<'a> Lowerer<'a> {
                 out.push(format!("s.{field} = {};", dimension(dim)));
             }
         }
-        if let Some(edges) = &style.padding {
+        if let Some(ref tok) = style.tokens.padding
+            && let Some(expr) = self.space_token_expr(tok)
+        {
+            out.push(format!("s = s.padding({expr});"));
+        } else if let Some(edges) = &style.padding {
             out.push(self.padding_stmt(edges));
         }
-        if let Some(edges) = &style.margin {
+        if let Some(ref tok) = style.tokens.margin {
+            if let Some(slot) = crate::tokens::SpacingTokenSlot::parse(tok) {
+                ctx.needs_theme = true;
+                out.push(format!(
+                    "s = s.margin(theme.spacing().{});",
+                    slot.theme_field()
+                ));
+            } else if let Some(px) = self.tokens.resolve_spacing(tok) {
+                let ident = self.claim_f32_token_const("TOKEN_SPACE_", tok, px);
+                out.push(format!("s = s.margin({ident});"));
+            } else if let Some(edges) = &style.margin {
+                out.push(margin_stmt(edges));
+            }
+        } else if let Some(edges) = &style.margin {
             out.push(margin_stmt(edges));
         }
         for (method, value) in [
             ("flex_grow", style.flex_grow),
             ("flex_shrink", style.flex_shrink),
-            ("subtree_opacity", style.opacity),
         ] {
             if let Some(v) = value {
                 out.push(format!("s = s.{method}({});", float(v)));
             }
         }
-        if let Some(r) = style.corner_radius {
+        if let Some(ref tok) = style.tokens.opacity
+            && let Some(val) = self.tokens.resolve_opacity(tok)
+        {
+            let ident = self.claim_f32_token_const("TOKEN_OPACITY_", tok, val);
+            out.push(format!("s = s.subtree_opacity({ident});"));
+        } else if let Some(v) = style.opacity {
+            out.push(format!("s = s.subtree_opacity({});", float(v)));
+        }
+        if let Some(ref tok) = style.tokens.corner_radius
+            && let Some(expr) = self.radius_token_expr(tok)
+        {
+            out.push(format!("s = s.corner_radius({expr});"));
+        } else if let Some(r) = style.corner_radius {
             out.push(format!("s = s.corner_radius({});", self.radius(r)));
+        }
+        if let Some(lvl) = style.shadow {
+            if lvl == crate::description::ShadowToken::None {
+                out.push("s.box_shadows.clear();".to_string());
+            } else {
+                ctx.needs_theme = true;
+                out.push(format!(
+                    "let shadow = theme.shadow_preset({});",
+                    lvl.rust_expr()
+                ));
+                out.push("if shadow.softness > 0.0 || shadow.color.a > 0.0 {".to_string());
+                out.push(
+                    "    s = s.shadow(shadow.softness, shadow.color, shadow.offset);".to_string(),
+                );
+                out.push("}".to_string());
+            }
         }
         let non_panel_mat = if matches!(node.widget, Widget::Panel { .. }) {
             None
@@ -2077,19 +2245,27 @@ impl<'a> Lowerer<'a> {
                 .and_then(|r| self.material_expr(r).map(|expr| (r, expr)))
         };
 
-        let resolve_border_colors = || -> [String; 4] {
-            match &style.border_color {
-                Some(bc) => bc.to_array().map(|c| {
-                    hex_color_source(c).unwrap_or_else(|| DEFAULT_BORDER_COLOR.to_string())
-                }),
-                None => std::array::from_fn(|_| DEFAULT_BORDER_COLOR.to_string()),
+        let border_colors: [String; 4] = match &style.border_color {
+            Some(bc) => {
+                let arr = bc.to_array();
+                [
+                    self.color_source(arr[0], ctx)
+                        .unwrap_or_else(|| DEFAULT_BORDER_COLOR.to_string()),
+                    self.color_source(arr[1], ctx)
+                        .unwrap_or_else(|| DEFAULT_BORDER_COLOR.to_string()),
+                    self.color_source(arr[2], ctx)
+                        .unwrap_or_else(|| DEFAULT_BORDER_COLOR.to_string()),
+                    self.color_source(arr[3], ctx)
+                        .unwrap_or_else(|| DEFAULT_BORDER_COLOR.to_string()),
+                ]
             }
+            None => std::array::from_fn(|_| DEFAULT_BORDER_COLOR.to_string()),
         };
 
         if let Some((mat_ref, mut mat_expr)) = non_panel_mat {
             if let Some(edges) = &style.border_width {
                 let widths = edges.to_array();
-                let colors = resolve_border_colors();
+                let colors = &border_colors;
                 let uniform = widths.iter().all(|&w| (w - widths[0]).abs() < 1e-4)
                     && colors.iter().all(|c| c == &colors[0]);
                 if uniform {
@@ -2116,7 +2292,7 @@ impl<'a> Lowerer<'a> {
             out.push(format!("s = s.with_material({mat_expr});"));
         } else if let Some(edges) = &style.border_width {
             let widths = edges.to_array();
-            let colors = resolve_border_colors();
+            let colors = &border_colors;
             let uniform = widths.iter().all(|&w| (w - widths[0]).abs() < 1e-4)
                 && colors.iter().all(|c| c == &colors[0]);
             if uniform {
@@ -2141,13 +2317,13 @@ impl<'a> Lowerer<'a> {
                 }
             }
         }
-        if let Some(color) = hex_color_source(style.background.as_ref()) {
+        if let Some(color) = self.color_source(style.background.as_ref(), ctx) {
             out.push(format!("s = s.background({color});"));
         }
         // A label colours its own text through `Label::color`; setting it again
         // through the style would say the same thing twice.
         if !matches!(node.widget, Widget::Label { .. })
-            && let Some(color) = hex_color_source(style.text_color.as_ref())
+            && let Some(color) = self.color_source(style.text_color.as_ref(), ctx)
         {
             out.push(format!("s = s.text_color({color});"));
         }
@@ -2781,9 +2957,20 @@ fn margin_stmt(edges: &Edges) -> String {
     }
 }
 
-/// A colour the designer picked, as `Color::hex(0x…)`. A design-token
-/// reference resolves through the theme and has no literal yet (design §8), so
-/// it emits nothing and the theme's own value stands.
+fn color_literal_expr(color: lumina::Color) -> String {
+    let [r, g, b, a] = color.to_rgba8();
+    let rgb = (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b);
+    if a == 255 {
+        format!("Color::hex(0x{rgb:06X})")
+    } else {
+        format!(
+            "Color::hex(0x{rgb:06X}).with_alpha({})",
+            float(f32::from(a) / 255.0)
+        )
+    }
+}
+
+/// A hex colour literal, as `Color::hex(0x…)`.
 fn hex_color_source(value: Option<&ColorValue>) -> Option<String> {
     let color = value?;
     if !color.is_hex() {
@@ -2804,10 +2991,6 @@ fn hex_color_source(value: Option<&ColorValue>) -> Option<String> {
         }
         _ => None,
     }
-}
-
-fn hex_color(value: Option<&ColorValue>) -> Option<Expr> {
-    hex_color_source(value).map(Expr::atom)
 }
 
 fn table_column(column: &TableColumnDef) -> Expr {
@@ -3211,16 +3394,85 @@ mod tests {
     }
 
     #[test]
-    fn a_colour_token_leaves_the_theme_in_charge() {
+    fn a_colour_token_resolves_through_the_active_theme() {
         let mut node = WidgetNode::new(Widget::VStack { gap: None });
         node.style.background = Some(ColorValue::token("surface"));
         node.style.border_width = Some(Edges::Uniform(1.0));
+        node.style.border_color = Some(ColorValue::token("border").into());
+        node.style.tokens.padding = Some("lg".to_string());
+        node.style.tokens.corner_radius = Some("md".to_string());
+        node.style.tokens.opacity = Some("muted".to_string());
+        node.style.shadow = Some(crate::description::ShadowToken::Sm);
         let (body, _) = lower(vec![node]);
-        assert!(!body.contains("background"), "{body}");
-        // The border still draws, in the fallback the canvas uses.
         assert!(
-            body.contains("s = s.border(1.0, Color::hex(0x888888));"),
+            body.contains("s = s.background(theme.colors().surface);"),
             "{body}"
+        );
+        assert!(
+            body.contains("s = s.border(1.0, theme.colors().border);"),
+            "{body}"
+        );
+        assert!(body.contains("s = s.padding(Space::Lg);"), "{body}");
+        assert!(body.contains("s = s.corner_radius(Radius::Md);"), "{body}");
+        assert!(
+            body.contains("s = s.subtree_opacity(TOKEN_OPACITY_MUTED);"),
+            "{body}"
+        );
+        assert!(
+            body.contains("let shadow = theme.shadow_preset(ShadowLevel::Sm);"),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn custom_project_tokens_and_palette_refs_emit_token_constants() {
+        let mut project = Project::new("CustomTokens");
+        project.tokens.set_spacing("card-pad", 20.0);
+        project.tokens.set_radius("surface-radius", 14.0);
+        project.tokens.set_opacity("veil", 0.4);
+        crate::tokens::mutate_project_theme_doc(
+            &mut project,
+            crate::theme_editor::ThemePole::Light,
+            |doc, _| {
+                doc.set_palette_entry("brand_gold", lumina::Color::hex(0xD97706));
+            },
+        )
+        .expect("theme doc edit");
+
+        let mut card = WidgetNode::new(Widget::VStack { gap: None });
+        card.style.background = Some(ColorValue::token("$brand_gold"));
+        card.style.tokens.padding = Some("card-pad".to_string());
+        card.style.tokens.gap = Some("card-pad".to_string());
+        card.style.tokens.corner_radius = Some("surface-radius".to_string());
+        card.style.tokens.opacity = Some("veil".to_string());
+        card.style.shadow = Some(crate::description::ShadowToken::Md);
+        project.screens[0].root.children.push(card);
+
+        let generated = crate::export::generate(&project).expect("export project");
+        let ui_rs = &generated.ui_rs;
+        assert!(
+            ui_rs.contains("use lumina_ui::theme::ShadowLevel;"),
+            "{ui_rs}"
+        );
+        assert!(
+            ui_rs.contains("const TOKEN_COLOR_BRAND_GOLD: Color = Color::hex(0xD97706);"),
+            "{ui_rs}"
+        );
+        assert!(
+            ui_rs.contains("const TOKEN_SPACE_CARD_PAD: f32 = 20.0;"),
+            "{ui_rs}"
+        );
+        assert!(
+            ui_rs.contains("const TOKEN_RADIUS_SURFACE_RADIUS: f32 = 14.0;"),
+            "{ui_rs}"
+        );
+        assert!(
+            ui_rs.contains("const TOKEN_OPACITY_VEIL: f32 = 0.4;"),
+            "{ui_rs}"
+        );
+        assert!(
+            ui_rs.contains("let shadow = theme.shadow_preset(ShadowLevel::Md);"),
+            "{ui_rs}"
         );
     }
 

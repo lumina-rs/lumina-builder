@@ -1298,10 +1298,10 @@ Themes aren't static files — they're reactive signals that propagate across th
 
 ### 3.1 Token System
 
-- Define a design token vocabulary: colors, spacing, radii, typography, shadows, opacity
-- Tokens are named (`primary`, `surface-radius`, `body-text`) and resolved through the active theme
-- Widgets reference tokens, not raw values — changing a token updates every consumer
-- Token inspector: `tree_view` of all tokens in the active theme, inline editors, live propagation preview
+- [x] Define a design token vocabulary (`src/tokens.rs`): colors (19 semantic roles + `$palette`), spacing (`xs..xxl` + custom `ProjectTokens::spacing`), radii (`none..full` + custom `ProjectTokens::radii`), typography (all 10 `TextTier` ramp tokens), shadows (`ShadowToken` `none..xl` resolved via `theme.shadow_preset`), opacity (`opaque..ghost` + custom `ProjectTokens::opacity`), plus unified listing of named project materials
+- [x] Tokens are named (`primary`, `surface-radius`, `body-text`, `shadow-md`, `muted`) and resolved live through the active theme & `ProjectTokens` across Canvas, Live Preview, Inspector, Design Lint, and Rust codegen (`theme.colors().*`, `Space::*`, `Radius::*`, `theme.shadow_preset(ShadowLevel::*)`, `TOKEN_*` constants)
+- [x] Widgets reference tokens, not raw values — Inspector binds Colors, Padding, Margin, Gap, Corner Radius, Shadow, Opacity, Typography, and Materials to named tokens; changing any token updates every consumer across every screen
+- [x] Token inspector (`src/token_inspector.rs`, `Tokens` tab in left sidebar): `tree_view` of all tokens in the active theme with visual preview chips, consumer usage sub-rows with click-to-reveal navigation, pinned inline editors + quick-bind actions, custom token creation/deletion, and live canvas propagation outlining
 
 ### 3.2 Custom Theme Builder
 
@@ -1315,10 +1315,10 @@ See [`../completed/theme-editor.md`](../completed/theme-editor.md) for the full 
 
 ### 3.3 Reactive Propagation
 
-- Token values are `Signal<T>` under the hood — changes propagate instantly
-- Designer tweaks a corner radius and every widget using that token updates across every screen
-- Batch token edits: "make all borders 1px thinner" as a single operation
-- Theme switching animates between token values using Lumina's transition system
+- [x] Token values are `Signal<T>` under the hood (`ReactiveTokenStore` with per-category reactive signals + monotonic revision) — changes propagate instantaneously without rebuilding unrelated domains
+- [x] Designer tweaks a corner radius, spacing, color, shadow, type size, or opacity token and every widget using that token updates immediately across every screen and artboard
+- [x] Batch token edits (`BatchEditOp` in `src/tokens.rs` + collapsible Batch drawer in `src/token_inspector.rs`): "Borders −1px / +1px", "Radii ±2px", "Space ×0.85 / ×1.15", "Type ±1px", "Alpha −10%", and one-click "Tokenize Matching Raw Values" — each as a single undoable operation with live impact counts
+- [x] Theme switching and token updates animate smoothly between visual token values using Lumina's native cross-rebuild `View::style_transition(...)` (`BaseStyleTransition`), driven by the project theme's `motion_profile().transition()` and respecting `reduced_motion`
 
 ---
 
@@ -1443,8 +1443,8 @@ All available features have Studio theme overrides implemented. Shared element t
 |-------|------|----------------|--------|
 | 0 | Prerequisites | lumina-ui widgets + lumina drag-and-drop | ✅ Complete |
 | 1 | Core Builder | Description format, canvas, inspector, palette, export, workspace shell, editing operations, user preferences, design linting, build & distribute, artboards, repeaters & data binding, overlay screens, material editor, toast reactions, confirmation guards, keyboard shortcuts, tooltips, form validation | In progress |
-| 2 | Assets | Image/icon management, project asset sidebar | Not started |
-| 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens | Not started |
+| 2 | Assets | Image/icon management, project asset sidebar | ✅ Complete |
+| 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens | ✅ Complete |
 | 4 | Accessibility | Live auditing overlay, simulation modes, audit reports & headless CI (§4.1–4.4 complete; §4.5 AI assistant deferred) | ✅ §4.1–4.4 Complete |
 | 5 | Live Connect | Runtime inspection of running Lumina apps | Not started |
 | 6 | Hot Reload | Scripting layer, incremental recompilation | Not started |

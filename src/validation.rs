@@ -282,6 +282,45 @@ pub fn validate(project: &Project) -> Result<(), InvalidProject> {
         on_material.material_config("material", &def.config);
     }
 
+    for (name, &val) in &project.tokens.spacing {
+        let place = format!("Spacing token \u{201C}{name}\u{201D}");
+        let mut on_tok = Checker {
+            place: &place,
+            id: None,
+            problems: &mut problems,
+        };
+        if name.trim().is_empty() {
+            on_tok.report("a spacing token cannot have an empty name");
+        }
+        on_tok.number("value", val, NON_NEGATIVE);
+    }
+
+    for (name, &val) in &project.tokens.radii {
+        let place = format!("Radius token \u{201C}{name}\u{201D}");
+        let mut on_tok = Checker {
+            place: &place,
+            id: None,
+            problems: &mut problems,
+        };
+        if name.trim().is_empty() {
+            on_tok.report("a radius token cannot have an empty name");
+        }
+        on_tok.number("value", val, NON_NEGATIVE);
+    }
+
+    for (name, &val) in &project.tokens.opacity {
+        let place = format!("Opacity token \u{201C}{name}\u{201D}");
+        let mut on_tok = Checker {
+            place: &place,
+            id: None,
+            problems: &mut problems,
+        };
+        if name.trim().is_empty() {
+            on_tok.report("an opacity token cannot have an empty name");
+        }
+        on_tok.number("value", val, UNIT);
+    }
+
     for (event, toast) in &project.toast_reactions {
         let place = format!("Toast reaction \u{201C}{event}\u{201D}");
         let mut on_toast = Checker {

@@ -294,10 +294,13 @@ fn sync_selection_overlay_records_viewport_size_without_selection() {
 #[test]
 fn render_widget_label() {
     let theme = test_theme();
+    let tokens = crate::tokens::ResolvedTokens::default();
     let mats = BTreeMap::new();
     let assets = RefCell::new(crate::assets::AssetStore::new());
     let ctx = RenderContext {
         theme: &theme,
+        tokens: &tokens,
+        theme_transition: lumina::Transition::INSTANT,
         materials: &mats,
         keyboard_shortcuts: &[],
         active_route_name: None,
@@ -326,10 +329,13 @@ fn render_widget_label() {
 #[test]
 fn render_widget_vstack_with_children() {
     let theme = test_theme();
+    let tokens = crate::tokens::ResolvedTokens::default();
     let mats = BTreeMap::new();
     let assets = RefCell::new(crate::assets::AssetStore::new());
     let ctx = RenderContext {
         theme: &theme,
+        tokens: &tokens,
+        theme_transition: lumina::Transition::INSTANT,
         materials: &mats,
         keyboard_shortcuts: &[],
         active_route_name: None,
@@ -2448,10 +2454,11 @@ fn apply_node_style_supports_per_edge_borders_on_style_and_material() {
     };
 
     // On a view that starts with a 1px theme border, left-only clears T/R/B.
+    let tokens = crate::tokens::ResolvedTokens::default();
     let base = View::new()
         .key("per-edge-style")
         .style(Style::new().border(1.0, Color::WHITE));
-    let styled = apply_node_style(base, &left_only, None);
+    let styled = apply_node_style(base, &left_only, None, &tokens);
     let tree = ViewTree::new(styled).expect("styled tree");
     let vid = tree.find_view_by_key("per-edge-style").expect("view");
     let st = tree.get_style(vid).expect("style");
@@ -2460,7 +2467,12 @@ fn apply_node_style_supports_per_edge_borders_on_style_and_material() {
 
     // On a material that starts with a 1px uniform border, left-only clears T/R/B too.
     let mat = lumina::Material::new().border(1.0, Color::WHITE);
-    let styled_mat = apply_node_style(View::new().key("per-edge-mat"), &left_only, Some(mat));
+    let styled_mat = apply_node_style(
+        View::new().key("per-edge-mat"),
+        &left_only,
+        Some(mat),
+        &tokens,
+    );
     let mat_tree = ViewTree::new(styled_mat).expect("mat tree");
     let mvid = mat_tree.find_view_by_key("per-edge-mat").expect("view");
     let mst = mat_tree.get_style(mvid).expect("style");

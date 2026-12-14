@@ -15,11 +15,12 @@ use lumina_ui::widgets::{
 
 use crate::description::{
     AlignItems, BorderColors, ColorValue, Dimension, Edges, FontWeight as DescFontWeight,
-    JustifyContent, MaterialDef, MaterialPreset, MaterialRef, NodeStyle, Project,
+    JustifyContent, MaterialDef, MaterialPreset, MaterialRef, NodeStyle, Project, ShadowToken,
     TextTier as DescTextTier, Widget,
 };
 use crate::edit;
 use crate::materials::unique_material_name;
+use crate::tokens::{ResolvedTokens, color_token_name};
 use crate::validation::{Bounds, FONT_SIZE, NON_NEGATIVE, NUMBER, UNIT};
 
 use super::helpers::close_icon_btn;
@@ -261,29 +262,122 @@ pub(super) fn dimension_editor(
     vstack(vec![lbl, row]).gap(Space::Xs).build()
 }
 
-/// Edges editor — uniform or individual (T/R/B/L) number inputs for padding/margin.
+/// Compact dropdown for binding a scalar or spacing property to a named design token.
+#[allow(clippy::too_many_arguments)]
+fn token_select_row(
+    cache: &Rc<RefCell<EditorCache>>,
+    cache_key: &str,
+    bound: Option<&str>,
+    entries: &[(String, String)],
+    theme: &dyn lumina_ui::theme::Theme,
+    on_select_token: impl Fn(Option<String>) + Clone + 'static,
+) -> View {
+    let mut selected_idx = 0usize;
+    let mut options: Vec<SelectOption> = Vec::with_capacity(entries.len() + 1);
+    let cb_clear = on_select_token.clone();
+    options.push(select_option("Custom").on_select(move || cb_clear(None)));
+    for (idx, (token_name, display)) in entries.iter().enumerate() {
+        if bound.is_some_and(|b| b.eq_ignore_ascii_case(token_name)) {
+            selected_idx = idx + 1;
+        }
+        let cb = on_select_token.clone();
+        let name = token_name.clone();
+        options.push(select_option(display.as_str()).on_select(move || cb(Some(name.clone()))));
+    }
+
+    let sig = cache
+        .borrow_mut()
+        .enum_signal(&format!("__tok_sel_{cache_key}__"), selected_idx);
+    let open = cache
+        .borrow_mut()
+        .bool_signal(&format!("__tok_open_{cache_key}__"), false);
+    select_items(&options, &sig, &open)
+        .size(ControlSize::Small)
+        .theme(theme)
+        .build()
+        .with_style(|s| s.width_percent(100.0))
+}
+
+/// Small accented pill badge showing a bound token name (e.g. `md` or `primary`).
+fn token_pill(name: &str, theme: &dyn lumina_ui::theme::Theme) -> View {
+    let tc = theme.colors();
+    let small = theme.text_style(TextTier::Caption);
+    let (bg, fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.16);
+    View::new()
+        .style(
+            Style::new()
+                .padding_vh(Space::Px(1.0), Space::Px(5.0))
+                .corner_radius(Radius::Sm)
+                .background(bg)
+                .flex_shrink(0.0),
+        )
+        .child(
+            label(name)
+                .font_size((small.size - 1.0).max(9.0))
+                .color(fg)
+                .build(),
+        )
+}
+
+/// Edges editor — uniform or individual (T/R/B/L) number inputs for padding/margin,
+/// with optional spacing-token binding (`xs..xxl` or custom project spacing tokens).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn edges_editor(
     doc: &DocRef,
     cache: &Rc<RefCell<EditorCache>>,
     node_id: &str,
     label_text: &str,
     value: &Option<Edges>,
+    bound_token: Option<&str>,
+    tokens: &ResolvedTokens,
     theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut NodeStyle, Option<Edges>),
+    token_updater: fn(&mut NodeStyle, Option<String>),
 ) -> View {
     let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
 
-    let [top, right, bottom, left] = match value {
-        Some(edges) => edges.to_array(),
-        None => [0.0; 4],
+    let resolved_px = bound_token.and_then(|t| tokens.resolve_spacing(t));
+    let [top, right, bottom, left] = match (resolved_px, value) {
+        (Some(px), _) => [px; 4],
+        (None, Some(edges)) => edges.to_array(),
+        (None, None) => [0.0; 4],
     };
-    let is_individual = matches!(value, Some(Edges::Individual { .. }));
+    let is_individual = bound_token.is_none() && matches!(value, Some(Edges::Individual { .. }));
 
     let lbl = label(label_text)
         .typography(small)
         .color(tc.text_secondary)
         .build();
+
+    let spacing_entries: Vec<(String, String)> = tokens
+        .spacing_names()
+        .into_iter()
+        .map(|name| {
+            let px = tokens.spacing.get(&name).copied().unwrap_or(0.0);
+            let disp = format!("{name} ({px:.0} px)");
+            (name, disp)
+        })
+        .collect();
+    let tok_picker = token_select_row(cache, label_text, bound_token, &spacing_entries, theme, {
+        let doc = doc.clone();
+        let id = node_id.to_string();
+        let current_px = top;
+        move |tok| {
+            let id = id.clone();
+            doc.update_style(&id, move |style| {
+                if let Some(name) = tok {
+                    token_updater(style, Some(name));
+                    updater(style, None);
+                } else {
+                    token_updater(style, None);
+                    if current_px > 0.001 {
+                        updater(style, Some(Edges::Uniform(current_px)));
+                    }
+                }
+            });
+        }
+    });
 
     // Anchor the Individual checkbox and optional Clear button in a fixed header
     // row so toggling between uniform and per-side modes never jumps vertically.
@@ -304,6 +398,7 @@ pub(super) fn edges_editor(
                         .map(|s| s.get_untracked())
                         .unwrap_or(0.0);
                     doc.update_style(&id, move |style| {
+                        token_updater(style, None);
                         updater(
                             style,
                             if v.abs() < 0.001 {
@@ -315,6 +410,7 @@ pub(super) fn edges_editor(
                     });
                 } else {
                     doc.update_style(&id, move |style| {
+                        token_updater(style, None);
                         updater(
                             style,
                             Some(Edges::Individual {
@@ -331,13 +427,16 @@ pub(super) fn edges_editor(
         });
 
     let mut header_items = vec![lbl, spacer().into(), mode_toggle];
-    if value.is_some() {
+    if value.is_some() || bound_token.is_some() {
         header_items.push(
             close_icon_btn(format!("Clear {label_text}"), theme).on_click_event({
                 let doc = doc.clone();
                 let id = node_id.to_string();
                 move |_| {
-                    doc.update_style(&id, move |style| updater(style, None));
+                    doc.update_style(&id, move |style| {
+                        token_updater(style, None);
+                        updater(style, None);
+                    });
                     EventResult::Consume
                 }
             }),
@@ -348,6 +447,25 @@ pub(super) fn edges_editor(
         .align(LuminaAlignItems::Center)
         .build()
         .with_style(|s| s.width_percent(100.0));
+
+    if let Some(tok_name) = bound_token {
+        let px_str = resolved_px.map_or_else(|| "unresolved".to_string(), |v| format!("{v:.0} px"));
+        let info = hstack(vec![
+            token_pill(tok_name, theme),
+            label(px_str)
+                .typography(small)
+                .color(tc.text_secondary)
+                .build(),
+            spacer().into(),
+        ])
+        .gap(Space::Xs)
+        .align(LuminaAlignItems::Center)
+        .build()
+        .with_style(|s| s.width_percent(100.0));
+        return vstack(vec![header, tok_picker, info])
+            .gap(Space::Xs)
+            .build();
+    }
 
     if is_individual {
         // Four individual inputs in a spacious 2×2 grid (Top/Right, Bottom/Left).
@@ -459,11 +577,11 @@ pub(super) fn edges_editor(
             .build()
             .with_style(|s| s.width_percent(100.0));
 
-        vstack(vec![header, ni]).gap(Space::Xs).build()
+        vstack(vec![header, tok_picker, ni]).gap(Space::Xs).build()
     }
 }
 
-/// Color editor — color picker swatch + Clear button.
+/// Color editor — color picker swatch + semantic/`$palette` token dropdown + Clear button.
 // Internal property-editor builder: each argument is a distinct piece of
 // row configuration; bundling them would only move the list into a struct.
 #[allow(clippy::too_many_arguments)]
@@ -474,13 +592,17 @@ pub(super) fn color_editor(
     label_text: &str,
     value: &Option<ColorValue>,
     default: Color,
+    tokens: &ResolvedTokens,
     theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut NodeStyle, Option<ColorValue>),
 ) -> View {
     let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
 
-    let color = value.as_ref().and_then(|c| c.to_color()).unwrap_or(default);
+    let color = value
+        .as_ref()
+        .and_then(|c| c.resolve(tokens))
+        .unwrap_or(default);
 
     let key = format!("__style_{label_text}__");
     let swatch_state = cache.borrow_mut().swatch_state(&key, color);
@@ -505,7 +627,12 @@ pub(super) fn color_editor(
         })
         .build();
 
-    let value_label = match value {
+    let bound_token = value
+        .as_ref()
+        .filter(|cv| cv.is_token())
+        .map(|cv| cv.0.as_str());
+    let value_label: View = match value {
+        Some(cv) if cv.is_token() => token_pill(&cv.0, theme),
         Some(cv) => label(&cv.0).typography(small).color(tc.text).build(),
         None => label("Default")
             .typography(small)
@@ -536,7 +663,40 @@ pub(super) fn color_editor(
         .build()
         .with_style(|s| s.width_percent(100.0).align(AlignItems::Center));
 
-    vstack(vec![lbl, row]).gap(Space::Xs).build()
+    // Semantic theme color roles + project `$palette` references.
+    let mut color_entries: Vec<(String, String)> = Vec::new();
+    for &role in lumina_ui::ThemeColorRole::ALL {
+        let tok = color_token_name(role);
+        color_entries.push((tok.to_string(), format!("{tok} ({})", role.label())));
+    }
+    for pal in &tokens.palette_names {
+        let tok = format!("${pal}");
+        color_entries.push((tok.clone(), format!("{tok} (Palette)")));
+    }
+    let tok_picker = token_select_row(
+        cache,
+        &format!("color_{label_text}"),
+        bound_token,
+        &color_entries,
+        theme,
+        {
+            let doc = doc.clone();
+            let id = node_id.to_string();
+            let current_color = color;
+            move |tok| {
+                let id = id.clone();
+                doc.update_style(&id, move |style| {
+                    if let Some(name) = tok {
+                        updater(style, Some(ColorValue::token(&name)));
+                    } else {
+                        updater(style, Some(ColorValue::from_color(current_color)));
+                    }
+                });
+            }
+        },
+    );
+
+    vstack(vec![lbl, row, tok_picker]).gap(Space::Xs).build()
 }
 
 /// Live WCAG 2.1 contrast badge rendered inline beneath foreground/background
@@ -636,6 +796,7 @@ pub(super) fn border_editor(
     node_id: &str,
     style: &NodeStyle,
     default_border_color: Color,
+    tokens: &ResolvedTokens,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> View {
     let small = theme.text_style(TextTier::Caption);
@@ -769,7 +930,7 @@ pub(super) fn border_editor(
                 .border_color
                 .as_ref()
                 .and_then(|bc| bc.edge(i))
-                .and_then(ColorValue::to_color)
+                .and_then(|cv| cv.resolve(tokens))
                 .unwrap_or(default_border_color);
             let sw_key = format!("__style_border_c_{i}__");
             let sw_state = cache.borrow_mut().swatch_state(&sw_key, edge_color);
@@ -846,6 +1007,7 @@ pub(super) fn border_editor(
             "Border Color",
             &uniform_c,
             default_border_color,
+            tokens,
             theme,
             |s, v| s.border_color = v.map(BorderColors::Uniform),
         ));
@@ -922,16 +1084,19 @@ pub(super) fn style_override_counts(style: &NodeStyle) -> [(&'static str, usize)
     .into_iter()
     .filter(|&b| b)
     .count();
-    let spacing_count = usize::from(style.padding.is_some()) + usize::from(style.margin.is_some());
+    let spacing_count = usize::from(style.padding.is_some() || style.tokens.padding.is_some())
+        + usize::from(style.margin.is_some() || style.tokens.margin.is_some())
+        + usize::from(style.tokens.gap.is_some());
     let flex_count =
         usize::from(style.flex_grow.is_some()) + usize::from(style.flex_shrink.is_some());
     let visual_count = [
-        style.opacity.is_some(),
-        style.corner_radius.is_some(),
+        style.opacity.is_some() || style.tokens.opacity.is_some(),
+        style.corner_radius.is_some() || style.tokens.corner_radius.is_some(),
         style.border_width.is_some(),
         style.background.is_some(),
         style.border_color.is_some(),
         style.material.is_some(),
+        style.shadow.is_some(),
     ]
     .into_iter()
     .filter(|&b| b)
@@ -1269,6 +1434,7 @@ pub(super) fn build_style_editors(
 ) -> Vec<View> {
     let tc = theme.colors();
     let app_tc = crate::design_lint::project_active_theme_colors(project, active_pole);
+    let resolved_tokens = ResolvedTokens::from_project(project, active_pole);
     let contrast_info =
         crate::design_lint::evaluate_node_contrast(project, screen_idx, node_id, active_pole);
     let counts = style_override_counts(style);
@@ -1324,15 +1490,18 @@ pub(super) fn build_style_editors(
         expanded_signal,
         theme,
         || {
-            vec![
+            let mut rows = vec![
                 edges_editor(
                     doc,
                     cache,
                     node_id,
                     "Padding",
                     &style.padding,
+                    style.tokens.padding.as_deref(),
+                    &resolved_tokens,
                     theme,
                     |s, v| s.padding = v,
+                    |s, t| s.tokens.padding = t,
                 ),
                 edges_editor(
                     doc,
@@ -1340,10 +1509,62 @@ pub(super) fn build_style_editors(
                     node_id,
                     "Margin",
                     &style.margin,
+                    style.tokens.margin.as_deref(),
+                    &resolved_tokens,
                     theme,
                     |s, v| s.margin = v,
+                    |s, t| s.tokens.margin = t,
                 ),
-            ]
+            ];
+            if matches!(widget, Widget::VStack { .. } | Widget::HStack { .. }) {
+                let small = theme.text_style(TextTier::Caption);
+                let spacing_entries: Vec<(String, String)> = resolved_tokens
+                    .spacing_names()
+                    .into_iter()
+                    .map(|name| {
+                        let px = resolved_tokens.spacing.get(&name).copied().unwrap_or(0.0);
+                        (name.clone(), format!("{name} ({px:.0} px)"))
+                    })
+                    .collect();
+                let mut gap_hdr = vec![
+                    label("Gap Token")
+                        .typography(small)
+                        .color(tc.text_secondary)
+                        .build(),
+                    spacer().into(),
+                ];
+                if let Some(ref tok) = style.tokens.gap {
+                    gap_hdr.push(token_pill(tok, theme));
+                }
+                let gap_picker = token_select_row(
+                    cache,
+                    "gap",
+                    style.tokens.gap.as_deref(),
+                    &spacing_entries,
+                    theme,
+                    {
+                        let doc = doc.clone();
+                        let id = node_id.to_string();
+                        move |tok| {
+                            let id = id.clone();
+                            doc.update_style(&id, move |s| s.tokens.gap = tok);
+                        }
+                    },
+                );
+                rows.push(
+                    vstack(vec![
+                        hstack(gap_hdr)
+                            .gap(Space::Xs)
+                            .align(LuminaAlignItems::Center)
+                            .build()
+                            .with_style(|s| s.width_percent(100.0)),
+                        gap_picker,
+                    ])
+                    .gap(Space::Xs)
+                    .build(),
+                );
+            }
+            rows
         },
     ));
 
@@ -1401,9 +1622,9 @@ pub(super) fn build_style_editors(
         theme,
         || {
             let full_radius = Radius::Full.resolve(&lumina::RadiusScale::default());
-            let is_full_radius = style
-                .corner_radius
-                .is_some_and(|r| (r - full_radius).abs() < 0.01);
+            let eff_radius = resolved_tokens.effective_corner_radius(style);
+            let is_full_radius = style.tokens.corner_radius.as_deref() == Some("full")
+                || eff_radius.is_some_and(|r| (r - full_radius).abs() < 0.01);
             let full_radius_btn = widgets::button("Full")
                 .key("style-corner-radius-full")
                 .variant(if is_full_radius {
@@ -1418,6 +1639,7 @@ pub(super) fn build_style_editors(
                     let id = node_id.to_string();
                     move |_| {
                         doc.update_style(&id, move |s| {
+                            s.tokens.corner_radius = None;
                             s.corner_radius = if is_full_radius {
                                 None
                             } else {
@@ -1427,6 +1649,91 @@ pub(super) fn build_style_editors(
                         EventResult::Consume
                     }
                 });
+            let opacity_entries: Vec<(String, String)> = resolved_tokens
+                .opacity_names()
+                .into_iter()
+                .map(|name| {
+                    let v = resolved_tokens.opacity.get(&name).copied().unwrap_or(1.0);
+                    (name.clone(), format!("{name} ({:.0}%)", v * 100.0))
+                })
+                .collect();
+            let opacity_tok_picker = token_select_row(
+                cache,
+                "opacity",
+                style.tokens.opacity.as_deref(),
+                &opacity_entries,
+                theme,
+                {
+                    let doc = doc.clone();
+                    let id = node_id.to_string();
+                    let fallback = resolved_tokens.effective_opacity(style);
+                    move |tok| {
+                        let id = id.clone();
+                        doc.update_style(&id, move |s| {
+                            if let Some(name) = tok {
+                                s.tokens.opacity = Some(name);
+                                s.opacity = None;
+                            } else {
+                                s.tokens.opacity = None;
+                                if let Some(v) = fallback {
+                                    s.opacity = Some(v);
+                                }
+                            }
+                        });
+                    }
+                },
+            );
+            let radius_entries: Vec<(String, String)> = resolved_tokens
+                .radius_names()
+                .into_iter()
+                .map(|name| {
+                    let v = resolved_tokens.radii.get(&name).copied().unwrap_or(0.0);
+                    let disp = if v >= 999.0 {
+                        format!("{name} (pill)")
+                    } else {
+                        format!("{name} ({v:.0} px)")
+                    };
+                    (name, disp)
+                })
+                .collect();
+            let radius_tok_picker = token_select_row(
+                cache,
+                "corner_radius",
+                style.tokens.corner_radius.as_deref(),
+                &radius_entries,
+                theme,
+                {
+                    let doc = doc.clone();
+                    let id = node_id.to_string();
+                    let fallback = eff_radius;
+                    move |tok| {
+                        let id = id.clone();
+                        doc.update_style(&id, move |s| {
+                            if let Some(name) = tok {
+                                s.tokens.corner_radius = Some(name);
+                                s.corner_radius = None;
+                            } else {
+                                s.tokens.corner_radius = None;
+                                if let Some(v) = fallback {
+                                    s.corner_radius = Some(v);
+                                }
+                            }
+                        });
+                    }
+                },
+            );
+            let shadow_variants: Vec<(&str, ShadowToken)> =
+                ShadowToken::ALL.iter().map(|&s| (s.label(), s)).collect();
+            let shadow_select = style_select_editor(
+                cache,
+                "Shadow",
+                make_enum_options(doc, node_id, &shadow_variants, |s, v| s.shadow = v),
+                style
+                    .shadow
+                    .and_then(|s| ShadowToken::ALL.iter().position(|&c| c == s))
+                    .map_or(0, |i| i + 1),
+                theme,
+            );
             let mut visual_rows = vec![
                 slider_row(
                     doc,
@@ -1435,15 +1742,23 @@ pub(super) fn build_style_editors(
                     "Opacity",
                     "__style_opacity__",
                     "style-opacity",
-                    style.opacity,
+                    resolved_tokens.effective_opacity(style),
                     1.0,
                     (0.0, 1.0),
                     UNIT,
                     2,
-                    None,
+                    style
+                        .tokens
+                        .opacity
+                        .as_deref()
+                        .map(|t| token_pill(t, theme)),
                     theme,
-                    |s, v| s.opacity = v,
+                    |s, v| {
+                        s.tokens.opacity = None;
+                        s.opacity = v;
+                    },
                 ),
+                opacity_tok_picker,
                 slider_row(
                     doc,
                     cache,
@@ -1451,15 +1766,20 @@ pub(super) fn build_style_editors(
                     "Corner Radius",
                     "__style_corner_radius__",
                     "style-corner-radius",
-                    style.corner_radius,
+                    eff_radius,
                     0.0,
                     (0.0, 64.0),
                     NON_NEGATIVE,
                     1,
                     Some(full_radius_btn),
                     theme,
-                    |s, v| s.corner_radius = v,
+                    |s, v| {
+                        s.tokens.corner_radius = None;
+                        s.corner_radius = v;
+                    },
                 ),
+                radius_tok_picker,
+                shadow_select,
                 color_editor(
                     doc,
                     cache,
@@ -1467,6 +1787,7 @@ pub(super) fn build_style_editors(
                     "Background",
                     &style.background,
                     app_tc.surface,
+                    &resolved_tokens,
                     theme,
                     |s, v| s.background = v,
                 ),
@@ -1482,6 +1803,7 @@ pub(super) fn build_style_editors(
                 node_id,
                 style,
                 app_tc.border,
+                &resolved_tokens,
                 theme,
             ));
             visual_rows.push(material_picker_row(
@@ -1522,7 +1844,7 @@ pub(super) fn build_style_editors(
                 );
                 let tier_size = style
                     .text_tier
-                    .map_or(14.0, |t| theme.text_style(t.into()).size);
+                    .map_or(14.0, |t| resolved_tokens.resolve_typography(t).size);
                 let fs_val = style.font_size.unwrap_or(tier_size);
                 let fs_num = cache
                     .borrow_mut()
@@ -1580,6 +1902,7 @@ pub(super) fn build_style_editors(
                     "Text Color",
                     &style.text_color,
                     app_tc.text,
+                    &resolved_tokens,
                     theme,
                     |s, v| s.text_color = v,
                 );

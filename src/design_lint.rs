@@ -1344,7 +1344,7 @@ fn walk_node(
     }
 
     let is_disabled = node.style.disabled.unwrap_or(false);
-    let node_opacity = parent_opacity * node.style.opacity.unwrap_or(1.0).clamp(0.0, 1.0);
+    let node_opacity = parent_opacity * lint_resolve_opacity(&node.style, ctx.project);
     let node_name = node_display_name(node);
 
     if node.has_tooltip() {
@@ -2641,6 +2641,44 @@ fn composite_over(fg: Color, bg: Color) -> Color {
     )
 }
 
+fn lint_resolve_color(cv: &ColorValue, cfg: &ThemeConfig) -> Option<Color> {
+    if cv.is_hex() {
+        return cv.to_color();
+    }
+    let raw = cv.0.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Some(stripped) = raw.strip_prefix('$') {
+        if let Some(&c) = cfg.palette.get(stripped) {
+            return Some(c);
+        }
+        return crate::tokens::color_role_from_token_name(stripped).map(|r| r.get(&cfg.colors));
+    }
+    if let Some(role) = crate::tokens::color_role_from_token_name(raw) {
+        return Some(role.get(&cfg.colors));
+    }
+    cfg.palette.get(raw).copied()
+}
+
+fn lint_resolve_opacity(style: &crate::description::NodeStyle, project: &Project) -> f32 {
+    if let Some(ref tok) = style.tokens.opacity {
+        if let Some(&v) = project.tokens.opacity.get(tok) {
+            return v.clamp(0.0, 1.0);
+        }
+        if let Some(slot) = crate::tokens::OpacityTokenSlot::parse(tok) {
+            return project
+                .tokens
+                .opacity
+                .get(slot.name())
+                .copied()
+                .unwrap_or_else(|| slot.default_value())
+                .clamp(0.0, 1.0);
+        }
+    }
+    style.opacity.unwrap_or(1.0).clamp(0.0, 1.0)
+}
+
 fn resolve_node_surface_bg(
     node: &WidgetNode,
     parent_bg: Color,
@@ -2649,12 +2687,12 @@ fn resolve_node_surface_bg(
 ) -> Color {
     // `lumina::Style::opacity` fades this node's own painted box (background/border),
     // not text or descendants.
-    let box_opacity = node.style.opacity.unwrap_or(1.0).clamp(0.0, 1.0);
+    let box_opacity = lint_resolve_opacity(&node.style, project);
     if let Some(bg) = node
         .style
         .background
         .as_ref()
-        .and_then(ColorValue::to_color)
+        .and_then(|cv| lint_resolve_color(cv, cfg))
     {
         return composite_over(bg.with_alpha(bg.a * box_opacity), parent_bg);
     }
@@ -2691,7 +2729,7 @@ fn resolve_widget_text_pair(
         .style
         .text_color
         .as_ref()
-        .and_then(ColorValue::to_color);
+        .and_then(|cv| lint_resolve_color(cv, cfg));
     let has_explicit_fg = explicit_fg.is_some();
 
     let (raw_fg, bg) = match &node.widget {
@@ -2706,7 +2744,7 @@ fn resolve_widget_text_pair(
                 .style
                 .background
                 .as_ref()
-                .and_then(ColorValue::to_color)
+                .and_then(|cv| lint_resolve_color(cv, cfg))
                 .map_or(default_bg, |b| composite_over(b, parent_bg));
             let default_fg = match variant {
                 ButtonVariant::Primary => cfg.button.primary_text.unwrap_or_else(|| best_ink(bg)),
@@ -2728,7 +2766,7 @@ fn resolve_widget_text_pair(
                 .style
                 .background
                 .as_ref()
-                .and_then(ColorValue::to_color)
+                .and_then(|cv| lint_resolve_color(cv, cfg))
                 .map_or(default_bg, |b| composite_over(b, parent_bg));
             let default_fg = match variant {
                 BadgeVariant::Default => c.text,
@@ -2749,7 +2787,7 @@ fn resolve_widget_text_pair(
                 .style
                 .background
                 .as_ref()
-                .and_then(ColorValue::to_color)
+                .and_then(|cv| lint_resolve_color(cv, cfg))
                 .map_or(default_bg, |b| composite_over(b, parent_bg));
             let default_fg = if *selected { best_ink(bg) } else { c.text };
             (explicit_fg.unwrap_or(default_fg), bg)
@@ -2763,7 +2801,7 @@ fn resolve_widget_text_pair(
                 .style
                 .background
                 .as_ref()
-                .and_then(ColorValue::to_color)
+                .and_then(|cv| lint_resolve_color(cv, cfg))
                 .map_or(default_bg, |b| composite_over(b, parent_bg));
             (explicit_fg.unwrap_or(c.text), bg)
         }
@@ -2807,7 +2845,7 @@ fn find_node_colors_in_tree(
         parent_opacity: f32,
         cfg: &ThemeConfig,
     ) -> Option<(Color, Color, bool, bool)> {
-        let opacity = parent_opacity * node.style.opacity.unwrap_or(1.0).clamp(0.0, 1.0);
+        let opacity = parent_opacity * lint_resolve_opacity(&node.style, project);
         if node.id.0 == target_id {
             if let Some(pair) = resolve_widget_text_pair(node, parent_bg, opacity, cfg, project) {
                 return Some(pair);
@@ -2818,7 +2856,7 @@ fn find_node_colors_in_tree(
                 .style
                 .text_color
                 .as_ref()
-                .and_then(ColorValue::to_color)
+                .and_then(|cv| lint_resolve_color(cv, cfg))
                 .unwrap_or(cfg.colors.text);
             return Some((fg, bg, false, node.style.text_color.is_some()));
         }

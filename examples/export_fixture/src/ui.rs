@@ -200,7 +200,7 @@ fn home_view(state: &AppState) -> View {
         .gap(Space::Px(13.0))
         .build()
         .with_style(|mut s| {
-            s = s.border(1.0, Color::hex(0x888888));
+            s = s.border(1.0, theme.colors().border);
             s
         }),
         zstack(vec![label("Layered").build()])

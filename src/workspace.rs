@@ -108,6 +108,7 @@ pub enum LeftBottomTab {
     Widgets,
     Icons,
     Assets,
+    Tokens,
 }
 
 /// Workspace state — owns the canvas, palette, inspector, and project.
@@ -131,7 +132,10 @@ pub struct Workspace {
     /// Project Asset Sidebar & Re-link modal state (§2.3).
     pub asset_sidebar: crate::asset_sidebar::AssetSidebarState,
 
-    /// Active tab in the left sidebar's bottom pane (`Widgets` | `Icons` | `Assets`).
+    /// Design Token Inspector & Batch Editor sidebar state (§3.1 & §3.3).
+    pub token_inspector: crate::token_inspector::TokenInspectorState,
+
+    /// Active tab in the left sidebar's bottom pane (`Widgets` | `Icons` | `Assets` | `Tokens`).
     pub left_bottom_tab: Signal<LeftBottomTab>,
 
     /// Inspector sidebar state.
@@ -514,7 +518,54 @@ impl Workspace {
                 );
             }
         });
-        let canvas = canvas.with_preview_pole(theme_view.active_pole.clone());
+        let token_store = crate::tokens::ReactiveTokenStore::new(
+            &project.get_untracked(),
+            theme_view.active_pole.get_untracked(),
+        );
+        let token_inspector = crate::token_inspector::TokenInspectorState::new(
+            project.clone(),
+            active_screen.clone(),
+            canvas.selection.clone(),
+            theme_view.active_pole.clone(),
+            app_theme_idx.clone(),
+            undo.clone(),
+            toasts.clone(),
+            token_store.clone(),
+        )
+        .with_reveal_node({
+            let active_screen = active_screen.clone();
+            let selection = canvas.selection.clone();
+            let canvas_zoom = canvas.clone();
+            let mode = mode.clone();
+            move |screen_idx, node_id| {
+                active_screen.set(screen_idx);
+                selection.update(|s| {
+                    s.clear();
+                    s.insert(node_id);
+                });
+                if mode.get_untracked() != WorkspaceMode::Screens {
+                    mode.set(WorkspaceMode::Screens);
+                }
+                canvas_zoom.zoom_to_selection();
+            }
+        })
+        .with_open_theme({
+            let mode = mode.clone();
+            move || mode.set(WorkspaceMode::Theme)
+        })
+        .with_open_material({
+            let mv = materials_view.clone();
+            move |mat_name| {
+                mv.open_for_ref(
+                    &crate::description::MaterialRef::Named(mat_name.to_string()),
+                    0,
+                    "",
+                );
+            }
+        });
+        let canvas = canvas
+            .with_preview_pole(theme_view.active_pole.clone())
+            .with_highlighted_token(token_store.highlighted_token.clone());
         let inspector = inspector.with_preview_pole(theme_view.active_pole.clone());
         let lint_panel = crate::lint_panel::LintPanelState::new(
             project.clone(),
@@ -621,6 +672,7 @@ impl Workspace {
             palette,
             icon_browser,
             asset_sidebar,
+            token_inspector,
             left_bottom_tab,
             inspector,
             tree_panel,

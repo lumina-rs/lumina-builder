@@ -39,6 +39,18 @@ impl CanvasState {
         let preview_dark = self.preview_pole.get() == crate::theme_editor::ThemePole::Dark;
         let sim = self.a11y_simulation.get();
         let app_theme = crate::a11y_audit::resolve_simulated_theme(&proj, preview_dark, &sim);
+        let theme_transition = if sim.reduced_motion {
+            lumina::Transition::INSTANT
+        } else {
+            app_theme.motion_profile().transition()
+        };
+        let active_pole = if preview_dark {
+            crate::theme_editor::ThemePole::Dark
+        } else {
+            crate::theme_editor::ThemePole::Light
+        };
+        let resolved_tokens =
+            crate::tokens::ResolvedTokens::from_project_with_theme(&proj, &*app_theme, active_pole);
         let scheme = if proj.is_adaptive() {
             if preview_dark {
                 ColorScheme::Dark
@@ -148,6 +160,8 @@ impl CanvasState {
             let content = if let Some((_, shell)) = wrap_shell {
                 let shell_ctx = RenderContext {
                     theme: &*app_theme,
+                    tokens: &resolved_tokens,
+                    theme_transition,
                     materials: &proj.materials,
                     keyboard_shortcuts: &proj.keyboard_shortcuts,
                     active_route_name: Some(screen.name.as_str()),
@@ -176,6 +190,7 @@ impl CanvasState {
                 py,
                 content,
                 artboard_bg,
+                theme_transition,
                 wrap_shell.map(|(si, s)| (si, s.name.as_str())),
             ));
         }
@@ -203,6 +218,7 @@ impl CanvasState {
         pos_y: f32,
         content: View,
         artboard_bg: Color,
+        theme_transition: lumina::Transition,
         shell_target: Option<(usize, &str)>,
     ) -> View {
         let studio = ThemeContext::current_theme();
@@ -402,7 +418,11 @@ impl CanvasState {
         if let Some(chain) = self.a11y_simulation.get().color_vision.to_filter_chain() {
             ab_style = ab_style.filter(chain);
         }
-        let artboard_frame = View::new().key(artboard_key).style(ab_style).child(content);
+        let artboard_frame = View::new()
+            .key(artboard_key)
+            .style(ab_style)
+            .style_transition(theme_transition)
+            .child(content);
 
         let mut layers = Vec::with_capacity(6);
         if ab.show_bezel {

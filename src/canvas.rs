@@ -741,6 +741,10 @@ pub struct CanvasState {
     /// Optional callback invoked when the user clicks "Audit Report" in the
     /// floating Accessibility Overlay HUD (§4.1 / §4.4).
     on_open_audit_report: Option<Rc<dyn Fn()>>,
+
+    /// Token currently highlighted in the Token Inspector; when `Some`, every
+    /// consuming node on the active screen shows a live propagation outline (§3.1).
+    pub highlighted_token: Signal<Option<crate::tokens::TokenRef>>,
 }
 
 impl CanvasState {
@@ -804,7 +808,17 @@ impl CanvasState {
             on_lint_badge_click: None,
             a11y_simulation: Signal::new(crate::a11y_audit::AccessibilitySimulation::default()),
             on_open_audit_report: None,
+            highlighted_token: Signal::new(None),
         }
+    }
+
+    /// Connects the canvas to the shared token-highlight signal from [`ReactiveTokenStore`].
+    pub fn with_highlighted_token(
+        mut self,
+        highlighted_token: Signal<Option<crate::tokens::TokenRef>>,
+    ) -> Self {
+        self.highlighted_token = highlighted_token;
+        self
     }
 
     /// Connects canvas lint badge clicks (`node_id`) to the workspace Design Lint panel (§1.8).
@@ -1014,14 +1028,18 @@ impl CanvasState {
         let Some((ab_idx, ab, size_class)) = self.active_artboard_info() else {
             return;
         };
-        let preview_dark =
-            self.preview_pole.get_untracked() == crate::theme_editor::ThemePole::Dark;
+        let active_pole = self.preview_pole.get_untracked();
+        let preview_dark = active_pole == crate::theme_editor::ThemePole::Dark;
         let app_theme = resolve_project_theme_for_pole(&proj, preview_dark);
+        let resolved_tokens =
+            crate::tokens::ResolvedTokens::from_project_with_theme(&proj, &*app_theme, active_pole);
         let scheme = proj.color_scheme_for_preview(preview_dark);
         #[cfg(not(target_arch = "wasm32"))]
         let proj_dir = self.project_dir();
         let ctx = RenderContext {
             theme: &*app_theme,
+            tokens: &resolved_tokens,
+            theme_transition: lumina::Transition::INSTANT,
             materials: &proj.materials,
             keyboard_shortcuts: &proj.keyboard_shortcuts,
             active_route_name: None,
