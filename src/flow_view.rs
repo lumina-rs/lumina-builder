@@ -320,6 +320,7 @@ impl FlowViewState {
             .style(
                 Style::new()
                     .row()
+                    .gap(Space::Px(0.0))
                     .width_percent(100.0)
                     .flex_grow(1.0)
                     .min_height(0.0)
@@ -344,6 +345,7 @@ impl FlowViewState {
             .style(
                 Style::new()
                     .column()
+                    .gap(Space::Px(0.0))
                     .width_percent(100.0)
                     .flex_grow(1.0)
                     .min_height(0.0)
@@ -1535,6 +1537,7 @@ impl FlowViewState {
         }
 
         let header = View::new()
+            .key("flow-inspector-header")
             .style(
                 Style::new()
                     .width_percent(100.0)
@@ -1567,6 +1570,7 @@ impl FlowViewState {
             .style(
                 Style::new()
                     .column()
+                    .gap(Space::Px(0.0))
                     .width(INSPECTOR_W)
                     .flex_shrink(0.0)
                     .height_percent(100.0)
@@ -1576,7 +1580,7 @@ impl FlowViewState {
             .label("Flow inspector")
             .children(vec![
                 header,
-                View::new().style(
+                View::new().key("flow-inspector-h-sep").style(
                     Style::new()
                         .width_percent(100.0)
                         .height(1.0)
@@ -2406,24 +2410,89 @@ mod tests {
         let canvas_id = tree.find_view_by_key("flow-canvas").expect("canvas");
         let vsep_id = tree.find_view_by_key("flow-v-sep").expect("vsep");
         let insp_id = tree.find_view_by_key("flow-inspector").expect("inspector");
+        let insp_hdr_id = tree
+            .find_view_by_key("flow-inspector-header")
+            .expect("inspector header");
+        let insp_hsep_id = tree
+            .find_view_by_key("flow-inspector-h-sep")
+            .expect("inspector hsep");
+        let insp_scroll_id = tree
+            .find_view_by_key("flow-inspector-scroll-viewport")
+            .expect("inspector scroll viewport");
 
         let bar_b = tree.get_bounds(bar_id).expect("bar bounds");
         let hsep_b = tree.get_bounds(hsep_id).expect("hsep bounds");
         let canvas_b = tree.get_bounds(canvas_id).expect("canvas bounds");
         let vsep_b = tree.get_bounds(vsep_id).expect("vsep bounds");
         let insp_b = tree.get_bounds(insp_id).expect("inspector bounds");
+        let insp_hdr_b = tree
+            .get_bounds(insp_hdr_id)
+            .expect("inspector header bounds");
+        let insp_hsep_b = tree
+            .get_bounds(insp_hsep_id)
+            .expect("inspector hsep bounds");
+        let insp_scroll_b = tree
+            .get_bounds(insp_scroll_id)
+            .expect("inspector scroll bounds");
 
         assert!((bar_b.height - TOOLBAR_H).abs() < 1.0);
         assert!(
             (hsep_b.height - 1.0).abs() < 0.1,
             "horizontal 1px separator"
         );
-        assert!(canvas_b.y >= hsep_b.bottom() - 0.5);
+        assert!(
+            (hsep_b.y - bar_b.bottom()).abs() < 0.5,
+            "top bar must sit flush against horizontal separator (gap = {})",
+            hsep_b.y - bar_b.bottom()
+        );
+        assert!(
+            (canvas_b.y - hsep_b.bottom()).abs() < 0.5,
+            "canvas must sit flush below horizontal separator (gap = {})",
+            canvas_b.y - hsep_b.bottom()
+        );
+        assert!(
+            (vsep_b.y - hsep_b.bottom()).abs() < 0.5,
+            "vertical separator must meet horizontal separator flush (gap = {})",
+            vsep_b.y - hsep_b.bottom()
+        );
+        assert!(
+            (insp_b.y - hsep_b.bottom()).abs() < 0.5,
+            "inspector must sit flush below horizontal separator (gap = {})",
+            insp_b.y - hsep_b.bottom()
+        );
+
         assert!((vsep_b.width - 1.0).abs() < 0.1, "vertical 1px separator");
         assert!((insp_b.width - INSPECTOR_W).abs() < 1.0);
         assert!(canvas_b.width > 500.0);
-        assert!(canvas_b.right() <= vsep_b.x + 0.5);
-        assert!(vsep_b.right() <= insp_b.x + 0.5);
+        assert!(
+            (vsep_b.x - canvas_b.right()).abs() < 0.5,
+            "canvas must sit flush against vertical separator (gap = {})",
+            vsep_b.x - canvas_b.right()
+        );
+        assert!(
+            (insp_b.x - vsep_b.right()).abs() < 0.5,
+            "inspector must sit flush against vertical separator (gap = {})",
+            insp_b.x - vsep_b.right()
+        );
+        assert!(
+            (insp_b.right() - 1280.0).abs() < 0.5,
+            "inspector must reach the right edge flush"
+        );
+
+        assert!(
+            (insp_hsep_b.height - 1.0).abs() < 0.1,
+            "inspector header 1px separator"
+        );
+        assert!(
+            (insp_hsep_b.y - insp_hdr_b.bottom()).abs() < 0.5,
+            "inspector header must sit flush against its separator (gap = {})",
+            insp_hsep_b.y - insp_hdr_b.bottom()
+        );
+        assert!(
+            (insp_scroll_b.y - insp_hsep_b.bottom()).abs() < 0.5,
+            "inspector scroll viewport must sit flush below its separator (gap = {})",
+            insp_scroll_b.y - insp_hsep_b.bottom()
+        );
     }
 
     #[test]
