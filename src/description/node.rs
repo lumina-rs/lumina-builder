@@ -67,6 +67,12 @@ pub struct WidgetNode {
     #[serde(default, skip_serializing_if = "is_false")]
     pub show_shortcut_hint: bool,
 
+    /// When `true` and this node has an [`EventAction::NavigateTo`] binding,
+    /// apply active-route styling whenever the target screen is the active
+    /// route (e.g. persistent nav links inside a shared layout shell, §1.1).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub highlight_active_route: bool,
+
     /// Explicit accessibility role, label, description, and focusability (Phase 4).
     #[serde(default, skip_serializing_if = "AccessibilityConfig::is_empty")]
     pub accessibility: AccessibilityConfig,
@@ -182,6 +188,7 @@ impl WidgetNode {
             bindings: BTreeMap::new(),
             tooltip: None,
             show_shortcut_hint: false,
+            highlight_active_route: false,
             accessibility: AccessibilityConfig::default(),
             validation: Vec::new(),
             validation_trigger: ValidationTrigger::default(),
@@ -804,6 +811,25 @@ impl WidgetNode {
     pub fn with_show_shortcut_hint(mut self, show: bool) -> Self {
         self.show_shortcut_hint = show;
         self
+    }
+
+    /// Opts this navigation widget into active-route highlighting when its
+    /// `NavigateTo` target screen is currently active (§1.1).
+    pub fn with_highlight_active_route(mut self, highlight: bool) -> Self {
+        self.highlight_active_route = highlight;
+        self
+    }
+
+    /// Returns the target screen name if this node has `highlight_active_route`
+    /// enabled and an [`EventAction::NavigateTo`] binding.
+    pub fn active_route_target(&self) -> Option<&str> {
+        if !self.highlight_active_route {
+            return None;
+        }
+        self.events.values().find_map(|action| match action {
+            EventAction::NavigateTo { screen, .. } if !screen.is_empty() => Some(screen.as_str()),
+            _ => None,
+        })
     }
 
     /// Attaches form validation rules (§1.21).

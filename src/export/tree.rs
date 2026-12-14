@@ -219,6 +219,13 @@ impl<'a> Lowerer<'a> {
         self.needs_tint_helper
     }
 
+    /// Returns the `Screen` enum variant name for `node` when it opted into
+    /// active-route highlighting and targets a valid routed screen (§1.1).
+    fn active_route_variant(&self, node: &WidgetNode) -> Option<&str> {
+        let target = node.active_route_target()?;
+        self.idents.route_variant(target)
+    }
+
     /// Returns a `Shortcut::…` expression for `node` when it opted into
     /// displaying an inline shortcut hint and has a bound project shortcut (§1.19).
     fn inline_shortcut_expr(&self, node: &WidgetNode) -> Option<String> {
@@ -1064,8 +1071,20 @@ impl<'a> Lowerer<'a> {
                 variant,
                 icon: icon_name,
             } => {
+                let active_variant = self.active_route_variant(node);
+                let variant_expr = match active_variant {
+                    Some(screen_var) if !matches!(variant, ButtonVariant::Primary) => {
+                        ctx.uses_state = true;
+                        Expr::IfElse {
+                            cond: format!("matches!(state.nav.top(), Some(Screen::{screen_var}))"),
+                            then_branch: Box::new(Expr::atom("ButtonVariant::Primary")),
+                            else_branch: Box::new(Expr::atom(button_variant(*variant))),
+                        }
+                    }
+                    _ => Expr::atom(button_variant(*variant)),
+                };
                 let mut e = Expr::call("button", vec![bound_str(node, "text", text)])
-                    .method("variant", vec![Expr::atom(button_variant(*variant))]);
+                    .method("variant", vec![variant_expr]);
                 if let Some(name) = icon_name.as_deref().filter(|s| !s.trim().is_empty()) {
                     let src = self.lower_icon_source(name);
                     e = e.method("icon", vec![src]);
@@ -1783,6 +1802,15 @@ impl<'a> Lowerer<'a> {
                 let mut e = Expr::call("icon_button", vec![src, bound_str(node, "label", label)]);
                 if let Some(s) = bound_opt_val(node, "size", size.map(num)) {
                     e = e.method("size", vec![s]);
+                }
+                if let Some(screen_var) = self.active_route_variant(node) {
+                    ctx.uses_state = true;
+                    e = e.method(
+                        "active",
+                        vec![Expr::atom(format!(
+                            "matches!(state.nav.top(), Some(Screen::{screen_var}))"
+                        ))],
+                    );
                 }
                 if node.has_tooltip() {
                     e = e.method0("no_tooltip");

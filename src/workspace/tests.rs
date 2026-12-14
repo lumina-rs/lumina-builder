@@ -544,13 +544,16 @@ fn pick_search_hit_noop_for_stale_screen_index() {
 #[test]
 fn sample_project_exports_cleanly_with_navigation_and_handlers() {
     let project = sample_project();
-    assert_eq!(project.screens.len(), 4);
+    assert_eq!(project.screens.len(), 5);
     assert_eq!(project.screens[0].name, "Dashboard");
     assert!(project.screens[0].is_start);
     assert_eq!(project.screens[1].name, "Tasks");
     assert_eq!(project.screens[2].name, "Settings");
     assert_eq!(project.screens[3].name, "New Task");
     assert!(project.screens[3].presentation.is_overlay());
+    assert_eq!(project.screens[4].name, "App Shell");
+    assert!(project.screens[4].is_shell);
+    assert!(project.screens[4].has_route_outlet());
 
     assert_eq!(project.appearance_mode, AppearanceMode::Adaptive);
     assert_eq!(project.app_theme, AppTheme::Frosted);
@@ -583,6 +586,22 @@ fn sample_project_exports_cleanly_with_navigation_and_handlers() {
     assert!(
         generated.ui_rs.contains("nav.set_root(Screen::Dashboard)"),
         "subscreens should reset back to Dashboard"
+    );
+    assert!(
+        generated.ui_rs.contains("app_shell_view(state, nav)"),
+        "Taskflow view() should wrap NavigationStack in app_shell_view"
+    );
+    assert!(
+        generated
+            .ui_rs
+            .contains("matches!(state.nav.top(), Some(Screen::Dashboard))"),
+        "App Shell nav controls should emit active-route highlighting"
+    );
+    assert!(
+        generated
+            .ui_rs
+            .contains(".shortcut(Shortcut::new(Modifier::Primary, Key::S))"),
+        "Settings Save button should emit inline shortcut hint"
     );
     assert!(
         generated.ui_rs.contains("TextTier::Title"),
@@ -1414,5 +1433,51 @@ fn shell_screen_workflow_is_undoable_and_roundtrips_serde() {
     assert_eq!(
         ws.project.get_untracked().shell_screen_index(),
         Some(shell_idx)
+    );
+}
+
+#[test]
+fn canvas_wraps_route_screen_in_dimmed_shell_frame_with_shell_badge() {
+    use lumina::ViewTree;
+
+    let project = sample_project();
+    let settings = Settings::default();
+    let prefs = PreferencesState::new(&settings, LiveAppearance::from_settings(&settings));
+    let kbd = KeyboardDirectoryState::new();
+    let ws = Workspace::new(project, prefs, kbd, settings);
+
+    // Dashboard (index 0) uses App Shell — canvas wraps it inside shell-frame-outlet
+    // and labels the artboard header with the shell badge while keeping Dashboard editable.
+    ws.active_screen.set(0);
+    let view = ws.canvas.build_active();
+    let mut tree = ViewTree::new(view).expect("canvas tree");
+    tree.compute_layout(1280.0, 800.0).expect("layout");
+
+    assert!(
+        tree.find_view_by_key("shell-frame-outlet").is_some(),
+        "wrapped screen should mount inside shell-frame-outlet"
+    );
+    assert!(
+        tree.find_view_by_key("artboard-shell-badge-0").is_some(),
+        "artboard header should show Shell badge"
+    );
+    let dash_root_key = format!(
+        "canvas-node-{}",
+        ws.project.get_untracked().screens[0].root.id.0
+    );
+    assert!(
+        tree.find_view_by_key(&dash_root_key).is_some(),
+        "Dashboard's own interactive root node must remain mounted and selectable"
+    );
+
+    // Switching to App Shell itself (index 4) edits the shell directly without double-wrapping.
+    ws.active_screen.set(4);
+    let shell_view = ws.canvas.build_active();
+    let shell_tree = ViewTree::new(shell_view).expect("shell canvas tree");
+    assert!(shell_tree.find_view_by_key("shell-frame-outlet").is_none());
+    assert!(
+        shell_tree
+            .find_view_by_key("artboard-shell-badge-0")
+            .is_none()
     );
 }

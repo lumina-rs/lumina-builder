@@ -143,6 +143,16 @@ pub fn sample_project() -> Project {
     new_task.root = new_task_overlay_screen();
     project.screens.push(new_task);
 
+    // Responsive shared layout shell: slim sidebar on Regular/Expanded viewports,
+    // collapsing to a compact bottom icon bar on Compact (mobile) viewports (§1.1).
+    let mut shell = Screen::new("App Shell");
+    shell.is_shell = true;
+    shell.use_shell = false;
+    shell.width = SAMPLE_SCREEN_WIDTH;
+    shell.height = SAMPLE_SCREEN_HEIGHT;
+    shell.root = app_shell_screen();
+    project.screens.push(shell);
+
     project
 }
 
@@ -1420,6 +1430,7 @@ fn settings_screen() -> WidgetNode {
                         icon: Some("lucide:checkmark".into()),
                     })
                     .with_event("on_click", "save_settings")
+                    .with_show_shortcut_hint(true)
                     .with_tooltip(TooltipConfig {
                         text: "Save settings".into(),
                         shortcut: Some("⌘S".into()),
@@ -1679,4 +1690,212 @@ fn new_task_overlay_screen() -> WidgetNode {
                     .with_event("on_click", "create_task"),
                 ),
         )
+}
+
+/// Shared responsive application shell (§1.1):
+///
+/// - **Regular / Expanded (≥ 600px):** persistent left navigation rail (`164px`)
+///   with brand header, active-route-highlighted nav buttons, and a `+ New Task` CTA.
+/// - **Compact (< 600px, mobile):** hides the sidebar and switches to a slim
+///   bottom icon bar (`52px`) so full viewport width stays free for content.
+fn app_shell_screen() -> WidgetNode {
+    let nav_btn = |text: &str, icon: &str, target: &str| {
+        with_nav(
+            WidgetNode::new(Widget::Button {
+                text: text.into(),
+                variant: ButtonVariant::Ghost,
+                icon: Some(icon.into()),
+            })
+            .with_name(&format!("Nav {text}"))
+            .with_highlight_active_route(true)
+            .with_style(NodeStyle {
+                width: Some(Dimension::Percent(100.0)),
+                ..Default::default()
+            }),
+            "on_click",
+            target,
+            NavMode::Reset,
+        )
+    };
+
+    let desktop_sidebar = WidgetNode::new(Widget::Panel { glass: None })
+        .with_name("Desktop Sidebar")
+        .with_style(NodeStyle {
+            width: Some(Dimension::Px(164.0)),
+            height: Some(Dimension::Percent(100.0)),
+            flex_shrink: Some(0.0),
+            padding: Some(Edges::Uniform(12.0)),
+            corner_radius: Some(0.0),
+            material: Some(MaterialRef::Named("Surface Glass".into())),
+            ..Default::default()
+        })
+        .with_responsive(ResponsiveSizeClass::Compact, compact_hidden())
+        .with_child(
+            WidgetNode::new(Widget::VStack { gap: Some(6.0) })
+                .with_name("Sidebar Content")
+                .with_style(NodeStyle {
+                    width: Some(Dimension::Percent(100.0)),
+                    height: Some(Dimension::Percent(100.0)),
+                    flex_grow: Some(1.0),
+                    ..Default::default()
+                })
+                .with_child(
+                    WidgetNode::new(Widget::HStack { gap: Some(6.0) })
+                        .with_name("Shell Brand")
+                        .with_style(NodeStyle {
+                            width: Some(Dimension::Percent(100.0)),
+                            align_items: Some(AlignItems::Center),
+                            padding: Some(Edges::Individual {
+                                top: 2.0,
+                                right: 4.0,
+                                bottom: 6.0,
+                                left: 4.0,
+                            }),
+                            ..Default::default()
+                        })
+                        .with_child(
+                            WidgetNode::new(Widget::Label {
+                                text: "Taskflow".into(),
+                            })
+                            .with_style(NodeStyle {
+                                text_tier: Some(DescTextTier::Subheading),
+                                font_weight: Some(FontWeight::Bold),
+                                ..Default::default()
+                            }),
+                        )
+                        .with_child(WidgetNode::new(Widget::Badge {
+                            text: "Pro".into(),
+                            variant: BadgeVariant::Success,
+                        })),
+                )
+                .with_child(WidgetNode::new(Widget::Divider {
+                    vertical: false,
+                    thickness: None,
+                    color: None,
+                }))
+                .with_child(nav_btn("Dashboard", "lucide:home", "Dashboard"))
+                .with_child(nav_btn("Tasks", "lucide:checkmark", "Tasks"))
+                .with_child(nav_btn("Settings", "lucide:settings", "Settings"))
+                .with_child(WidgetNode::new(Widget::Spacer { min_size: None }))
+                .with_child(
+                    with_overlay(
+                        WidgetNode::new(Widget::Button {
+                            text: "New Task".into(),
+                            variant: ButtonVariant::Secondary,
+                            icon: Some("lucide:plus".into()),
+                        })
+                        .with_name("Sidebar New Task")
+                        .with_style(NodeStyle {
+                            width: Some(Dimension::Percent(100.0)),
+                            ..Default::default()
+                        }),
+                        "on_click",
+                        "New Task",
+                    )
+                    .with_tooltip(TooltipConfig {
+                        text: "Create a new task".into(),
+                        shortcut: Some("⌘N".into()),
+                        placement: TooltipPlacement::Right,
+                    }),
+                ),
+        );
+
+    let outlet = WidgetNode::new(Widget::RouteOutlet)
+        .with_name("Route Content")
+        .with_style(NodeStyle {
+            width: Some(Dimension::Percent(100.0)),
+            height: Some(Dimension::Percent(100.0)),
+            flex_grow: Some(1.0),
+            min_width: Some(Dimension::Px(0.0)),
+            min_height: Some(Dimension::Px(0.0)),
+            ..Default::default()
+        });
+
+    let mobile_nav_icon = |icon: &str, lbl: &str, target: &str| {
+        with_nav(
+            WidgetNode::new(Widget::IconButton {
+                icon: icon.into(),
+                label: lbl.into(),
+                size: Some(22.0),
+            })
+            .with_name(&format!("Tab {lbl}"))
+            .with_highlight_active_route(true),
+            "on_click",
+            target,
+            NavMode::Reset,
+        )
+        .with_tooltip(TooltipConfig {
+            text: lbl.into(),
+            shortcut: None,
+            placement: TooltipPlacement::Above,
+        })
+    };
+
+    let mobile_bottom_bar = WidgetNode::new(Widget::Panel { glass: None })
+        .with_name("Mobile Nav Bar")
+        .with_hidden(true)
+        .with_style(NodeStyle {
+            width: Some(Dimension::Percent(100.0)),
+            height: Some(Dimension::Px(52.0)),
+            flex_shrink: Some(0.0),
+            padding: Some(Edges::Individual {
+                top: 6.0,
+                right: 12.0,
+                bottom: 6.0,
+                left: 12.0,
+            }),
+            corner_radius: Some(0.0),
+            material: Some(MaterialRef::Named("Surface Glass".into())),
+            ..Default::default()
+        })
+        .with_responsive(ResponsiveSizeClass::Compact, compact_visible())
+        .with_child(
+            WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+                .with_name("Mobile Tab Row")
+                .with_style(NodeStyle {
+                    width: Some(Dimension::Percent(100.0)),
+                    height: Some(Dimension::Percent(100.0)),
+                    align_items: Some(AlignItems::Center),
+                    justify_content: Some(JustifyContent::SpaceAround),
+                    ..Default::default()
+                })
+                .with_child(mobile_nav_icon("lucide:home", "Dashboard", "Dashboard"))
+                .with_child(mobile_nav_icon("lucide:checkmark", "Tasks", "Tasks"))
+                .with_child(mobile_nav_icon("lucide:settings", "Settings", "Settings"))
+                .with_child(
+                    with_overlay(
+                        WidgetNode::new(Widget::IconButton {
+                            icon: "lucide:plus".into(),
+                            label: "New Task".into(),
+                            size: Some(22.0),
+                        })
+                        .with_name("Tab New Task"),
+                        "on_click",
+                        "New Task",
+                    )
+                    .with_tooltip(TooltipConfig {
+                        text: "Create a new task".into(),
+                        shortcut: Some("⌘N".into()),
+                        placement: TooltipPlacement::Above,
+                    }),
+                ),
+        );
+
+    WidgetNode::new(Widget::HStack { gap: Some(0.0) })
+        .with_name("App Shell")
+        .with_style(NodeStyle {
+            width: Some(Dimension::Percent(100.0)),
+            height: Some(Dimension::Percent(100.0)),
+            ..Default::default()
+        })
+        .with_responsive(
+            ResponsiveSizeClass::Compact,
+            ResponsiveOverride {
+                direction: Some(StackDirection::Vertical),
+                ..Default::default()
+            },
+        )
+        .with_child(desktop_sidebar)
+        .with_child(outlet)
+        .with_child(mobile_bottom_bar)
 }

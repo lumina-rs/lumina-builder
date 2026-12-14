@@ -597,6 +597,26 @@ pub(super) fn build_event_editors(
                     .gap(Space::Px(2.0))
                     .build(),
                 );
+
+                // Active-route highlighting toggle (§1.1 shared shell nav links)
+                let highlight_on = proj
+                    .screens
+                    .get(doc.active_screen.get_untracked())
+                    .and_then(|s| s.root.find_node(node_id))
+                    .is_some_and(|n| n.highlight_active_route);
+                let id_for_active = node_id.to_string();
+                let doc_active = doc.clone();
+                card_children.push(
+                    widgets::checkbox(highlight_on, "Highlight when active route")
+                        .build()
+                        .key(format!("inspector-active-route-{event_name}"))
+                        .on_click(move || {
+                            let nid = id_for_active.clone();
+                            doc_active.update_node(&nid, |n| {
+                                n.highlight_active_route = !n.highlight_active_route;
+                            });
+                        }),
+                );
             }
             EventAction::NavigateBack => {
                 card_children.push(

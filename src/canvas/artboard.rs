@@ -21,7 +21,8 @@ use crate::preferences::{CanvasBackground, parse_hex_color};
 
 #[cfg(feature = "profiler")]
 use super::RENDER_NODE_COUNT;
-use super::render::render_screen_with_theme_at_class;
+use super::render::{RenderContext, render_screen_with_theme_at_class};
+use super::widgets::render_shell_frame_around;
 use super::{
     ArtboardMoveDrag, ArtboardResizeDrag, ArtboardResizeKind, CanvasState, OverlayResizeDrag,
     OverlayResizeKind, SELECTION_COLOR, compute_artboard_layout,
@@ -118,11 +119,19 @@ impl CanvasState {
         #[cfg(feature = "profiler")]
         let tree_start = Instant::now();
 
+        let wrap_shell = if !screen.is_shell && !screen.is_overlay() && screen.use_shell {
+            proj.shell_screen().filter(|sh| sh.has_route_outlet())
+        } else {
+            None
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let proj_dir = self.project_dir();
+
         let mut units = Vec::with_capacity(artboards.len());
         for (i, ab) in artboards.iter().enumerate() {
             let size_class = proj.breakpoints.classify(ab.width);
             let is_active = i == ab_idx;
-            let content = self.render_subtree_for_artboard(
+            let raw_content = self.render_subtree_for_artboard(
                 &screen.root,
                 &*app_theme,
                 true,
@@ -130,6 +139,25 @@ impl CanvasState {
                 i,
                 is_active,
             );
+            let content = if let Some(shell) = wrap_shell {
+                let shell_ctx = RenderContext {
+                    theme: &*app_theme,
+                    materials: &proj.materials,
+                    keyboard_shortcuts: &proj.keyboard_shortcuts,
+                    active_route_name: Some(screen.name.as_str()),
+                    scheme,
+                    size_class,
+                    font_scale: sim.font_scale(),
+                    error_preview: None,
+                    assets: &self.assets,
+                    custom_widgets: Some(&self.custom_widgets),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    project_dir: proj_dir.as_deref(),
+                };
+                render_shell_frame_around(&shell.root, raw_content, &shell_ctx)
+            } else {
+                raw_content
+            };
             let (px, py) = positions.get(i).copied().unwrap_or((0.0, 0.0));
             units.push(self.build_artboard_unit(
                 idx,
@@ -142,6 +170,7 @@ impl CanvasState {
                 py,
                 content,
                 artboard_bg,
+                wrap_shell.map(|s| s.name.as_str()),
             ));
         }
 
@@ -168,6 +197,7 @@ impl CanvasState {
         pos_y: f32,
         content: View,
         artboard_bg: Color,
+        shell_name: Option<&str>,
     ) -> View {
         let studio = ThemeContext::current_theme();
         let stc = studio.colors();
@@ -215,6 +245,42 @@ impl CanvasState {
         let header_active_ab = self.active_artboard.clone();
         let header_sel = self.selection.clone();
 
+        let mut header_children = vec![
+            label(ab.name.clone())
+                .typography(small)
+                .color(header_text_color)
+                .weight(if is_active && multi {
+                    FontWeight::SemiBold
+                } else {
+                    FontWeight::Medium
+                })
+                .build(),
+            label(dim_text)
+                .typography(small)
+                .color(stc.text_secondary)
+                .build(),
+            size_badge,
+        ];
+        if let Some(sh_name) = shell_name {
+            header_children.push(
+                View::new()
+                    .key(format!("artboard-shell-badge-{ab_idx}"))
+                    .style(
+                        Style::new()
+                            .padding_vh(Space::Px(1.0), Space::Px(5.0))
+                            .corner_radius(Radius::Px(3.0))
+                            .background(stc.secondary.with_alpha(0.16)),
+                    )
+                    .child(
+                        label(format!("Shell: {sh_name}"))
+                            .font_size((small.size - 1.0).max(9.0))
+                            .color(stc.secondary)
+                            .weight(FontWeight::SemiBold)
+                            .build(),
+                    ),
+            );
+        }
+
         let header = View::new()
             .key(format!("artboard-header-{ab_idx}"))
             .style(
@@ -233,22 +299,7 @@ impl CanvasState {
                     })
                     .z_index(14.0),
             )
-            .children(vec![
-                label(ab.name.clone())
-                    .typography(small)
-                    .color(header_text_color)
-                    .weight(if is_active && multi {
-                        FontWeight::SemiBold
-                    } else {
-                        FontWeight::Medium
-                    })
-                    .build(),
-                label(dim_text)
-                    .typography(small)
-                    .color(stc.text_secondary)
-                    .build(),
-                size_badge,
-            ])
+            .children(header_children)
             .on_pointer_down(move |e| {
                 header_active_ab.set(ab_idx);
                 header_sel.set(HashSet::new());

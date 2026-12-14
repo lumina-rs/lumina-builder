@@ -69,10 +69,21 @@ impl CanvasState {
         self.assets
             .borrow_mut()
             .sync_project(&project_snapshot, proj_dir.as_deref());
+        let active_route_name = project_snapshot
+            .screens
+            .get(self.active_screen.get_untracked())
+            .and_then(|s| {
+                if s.is_shell {
+                    project_snapshot.start_screen().map(|st| st.name.as_str())
+                } else {
+                    Some(s.name.as_str())
+                }
+            });
         let ctx = RenderContext {
             theme: app_theme,
             materials: &project_snapshot.materials,
             keyboard_shortcuts: &project_snapshot.keyboard_shortcuts,
+            active_route_name,
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
             size_class,
             font_scale: self.a11y_simulation.get_untracked().font_scale(),
@@ -187,6 +198,7 @@ impl CanvasState {
             theme: app_theme,
             materials: &project_snapshot.materials,
             keyboard_shortcuts: &project_snapshot.keyboard_shortcuts,
+            active_route_name: None,
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
             size_class: self.active_size_class(),
             font_scale: self.a11y_simulation.get_untracked().font_scale(),
@@ -647,6 +659,7 @@ pub(super) struct RenderContext<'a> {
     pub(super) theme: &'a dyn Theme,
     pub(super) materials: &'a BTreeMap<String, MaterialDef>,
     pub(super) keyboard_shortcuts: &'a [KeyboardShortcut],
+    pub(super) active_route_name: Option<&'a str>,
     pub(super) scheme: ColorScheme,
     pub(super) size_class: ResponsiveSizeClass,
     pub(super) font_scale: f32,
@@ -704,6 +717,7 @@ pub(super) fn render_screen_with_theme_at_class(
         theme,
         materials: &project.materials,
         keyboard_shortcuts: &project.keyboard_shortcuts,
+        active_route_name: screen.map(|s| s.name.as_str()),
         scheme,
         size_class,
         font_scale: 1.0,
@@ -824,6 +838,10 @@ pub(super) fn build_node_widget(
         None
     };
 
+    let is_active_route = node
+        .active_route_target()
+        .is_some_and(|target| ctx.active_route_name == Some(target));
+
     // Render the widget visual (pointer-events disabled), themed with the app theme.
     // Empty containers get a placeholder instead of the invisible zero-sized widget.
     let mut widget_view = if eff_widget.is_container() && node.children.is_empty() {
@@ -836,6 +854,7 @@ pub(super) fn build_node_widget(
             ctx,
             preview_validation,
             inline_shortcut,
+            is_active_route,
         )
     };
 

@@ -1022,6 +1022,7 @@ impl CanvasState {
             theme: &*app_theme,
             materials: &proj.materials,
             keyboard_shortcuts: &proj.keyboard_shortcuts,
+            active_route_name: None,
             scheme,
             size_class,
             font_scale: 1.0,

@@ -248,6 +248,68 @@ pub(super) fn wrapper_layout_style(widget: &Widget, style: &NodeStyle, is_root: 
 ///
 /// Dispatches to small out-of-line helpers per widget category so an
 /// unoptimized build does not reserve stack slots for every widget arm at once.
+/// Renders a read-only, slightly dimmed shared shell tree around `content`,
+/// mounting the live interactive `content` at full opacity inside the shell's
+/// [`Widget::RouteOutlet`] slot (§1.1).
+pub(super) fn render_shell_frame_around(
+    shell_root: &WidgetNode,
+    content: View,
+    ctx: &RenderContext<'_>,
+) -> View {
+    let mut outlet_slot = Some(content);
+    render_shell_frame_node(shell_root, true, &mut outlet_slot, ctx)
+}
+
+fn render_shell_frame_node(
+    node: &WidgetNode,
+    is_root: bool,
+    outlet_slot: &mut Option<View>,
+    ctx: &RenderContext<'_>,
+) -> View {
+    if node.is_hidden_at(ctx.size_class) {
+        return hidden_node_view();
+    }
+    let eff_widget = node.effective_widget(ctx.size_class);
+    let eff_style = node.effective_style(ctx.size_class);
+
+    if matches!(eff_widget.as_ref(), Widget::RouteOutlet) {
+        let mut slot_style = wrapper_layout_style(&eff_widget, &eff_style, is_root);
+        slot_style.flex_grow = eff_style.flex_grow.unwrap_or(1.0);
+        slot_style.min_width = Dimension::Px(0.0);
+        slot_style.min_height = Dimension::Px(0.0);
+        slot_style.overflow = Overflow::Hidden;
+        let child = outlet_slot.take().unwrap_or_default();
+        return View::new()
+            .key("shell-frame-outlet")
+            .style(slot_style)
+            .child(child);
+    }
+
+    if !node.contains_route_outlet() {
+        let mut chrome_style = Style::new().subtree_opacity(0.75);
+        chrome_style.inert = true;
+        // Preserve intrinsic flex/size participation inside the shell parent.
+        let inner = render_preview_subtree(node, ctx, None);
+        return inner.with_style(|mut s| {
+            s.subtree_opacity = 0.75;
+            s.inert = true;
+            s
+        });
+    }
+
+    let child_views: Vec<View> = node
+        .children
+        .iter()
+        .map(|c| render_shell_frame_node(c, false, outlet_slot, ctx))
+        .collect();
+    let container_view = build_node_widget(node, child_views, ctx, is_root, None);
+    let wrapper_style = wrapper_layout_style(&eff_widget, &eff_style, is_root);
+    View::new()
+        .key(format!("shell-frame-{}", node.id.0))
+        .style(wrapper_style)
+        .child(container_view)
+}
+
 #[inline(never)]
 pub(super) fn render_widget(
     widget: &Widget,
@@ -255,7 +317,7 @@ pub(super) fn render_widget(
     children: Vec<View>,
     ctx: &RenderContext<'_>,
 ) -> View {
-    render_widget_with_validation(widget, style, children, ctx, None, None)
+    render_widget_with_validation(widget, style, children, ctx, None, None, false)
 }
 
 #[inline(never)]
@@ -266,6 +328,7 @@ pub(super) fn render_widget_with_validation(
     ctx: &RenderContext<'_>,
     validation: Option<lumina_ui::ValidationResult>,
     shortcut_hint: Option<lumina::Shortcut>,
+    is_active_route: bool,
 ) -> View {
     let theme = ctx.theme;
     let resolved_material = style
@@ -296,9 +359,14 @@ pub(super) fn render_widget_with_validation(
         | Widget::TextArea { .. }
         | Widget::NumberInput { .. }
         | Widget::ColorPicker
-        | Widget::Select { .. } => {
-            render_input_widget(widget, style, ctx, validation, shortcut_hint)
-        }
+        | Widget::Select { .. } => render_input_widget(
+            widget,
+            style,
+            ctx,
+            validation,
+            shortcut_hint,
+            is_active_route,
+        ),
 
         Widget::Label { .. }
         | Widget::Image { .. }
@@ -314,7 +382,7 @@ pub(super) fn render_widget_with_validation(
         | Widget::Breadcrumb { .. }
         | Widget::MenuBar { .. }
         | Widget::Custom { .. } => {
-            render_display_and_chrome_widget(widget, style, ctx, shortcut_hint)
+            render_display_and_chrome_widget(widget, style, ctx, shortcut_hint, is_active_route)
         }
 
         Widget::Table { columns, row_count } => render_table_widget(columns, *row_count, theme),
@@ -330,7 +398,11 @@ pub(super) fn render_widget_with_validation(
     } else {
         resolved_material
     };
-    let view = apply_node_style(view, style, apply_material);
+    let mut view = apply_node_style(view, style, apply_material);
+    if is_active_route && !matches!(widget, Widget::Button { .. } | Widget::IconButton { .. }) {
+        let active_bg = theme.colors().primary.with_alpha(0.14);
+        view = view.with_style(move |s| s.background(active_bg));
+    }
 
     // Container chrome disables only its own pointer hit-testing so user child
     // selection wrappers stay clickable. Leaf widgets hold no user children —
@@ -463,6 +535,7 @@ fn render_input_widget(
     ctx: &RenderContext<'_>,
     validation: Option<lumina_ui::ValidationResult>,
     shortcut_hint: Option<lumina::Shortcut>,
+    is_active_route: bool,
 ) -> View {
     let theme = ctx.theme;
     match widget {
@@ -471,11 +544,15 @@ fn render_input_widget(
             variant,
             icon: icon_name,
         } => {
-            let ui_variant = match variant {
-                ButtonVariant::Primary => UiButtonVariant::Primary,
-                ButtonVariant::Secondary => UiButtonVariant::Secondary,
-                ButtonVariant::Ghost => UiButtonVariant::Ghost,
-                ButtonVariant::Danger => UiButtonVariant::Danger,
+            let ui_variant = if is_active_route {
+                UiButtonVariant::Primary
+            } else {
+                match variant {
+                    ButtonVariant::Primary => UiButtonVariant::Primary,
+                    ButtonVariant::Secondary => UiButtonVariant::Secondary,
+                    ButtonVariant::Ghost => UiButtonVariant::Ghost,
+                    ButtonVariant::Danger => UiButtonVariant::Danger,
+                }
             };
             let resolved_icon = icon_name
                 .as_deref()
@@ -644,6 +721,7 @@ fn render_display_and_chrome_widget(
     style: &NodeStyle,
     ctx: &RenderContext<'_>,
     shortcut_hint: Option<lumina::Shortcut>,
+    is_active_route: bool,
 ) -> View {
     let theme = ctx.theme;
     match widget {
@@ -773,7 +851,11 @@ fn render_display_and_chrome_widget(
             let resolved = ctx.assets.borrow().icons.resolve(icon_name);
             if let Some(ref res) = resolved {
                 if let Some(src) = res.as_icon_source() {
-                    widgets::icon_button(src, lbl).size(sz).theme(theme).build()
+                    widgets::icon_button(src, lbl)
+                        .size(sz)
+                        .theme(theme)
+                        .active(is_active_route)
+                        .build()
                 } else {
                     let pad = (sz * 0.25).max(4.0);
                     let total = sz + pad * 2.0;

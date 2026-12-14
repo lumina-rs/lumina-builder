@@ -2645,6 +2645,23 @@ impl PreviewState {
         };
         let view = apply_node_style(view, &eff_style, apply_material);
         let mut view = apply_outer_layout_style(view, &eff_widget, &eff_style, is_root);
+        if node.highlight_active_route
+            && !matches!(
+                eff_widget.as_ref(),
+                Widget::Button { .. } | Widget::IconButton { .. }
+            )
+            && node.active_route_target().is_some_and(|target| {
+                self.nav
+                    .top()
+                    .and_then(|idx| proj.screens.get(idx))
+                    .is_some_and(|s| s.name == target)
+            })
+        {
+            let active_bg = theme.colors().primary.with_alpha(0.14);
+            view = view
+                .with_style(move |s| s.background(active_bg))
+                .a11y_checked(true);
+        }
 
         // Apply explicit accessibility metadata authored on the node (Phase 4).
         if let Some(role) = node.accessibility.role {
@@ -2727,6 +2744,13 @@ impl PreviewState {
             )
         });
         let effective_widget = bound_widget.as_ref().unwrap_or(widget);
+        let is_active_route = node.active_route_target().is_some_and(|target| {
+            let proj = self.project.get_untracked();
+            self.nav
+                .top()
+                .and_then(|idx| proj.screens.get(idx))
+                .is_some_and(|s| s.name == target)
+        });
         let inline_shortcut = if node.show_shortcut_hint {
             self.project
                 .get_untracked()
@@ -2821,11 +2845,15 @@ impl PreviewState {
                 variant,
                 icon: icon_name,
             } => {
-                let ui_variant = match variant {
-                    ButtonVariant::Primary => UiButtonVariant::Primary,
-                    ButtonVariant::Secondary => UiButtonVariant::Secondary,
-                    ButtonVariant::Ghost => UiButtonVariant::Ghost,
-                    ButtonVariant::Danger => UiButtonVariant::Danger,
+                let ui_variant = if is_active_route {
+                    UiButtonVariant::Primary
+                } else {
+                    match variant {
+                        ButtonVariant::Primary => UiButtonVariant::Primary,
+                        ButtonVariant::Secondary => UiButtonVariant::Secondary,
+                        ButtonVariant::Ghost => UiButtonVariant::Ghost,
+                        ButtonVariant::Danger => UiButtonVariant::Danger,
+                    }
                 };
                 let resolved_icon = icon_name
                     .as_deref()
@@ -2857,7 +2885,11 @@ impl PreviewState {
                 if matches!(style.disabled, Some(true)) {
                     b = b.disabled(true);
                 }
-                let v = b.build();
+                let v = if is_active_route {
+                    b.build().a11y_checked(true)
+                } else {
+                    b.build()
+                };
                 if let Some(cb) = self.make_event_callback(node, "on_click", item_ctx) {
                     let is_primary_handler = matches!(variant, ButtonVariant::Primary)
                         && matches!(
@@ -2919,7 +2951,10 @@ impl PreviewState {
                         )
                         .child(crate::assets::render_resolved_icon(res, sz, tc.text))
                 } else {
-                    let mut ib = widgets::icon_button(source, lbl).size(sz).theme(theme);
+                    let mut ib = widgets::icon_button(source, lbl)
+                        .size(sz)
+                        .theme(theme)
+                        .active(is_active_route);
                     if node.has_tooltip() {
                         ib = ib.no_tooltip();
                     }
@@ -4711,5 +4746,46 @@ mod tests {
             login_texts.iter().any(|t| t == "Standalone Login"),
             "Login content should render directly: {login_texts:?}"
         );
+    }
+
+    #[test]
+    fn taskflow_shell_highlights_active_route_on_desktop_and_mobile() {
+        let proj = crate::workspace::sample_project();
+        let preview = PreviewState::new(Signal::new(proj));
+        preview.open_at(Some(0)); // Dashboard (Desktop 880×620)
+
+        let checked_buttons = |tree: &lumina::ViewTree| -> Vec<String> {
+            let mut out = Vec::new();
+            tree.for_each_view(|v| {
+                if v.a11y().role == lumina::Role::Button
+                    && v.a11y().checked == Some(true)
+                    && let Some(lbl) = v.a11y().label.as_deref()
+                    && matches!(lbl, "Dashboard" | "Tasks" | "Settings")
+                {
+                    out.push(lbl.to_string());
+                }
+            });
+            out
+        };
+
+        // Desktop: Dashboard sidebar button is checked/highlighted.
+        let dash_tree = lumina::ViewTree::new(preview.build()).expect("dash preview");
+        assert_eq!(checked_buttons(&dash_tree), vec!["Dashboard"]);
+
+        // Navigate to Tasks: Tasks sidebar button becomes highlighted, Dashboard clears.
+        preview.nav.set_root_with_transition(1, NavTransition::None);
+        let tasks_tree = lumina::ViewTree::new(preview.build()).expect("tasks preview");
+        assert_eq!(checked_buttons(&tasks_tree), vec!["Tasks"]);
+
+        // Switch viewport to Mobile (390×844 Compact): mobile bottom tab bar
+        // IconButton for Tasks is highlighted via IconButton::active(true).
+        preview.viewport_size.set((390.0, 844.0));
+        let mobile_tasks_tree = lumina::ViewTree::new(preview.build()).expect("mobile tasks");
+        assert_eq!(checked_buttons(&mobile_tasks_tree), vec!["Tasks"]);
+
+        // Navigate to Settings on Mobile: Settings bottom tab lights up.
+        preview.nav.set_root_with_transition(2, NavTransition::None);
+        let mobile_settings_tree = lumina::ViewTree::new(preview.build()).expect("mobile settings");
+        assert_eq!(checked_buttons(&mobile_settings_tree), vec!["Settings"]);
     }
 }
