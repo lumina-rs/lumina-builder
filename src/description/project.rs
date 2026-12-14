@@ -1,0 +1,1529 @@
+//! Top-level project document, app themes, export/ship settings, and cross-screen queries.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+use serde::{Deserialize, Serialize};
+
+use super::{
+    Artboard, ConfirmationGuard, CustomPreset, DEFAULT_ARTBOARD_GAP, DEVICE_PRESETS, EventAction,
+    KeyboardShortcut, MaterialDef, NavMode, NavTransitionKind, ProjectBreakpoints, ReactionLint,
+    ReactionLintSeverity, Screen, ScreenPresentation, ShortcutModifier, ToastReaction, WidgetNode,
+    default_artboard_gap, default_true, is_default_artboard_gap, is_destructive_event_name,
+    is_false, is_true,
+};
+
+// =============================================================================
+// App Theme
+// =============================================================================
+
+/// The theme used to render canvas content (the user's app, not the builder chrome).
+///
+/// Controls how widgets on the canvas look — a button renders in the project's
+/// chosen `lumina-ui` theme, not the builder's Studio theme.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AppTheme {
+    /// Frosted — light mode with glassmorphism effects.
+    #[default]
+    Frosted,
+    /// Obsidian — dark mode with vibrancy and depth.
+    Obsidian,
+    /// Glass — dark mode with backdrop-blurred glass surfaces.
+    Glass,
+    /// Default — clean, neutral light baseline theme.
+    Default,
+    /// Ember — warm dark mode with tonal depth and amber accent.
+    Ember,
+    /// Solstice — deep indigo dark mode with sharp geometric borders.
+    Solstice,
+    /// Aqua — glossy blue gel controls over pinstriped light gray.
+    Aqua,
+    /// Aqua Graphite — desaturated graphite variant of Aqua.
+    AquaGraphite,
+    /// Vista — Aero glass chrome over two-tone glossy light controls.
+    Vista,
+    /// Vista Graphite — slate-tinted graphite variant of Vista.
+    VistaGraphite,
+    /// Breeze Light — KDE Plasma's flat light control language.
+    BreezeLight,
+    /// Breeze Dark — KDE Plasma's flat dark control language.
+    BreezeDark,
+    /// High Contrast — light WCAG AAA (7:1+) accessible theme.
+    HighContrast,
+    /// High Contrast Dark — dark WCAG AAA (7:1+) accessible theme.
+    HighContrastDark,
+    /// Custom theme loaded from a `.theme.toml` or `.theme.json` file stored on
+    /// [`Project::custom_theme`].
+    Custom,
+}
+
+/// How the exported app responds to OS light/dark appearance preferences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppearanceMode {
+    /// Fixed to a single theme (ignores OS light/dark preference and pins the
+    /// renderer's `ColorScheme` override to match).
+    #[default]
+    Single,
+    /// Follows OS light/dark preference using paired Light and Dark themes
+    /// (`ThemeContext::new(light, dark)`).
+    Adaptive,
+}
+
+/// Serialization format of a custom theme file embedded in a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeFileFormat {
+    /// TOML document (`.theme.toml` / `.toml`).
+    #[default]
+    Toml,
+    /// JSON document (`.theme.json` / `.json`).
+    Json,
+}
+
+impl ThemeFileFormat {
+    /// File extension without leading dot (`"toml"` or `"json"`).
+    pub const fn ext(self) -> &'static str {
+        match self {
+            Self::Toml => "toml",
+            Self::Json => "json",
+        }
+    }
+
+    /// Relative path written inside an exported Cargo crate (`src/theme.*`).
+    pub const fn export_rel_path(self) -> &'static str {
+        match self {
+            Self::Toml => "src/theme.toml",
+            Self::Json => "src/theme.json",
+        }
+    }
+
+    /// Relative path for a paired dark companion theme (`src/theme_dark.*`).
+    pub const fn dark_export_rel_path(self) -> &'static str {
+        match self {
+            Self::Toml => "src/theme_dark.toml",
+            Self::Json => "src/theme_dark.json",
+        }
+    }
+
+    /// File name included from `src/main.rs` via `include_str!(...)`.
+    pub const fn include_filename(self) -> &'static str {
+        match self {
+            Self::Toml => "theme.toml",
+            Self::Json => "theme.json",
+        }
+    }
+
+    /// Companion dark file name included from `src/main.rs` via `include_str!(...)`.
+    pub const fn dark_include_filename(self) -> &'static str {
+        match self {
+            Self::Toml => "theme_dark.toml",
+            Self::Json => "theme_dark.json",
+        }
+    }
+
+    /// Infers format from a path extension or content prefix.
+    pub fn detect(content: &str, path_hint: Option<&str>) -> Self {
+        let is_json = path_hint
+            .and_then(|p| p.rsplit('.').next())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            || content.trim_start().starts_with('{');
+        if is_json { Self::Json } else { Self::Toml }
+    }
+}
+
+/// A custom `.theme.toml` or `.theme.json` theme stored inside a project file.
+///
+/// Storing the authored source text preserves sparse `base = "..."` inheritance,
+/// `$palette`/`$material` references, comments, and `Project: PartialEq` while
+/// exporting cleanly as `src/theme.toml` or `src/theme.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectCustomTheme {
+    /// Display name shown in the status bar picker.
+    pub name: String,
+    /// Whether [`source`](Self::source) is TOML or JSON.
+    #[serde(default)]
+    pub format: ThemeFileFormat,
+    /// Raw TOML or JSON theme document (primary theme, or Light pole when paired).
+    pub source: String,
+    /// Optional paired dark-mode TOML or JSON document. When present, exported
+    /// crates bundle both `src/theme.*` and `src/theme_dark.*` and wire them
+    /// into `ThemeContext::new(light, dark)` so the app follows the OS scheme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dark_source: Option<String>,
+}
+
+impl AppTheme {
+    /// All built-in app themes, in display order.
+    pub const ALL: &'static [AppTheme] = &[
+        AppTheme::Frosted,
+        AppTheme::Obsidian,
+        AppTheme::Glass,
+        AppTheme::Default,
+        AppTheme::Ember,
+        AppTheme::Solstice,
+        AppTheme::Aqua,
+        AppTheme::AquaGraphite,
+        AppTheme::Vista,
+        AppTheme::VistaGraphite,
+        AppTheme::BreezeLight,
+        AppTheme::BreezeDark,
+        AppTheme::HighContrast,
+        AppTheme::HighContrastDark,
+    ];
+
+    /// Human-readable name for display.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Frosted => "Frosted",
+            Self::Obsidian => "Obsidian",
+            Self::Glass => "Glass",
+            Self::Default => "Default",
+            Self::Ember => "Ember",
+            Self::Solstice => "Solstice",
+            Self::Aqua => "Aqua",
+            Self::AquaGraphite => "Aqua Graphite",
+            Self::Vista => "Vista",
+            Self::VistaGraphite => "Vista Graphite",
+            Self::BreezeLight => "Breeze Light",
+            Self::BreezeDark => "Breeze Dark",
+            Self::HighContrast => "High Contrast",
+            Self::HighContrastDark => "High Contrast Dark",
+            Self::Custom => "Custom Theme",
+        }
+    }
+
+    /// Index into [`ALL`] (or `ALL.len()` for [`Custom`](Self::Custom)).
+    pub fn index(&self) -> usize {
+        match self {
+            Self::Custom => Self::ALL.len(),
+            other => Self::ALL.iter().position(|t| t == other).unwrap_or(0),
+        }
+    }
+
+    /// The light/dark color scheme corresponding to this app theme.
+    pub const fn color_scheme(&self) -> lumina::ColorScheme {
+        match self {
+            Self::Obsidian
+            | Self::Glass
+            | Self::Ember
+            | Self::Solstice
+            | Self::BreezeDark
+            | Self::HighContrastDark => lumina::ColorScheme::Dark,
+            Self::Frosted
+            | Self::Default
+            | Self::Aqua
+            | Self::AquaGraphite
+            | Self::Vista
+            | Self::VistaGraphite
+            | Self::BreezeLight
+            | Self::HighContrast
+            | Self::Custom => lumina::ColorScheme::Light,
+        }
+    }
+
+    /// Creates an `AppTheme` from an index into [`ALL`].
+    pub fn from_index(i: usize) -> Self {
+        Self::ALL.get(i).cloned().unwrap_or_default()
+    }
+
+    /// Creates an `AppTheme` from a status-bar picker index, accepting index
+    /// `ALL.len()` as [`AppTheme::Custom`] when `has_custom` is true.
+    pub fn from_picker_index(i: usize, has_custom: bool) -> Self {
+        if has_custom && i == Self::ALL.len() {
+            Self::Custom
+        } else {
+            Self::from_index(i)
+        }
+    }
+
+    /// Natural dark-mode built-in companion for this theme.
+    pub fn default_dark_companion(&self) -> Self {
+        match self {
+            Self::BreezeLight => Self::BreezeDark,
+            Self::HighContrast => Self::HighContrastDark,
+            Self::Obsidian
+            | Self::Glass
+            | Self::Ember
+            | Self::Solstice
+            | Self::BreezeDark
+            | Self::HighContrastDark => self.clone(),
+            _ => Self::Obsidian,
+        }
+    }
+
+    /// Natural light-mode built-in companion for this theme.
+    pub fn default_light_companion(&self) -> Self {
+        match self {
+            Self::BreezeDark => Self::BreezeLight,
+            Self::HighContrastDark => Self::HighContrast,
+            Self::Frosted
+            | Self::Default
+            | Self::Aqua
+            | Self::AquaGraphite
+            | Self::Vista
+            | Self::VistaGraphite
+            | Self::BreezeLight
+            | Self::HighContrast => self.clone(),
+            _ => Self::Frosted,
+        }
+    }
+}
+
+// =============================================================================
+// Project
+// =============================================================================
+
+/// Schema version for the current description format.
+pub const SCHEMA_VERSION: u32 = 2;
+
+/// A complete project file containing the UI design.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Project {
+    /// Schema version for migration support.
+    #[serde(default = "default_version")]
+    pub version: u32,
+
+    /// Project metadata.
+    pub metadata: ProjectMetadata,
+
+    /// The screens that make up this project.
+    pub screens: Vec<Screen>,
+
+    /// The theme used to render canvas widgets (not the builder chrome).
+    /// When [`appearance_mode`](Self::appearance_mode) is
+    /// [`AppearanceMode::Adaptive`] and this is a built-in theme, this is the
+    /// Light slot; [`dark_app_theme`](Self::dark_app_theme) holds the Dark slot.
+    #[serde(default)]
+    pub app_theme: AppTheme,
+
+    /// How the exported app responds to OS light/dark appearance.
+    ///
+    /// New projects start as [`AppearanceMode::Adaptive`] (`Frosted` +
+    /// `Obsidian`). Legacy `.lumina` files omitting this key deserialize as
+    /// [`AppearanceMode::Single`] (and `read_project` promotes legacy paired
+    /// custom themes with `dark_source: Some(...)` to `Adaptive`).
+    #[serde(default)]
+    pub appearance_mode: AppearanceMode,
+
+    /// Optional dark-mode built-in theme paired with [`app_theme`](Self::app_theme)
+    /// when [`appearance_mode`](Self::appearance_mode) is
+    /// [`AppearanceMode::Adaptive`] and `app_theme != AppTheme::Custom`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dark_app_theme: Option<AppTheme>,
+
+    /// Optional custom `.theme.toml` / `.theme.json` theme bundled with the
+    /// project. Active when [`app_theme`](Self::app_theme) is [`AppTheme::Custom`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_theme: Option<ProjectCustomTheme>,
+
+    /// Remembered export settings (output crate directory).
+    #[serde(default, skip_serializing_if = "ExportSettings::is_empty")]
+    pub export: ExportSettings,
+
+    /// Persisted Build & Distribute settings (bundle ID, formats, non-secret signing metadata).
+    #[serde(default, skip_serializing_if = "ShipSettings::is_empty")]
+    pub ship: ShipSettings,
+
+    /// Reusable named materials authored in the Materials view.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub materials: BTreeMap<String, MaterialDef>,
+
+    /// Default screen-to-screen transition animation for the app's
+    /// `NavigationStack`. Per-binding `NavigateTo::transition` overrides take
+    /// precedence.
+    #[serde(default, skip_serializing_if = "NavTransitionKind::is_default")]
+    pub default_transition: NavTransitionKind,
+
+    /// Project-level toast notifications keyed by named event (§1.17).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub toast_reactions: BTreeMap<String, ToastReaction>,
+
+    /// Project-level confirmation / alert guards keyed by named event (§1.18).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub confirmation_guards: BTreeMap<String, ConfirmationGuard>,
+
+    /// Project-level keyboard shortcuts firing named events (§1.19).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keyboard_shortcuts: Vec<KeyboardShortcut>,
+
+    /// User-provided SVG icon directories (Phase 2.2), stored relative to the
+    /// project directory when under it or absolute otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub icon_dirs: Vec<String>,
+
+    /// Project-level responsive breakpoint thresholds (§1.10).
+    /// Defaults to `lumina-ui`'s 600 / 1024 logical px (`Compact` / `Regular` / `Expanded`).
+    #[serde(default, skip_serializing_if = "ProjectBreakpoints::is_default")]
+    pub breakpoints: ProjectBreakpoints,
+
+    /// Named canvas artboards rendered side-by-side for the active screen (§1.10).
+    /// Empty means single-artboard mode driven by each screen's own `width`/`height`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artboards: Vec<Artboard>,
+
+    /// Horizontal gap between auto-arranged artboards on the canvas (logical px, §1.10).
+    #[serde(
+        default = "default_artboard_gap",
+        skip_serializing_if = "is_default_artboard_gap"
+    )]
+    pub artboard_gap: f32,
+
+    /// Project-saved custom device presets (§1.10).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_presets: Vec<CustomPreset>,
+
+    /// Optional minimum window size `[width, height]` emitted via `.min_size(w, h)` on export (§1.10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_window_size: Option<[f32; 2]>,
+
+    /// Suppressed design lint issue IDs (§1.8), persisted per project.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub suppressed_lints: BTreeSet<String>,
+}
+
+/// Persisted Build & Distribute configuration stored on a `.lumina` project file.
+///
+/// Holds only non-secret packaging metadata (identifiers, formats, signing
+/// identities/thumbprints). Passwords and certificates stay in `SHIP_*`
+/// environment variables and are never serialized to project files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShipSettings {
+    /// Reverse-DNS bundle identifier (e.g. `"com.example.order-history"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identifier: Option<String>,
+
+    /// Source PNG path for the application icon (1024x1024 square PNG recommended).
+    /// Stored relative to the `.lumina` file's parent directory when underneath it,
+    /// or absolute otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+
+    /// Selected output formats keyed by platform (`"macos"`, `"linux"`, `"windows"`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub formats: BTreeMap<String, Vec<String>>,
+
+    /// Build a macOS universal binary (`arm64` + `x86_64` via `lipo`).
+    /// Defaults to `false` so single-arch macOS hosts without the secondary
+    /// target installed are immediately ready to ship.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub universal_binary: bool,
+
+    /// Freedesktop / macOS category for Linux desktop entries (e.g. `"Utility"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linux_category: Option<String>,
+
+    /// Generate a `.desktop` menu entry on Linux.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub linux_desktop_entry: bool,
+
+    /// Non-secret macOS code-signing identity name (or `"-"` for ad-hoc).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub macos_signing_identity: Option<String>,
+
+    /// Non-secret Apple ID email for notarization (password stays in `SHIP_APPLE_PASSWORD`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub macos_apple_id: Option<String>,
+
+    /// Non-secret Apple Developer Team ID for notarization.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub macos_team_id: Option<String>,
+
+    /// Non-secret Windows signing certificate thumbprint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows_certificate_thumbprint: Option<String>,
+
+    /// Non-secret Windows RFC 3161 timestamp server URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows_timestamp_url: Option<String>,
+
+    /// Optimize WebAssembly output with `wasm-opt -Oz` when available.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub web_optimize: bool,
+
+    /// Generate a cache-first offline service worker (`sw.js`) for Web builds.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub web_service_worker: bool,
+
+    /// PWA `display` mode in `manifest.json` (defaults to `"standalone"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_display_mode: Option<String>,
+}
+
+impl Default for ShipSettings {
+    fn default() -> Self {
+        Self {
+            identifier: None,
+            icon: None,
+            formats: BTreeMap::new(),
+            universal_binary: false,
+            linux_category: None,
+            linux_desktop_entry: true,
+            macos_signing_identity: None,
+            macos_apple_id: None,
+            macos_team_id: None,
+            windows_certificate_thumbprint: None,
+            windows_timestamp_url: None,
+            web_optimize: true,
+            web_service_worker: false,
+            web_display_mode: None,
+        }
+    }
+}
+
+impl ShipSettings {
+    /// Returns `true` when every field matches its default so clean project
+    /// files omit the `ship` key entirely.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Persisted export configuration stored on a `.lumina` project file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportSettings {
+    /// Last exported Cargo crate directory. Stored as `"."` when co-located
+    /// with the `.lumina` file, relative when underneath its parent directory,
+    /// or absolute otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory: Option<String>,
+}
+
+impl ExportSettings {
+    /// Returns `true` when no export settings have been persisted yet.
+    pub fn is_empty(&self) -> bool {
+        self.directory.is_none()
+    }
+}
+
+/// Project metadata (name, description, authors, version).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectMetadata {
+    /// Project name (used as the exported crate/binary name).
+    pub name: String,
+
+    /// Short description of the project.
+    #[serde(default)]
+    pub description: String,
+
+    /// Project authors.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub authors: Vec<String>,
+
+    /// Application version string.
+    #[serde(default = "default_app_version")]
+    pub app_version: String,
+}
+
+fn default_version() -> u32 {
+    2
+}
+
+fn default_app_version() -> String {
+    "0.1.0".to_string()
+}
+
+impl Project {
+    /// Creates a new project with a single start screen.
+    ///
+    /// Starts in [`AppearanceMode::Adaptive`] (`Frosted` light + `Obsidian`
+    /// dark), matching `lumina_ui::ThemeContext::system()`.
+    pub fn new(name: &str) -> Self {
+        Self {
+            version: SCHEMA_VERSION,
+            metadata: ProjectMetadata {
+                name: name.to_string(),
+                description: String::new(),
+                authors: Vec::new(),
+                app_version: default_app_version(),
+            },
+            screens: vec![Screen::start("Main")],
+            app_theme: AppTheme::Frosted,
+            appearance_mode: AppearanceMode::Adaptive,
+            dark_app_theme: Some(AppTheme::Obsidian),
+            custom_theme: None,
+            export: ExportSettings::default(),
+            ship: ShipSettings::default(),
+            materials: BTreeMap::new(),
+            default_transition: NavTransitionKind::SlidePush,
+            toast_reactions: BTreeMap::new(),
+            confirmation_guards: BTreeMap::new(),
+            keyboard_shortcuts: Vec::new(),
+            icon_dirs: Vec::new(),
+            breakpoints: ProjectBreakpoints::default(),
+            artboards: Vec::new(),
+            artboard_gap: DEFAULT_ARTBOARD_GAP,
+            custom_presets: Vec::new(),
+            min_window_size: None,
+            suppressed_lints: BTreeSet::new(),
+        }
+    }
+
+    /// Returns `true` when any screen (or state variant) contains responsive overrides (§1.10).
+    pub fn has_responsive_overrides(&self) -> bool {
+        self.screens
+            .iter()
+            .any(|s| s.root.subtree_has_responsive_overrides())
+    }
+
+    /// Matches `(width, height)` against built-in [`DEVICE_PRESETS`] and `custom_presets`
+    /// (including rotated landscape orientation), returning the matching preset label.
+    pub fn match_preset_name(&self, width: f32, height: f32) -> Option<String> {
+        let eq = |a: f32, b: f32| (a - b).abs() < 1.0;
+        for preset in DEVICE_PRESETS {
+            if eq(width, preset.width) && eq(height, preset.height) {
+                return Some(preset.name.to_string());
+            }
+        }
+        for cp in &self.custom_presets {
+            if eq(width, cp.width) && eq(height, cp.height) {
+                return Some(cp.name.clone());
+            }
+        }
+        for preset in DEVICE_PRESETS {
+            if eq(width, preset.height)
+                && eq(height, preset.width)
+                && !eq(preset.width, preset.height)
+            {
+                return Some(format!("{} (Landscape)", preset.name));
+            }
+        }
+        for cp in &self.custom_presets {
+            if eq(width, cp.height) && eq(height, cp.width) && !eq(cp.width, cp.height) {
+                return Some(format!("{} (Landscape)", cp.name));
+            }
+        }
+        None
+    }
+
+    /// Returns the effective list of artboards to display on the canvas for `screen_idx`.
+    /// When `self.artboards` is empty, synthesizes a single primary artboard from the
+    /// screen's `width` and `height`.
+    pub fn effective_artboards(&self, screen_idx: usize) -> Vec<Artboard> {
+        if !self.artboards.is_empty() {
+            return self.artboards.clone();
+        }
+        let Some(screen) = self.screens.get(screen_idx) else {
+            return Vec::new();
+        };
+        let name = self
+            .match_preset_name(screen.width, screen.height)
+            .unwrap_or_else(|| screen.name.clone());
+        vec![Artboard {
+            id: "primary".to_string(),
+            name,
+            width: screen.width,
+            height: screen.height,
+            show_bezel: false,
+            position: None,
+        }]
+    }
+
+    /// Ensures `self.artboards` contains at least the primary artboard seeded from
+    /// `screen_idx`, before adding/duplicating/mutating multi-artboard entries.
+    pub fn materialize_artboards(&mut self, screen_idx: usize) {
+        if !self.artboards.is_empty() {
+            return;
+        }
+        if let Some(screen) = self.screens.get(screen_idx) {
+            let name = self
+                .match_preset_name(screen.width, screen.height)
+                .unwrap_or_else(|| screen.name.clone());
+            self.artboards
+                .push(Artboard::new(name, screen.width, screen.height));
+        }
+    }
+
+    /// Snaps a dragged artboard width to the nearest preset or breakpoint threshold
+    /// within `threshold` logical pixels, returning `(snapped_width, snap_label)`.
+    pub fn snap_artboard_width(&self, raw_w: f32, threshold: f32) -> (f32, Option<String>) {
+        let mut best: Option<(f32, f32, String)> = None;
+        let mut consider = |target: f32, label: String| {
+            let dist = (raw_w - target).abs();
+            if dist <= threshold && best.as_ref().is_none_or(|b| dist < b.0) {
+                best = Some((dist, target, label));
+            }
+        };
+        consider(
+            self.breakpoints.compact,
+            format!("Compact ({}px)", self.breakpoints.compact.round() as i32),
+        );
+        consider(
+            self.breakpoints.expanded,
+            format!("Expanded ({}px)", self.breakpoints.expanded.round() as i32),
+        );
+        for p in DEVICE_PRESETS {
+            consider(p.width, p.name.to_string());
+            consider(p.height, format!("{} (Landscape)", p.name));
+        }
+        for cp in &self.custom_presets {
+            consider(cp.width, cp.name.clone());
+            consider(cp.height, format!("{} (Landscape)", cp.name));
+        }
+        match best {
+            Some((_, w, lbl)) => (w, Some(lbl)),
+            None => (raw_w.round(), None),
+        }
+    }
+
+    /// Snaps a dragged artboard height to the nearest preset height within `threshold`
+    /// logical pixels, returning `(snapped_height, snap_label)`.
+    pub fn snap_artboard_height(&self, raw_h: f32, threshold: f32) -> (f32, Option<String>) {
+        let mut best: Option<(f32, f32, String)> = None;
+        let mut consider = |target: f32, label: String| {
+            let dist = (raw_h - target).abs();
+            if dist <= threshold && best.as_ref().is_none_or(|b| dist < b.0) {
+                best = Some((dist, target, label));
+            }
+        };
+        for p in DEVICE_PRESETS {
+            consider(p.height, p.name.to_string());
+            consider(p.width, format!("{} (Landscape)", p.name));
+        }
+        for cp in &self.custom_presets {
+            consider(cp.height, cp.name.clone());
+            consider(cp.width, format!("{} (Landscape)", cp.name));
+        }
+        match best {
+            Some((_, h, lbl)) => (h, Some(lbl)),
+            None => (raw_h.round(), None),
+        }
+    }
+
+    /// Returns `true` when the exported app adapts to OS light/dark appearance.
+    pub fn is_adaptive(&self) -> bool {
+        self.appearance_mode == AppearanceMode::Adaptive
+    }
+
+    /// Returns the effective built-in dark theme for [`AppearanceMode::Adaptive`]
+    /// when `app_theme != AppTheme::Custom` (never returns [`AppTheme::Custom`]).
+    pub fn effective_dark_app_theme(&self) -> AppTheme {
+        match &self.dark_app_theme {
+            Some(t) if *t != AppTheme::Custom => t.clone(),
+            _ => self.app_theme.default_dark_companion(),
+        }
+    }
+
+    /// Classifies a custom theme source string's background luminance as
+    /// Light or Dark.
+    pub fn classify_custom_source_scheme(
+        source: &str,
+        format: ThemeFileFormat,
+    ) -> lumina::ColorScheme {
+        if let Ok(theme) = lumina_ui::CustomTheme::from_str_auto(source, Some(format.ext())) {
+            use lumina_ui::theme::Theme as _;
+            let bg = theme.colors().background;
+            let lum = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b;
+            return if lum < 0.25 {
+                lumina::ColorScheme::Dark
+            } else {
+                lumina::ColorScheme::Light
+            };
+        }
+        lumina::ColorScheme::Light
+    }
+
+    /// Effective light/dark color scheme for this project's active canvas theme
+    /// (primary / light pole).
+    ///
+    /// For [`AppTheme::Custom`], parses the embedded custom theme and classifies
+    /// its background luminance so scheme-aware materials adapt automatically.
+    pub fn active_color_scheme(&self) -> lumina::ColorScheme {
+        self.color_scheme_for_preview(false)
+    }
+
+    /// Effective light/dark color scheme when previewing either the Light pole
+    /// (`preview_dark == false`) or Dark pole (`preview_dark == true`).
+    ///
+    /// In [`AppearanceMode::Single`], `preview_dark` is ignored and the single
+    /// active theme's scheme is always returned.
+    pub fn color_scheme_for_preview(&self, preview_dark: bool) -> lumina::ColorScheme {
+        let dark_pole = self.is_adaptive() && preview_dark;
+        if self.app_theme == AppTheme::Custom
+            && let Some(ref ct) = self.custom_theme
+        {
+            let src = if dark_pole {
+                ct.dark_source.as_deref().unwrap_or(&ct.source)
+            } else {
+                &ct.source
+            };
+            return Self::classify_custom_source_scheme(src, ct.format);
+        }
+        if dark_pole {
+            return self.effective_dark_app_theme().color_scheme();
+        }
+        self.app_theme.color_scheme()
+    }
+
+    /// Concise human-readable appearance summary for status bars and dialogs
+    /// (e.g. `"Follows OS (Frosted / Obsidian)"`, `"Light only"`, `"Dark only"`).
+    pub fn appearance_summary(&self) -> String {
+        if self.is_adaptive() {
+            if self.app_theme == AppTheme::Custom {
+                let name = self
+                    .custom_theme
+                    .as_ref()
+                    .map(|ct| ct.name.as_str())
+                    .unwrap_or("Custom");
+                format!("Follows OS ({name} · Light + Dark)")
+            } else {
+                format!(
+                    "Follows OS ({} / {})",
+                    self.app_theme.name(),
+                    self.effective_dark_app_theme().name()
+                )
+            }
+        } else {
+            let polarity = match self.active_color_scheme() {
+                lumina::ColorScheme::Light => "Light only",
+                lumina::ColorScheme::Dark => "Dark only",
+            };
+            let name = if self.app_theme == AppTheme::Custom {
+                self.custom_theme
+                    .as_ref()
+                    .map(|ct| ct.name.as_str())
+                    .unwrap_or("Custom")
+            } else {
+                self.app_theme.name()
+            };
+            format!("{name} ({polarity})")
+        }
+    }
+
+    /// Returns the start screen (or the first screen as fallback).
+    pub fn start_screen(&self) -> Option<&Screen> {
+        self.screens
+            .iter()
+            .find(|s| s.is_start)
+            .or(self.screens.first())
+    }
+
+    /// Returns the start screen mutably.
+    pub fn start_screen_mut(&mut self) -> Option<&mut Screen> {
+        // Check for is_start first, fall back to first screen.
+        let has_start = self.screens.iter().any(|s| s.is_start);
+        if has_start {
+            self.screens.iter_mut().find(|s| s.is_start)
+        } else {
+            self.screens.first_mut()
+        }
+    }
+
+    /// Finds a screen by name.
+    pub fn screen(&self, name: &str) -> Option<&Screen> {
+        self.screens.iter().find(|s| s.name == name)
+    }
+
+    /// Finds a node by ID across all screens and all state subtrees.
+    pub fn find_node(&self, id: &str) -> Option<&WidgetNode> {
+        self.screens.iter().find_map(|s| s.root.find_node(id))
+    }
+
+    /// Finds a node by ID mutably across all screens and all state subtrees.
+    pub fn find_node_mut(&mut self, id: &str) -> Option<&mut WidgetNode> {
+        self.screens
+            .iter_mut()
+            .find_map(|s| s.root.find_node_mut(id))
+    }
+
+    /// Renames a screen and updates all `NavigateTo`, `PresentOverlay`, and
+    /// `preview_underneath` references across the project.
+    /// Returns `false` if the old name wasn't found.
+    pub fn rename_screen(&mut self, old_name: &str, new_name: &str) -> bool {
+        let found = self.screens.iter_mut().any(|s| {
+            if s.name == old_name {
+                s.name = new_name.to_string();
+                true
+            } else {
+                false
+            }
+        });
+        if !found {
+            return false;
+        }
+        // Update all NavigateTo / PresentOverlay / preview_underneath references
+        for screen in &mut self.screens {
+            if screen.preview_underneath.as_deref() == Some(old_name) {
+                screen.preview_underneath = Some(new_name.to_string());
+            }
+            update_nav_refs(&mut screen.root, old_name, new_name);
+        }
+        true
+    }
+
+    /// Returns all navigation references (`NavigateTo`) that point to non-existent screens.
+    pub fn broken_nav_refs(&self) -> Vec<BrokenNavRef> {
+        let screen_names: HashSet<&str> = self.screens.iter().map(|s| s.name.as_str()).collect();
+        let mut broken = Vec::new();
+        for screen in &self.screens {
+            collect_broken_refs(&screen.name, &screen.root, &screen_names, &mut broken);
+        }
+        broken
+    }
+
+    /// Returns all `EventAction::PresentOverlay` references across the project
+    /// in deterministic tree order, analogous to [`nav_edges`](Self::nav_edges)
+    /// and [`broken_nav_refs`](Self::broken_nav_refs).
+    pub fn overlay_refs(&self) -> Vec<OverlayRef> {
+        let mut refs = Vec::new();
+        for (screen_idx, screen) in self.screens.iter().enumerate() {
+            collect_overlay_refs(
+                screen_idx,
+                &screen.name,
+                &screen.root,
+                &self.screens,
+                &mut refs,
+            );
+        }
+        refs
+    }
+
+    /// Returns all `PresentOverlay` references that target a non-existent screen.
+    pub fn broken_overlay_refs(&self) -> Vec<BrokenNavRef> {
+        self.overlay_refs()
+            .into_iter()
+            .filter(|r| r.target_screen_idx.is_none())
+            .map(|r| BrokenNavRef {
+                source_screen: r.source_screen_name,
+                node_id: r.source_node_id,
+                event_name: r.event_name,
+                target_screen: r.target_screen_name,
+            })
+            .collect()
+    }
+
+    /// Design lint (§1.8 / §1.14): returns names of overlay screens that have
+    /// no dismiss path (`effective_dismiss_on_backdrop() == false` and no
+    /// visible `EventAction::DismissOverlay` wired inside them).
+    pub fn overlay_screens_without_dismiss(&self) -> Vec<String> {
+        self.screens
+            .iter()
+            .filter(|s| {
+                s.is_overlay()
+                    && !s.effective_dismiss_on_backdrop()
+                    && !subtree_has_visible_dismiss(&s.root)
+            })
+            .map(|s| s.name.clone())
+            .collect()
+    }
+
+    /// Resolves which screen index should render dimmed underneath the overlay
+    /// screen at `screen_idx` on the canvas (or as the base page when launching
+    /// Live Preview directly on an overlay screen).
+    ///
+    /// Order: explicit `preview_underneath` (if present and != `screen_idx`) →
+    /// project's start screen (if != `screen_idx`) → first non-overlay screen
+    /// != `screen_idx` → first other screen != `screen_idx`.
+    pub fn resolve_preview_underneath(&self, screen_idx: usize) -> Option<usize> {
+        let screen = self.screens.get(screen_idx)?;
+        if let Some(ref name) = screen.preview_underneath
+            && let Some(idx) = self.screens.iter().position(|s| s.name == *name)
+            && idx != screen_idx
+        {
+            return Some(idx);
+        }
+        if let Some(start_idx) = self.screens.iter().position(|s| s.is_start)
+            && start_idx != screen_idx
+        {
+            return Some(start_idx);
+        }
+        if let Some(page_idx) = self
+            .screens
+            .iter()
+            .enumerate()
+            .find(|&(i, s)| i != screen_idx && !s.is_overlay())
+            .map(|(i, _)| i)
+        {
+            return Some(page_idx);
+        }
+        self.screens
+            .iter()
+            .enumerate()
+            .find(|&(i, _)| i != screen_idx)
+            .map(|(i, _)| i)
+    }
+
+    /// Returns `(screen_name, node_name, event_name)` for any widget carrying
+    /// [`EventAction::ToggleColorScheme`] while the project is in
+    /// [`AppearanceMode::Single`] (where toggling has no effect).
+    pub fn inactive_color_scheme_toggles(&self) -> Vec<(String, String, String)> {
+        if self.is_adaptive() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for screen in &self.screens {
+            collect_color_scheme_toggles(&screen.name, &screen.root, &mut out);
+        }
+        out
+    }
+
+    /// Performs a case-insensitive substring search across every widget
+    /// in every screen. Matches against the widget's display name (custom
+    /// `name` or fallback type name), its type, and any embedded text
+    /// content returned by [`Widget::searchable_text`].
+    ///
+    /// Returns results in tree order, screen by screen. An empty query
+    /// returns an empty vector — search is opt-in, not "show everything".
+    pub fn search(&self, query: &str) -> Vec<SearchHit> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        let needle = trimmed.to_lowercase();
+        let mut hits = Vec::new();
+        for (screen_idx, screen) in self.screens.iter().enumerate() {
+            collect_hits(&needle, screen_idx, &screen.name, &screen.root, &mut hits);
+        }
+        hits
+    }
+
+    /// Collects every `EventAction::NavigateTo` binding across all screens in
+    /// deterministic tree order. Shared by the Inspector, Flow view, Live
+    /// Preview, and export codegen.
+    pub fn nav_edges(&self) -> Vec<NavEdge> {
+        let mut edges = Vec::new();
+        for (screen_idx, screen) in self.screens.iter().enumerate() {
+            collect_nav_edges(
+                screen_idx,
+                &screen.name,
+                &screen.root,
+                &self.screens,
+                self.default_transition,
+                &mut edges,
+            );
+        }
+        edges
+    }
+
+    /// Every distinct `EventAction::Handler` name wired on visible widgets
+    /// across all screens.
+    pub fn widget_fired_events(&self) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for screen in &self.screens {
+            collect_visible_handler_events(&screen.root, &mut out);
+        }
+        out
+    }
+
+    /// Every distinct named event triggered by any visible widget, keyboard
+    /// shortcut, toast action button, or confirmation guard cancel event.
+    pub fn triggered_events(&self) -> BTreeSet<String> {
+        let mut out = self.widget_fired_events();
+        for sc in &self.keyboard_shortcuts {
+            if !sc.event.trim().is_empty() {
+                out.insert(sc.event.clone());
+            }
+        }
+        for toast in self.toast_reactions.values() {
+            if let Some(ref action) = toast.action
+                && !action.event.trim().is_empty()
+            {
+                out.insert(action.event.clone());
+            }
+        }
+        for guard in self.confirmation_guards.values() {
+            if let Some(ref cancel_event) = guard.cancel_event
+                && !cancel_event.trim().is_empty()
+            {
+                out.insert(cancel_event.clone());
+            }
+        }
+        out
+    }
+
+    /// Returns `(screen_name, widget_display_name)` for every visible widget
+    /// that fires the named event `event`.
+    pub fn widgets_firing_event(&self, event: &str) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for screen in &self.screens {
+            collect_widgets_firing_event(&screen.name, &screen.root, event, &mut out);
+        }
+        out
+    }
+
+    /// Returns the first configured app shortcut bound to `event`, if any.
+    pub fn shortcut_for_event(&self, event: &str) -> Option<&KeyboardShortcut> {
+        self.keyboard_shortcuts.iter().find(|sc| sc.event == event)
+    }
+
+    /// Returns the first configured app shortcut for any `Handler` event on
+    /// `node`, formatted for display (used to auto-populate §1.20 tooltips).
+    pub fn auto_shortcut_hint_for_node(&self, node: &WidgetNode) -> Option<String> {
+        for action in node.events.values() {
+            if let EventAction::Handler { name, .. } = action
+                && let Some(sc) = self.shortcut_for_event(name)
+            {
+                return Some(sc.display_string());
+            }
+        }
+        None
+    }
+
+    /// Returns all design lints across toast reactions, confirmation guards,
+    /// and keyboard shortcuts (§1.17–§1.19).
+    pub fn reaction_lints(&self) -> Vec<ReactionLint> {
+        let mut lints = Vec::new();
+        let widget_events = self.widget_fired_events();
+        let triggered = self.triggered_events();
+
+        // Duplicate keyboard shortcuts (Error) & platform conflicts (Warning) &
+        // orphaned shortcuts (Warning).
+        let mut seen_combos: BTreeMap<(Vec<ShortcutModifier>, String), Vec<String>> =
+            BTreeMap::new();
+        for sc in &self.keyboard_shortcuts {
+            seen_combos
+                .entry(sc.canonical_combo())
+                .or_default()
+                .push(sc.event.clone());
+            if let Some(reason) = sc.platform_conflict_warning() {
+                lints.push(ReactionLint {
+                    severity: ReactionLintSeverity::Warning,
+                    event: sc.event.clone(),
+                    message: format!("{}: {reason}", sc.display_string()),
+                });
+            }
+            if !sc.event.trim().is_empty() && !widget_events.contains(&sc.event) {
+                lints.push(ReactionLint {
+                    severity: ReactionLintSeverity::Warning,
+                    event: sc.event.clone(),
+                    message: format!(
+                        "Shortcut {} fires `{}` which no widget triggers",
+                        sc.display_string(),
+                        sc.event
+                    ),
+                });
+            }
+        }
+        for ((mods, key), events) in seen_combos {
+            if events.len() > 1 {
+                let sample = KeyboardShortcut::new(key, mods, "");
+                lints.push(ReactionLint {
+                    severity: ReactionLintSeverity::Error,
+                    event: events[0].clone(),
+                    message: format!(
+                        "Duplicate shortcut {} bound to {}",
+                        sample.display_string(),
+                        events.join(", ")
+                    ),
+                });
+            }
+        }
+
+        // Orphaned toast reactions & confirmation guards.
+        for event in self.toast_reactions.keys() {
+            if !triggered.contains(event) {
+                lints.push(ReactionLint {
+                    severity: ReactionLintSeverity::Warning,
+                    event: event.clone(),
+                    message: format!("Toast reaction for `{event}` has no trigger"),
+                });
+            }
+        }
+        for event in self.confirmation_guards.keys() {
+            if !triggered.contains(event) {
+                lints.push(ReactionLint {
+                    severity: ReactionLintSeverity::Warning,
+                    event: event.clone(),
+                    message: format!("Confirmation guard for `{event}` has no trigger"),
+                });
+            }
+        }
+
+        // Unguarded destructive events & destructive events without undo toast.
+        for event in &widget_events {
+            if is_destructive_event_name(event) {
+                if !self.confirmation_guards.contains_key(event) {
+                    lints.push(ReactionLint {
+                        severity: ReactionLintSeverity::Info,
+                        event: event.clone(),
+                        message: format!("Destructive event `{event}` has no confirmation guard"),
+                    });
+                }
+                let has_undo_toast = self
+                    .toast_reactions
+                    .get(event)
+                    .is_some_and(|t| t.action.is_some());
+                if !has_undo_toast {
+                    lints.push(ReactionLint {
+                        severity: ReactionLintSeverity::Info,
+                        event: event.clone(),
+                        message: format!(
+                            "Destructive event `{event}` has no toast with an undo action"
+                        ),
+                    });
+                }
+            }
+        }
+
+        lints
+    }
+}
+
+fn collect_visible_handler_events(node: &WidgetNode, out: &mut BTreeSet<String>) {
+    if node.hidden {
+        return;
+    }
+    for action in node.events.values() {
+        if let EventAction::Handler { name, .. } = action
+            && !name.trim().is_empty()
+        {
+            out.insert(name.clone());
+        }
+    }
+    for child in &node.children {
+        collect_visible_handler_events(child, out);
+    }
+    for variant in node.states.values() {
+        collect_visible_handler_events(variant, out);
+    }
+}
+
+fn collect_widgets_firing_event(
+    screen_name: &str,
+    node: &WidgetNode,
+    event: &str,
+    out: &mut Vec<(String, String)>,
+) {
+    if node.hidden {
+        return;
+    }
+    if node
+        .events
+        .values()
+        .any(|a| matches!(a, EventAction::Handler { name, .. } if name == event))
+    {
+        out.push((screen_name.to_string(), node.display_name().to_string()));
+    }
+    for child in &node.children {
+        collect_widgets_firing_event(screen_name, child, event, out);
+    }
+    for variant in node.states.values() {
+        collect_widgets_firing_event(screen_name, variant, event, out);
+    }
+}
+
+/// One `EventAction::NavigateTo` binding projected as a directed screen edge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NavEdge {
+    pub source_screen_idx: usize,
+    pub source_screen_name: String,
+    pub source_node_id: String,
+    pub source_widget_label: String,
+    pub event_name: String,
+    pub target_screen_name: String,
+    pub target_screen_idx: Option<usize>,
+    pub mode: NavMode,
+    pub transition_override: Option<NavTransitionKind>,
+    pub effective_transition: NavTransitionKind,
+}
+
+fn collect_nav_edges(
+    source_screen_idx: usize,
+    source_screen_name: &str,
+    node: &WidgetNode,
+    screens: &[Screen],
+    default_transition: NavTransitionKind,
+    out: &mut Vec<NavEdge>,
+) {
+    for (event_name, action) in &node.events {
+        if let EventAction::NavigateTo {
+            screen,
+            mode,
+            transition,
+        } = action
+        {
+            let target_screen_idx = screens.iter().position(|s| s.name == *screen);
+            let searchable = node.widget.searchable_text();
+            let widget_label = node
+                .name
+                .clone()
+                .or_else(|| {
+                    let t = searchable.trim();
+                    (!t.is_empty()).then(|| t.to_string())
+                })
+                .unwrap_or_else(|| node.widget.type_name().to_string());
+            out.push(NavEdge {
+                source_screen_idx,
+                source_screen_name: source_screen_name.to_string(),
+                source_node_id: node.id.0.clone(),
+                source_widget_label: widget_label,
+                event_name: event_name.clone(),
+                target_screen_name: screen.clone(),
+                target_screen_idx,
+                mode: *mode,
+                transition_override: *transition,
+                effective_transition: transition.unwrap_or(default_transition),
+            });
+        }
+    }
+    for child in &node.children {
+        collect_nav_edges(
+            source_screen_idx,
+            source_screen_name,
+            child,
+            screens,
+            default_transition,
+            out,
+        );
+    }
+    for variant in node.states.values() {
+        collect_nav_edges(
+            source_screen_idx,
+            source_screen_name,
+            variant,
+            screens,
+            default_transition,
+            out,
+        );
+    }
+}
+
+/// A single match returned by [`Project::search`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchHit {
+    /// Index of the screen that contains the match.
+    pub screen_idx: usize,
+    /// Name of that screen (for display in result rows).
+    pub screen_name: String,
+    /// The matching node's ID — navigation target.
+    pub node_id: String,
+    /// The node's display name (custom name or widget type fallback).
+    pub display_name: String,
+    /// The widget type name (e.g., "Button").
+    pub type_name: &'static str,
+    /// A short excerpt of the matched text content, if it was the text
+    /// (not the display name or type) that matched. `None` if the match
+    /// came from the display name or type alone.
+    pub snippet: Option<String>,
+}
+
+/// Walks a widget subtree collecting search hits. `needle` must already
+/// be lowercased by the caller.
+fn collect_hits(
+    needle: &str,
+    screen_idx: usize,
+    screen_name: &str,
+    node: &WidgetNode,
+    hits: &mut Vec<SearchHit>,
+) {
+    let display = node.display_name().to_string();
+    let type_name = node.widget.type_name();
+    let searchable = node.widget.searchable_text();
+
+    let name_match = display.to_lowercase().contains(needle);
+    let type_match = type_name.to_lowercase().contains(needle);
+    let text_match = !searchable.is_empty() && searchable.to_lowercase().contains(needle);
+
+    if name_match || type_match || text_match {
+        let snippet = if text_match && !name_match {
+            Some(excerpt_around(&searchable, needle, 40))
+        } else {
+            None
+        };
+        hits.push(SearchHit {
+            screen_idx,
+            screen_name: screen_name.to_string(),
+            node_id: node.id.0.clone(),
+            display_name: display,
+            type_name,
+            snippet,
+        });
+    }
+
+    for child in &node.children {
+        collect_hits(needle, screen_idx, screen_name, child, hits);
+    }
+    for variant in node.states.values() {
+        collect_hits(needle, screen_idx, screen_name, variant, hits);
+    }
+}
+
+/// Extracts a short window of text around the first occurrence of `needle`
+/// (case-insensitive) in `haystack`, so the result row can show context
+/// without wrapping. Falls back to the trimmed full string if `needle`
+/// doesn't occur (should only happen in boundary / unicode edge cases).
+fn excerpt_around(haystack: &str, needle: &str, max_len: usize) -> String {
+    let lower = haystack.to_lowercase();
+    let Some(pos) = lower.find(needle) else {
+        return haystack.chars().take(max_len).collect();
+    };
+    // Convert byte positions to char boundaries. Widget text is typically
+    // short enough that this quick pass is fine.
+    let chars: Vec<(usize, char)> = haystack.char_indices().collect();
+    let start_char = chars.iter().rposition(|(i, _)| *i <= pos).unwrap_or(0);
+    let half = max_len / 2;
+    let from = start_char.saturating_sub(half);
+    let to = (start_char + half).min(chars.len());
+    let mut out: String = chars[from..to].iter().map(|(_, c)| *c).collect();
+    if from > 0 {
+        out.insert(0, '\u{2026}');
+    }
+    if to < chars.len() {
+        out.push('\u{2026}');
+    }
+    out
+}
+
+/// A navigation reference that points to a screen that doesn't exist.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BrokenNavRef {
+    /// The screen containing the broken reference.
+    pub source_screen: String,
+    /// The node ID with the broken event binding.
+    pub node_id: String,
+    /// The event name (e.g., "on_click").
+    pub event_name: String,
+    /// The target screen name that doesn't exist.
+    pub target_screen: String,
+}
+
+/// One `EventAction::PresentOverlay` binding projected as a directed reference.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OverlayRef {
+    pub source_screen_idx: usize,
+    pub source_screen_name: String,
+    pub source_node_id: String,
+    pub source_widget_label: String,
+    pub event_name: String,
+    pub target_screen_name: String,
+    pub target_screen_idx: Option<usize>,
+    pub presentation_override: Option<ScreenPresentation>,
+    pub effective_presentation: ScreenPresentation,
+}
+
+fn collect_overlay_refs(
+    source_screen_idx: usize,
+    source_screen_name: &str,
+    node: &WidgetNode,
+    screens: &[Screen],
+    out: &mut Vec<OverlayRef>,
+) {
+    for (event_name, action) in &node.events {
+        if let EventAction::PresentOverlay {
+            screen,
+            presentation,
+        } = action
+        {
+            let target_screen_idx = screens.iter().position(|s| s.name == *screen);
+            let target_pres = target_screen_idx
+                .and_then(|i| screens.get(i))
+                .map(|s| s.presentation.clone())
+                .filter(ScreenPresentation::is_overlay)
+                .unwrap_or_else(ScreenPresentation::modal);
+            let effective_presentation = presentation
+                .clone()
+                .filter(ScreenPresentation::is_overlay)
+                .unwrap_or(target_pres);
+            let searchable = node.widget.searchable_text();
+            let widget_label = node
+                .name
+                .clone()
+                .or_else(|| {
+                    let t = searchable.trim();
+                    (!t.is_empty()).then(|| t.to_string())
+                })
+                .unwrap_or_else(|| node.widget.type_name().to_string());
+            out.push(OverlayRef {
+                source_screen_idx,
+                source_screen_name: source_screen_name.to_string(),
+                source_node_id: node.id.0.clone(),
+                source_widget_label: widget_label,
+                event_name: event_name.clone(),
+                target_screen_name: screen.clone(),
+                target_screen_idx,
+                presentation_override: presentation.clone(),
+                effective_presentation,
+            });
+        }
+    }
+    for child in &node.children {
+        collect_overlay_refs(source_screen_idx, source_screen_name, child, screens, out);
+    }
+    for variant in node.states.values() {
+        collect_overlay_refs(source_screen_idx, source_screen_name, variant, screens, out);
+    }
+}
+
+fn subtree_has_visible_dismiss(node: &WidgetNode) -> bool {
+    if node.hidden {
+        return false;
+    }
+    if node
+        .events
+        .values()
+        .any(|a| matches!(a, EventAction::DismissOverlay))
+    {
+        return true;
+    }
+    node.children.iter().any(subtree_has_visible_dismiss)
+}
+
+/// Recursively updates `NavigateTo` and `PresentOverlay` references in a widget tree.
+fn update_nav_refs(node: &mut WidgetNode, old_name: &str, new_name: &str) {
+    for action in node.events.values_mut() {
+        match action {
+            EventAction::NavigateTo { screen, .. } | EventAction::PresentOverlay { screen, .. }
+                if screen == old_name =>
+            {
+                *screen = new_name.to_string();
+            }
+            _ => {}
+        }
+    }
+    for child in &mut node.children {
+        update_nav_refs(child, old_name, new_name);
+    }
+    for variant in node.states.values_mut() {
+        update_nav_refs(variant, old_name, new_name);
+    }
+}
+
+/// Recursively collects broken navigation references.
+fn collect_broken_refs(
+    source_screen: &str,
+    node: &WidgetNode,
+    valid_screens: &HashSet<&str>,
+    broken: &mut Vec<BrokenNavRef>,
+) {
+    for (event_name, action) in &node.events {
+        if let EventAction::NavigateTo { screen, .. } = action
+            && !valid_screens.contains(screen.as_str())
+        {
+            broken.push(BrokenNavRef {
+                source_screen: source_screen.to_string(),
+                node_id: node.id.0.clone(),
+                event_name: event_name.clone(),
+                target_screen: screen.clone(),
+            });
+        }
+    }
+    for child in &node.children {
+        collect_broken_refs(source_screen, child, valid_screens, broken);
+    }
+    for variant in node.states.values() {
+        collect_broken_refs(source_screen, variant, valid_screens, broken);
+    }
+}
+
+/// Recursively collects widgets carrying [`EventAction::ToggleColorScheme`].
+fn collect_color_scheme_toggles(
+    source_screen: &str,
+    node: &WidgetNode,
+    out: &mut Vec<(String, String, String)>,
+) {
+    for (event_name, action) in &node.events {
+        if matches!(action, EventAction::ToggleColorScheme) {
+            out.push((
+                source_screen.to_string(),
+                node.display_name().to_string(),
+                event_name.clone(),
+            ));
+        }
+    }
+    for child in &node.children {
+        collect_color_scheme_toggles(source_screen, child, out);
+    }
+    for variant in node.states.values() {
+        collect_color_scheme_toggles(source_screen, variant, out);
+    }
+}
