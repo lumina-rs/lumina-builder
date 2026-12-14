@@ -491,8 +491,7 @@ impl TokenInspectorState {
                             add_sig.set(false);
                         }
                     }
-                })
-                .with_style(|s| s.width_percent(100.0)),
+                }),
         )
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
@@ -524,8 +523,7 @@ impl TokenInspectorState {
                             batch_sig.set(false);
                         }
                     }
-                })
-                .with_style(|s| s.width_percent(100.0)),
+                }),
         )
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
@@ -705,8 +703,7 @@ impl TokenInspectorState {
                             .variant(ButtonVariant::Secondary)
                             .size(ControlSize::Small)
                             .build()
-                            .on_click(move || st.run_batch(op))
-                            .with_style(|s| s.width_percent(100.0)),
+                            .on_click(move || st.run_batch(op)),
                     )
                     .build()
                     .with_style(|s| s.flex_grow(1.0).min_width(0.0))
@@ -1671,8 +1668,7 @@ impl TokenInspectorState {
                                     .build()
                                     .on_click(move || {
                                         st.apply_selected_token_to_selection(&t, target)
-                                    })
-                                    .with_style(|s| s.width_percent(100.0)),
+                                    }),
                             )
                             .build()
                             .with_style(|s| s.flex_grow(1.0).min_width(0.0))
@@ -1807,8 +1803,7 @@ impl TokenInspectorState {
                                     .build()
                                     .on_click(move || {
                                         st_p.apply_selected_token_to_selection(&t_p, "padding")
-                                    })
-                                    .with_style(|s| s.width_percent(100.0)),
+                                    }),
                             )
                             .build()
                             .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
@@ -1826,8 +1821,7 @@ impl TokenInspectorState {
                                     .build()
                                     .on_click(move || {
                                         st_g.apply_selected_token_to_selection(&t_g, "gap")
-                                    })
-                                    .with_style(|s| s.width_percent(100.0)),
+                                    }),
                             )
                             .build()
                             .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
@@ -2240,8 +2234,7 @@ impl TokenInspectorState {
                                 .variant(ButtonVariant::Secondary)
                                 .size(ControlSize::Small)
                                 .build()
-                                .on_click(move || cb(&name_c))
-                                .with_style(|s| s.width_percent(100.0)),
+                                .on_click(move || cb(&name_c)),
                         )
                         .build()
                         .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
@@ -2265,8 +2258,7 @@ impl TokenInspectorState {
                                 .build()
                                 .on_click(move || {
                                     st_b.apply_selected_token_to_selection(&t_b, "material")
-                                })
-                                .with_style(|s| s.width_percent(100.0)),
+                                }),
                         )
                         .build()
                         .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
@@ -2368,7 +2360,8 @@ mod tests {
             undo,
             toasts,
             store,
-        );
+        )
+        .with_open_theme(|| {});
 
         // Stress test: Batch drawer open + inline color editor active simultaneously.
         inspector.show_batch.set(true);
@@ -2378,23 +2371,54 @@ mod tests {
         let mut tree = ViewTree::new(view).expect("token inspector view tree");
         tree.compute_layout(260.0, 560.0).expect("layout");
 
-        let root_id = tree
-            .find_view_by_key("token-inspector-root")
-            .expect("root key");
-        let batch_id = tree
-            .find_view_by_key("token-inspector-batch-drawer")
-            .expect("batch drawer key");
-        let editor_id = tree
-            .find_view_by_key("token-inspector-inline-editor")
-            .expect("inline editor key");
-        let tree_id = tree
-            .find_view_by_key("token-inspector-tree")
-            .expect("tree key");
+        let bounds = |key: &str| {
+            let id = tree
+                .find_view_by_key(key)
+                .unwrap_or_else(|| panic!("missing key {key}"));
+            tree.get_bounds(id).expect("bounds")
+        };
 
-        let root_b = tree.get_bounds(root_id).expect("root bounds");
-        let batch_b = tree.get_bounds(batch_id).expect("batch bounds");
-        let editor_b = tree.get_bounds(editor_id).expect("editor bounds");
-        let tree_b = tree.get_bounds(tree_id).expect("tree bounds");
+        let root_b = bounds("token-inspector-root");
+        let batch_b = bounds("token-inspector-batch-drawer");
+        let editor_b = bounds("token-inspector-inline-editor");
+        let tree_b = bounds("token-inspector-tree");
+
+        // Header action buttons (+ Token, Batch, Theme) must sit side-by-side inside the sidebar.
+        let add_btn_b = bounds("token-inspector-add-toggle-tip");
+        let batch_btn_b = bounds("token-inspector-batch-toggle-tip");
+        let theme_btn_b = bounds("token-inspector-open-theme-tip");
+        assert!(
+            add_btn_b.x + add_btn_b.width <= batch_btn_b.x + 1.0,
+            "+ Token ({add_btn_b:?}) must sit left of Batch ({batch_btn_b:?})"
+        );
+        assert!(
+            batch_btn_b.x + batch_btn_b.width <= theme_btn_b.x + 1.0,
+            "Batch ({batch_btn_b:?}) must sit left of Theme ({theme_btn_b:?})"
+        );
+        assert!(
+            theme_btn_b.x + theme_btn_b.width <= root_b.x + root_b.width + 1.0,
+            "Theme ({theme_btn_b:?}) must stay within sidebar width ({root_b:?})"
+        );
+
+        // Batch stepper buttons (-1px, +1px) must sit side-by-side inside the drawer.
+        let b_minus = bounds("batch-borders-minus-tip");
+        let b_plus = bounds("batch-borders-plus-tip");
+        assert!(
+            b_minus.x + b_minus.width <= b_plus.x + 1.0
+                && b_plus.x + b_plus.width <= root_b.x + root_b.width + 1.0,
+            "Batch border stepper buttons must sit side-by-side within sidebar: {b_minus:?}, {b_plus:?}"
+        );
+
+        // Inline color quick-bind buttons (Set Fill, Set Text, Set Border) must sit side-by-side.
+        let fill_b = bounds("token-bind-color-background-tip");
+        let text_b = bounds("token-bind-color-text-tip");
+        let border_b = bounds("token-bind-color-border-tip");
+        assert!(
+            fill_b.x + fill_b.width <= text_b.x + 1.0
+                && text_b.x + text_b.width <= border_b.x + 1.0
+                && border_b.x + border_b.width <= root_b.x + root_b.width + 1.0,
+            "Inline color bind buttons must fit side-by-side: {fill_b:?}, {text_b:?}, {border_b:?}"
+        );
 
         assert!(batch_b.height > 80.0, "batch drawer should expand");
         assert!(editor_b.height > 60.0, "inline editor should render");
