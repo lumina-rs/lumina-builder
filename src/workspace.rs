@@ -175,6 +175,13 @@ pub struct Workspace {
     /// Split ratio for canvas (left) vs inspector (right).
     inner_ratio: Signal<f32>,
 
+    /// Height (px) of the Screens list pane at the top of the left sidebar.
+    pub left_screens_height: Signal<f32>,
+
+    /// Split ratio between Layers (top) and Widgets/Icons/Assets/Tokens (bottom)
+    /// inside the lower portion of the left sidebar.
+    pub left_layers_ratio: Signal<f32>,
+
     /// App theme selection index (persistent signal for the select widget).
     app_theme_idx: Signal<Option<usize>>,
 
@@ -687,6 +694,8 @@ impl Workspace {
             lint_panel,
             outer_ratio: Signal::new(0.18),
             inner_ratio: Signal::new(0.75),
+            left_screens_height: Signal::new(168.0),
+            left_layers_ratio: Signal::new(0.42),
             app_theme_idx,
             app_theme_open: Signal::new(false),
             #[cfg(not(target_arch = "wasm32"))]

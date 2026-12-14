@@ -168,15 +168,17 @@ fn chrome_bars_are_flush_and_status_bar_contains_theme_select() {
         "status bar bottom ({}) should sit flush at window bottom ({h})",
         sb.y + sb.height
     );
+    let screens_layers_gap = layers.y - (screens.y + screens.height);
     assert!(
-        (layers.y - (screens.y + screens.height) - 1.0).abs() < 1.0,
-        "layers top ({}) should sit below screens ({}) separated by a 1px divider",
+        (1.0..=8.0).contains(&screens_layers_gap),
+        "layers top ({}) should sit below screens ({}) separated by a draggable splitter (got {screens_layers_gap}px)",
         layers.y,
         screens.y + screens.height
     );
+    let layers_palette_gap = palette.y - (layers.y + layers.height);
     assert!(
-        (palette.y - (layers.y + layers.height)).abs() < 1.0,
-        "palette top ({}) should sit flush below layers ({})",
+        (1.0..=8.0).contains(&layers_palette_gap),
+        "palette top ({}) should sit below layers ({}) separated by a draggable splitter (got {layers_palette_gap}px)",
         palette.y,
         layers.y + layers.height
     );

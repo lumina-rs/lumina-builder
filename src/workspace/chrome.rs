@@ -612,8 +612,7 @@ impl Workspace {
 
     #[inline(never)]
     pub(super) fn build_left_sidebar(&self) -> View {
-        let mut sidebar_children = Vec::with_capacity(4);
-        sidebar_children.push(component("screen_list", {
+        let screen_list = component("screen_list", {
             let ws = self.clone();
             move || {
                 #[cfg(feature = "profiler")]
@@ -623,21 +622,29 @@ impl Workspace {
                 lumina_ui::record_build_phase("workspace:screen_list", start.elapsed());
                 v
             }
-        }));
-        sidebar_children.push(divider().build());
-        sidebar_children.push(component("layers", {
+        });
+        let layers = component("layers", {
             let tree_panel = self.tree_panel.clone();
             move || tree_panel.build()
-        }));
-        sidebar_children.push(self.build_left_bottom_panel());
-        vstack(sidebar_children)
-            .gap(Space::Px(0.0))
+        });
+        let bottom_panel = self.build_left_bottom_panel();
+
+        let layers_palette_split = split_view(layers, bottom_panel)
+            .vertical()
+            .ratio(&self.left_layers_ratio)
+            .min_first(96.0)
+            .min_second(160.0)
             .build()
-            .with_style(|mut s| {
-                s.width = lumina::Dimension::Percent(100.0);
-                s.height = lumina::Dimension::Percent(100.0);
-                s
-            })
+            .with_style(|s| s.width_percent(100.0).height_percent(100.0).min_height(0.0));
+
+        split_view(screen_list, layers_palette_split)
+            .vertical()
+            .first_size(&self.left_screens_height)
+            .min_first(84.0)
+            .max_first(360.0)
+            .min_second(260.0)
+            .build()
+            .with_style(|s| s.width_percent(100.0).height_percent(100.0).min_height(0.0))
     }
 
     #[inline(never)]
@@ -670,12 +677,13 @@ impl Workspace {
             }),
         };
 
-        vstack(vec![divider().build(), tab_bar, divider().build(), body])
+        vstack(vec![tab_bar, divider().build(), body])
             .gap(Space::Px(0.0))
             .build()
             .key("palette")
             .with_style(|s| {
                 s.width_percent(100.0)
+                    .height_percent(100.0)
                     .flex_grow(1.0)
                     .min_height(0.0)
                     .overflow(lumina::Overflow::Hidden)
@@ -819,7 +827,7 @@ impl Workspace {
         let outer_split = split_view(left_sidebar, inner_split)
             .ratio(&self.outer_ratio)
             .min_first(180.0)
-            .max_first(360.0)
+            .max_first(440.0)
             .min_second(400.0)
             .build();
 

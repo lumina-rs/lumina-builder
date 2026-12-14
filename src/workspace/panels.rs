@@ -106,6 +106,7 @@ impl Workspace {
         let scrollable = scroll_view(content)
             .controller(&self.screen_list_scroll)
             .build()
+            .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0))
             .on_key_down({
                 let active = self.active_screen.clone();
                 let selection = self.canvas.selection.clone();
@@ -136,17 +137,18 @@ impl Workspace {
 
         let ctx_registration = self.build_screen_context_menu_registration();
 
-        let screen_panel_h = (48.0 + (screen_count.clamp(1, 4) as f32) * 28.0 + 36.0).min(180.0)
-            * theme.density().scale;
+        let _ = screen_count;
         panel()
             .corner_radius(Radius::None)
             .padding(Space::Px(0.0))
             .gap(Space::Px(0.0))
             .build(vec![header, scrollable])
-            .with_style(move |s| {
+            .with_style(|s| {
                 s.width_percent(100.0)
-                    .height(screen_panel_h)
-                    .flex_shrink(0.0)
+                    .height_percent(100.0)
+                    .flex_grow(1.0)
+                    .min_height(0.0)
+                    .overflow(lumina::Overflow::Hidden)
             })
             .user_data(ctx_registration)
             .role(Role::Navigation)

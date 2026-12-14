@@ -26,10 +26,12 @@ use lumina_ui::widgets::{
     ToastVariant, TreeNode, button, collapsible, color_swatch, icon_button, number_input,
     scroll_view, segmented_control_controlled, text_input, toast, tree_view,
 };
-use lumina_ui::{Radius, ScrollController, ThemeColorRole, best_ink};
+use lumina_ui::{
+    Alignment as OverlayAlignment, Radius, ScrollController, ThemeColorRole, Tooltip, best_ink,
+};
 
 use crate::description::{
-    AppTheme, ColorValue, MaterialRef, Project, ShadowToken, TextTier as DescTextTier,
+    AppTheme, ColorValue, MaterialRef, Project, ShadowToken, TextTier as DescTextTier, Widget,
 };
 use crate::edit;
 use crate::theme_editor::{ThemePole, format_color_hex};
@@ -41,6 +43,13 @@ use crate::tokens::{
 };
 use crate::undo::UndoStack;
 use crate::validation::{FONT_SIZE, NON_NEGATIVE, UNIT};
+
+fn supports_text_tier(widget: &Widget) -> bool {
+    matches!(
+        widget,
+        Widget::Label { .. } | Widget::Button { .. } | Widget::Badge { .. } | Widget::Chip { .. }
+    )
+}
 
 type RevealNodeCallback = Rc<dyn Fn(usize, String)>;
 type OpenThemeCallback = Rc<dyn Fn()>;
@@ -387,9 +396,10 @@ impl TokenInspectorState {
                             *count_slot.borrow_mut() += 1;
                         }
                         (TokenCategory::Typography, "tier") => {
-                            if let Some(&tier) = DescTextTier::ALL
-                                .iter()
-                                .find(|&&t| typography_token_name(t) == tok.name)
+                            if supports_text_tier(&node.widget)
+                                && let Some(&tier) = DescTextTier::ALL
+                                    .iter()
+                                    .find(|&&t| typography_token_name(t) == tok.name)
                             {
                                 node.style.text_tier = Some(tier);
                                 node.style.font_size = None;
@@ -455,61 +465,88 @@ impl TokenInspectorState {
             .build()
             .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
-        let batch_btn = button("Batch")
-            .key("token-inspector-batch-toggle")
-            .variant(if batch_open {
-                ButtonVariant::Primary
-            } else {
-                ButtonVariant::Secondary
-            })
-            .size(ControlSize::Small)
-            .build()
-            .on_click({
-                let sig = self.show_batch.clone();
-                let add_sig = self.show_add_token.clone();
-                move || {
-                    let next = !sig.get_untracked();
-                    sig.set(next);
-                    if next {
-                        add_sig.set(false);
+        let batch_btn = Tooltip::new(
+            "Toggle batch token edits (adjust all borders, radii, spacing, type, opacity, or tokenize raw values in 1 undo step)",
+        )
+        .key("token-inspector-batch-toggle-tip")
+        .placement(OverlayAlignment::Bottom)
+        .delay_group("token-inspector")
+        .trigger(
+            button("Batch")
+                .key("token-inspector-batch-toggle")
+                .variant(if batch_open {
+                    ButtonVariant::Primary
+                } else {
+                    ButtonVariant::Secondary
+                })
+                .size(ControlSize::Small)
+                .build()
+                .on_click({
+                    let sig = self.show_batch.clone();
+                    let add_sig = self.show_add_token.clone();
+                    move || {
+                        let next = !sig.get_untracked();
+                        sig.set(next);
+                        if next {
+                            add_sig.set(false);
+                        }
                     }
-                }
-            })
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+                })
+                .with_style(|s| s.width_percent(100.0)),
+        )
+        .build()
+        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
-        let add_btn = button("+ Token")
-            .key("token-inspector-add-toggle")
-            .variant(if add_open {
-                ButtonVariant::Primary
-            } else {
-                ButtonVariant::Secondary
-            })
-            .size(ControlSize::Small)
-            .build()
-            .label("Add custom design token")
-            .on_click({
-                let sig = self.show_add_token.clone();
-                let batch_sig = self.show_batch.clone();
-                move || {
-                    let next = !sig.get_untracked();
-                    sig.set(next);
-                    if next {
-                        batch_sig.set(false);
+        let add_btn = Tooltip::new(
+            "Create a new project design token ($palette color, spacing, corner radius, or opacity)",
+        )
+        .key("token-inspector-add-toggle-tip")
+        .placement(OverlayAlignment::Bottom)
+        .delay_group("token-inspector")
+        .trigger(
+            button("+ Token")
+                .key("token-inspector-add-toggle")
+                .variant(if add_open {
+                    ButtonVariant::Primary
+                } else {
+                    ButtonVariant::Secondary
+                })
+                .size(ControlSize::Small)
+                .build()
+                .label("Add custom design token")
+                .on_click({
+                    let sig = self.show_add_token.clone();
+                    let batch_sig = self.show_batch.clone();
+                    move || {
+                        let next = !sig.get_untracked();
+                        sig.set(next);
+                        if next {
+                            batch_sig.set(false);
+                        }
                     }
-                }
-            })
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+                })
+                .with_style(|s| s.width_percent(100.0)),
+        )
+        .build()
+        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
         let mut action_row = vec![add_btn, batch_btn];
         if let Some(ref on_theme) = self.on_open_theme {
             let cb = on_theme.clone();
             action_row.push(
-                button("Theme")
-                    .key("token-inspector-open-theme")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ControlSize::Small)
-                    .build()
-                    .on_click(move || cb()),
+                Tooltip::new("Open the full Theme Editor workspace")
+                    .key("token-inspector-open-theme-tip")
+                    .placement(OverlayAlignment::Bottom)
+                    .delay_group("token-inspector")
+                    .trigger(
+                        button("Theme")
+                            .key("token-inspector-open-theme")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Small)
+                            .build()
+                            .on_click(move || cb()),
+                    )
+                    .build(),
             );
         }
 
@@ -655,107 +692,158 @@ impl TokenInspectorState {
             preview_batch_edit(proj, pole, BatchEditOp::AdjustAllBorders { delta_px: -1.0 });
         let tokenize_summary = preview_batch_edit(proj, pole, BatchEditOp::TokenizeRawValues);
 
-        let batch_btn = |lbl: String, key: &'static str, op: BatchEditOp| -> View {
+        let step_btn =
+            |lbl: &'static str, key: &'static str, tip: String, op: BatchEditOp| -> View {
+                let st = self.clone();
+                Tooltip::new(tip)
+                    .key(format!("{key}-tip"))
+                    .placement(OverlayAlignment::Top)
+                    .delay_group("token-inspector")
+                    .trigger(
+                        button(lbl)
+                            .key(key)
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Small)
+                            .build()
+                            .on_click(move || st.run_batch(op))
+                            .with_style(|s| s.width_percent(100.0)),
+                    )
+                    .build()
+                    .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+            };
+
+        let stepper_row = |title: &'static str, left: View, right: View| -> View {
+            hstack([
+                label(title)
+                    .typography(caption)
+                    .color(tc.text_secondary)
+                    .truncate()
+                    .build()
+                    .with_style(|s| s.width(56.0).flex_shrink(0.0)),
+                left,
+                right,
+            ])
+            .gap(Space::Xs)
+            .align(AlignItems::Center)
+            .build()
+            .with_style(|s| s.width_percent(100.0))
+        };
+
+        let border_count = border_summary.affected_count;
+        let tokenize_count = tokenize_summary.affected_count;
+        let tokenize_btn = {
             let st = self.clone();
-            button(lbl)
-                .key(key)
-                .variant(ButtonVariant::Secondary)
-                .size(ControlSize::Small)
-                .build()
-                .on_click(move || st.run_batch(op))
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+            Tooltip::new(format!(
+                "Bind {tokenize_count} matching raw color, spacing, gap, corner radius, and opacity values across all screens to design tokens (1 undo step)"
+            ))
+            .key("batch-tokenize-raw-tip")
+            .placement(OverlayAlignment::Top)
+            .delay_group("token-inspector")
+            .trigger(
+                button(format!("Tokenize Raw Values ({tokenize_count})"))
+                    .key("batch-tokenize-raw")
+                    .variant(ButtonVariant::Secondary)
+                    .size(ControlSize::Small)
+                    .build()
+                    .on_click(move || st.run_batch(BatchEditOp::TokenizeRawValues))
+                    .with_style(|s| s.width_percent(100.0)),
+            )
+            .build()
+            .with_style(|s| s.width_percent(100.0))
         };
 
         let body = vstack([
-            label("BATCH TOKEN EDITS (1 UNDO STEP)")
+            label("BATCH EDITS (1 UNDO STEP)")
                 .typography(caption)
+                .weight(FontWeight::SemiBold)
                 .color(tc.text_secondary)
                 .build(),
-            hstack([
-                batch_btn(
-                    format!("Borders \u{2212}1px ({})", border_summary.affected_count),
+            stepper_row(
+                "Borders",
+                step_btn(
+                    "\u{2212}1px",
                     "batch-borders-minus",
+                    format!(
+                        "Make all borders 1px thinner across the project ({border_count} affected) — 1 undo step"
+                    ),
                     BatchEditOp::AdjustAllBorders { delta_px: -1.0 },
                 ),
-                batch_btn(
-                    "Borders +1px".to_string(),
+                step_btn(
+                    "+1px",
                     "batch-borders-plus",
+                    format!(
+                        "Make all borders 1px thicker across the project ({border_count} affected) — 1 undo step"
+                    ),
                     BatchEditOp::AdjustAllBorders { delta_px: 1.0 },
                 ),
-            ])
-            .gap(Space::Xs)
-            .build()
-            .with_style(|s| s.width_percent(100.0)),
-            hstack([
-                batch_btn(
-                    "Radii \u{2212}2px".to_string(),
+            ),
+            stepper_row(
+                "Radii",
+                step_btn(
+                    "\u{2212}2px",
                     "batch-radii-minus",
+                    "Decrease all corner radius tokens and raw radii by 2px — 1 undo step"
+                        .to_string(),
                     BatchEditOp::AdjustAllRadii { delta_px: -2.0 },
                 ),
-                batch_btn(
-                    "Radii +2px".to_string(),
+                step_btn(
+                    "+2px",
                     "batch-radii-plus",
+                    "Increase all corner radius tokens and raw radii by 2px — 1 undo step"
+                        .to_string(),
                     BatchEditOp::AdjustAllRadii { delta_px: 2.0 },
                 ),
-            ])
-            .gap(Space::Xs)
-            .build()
-            .with_style(|s| s.width_percent(100.0)),
-            hstack([
-                batch_btn(
-                    "Space \u{00D7}0.85".to_string(),
+            ),
+            stepper_row(
+                "Spacing",
+                step_btn(
+                    "\u{00D7}0.85",
                     "batch-space-tight",
+                    "Tighten all spacing tokens and raw gaps/padding by 15% — 1 undo step"
+                        .to_string(),
                     BatchEditOp::ScaleAllSpacing { factor: 0.85 },
                 ),
-                batch_btn(
-                    "Space \u{00D7}1.15".to_string(),
+                step_btn(
+                    "\u{00D7}1.15",
                     "batch-space-roomy",
+                    "Expand all spacing tokens and raw gaps/padding by 15% — 1 undo step"
+                        .to_string(),
                     BatchEditOp::ScaleAllSpacing { factor: 1.15 },
                 ),
-            ])
-            .gap(Space::Xs)
-            .build()
-            .with_style(|s| s.width_percent(100.0)),
-            hstack([
-                batch_btn(
-                    "Type \u{2212}1px".to_string(),
+            ),
+            stepper_row(
+                "Type",
+                step_btn(
+                    "\u{2212}1px",
                     "batch-type-minus",
+                    "Decrease all typography tier sizes by 1px — 1 undo step".to_string(),
                     BatchEditOp::AdjustAllTypeSizes { delta_px: -1.0 },
                 ),
-                batch_btn(
-                    "Type +1px".to_string(),
+                step_btn(
+                    "+1px",
                     "batch-type-plus",
+                    "Increase all typography tier sizes by 1px — 1 undo step".to_string(),
                     BatchEditOp::AdjustAllTypeSizes { delta_px: 1.0 },
                 ),
-            ])
-            .gap(Space::Xs)
-            .build()
-            .with_style(|s| s.width_percent(100.0)),
-            hstack([
-                batch_btn(
-                    "Alpha \u{2212}10%".to_string(),
+            ),
+            stepper_row(
+                "Opacity",
+                step_btn(
+                    "\u{2212}10%",
                     "batch-opacity-minus",
+                    "Decrease all opacity tokens and overrides by 10% — 1 undo step".to_string(),
                     BatchEditOp::AdjustAllOpacities { delta: -0.10 },
                 ),
-                batch_btn(
-                    "Alpha +10%".to_string(),
+                step_btn(
+                    "+10%",
                     "batch-opacity-plus",
+                    "Increase all opacity tokens and overrides by 10% — 1 undo step".to_string(),
                     BatchEditOp::AdjustAllOpacities { delta: 0.10 },
                 ),
-            ])
-            .gap(Space::Xs)
-            .build()
-            .with_style(|s| s.width_percent(100.0)),
-            batch_btn(
-                format!(
-                    "Tokenize Matching Raw Values ({})",
-                    tokenize_summary.affected_count
-                ),
-                "batch-tokenize-raw",
-                BatchEditOp::TokenizeRawValues,
             ),
+            tokenize_btn,
         ])
-        .gap(Space::Xs)
+        .gap(Space::Px(6.0))
         .padding(Space::Sm)
         .build()
         .with_style(move |s| {
@@ -1442,7 +1530,18 @@ impl TokenInspectorState {
         let tc = theme.colors();
         let caption = theme.text_style(TextTier::Caption);
         let consumers = usage_index.count(tok);
-        let has_selection = !self.selection.get().is_empty();
+        let sel_ids = self.selection.get();
+        let has_selection = !sel_ids.is_empty();
+        let selection_has_text_widget = {
+            let screen_idx = self.active_screen.get_untracked();
+            proj.screens.get(screen_idx).is_some_and(|scr| {
+                sel_ids.iter().any(|id| {
+                    scr.root
+                        .find_node(id)
+                        .is_some_and(|n| supports_text_tier(&n.widget))
+                })
+            })
+        };
 
         // Sync editor control values to latest resolved token state without triggering callbacks.
         self.sync_editor_controls(tok, resolved);
@@ -1558,21 +1657,49 @@ impl TokenInspectorState {
                         .with_style(|s| s.width_percent(100.0)),
                 );
                 if has_selection {
-                    let bind = |lbl: &'static str, target: &'static str| {
+                    let bind = |lbl: &'static str, target: &'static str, tip: String| {
                         let st = self.clone();
                         let t = tok.clone();
-                        button(lbl)
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Small)
+                        Tooltip::new(tip)
+                            .key(format!("token-bind-color-{target}-tip"))
+                            .placement(OverlayAlignment::Top)
+                            .delay_group("token-inspector")
+                            .trigger(
+                                button(lbl)
+                                    .variant(ButtonVariant::Secondary)
+                                    .size(ControlSize::Small)
+                                    .build()
+                                    .on_click(move || {
+                                        st.apply_selected_token_to_selection(&t, target)
+                                    })
+                                    .with_style(|s| s.width_percent(100.0)),
+                            )
                             .build()
-                            .on_click(move || st.apply_selected_token_to_selection(&t, target))
                             .with_style(|s| s.flex_grow(1.0).min_width(0.0))
                     };
                     rows.push(
                         hstack([
-                            bind("Set Fill", "background"),
-                            bind("Set Text", "text"),
-                            bind("Set Border", "border"),
+                            bind(
+                                "Set Fill",
+                                "background",
+                                format!(
+                                    "Bind '{}' to the selected widget's background fill",
+                                    tok.name
+                                ),
+                            ),
+                            bind(
+                                "Set Text",
+                                "text",
+                                format!("Bind '{}' to the selected widget's text color", tok.name),
+                            ),
+                            bind(
+                                "Set Border",
+                                "border",
+                                format!(
+                                    "Bind '{}' to the selected widget's border color (adds a 1px border if none)",
+                                    tok.name
+                                ),
+                            ),
                         ])
                         .gap(Space::Xs)
                         .build()
@@ -1660,24 +1787,50 @@ impl TokenInspectorState {
                     let t_p = tok.clone();
                     let st_g = self.clone();
                     let t_g = tok.clone();
+                    let px_str = resolved
+                        .resolve_spacing(&tok.name)
+                        .map(|v| format!("{v:.0}px"))
+                        .unwrap_or_default();
                     rows.push(
                         hstack([
-                            button("Bind Padding")
-                                .variant(ButtonVariant::Secondary)
-                                .size(ControlSize::Small)
-                                .build()
-                                .on_click(move || {
-                                    st_p.apply_selected_token_to_selection(&t_p, "padding")
-                                })
-                                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-                            button("Bind Gap")
-                                .variant(ButtonVariant::Secondary)
-                                .size(ControlSize::Small)
-                                .build()
-                                .on_click(move || {
-                                    st_g.apply_selected_token_to_selection(&t_g, "gap")
-                                })
-                                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                            Tooltip::new(format!(
+                                "Bind '{}' ({px_str}) as uniform padding on the selected widget (clears custom padding)",
+                                tok.name
+                            ))
+                            .key("token-bind-padding-tip")
+                            .placement(OverlayAlignment::Top)
+                            .delay_group("token-inspector")
+                            .trigger(
+                                button("Set Padding")
+                                    .variant(ButtonVariant::Secondary)
+                                    .size(ControlSize::Small)
+                                    .build()
+                                    .on_click(move || {
+                                        st_p.apply_selected_token_to_selection(&t_p, "padding")
+                                    })
+                                    .with_style(|s| s.width_percent(100.0)),
+                            )
+                            .build()
+                            .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                            Tooltip::new(format!(
+                                "Bind '{}' ({px_str}) as the child spacing gap on the selected stack container",
+                                tok.name
+                            ))
+                            .key("token-bind-gap-tip")
+                            .placement(OverlayAlignment::Top)
+                            .delay_group("token-inspector")
+                            .trigger(
+                                button("Set Gap")
+                                    .variant(ButtonVariant::Secondary)
+                                    .size(ControlSize::Small)
+                                    .build()
+                                    .on_click(move || {
+                                        st_g.apply_selected_token_to_selection(&t_g, "gap")
+                                    })
+                                    .with_style(|s| s.width_percent(100.0)),
+                            )
+                            .build()
+                            .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
                         ])
                         .gap(Space::Xs)
                         .build()
@@ -1763,15 +1916,30 @@ impl TokenInspectorState {
                 if has_selection {
                     let st_b = self.clone();
                     let t_b = tok.clone();
+                    let r_str = resolved
+                        .resolve_radius(&tok.name)
+                        .map(|v| format!("{v:.0}px"))
+                        .unwrap_or_default();
                     rows.push(
-                        button("Bind Corner Radius")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Small)
-                            .build()
-                            .on_click(move || {
-                                st_b.apply_selected_token_to_selection(&t_b, "radius")
-                            })
-                            .with_style(|s| s.width_percent(100.0)),
+                        Tooltip::new(format!(
+                            "Bind '{}' ({r_str}) to the selected widget's corner radius (clears custom radius)",
+                            tok.name
+                        ))
+                        .key("token-bind-radius-tip")
+                        .placement(OverlayAlignment::Top)
+                        .delay_group("token-inspector")
+                        .trigger(
+                            button("Apply Radius to Selection")
+                                .variant(ButtonVariant::Secondary)
+                                .size(ControlSize::Small)
+                                .build()
+                                .on_click(move || {
+                                    st_b.apply_selected_token_to_selection(&t_b, "radius")
+                                })
+                                .with_style(|s| s.width_percent(100.0)),
+                        )
+                        .build()
+                        .with_style(|s| s.width_percent(100.0)),
                     );
                 }
             }
@@ -1822,14 +1990,36 @@ impl TokenInspectorState {
                     if has_selection {
                         let st_b = self.clone();
                         let t_b = tok.clone();
+                        let size_px = resolved.resolve_typography(tier).size;
+                        let tip = if selection_has_text_widget {
+                            format!(
+                                "Set the selected widget's text tier to '{}' ({size_px:.0}px) and clear any custom font size so it scales reactively with this token",
+                                tok.name
+                            )
+                        } else {
+                            format!(
+                                "Select a Label, Button, Badge, or Chip on the canvas to apply the '{}' typography tier",
+                                tok.name
+                            )
+                        };
+                        let mut btn = button(format!("Apply \"{}\" to Selection", tok.name))
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Small)
+                            .disabled(!selection_has_text_widget)
+                            .build()
+                            .with_style(|s| s.width_percent(100.0));
+                        if selection_has_text_widget {
+                            btn = btn.on_click(move || {
+                                st_b.apply_selected_token_to_selection(&t_b, "tier")
+                            });
+                        }
                         rows.push(
-                            button("Bind Typography Tier")
-                                .variant(ButtonVariant::Secondary)
-                                .size(ControlSize::Small)
+                            Tooltip::new(tip)
+                                .key("token-bind-tier-tip")
+                                .placement(OverlayAlignment::Top)
+                                .delay_group("token-inspector")
+                                .trigger(btn)
                                 .build()
-                                .on_click(move || {
-                                    st_b.apply_selected_token_to_selection(&t_b, "tier")
-                                })
                                 .with_style(|s| s.width_percent(100.0)),
                         );
                     }
@@ -1914,14 +2104,25 @@ impl TokenInspectorState {
                         let st_b = self.clone();
                         let t_b = tok.clone();
                         rows.push(
-                            button("Bind Shadow Elevation")
-                                .variant(ButtonVariant::Secondary)
-                                .size(ControlSize::Small)
-                                .build()
-                                .on_click(move || {
-                                    st_b.apply_selected_token_to_selection(&t_b, "shadow")
-                                })
-                                .with_style(|s| s.width_percent(100.0)),
+                            Tooltip::new(format!(
+                                "Bind the '{}' elevation shadow preset to the selected widget",
+                                tok.name
+                            ))
+                            .key("token-bind-shadow-tip")
+                            .placement(OverlayAlignment::Top)
+                            .delay_group("token-inspector")
+                            .trigger(
+                                button("Apply Shadow to Selection")
+                                    .variant(ButtonVariant::Secondary)
+                                    .size(ControlSize::Small)
+                                    .build()
+                                    .on_click(move || {
+                                        st_b.apply_selected_token_to_selection(&t_b, "shadow")
+                                    })
+                                    .with_style(|s| s.width_percent(100.0)),
+                            )
+                            .build()
+                            .with_style(|s| s.width_percent(100.0)),
                         );
                     }
                 }
@@ -1993,15 +2194,30 @@ impl TokenInspectorState {
                 if has_selection {
                     let st_b = self.clone();
                     let t_b = tok.clone();
+                    let pct = resolved
+                        .resolve_opacity(&tok.name)
+                        .map(|v| format!("{:.0}%", v * 100.0))
+                        .unwrap_or_default();
                     rows.push(
-                        button("Bind Opacity")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Small)
-                            .build()
-                            .on_click(move || {
-                                st_b.apply_selected_token_to_selection(&t_b, "opacity")
-                            })
-                            .with_style(|s| s.width_percent(100.0)),
+                        Tooltip::new(format!(
+                            "Bind '{}' ({pct}) to the selected widget's opacity (clears custom opacity)",
+                            tok.name
+                        ))
+                        .key("token-bind-opacity-tip")
+                        .placement(OverlayAlignment::Top)
+                        .delay_group("token-inspector")
+                        .trigger(
+                            button("Apply Opacity to Selection")
+                                .variant(ButtonVariant::Secondary)
+                                .size(ControlSize::Small)
+                                .build()
+                                .on_click(move || {
+                                    st_b.apply_selected_token_to_selection(&t_b, "opacity")
+                                })
+                                .with_style(|s| s.width_percent(100.0)),
+                        )
+                        .build()
+                        .with_style(|s| s.width_percent(100.0)),
                     );
                 }
             }
@@ -2012,26 +2228,48 @@ impl TokenInspectorState {
                     let cb = on_mat.clone();
                     let name_c = tok.name.clone();
                     btns.push(
-                        button("Edit in Materials")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Small)
-                            .build()
-                            .on_click(move || cb(&name_c))
-                            .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                        Tooltip::new(format!(
+                            "Open '{}' in the Materials Studio editor",
+                            tok.name
+                        ))
+                        .key("token-open-material-tip")
+                        .placement(OverlayAlignment::Top)
+                        .delay_group("token-inspector")
+                        .trigger(
+                            button("Edit in Materials")
+                                .variant(ButtonVariant::Secondary)
+                                .size(ControlSize::Small)
+                                .build()
+                                .on_click(move || cb(&name_c))
+                                .with_style(|s| s.width_percent(100.0)),
+                        )
+                        .build()
+                        .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
                     );
                 }
                 if has_selection && proj.materials.contains_key(&tok.name) {
                     let st_b = self.clone();
                     let t_b = tok.clone();
                     btns.push(
-                        button("Bind Material")
-                            .variant(ButtonVariant::Primary)
-                            .size(ControlSize::Small)
-                            .build()
-                            .on_click(move || {
-                                st_b.apply_selected_token_to_selection(&t_b, "material")
-                            })
-                            .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                        Tooltip::new(format!(
+                            "Apply the '{}' material preset to the selected widget",
+                            tok.name
+                        ))
+                        .key("token-bind-material-tip")
+                        .placement(OverlayAlignment::Top)
+                        .delay_group("token-inspector")
+                        .trigger(
+                            button("Apply Material")
+                                .variant(ButtonVariant::Primary)
+                                .size(ControlSize::Small)
+                                .build()
+                                .on_click(move || {
+                                    st_b.apply_selected_token_to_selection(&t_b, "material")
+                                })
+                                .with_style(|s| s.width_percent(100.0)),
+                        )
+                        .build()
+                        .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
                     );
                 }
                 if !btns.is_empty() {
