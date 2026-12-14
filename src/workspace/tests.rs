@@ -1,0 +1,1219 @@
+use lumina::Role;
+
+use super::sample::{SAMPLE_SCREEN_HEIGHT, SAMPLE_SCREEN_WIDTH};
+use super::*;
+use crate::description::{AppTheme, AppearanceMode};
+use crate::keyboard_directory::KeyboardDirectoryState;
+use crate::preferences::{LiveAppearance, Settings};
+use crate::preferences_dialog::PreferencesState;
+
+fn test_workspace() -> Workspace {
+    let project = Project::new("Test");
+    let settings = Settings::default();
+    let prefs = PreferencesState::new(&settings, LiveAppearance::from_settings(&settings));
+    let kbd = KeyboardDirectoryState::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let dir =
+            std::env::temp_dir().join(format!("lumina-ws-test-recovery-{}", uuid::Uuid::new_v4()));
+        Workspace::new_with_recovery_store(
+            project,
+            prefs,
+            kbd,
+            settings,
+            crate::autosave::RecoveryStore::new(dir),
+        )
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        Workspace::new(project, prefs, kbd, settings)
+    }
+}
+
+fn names(ws: &Workspace) -> Vec<String> {
+    ws.project
+        .get_untracked()
+        .screens
+        .iter()
+        .map(|s| s.name.clone())
+        .collect()
+}
+
+/// Quitting asks only when there is something to lose. Asking here would
+/// open a native dialog and the test would never return.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn quitting_with_nothing_unsaved_does_not_ask() {
+    let ws = test_workspace();
+
+    assert!(!ws.is_dirty());
+    assert!(ws.confirm_quit());
+}
+
+#[test]
+fn before_unload_prompts_only_when_dirty_and_does_not_mutate_state() {
+    let ws = test_workspace();
+
+    assert_eq!(
+        ws.before_unload_decision(),
+        lumina_ui::UnloadDecision::Allow
+    );
+
+    ws.do_action(|p| {
+        p.metadata.name = "Edited".to_string();
+    });
+    assert_eq!(
+        ws.before_unload_decision(),
+        lumina_ui::UnloadDecision::Prompt
+    );
+    // Repeated checks remain dirty: the browser does not report whether the
+    // user clicked Stay or Leave, so beforeunload must never clear state.
+    assert!(ws.is_dirty_untracked());
+
+    ws.undo();
+    assert_eq!(
+        ws.before_unload_decision(),
+        lumina_ui::UnloadDecision::Allow
+    );
+}
+
+/// The left sidebar is a shrink contest between the screen list, the
+/// layers panel, and the palette. The screen list keeps its fixed height
+/// and the two growing panels split the rest, so neither collapses to its
+/// floor.
+#[test]
+fn left_sidebar_shares_height_between_layers_and_palette() {
+    use lumina::ViewTree;
+
+    let ws = test_workspace();
+    let (w, h) = (1400.0, 900.0);
+    let mut tree = ViewTree::new(ws.build()).expect("workspace view");
+    tree.compute_layout(w, h).expect("layout");
+    let height = |key: &str| {
+        let id = tree
+            .find_view_by_key(key)
+            .unwrap_or_else(|| panic!("{key} view"));
+        tree.get_bounds(id).expect("bounds").height
+    };
+
+    let layers = height("layers");
+    let palette = height("palette");
+    assert!(layers > 150.0, "layers panel squeezed to {layers} px");
+    assert!(palette > 150.0, "palette squeezed to {palette} px");
+    assert!(
+        (layers - palette).abs() < layers.max(palette) * 0.5,
+        "panels should share the sidebar, got layers {layers} px and palette {palette} px"
+    );
+}
+
+#[test]
+fn icons_tab_virtual_list_rebuilds_rows_on_scroll() {
+    use lumina::ViewTree;
+
+    let ws = test_workspace();
+    ws.left_bottom_tab.set(LeftBottomTab::Icons);
+    let mut tree = ViewTree::new(ws.build()).expect("workspace view");
+    lumina_ui::sync_components(&tree);
+    tree.compute_layout(1400.0, 900.0).expect("layout");
+
+    // Initially row 0 is built and deep rows (e.g. index 85, Material set) are virtualized out.
+    assert!(
+        tree.id_for_key("icon-browser-list-rows-row-0").is_some(),
+        "first icon row should be built"
+    );
+    assert!(
+        tree.id_for_key("icon-browser-list-rows-row-85").is_none(),
+        "row 85 should start outside the initial virtual window"
+    );
+
+    // Scroll deep into the list (111 items × 30px = 3330px; offset 2550px puts row 85 at top).
+    ws.icon_browser.list_state.rows.scroll_to_index(85, false);
+    let patched = lumina_ui::process_partial_updates(&mut tree, |k, e| {
+        panic!("partial update for {k} failed: {e}");
+    });
+    assert!(
+        patched >= 1,
+        "scrolling icon browser must patch its virtual_list component"
+    );
+    assert!(
+        tree.id_for_key("icon-browser-list-rows-row-85").is_some(),
+        "scrolling down must materialize row 85 instead of empty spacer"
+    );
+}
+
+#[test]
+fn chrome_bars_are_flush_and_status_bar_contains_theme_select() {
+    use lumina::{Role, ViewTree};
+
+    let ws = test_workspace();
+    let (w, h) = (1400.0, 900.0);
+    let mut tree = ViewTree::new(ws.build()).expect("workspace view");
+    tree.compute_layout(w, h).expect("layout");
+
+    let rect = |key: &str| {
+        let id = tree
+            .find_view_by_key(key)
+            .unwrap_or_else(|| panic!("{key} view"));
+        tree.get_bounds(id).expect("bounds")
+    };
+
+    let tb = rect("toolbar");
+    let sb = rect("status_bar");
+    let screens = rect("screen_list");
+    let layers = rect("layers");
+    let palette = rect("palette");
+
+    assert!(
+        (sb.y + sb.height - h).abs() < 1.0,
+        "status bar bottom ({}) should sit flush at window bottom ({h})",
+        sb.y + sb.height
+    );
+    assert!(
+        (layers.y - (screens.y + screens.height) - 1.0).abs() < 1.0,
+        "layers top ({}) should sit below screens ({}) separated by a 1px divider",
+        layers.y,
+        screens.y + screens.height
+    );
+    assert!(
+        (palette.y - (layers.y + layers.height)).abs() < 1.0,
+        "palette top ({}) should sit flush below layers ({})",
+        palette.y,
+        layers.y + layers.height
+    );
+    assert!(
+        (screens.y - (tb.y + tb.height)).abs() < 1.0,
+        "main area top ({}) should sit flush below toolbar ({}) with popover guide closed",
+        screens.y,
+        tb.y + tb.height
+    );
+    assert!(
+        !ws.view_guide.is_open(),
+        "view guide popover should start closed on launch"
+    );
+    assert!(
+        tree.find_view_by_key("tb-view-guide-dot").is_some(),
+        "unseen Screens guide should show the toolbar unread dot"
+    );
+
+    let mut combo_rect = None;
+    tree.for_each_view(|v| {
+        if v.a11y().role == Role::ComboBox {
+            combo_rect = tree.get_bounds(v.id());
+        }
+    });
+    let combo = combo_rect.expect("theme select combobox in status bar");
+    assert!(
+        combo.y >= sb.y && combo.y + combo.height <= sb.y + sb.height,
+        "theme select ({}, h={}) must fit inside status bar ({}, h={})",
+        combo.y,
+        combo.height,
+        sb.y,
+        sb.height
+    );
+
+    // Opening the guide popover marks Screens seen without shifting the workspace layout.
+    ws.toggle_active_view_guide();
+    assert!(ws.view_guide.is_open());
+    let mut open_tree = ViewTree::new(ws.build()).expect("open guide workspace view");
+    open_tree.compute_layout(w, h).expect("layout");
+    let o_tb = open_tree.view_by_key("toolbar").expect("toolbar").1;
+    let o_screens = open_tree.view_by_key("screen_list").expect("screen_list").1;
+    assert!(
+        (o_screens.y - (o_tb.y + o_tb.height)).abs() < 1.0,
+        "opening guide popover must not push main area ({}) away from toolbar ({})",
+        o_screens.y,
+        o_tb.y + o_tb.height
+    );
+    assert!(
+        open_tree.find_view_by_key("tb-view-guide-dot").is_none(),
+        "unread dot should clear once Screens guide is opened"
+    );
+}
+
+/// The screen list moves between screens on Up and Down. While a screen
+/// is being renamed its field has focus, and the same keys move the caret
+/// instead of switching screens under the rename.
+#[test]
+fn up_and_down_in_a_screen_rename_stay_in_the_field() {
+    use lumina::{InteractionContext, Key, KeyEvent, Modifiers, PointerEvent, PointerEventKind};
+    use lumina::{Role, ViewTree};
+
+    let ws = test_workspace();
+    ws.add_screen();
+    ws.add_screen();
+    ws.active_screen.set(1);
+    ws.begin_screen_rename(1);
+
+    let mut tree = ViewTree::new(ws.build()).expect("workspace view");
+    tree.compute_layout(1400.0, 900.0).expect("layout");
+    let mut list = None;
+    tree.for_each_view(|v| {
+        if v.a11y().label.as_deref() == Some("Screen list") {
+            list = Some(v.id());
+        }
+    });
+    let list = tree
+        .get_bounds(list.expect("the screen list"))
+        .expect("list bounds");
+    let mut field = None;
+    tree.for_each_view(|v| {
+        if v.a11y().role == Role::TextField
+            && let Some(b) = tree.get_bounds(v.id())
+            && list.contains(b.x + 1.0, b.y + 1.0)
+        {
+            field = Some(b);
+        }
+    });
+    let field = field.expect("the rename field inside the screen list");
+
+    let mut ctx = InteractionContext::new();
+    let press = PointerEvent::new(field.x + field.width / 2.0, field.y + field.height / 2.0);
+    tree.handle_pointer_event(&mut ctx, press, PointerEventKind::Down);
+    tree.handle_pointer_event(&mut ctx, press, PointerEventKind::Up);
+    let none = Modifiers::default();
+    tree.handle_key_event(&mut ctx, KeyEvent::down(Key::Up, none));
+    assert_eq!(
+        ws.active_screen.get_untracked(),
+        1,
+        "Up leaves the screen put"
+    );
+    tree.handle_key_event(&mut ctx, KeyEvent::down(Key::Down, none));
+    assert_eq!(
+        ws.active_screen.get_untracked(),
+        1,
+        "Down leaves the screen put"
+    );
+    assert_eq!(ws.screen_rename_target.get_untracked(), Some(1));
+}
+
+#[test]
+fn unique_screen_name_respects_existing() {
+    let mut project = Project::new("P");
+    project.screens[0].name = "Screen".into();
+    project.screens.push(Screen::new("Screen 2"));
+    assert_eq!(unique_screen_name(&project, "Screen"), "Screen 3");
+    assert_eq!(unique_screen_name(&project, "Other"), "Other");
+}
+
+#[test]
+fn add_screen_appends_and_activates() {
+    let ws = test_workspace();
+    ws.project.update(|p| {
+        p.screens[0].width = 390.0;
+        p.screens[0].height = 844.0;
+    });
+    let before = ws.project.get_untracked().screens.len();
+
+    ws.add_screen();
+
+    let proj = ws.project.get_untracked();
+    let after = proj.screens.len();
+    assert_eq!(after, before + 1);
+    assert_eq!(ws.active_screen.get_untracked(), after - 1);
+    assert_eq!(proj.screens[after - 1].width, 390.0);
+    assert_eq!(proj.screens[after - 1].height, 844.0);
+    assert!(ws.undo.borrow().can_undo(), "add_screen must be undoable");
+}
+
+#[test]
+fn add_screen_picks_unique_name() {
+    let ws = test_workspace();
+    // Rename the initial screen to "Screen" so the next add should
+    // pick "Screen 2" — verifying the unique-name helper is plumbed.
+    ws.project.update(|p| p.screens[0].name = "Screen".into());
+    ws.add_screen();
+    let n = names(&ws);
+    assert_eq!(n, vec!["Screen", "Screen 2"]);
+}
+
+#[test]
+fn rename_screen_commits_trimmed_name() {
+    let ws = test_workspace();
+    ws.rename_screen(0, "  Hero  ");
+    assert_eq!(ws.project.get_untracked().screens[0].name, "Hero");
+}
+
+#[test]
+fn rename_screen_rejects_duplicate() {
+    let ws = test_workspace();
+    ws.add_screen(); // project now has 2 screens
+    ws.project.update(|p| p.screens[1].name = "Taken".into());
+    ws.rename_screen(0, "Taken");
+    // Index 0 must not have been renamed because index 1 already owns
+    // that name — silent rejection, not a panic.
+    assert_ne!(ws.project.get_untracked().screens[0].name, "Taken");
+}
+
+#[test]
+fn rename_screen_empty_is_noop() {
+    let ws = test_workspace();
+    let before = ws.project.get_untracked().screens[0].name.clone();
+    ws.rename_screen(0, "   ");
+    assert_eq!(ws.project.get_untracked().screens[0].name, before);
+    assert!(!ws.undo.borrow().can_undo());
+}
+
+#[test]
+fn duplicate_screen_inserts_after_with_copy_suffix() {
+    let ws = test_workspace();
+    ws.project
+        .update(|p| p.screens[0].name = "Dashboard".into());
+    ws.duplicate_screen(0);
+    let n = names(&ws);
+    assert_eq!(n, vec!["Dashboard", "Dashboard Copy"]);
+    assert_eq!(ws.active_screen.get_untracked(), 1);
+}
+
+#[test]
+fn duplicate_screen_bumps_copy_name_when_colliding() {
+    let ws = test_workspace();
+    ws.project.update(|p| {
+        p.screens[0].name = "A".into();
+        p.screens.push(Screen::new("A Copy"));
+    });
+    ws.duplicate_screen(0);
+    let n = names(&ws);
+    assert_eq!(n, vec!["A", "A Copy 2", "A Copy"]);
+}
+
+#[test]
+fn delete_screen_refuses_last_one() {
+    let ws = test_workspace();
+    assert_eq!(ws.project.get_untracked().screens.len(), 1);
+    ws.delete_screen(0);
+    assert_eq!(
+        ws.project.get_untracked().screens.len(),
+        1,
+        "last screen must survive"
+    );
+}
+
+#[test]
+fn delete_screen_promotes_new_start_if_needed() {
+    let ws = test_workspace();
+    // Make screen 0 the start, add two more. Delete screen 0 and
+    // check that screen 1 (now at index 0) inherits the start flag.
+    ws.project.update(|p| p.screens[0].is_start = true);
+    ws.add_screen();
+    ws.add_screen();
+    ws.delete_screen(0);
+    assert!(ws.project.get_untracked().screens[0].is_start);
+}
+
+#[test]
+fn delete_screen_updates_active_index() {
+    let ws = test_workspace();
+    ws.add_screen();
+    ws.add_screen();
+    assert_eq!(ws.project.get_untracked().screens.len(), 3);
+    ws.active_screen.set_unchecked(2);
+    ws.delete_screen(0);
+    // Active should shift left by one since a lower-indexed screen was removed.
+    assert_eq!(ws.active_screen.get_untracked(), 1);
+}
+
+#[test]
+fn move_screen_reorders() {
+    let ws = test_workspace();
+    ws.project.update(|p| p.screens[0].name = "A".into());
+    ws.add_screen();
+    ws.add_screen();
+    ws.project.update(|p| {
+        p.screens[1].name = "B".into();
+        p.screens[2].name = "C".into();
+    });
+    ws.move_screen(0, 2);
+    assert_eq!(names(&ws), vec!["B", "C", "A"]);
+}
+
+#[test]
+fn move_screen_keeps_active_in_view() {
+    let ws = test_workspace();
+    ws.add_screen();
+    ws.add_screen();
+    // Active = screen at index 1. Moving index 0 → 2 should shift
+    // active to index 0 (since the screen at 1 now sits at 0).
+    ws.active_screen.set_unchecked(1);
+    ws.move_screen(0, 2);
+    assert_eq!(ws.active_screen.get_untracked(), 0);
+}
+
+#[test]
+fn set_start_screen_unsets_others() {
+    let ws = test_workspace();
+    ws.add_screen();
+    ws.add_screen();
+    ws.project.update(|p| p.screens[0].is_start = true);
+
+    ws.set_start_screen(2);
+
+    let proj = ws.project.get_untracked();
+    assert!(!proj.screens[0].is_start);
+    assert!(!proj.screens[1].is_start);
+    assert!(proj.screens[2].is_start);
+}
+
+#[test]
+fn screen_rename_flow_commits_buffer() {
+    let ws = test_workspace();
+    ws.begin_screen_rename(0);
+    ws.screen_rename_buffer.set("Renamed");
+    ws.commit_screen_rename();
+    assert!(ws.screen_rename_target.get_untracked().is_none());
+    assert_eq!(ws.project.get_untracked().screens[0].name, "Renamed");
+}
+
+#[test]
+fn screen_rename_cancel_discards_buffer() {
+    let ws = test_workspace();
+    let before = ws.project.get_untracked().screens[0].name.clone();
+    ws.begin_screen_rename(0);
+    ws.screen_rename_buffer.set("Junk");
+    ws.cancel_screen_rename();
+    assert!(ws.screen_rename_target.get_untracked().is_none());
+    assert_eq!(ws.project.get_untracked().screens[0].name, before);
+}
+
+// ── Search ─────────────────────────────────────────────────────────
+#[test]
+fn toggle_search_flips_visibility_and_resets_query() {
+    let ws = test_workspace();
+    ws.search_query.set("stale");
+    ws.toggle_search();
+    assert!(ws.search_visible.get_untracked());
+    assert_eq!(ws.search_query.get(), "", "open must reset the query");
+    ws.toggle_search();
+    assert!(!ws.search_visible.get_untracked());
+}
+
+#[test]
+fn pick_search_hit_jumps_to_screen_and_selects_node() {
+    let ws = test_workspace();
+    // Project: screen 0 has a label, screen 1 has a button named "Save".
+    ws.add_screen();
+    let save_node = WidgetNode::new(Widget::Button {
+        text: "Save".into(),
+        variant: crate::description::ButtonVariant::Primary,
+        icon: None,
+    });
+    let save_id = save_node.id.0.clone();
+    ws.project.update(|p| {
+        p.screens[1].root = WidgetNode::new(Widget::VStack { gap: None }).with_child(save_node);
+    });
+
+    // Search for "Save" and pick the first hit.
+    let hits = ws.project.get_untracked().search("Save");
+    assert_eq!(hits.len(), 1);
+    ws.open_search();
+    ws.pick_search_hit(&hits[0]);
+
+    assert_eq!(ws.active_screen.get_untracked(), 1, "jumps to screen 1");
+    assert!(
+        ws.canvas.selection.get_untracked().contains(&save_id),
+        "selects the matched node"
+    );
+    assert!(!ws.search_visible.get_untracked(), "closes the palette");
+}
+
+#[test]
+fn pick_search_hit_noop_for_stale_screen_index() {
+    let ws = test_workspace();
+    // Hand-build a hit pointing at a screen that doesn't exist —
+    // simulates what would happen if the project changed between
+    // search and pick without the palette being dismissed.
+    let hit = crate::description::SearchHit {
+        screen_idx: 99,
+        screen_name: "Ghost".into(),
+        node_id: "phantom".into(),
+        display_name: "Phantom".into(),
+        type_name: "Label",
+        snippet: None,
+    };
+    let active_before = ws.active_screen.get_untracked();
+    ws.open_search();
+    ws.pick_search_hit(&hit);
+    assert_eq!(ws.active_screen.get_untracked(), active_before);
+    assert!(
+        ws.search_visible.get_untracked(),
+        "stale hits must not close the palette",
+    );
+}
+
+// ── Sample project ──────────────────────────────────────────────────
+
+#[test]
+fn sample_project_exports_cleanly_with_navigation_and_handlers() {
+    let project = sample_project();
+    assert_eq!(project.screens.len(), 4);
+    assert_eq!(project.screens[0].name, "Dashboard");
+    assert!(project.screens[0].is_start);
+    assert_eq!(project.screens[1].name, "Tasks");
+    assert_eq!(project.screens[2].name, "Settings");
+    assert_eq!(project.screens[3].name, "New Task");
+    assert!(project.screens[3].presentation.is_overlay());
+
+    assert_eq!(project.appearance_mode, AppearanceMode::Adaptive);
+    assert_eq!(project.app_theme, AppTheme::Frosted);
+    assert_eq!(project.dark_app_theme, Some(AppTheme::Obsidian));
+    assert!(project.materials.contains_key("Surface Glass"));
+    assert!(project.toast_reactions.contains_key("create_task"));
+    assert!(project.toast_reactions.contains_key("save_settings"));
+    assert!(
+        project
+            .confirmation_guards
+            .contains_key("reset_preferences")
+    );
+    assert_eq!(project.keyboard_shortcuts.len(), 2);
+
+    let generated = crate::export::generate(&project).expect("sample project must export");
+    assert!(
+        generated.ui_rs.contains("Screen::Dashboard")
+            && generated.ui_rs.contains("Screen::Tasks")
+            && generated.ui_rs.contains("Screen::Settings"),
+        "all main screens must appear in generated ui.rs"
+    );
+    assert!(
+        generated.ui_rs.contains("nav.push(Screen::Settings)"),
+        "Dashboard should push Settings"
+    );
+    assert!(
+        generated.ui_rs.contains("nav.push(Screen::Tasks)"),
+        "Dashboard should push Tasks"
+    );
+    assert!(
+        generated.ui_rs.contains("nav.set_root(Screen::Dashboard)"),
+        "subscreens should reset back to Dashboard"
+    );
+    assert!(
+        generated.ui_rs.contains("TextTier::Title"),
+        "semantic TextTier typography should lower to theme tiers"
+    );
+    assert!(
+        generated.app_rs.contains("pub fn create_task(")
+            && generated.app_rs.contains("pub fn save_settings(")
+            && generated.app_rs.contains("pub fn reset_preferences(")
+            && generated
+                .app_rs
+                .contains("pub fn toggle_task(_state: &AppState, _id: String)")
+            && generated
+                .app_rs
+                .contains("pub fn toggle_dashboard_task(_state: &AppState)"),
+        "wired handlers should generate typed stubs in app.rs"
+    );
+    assert!(
+        generated
+            .app_rs
+            .contains("#[derive(Clone, PartialEq)]\npub struct TaskItem")
+            && generated
+                .app_rs
+                .contains("pub tasks: Signal<Vec<TaskItem>>")
+            && generated.app_rs.contains("tasks: Signal::new(Vec::new())"),
+        "Taskflow repeater collection should be signal-native with PartialEq item struct"
+    );
+    let normalized_ui: String = generated
+        .ui_rs
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert!(
+        normalized_ui.contains("state.tasks.get().iter()"),
+        "Taskflow repeater should read state.tasks reactively"
+    );
+    assert!(
+        generated
+            .ui_rs
+            .contains("pub new_task_title: TextFieldState")
+            && generated
+                .ui_rs
+                .contains("pub new_task_notes: TextFieldState")
+            && generated
+                .ui_rs
+                .contains("pub new_task_priority: Signal<Option<usize>>")
+            && generated
+                .ui_rs
+                .contains("pub new_task_tag: Signal<Option<usize>>"),
+        "New Task modal inputs should expose readable UiState field names"
+    );
+    assert_eq!(generated.crate_name, "taskflow");
+    assert!(generated.cargo_toml.contains("name = \"taskflow\""));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn export_directory_remembers_colocated_relative_and_absolute_paths() {
+    let ws = test_workspace();
+    let project = Project::new("Order History");
+    let file = ProjectFile::loaded(
+        std::path::PathBuf::from("/tmp/studio/order-history.lumina"),
+        &project,
+    );
+    ws.replace_project(project, file);
+
+    // Exporting into the same directory as the `.lumina` file stores `"."`
+    // and resolves back to the clean directory path (no trailing `/.`).
+    ws.remember_export_directory("/tmp/studio");
+    assert_eq!(
+        ws.project.get_untracked().export.directory.as_deref(),
+        Some(".")
+    );
+    ws.export_dialog.reset_for_project();
+    ws.open_export();
+    assert_eq!(ws.export_dialog.output_dir.get_untracked(), "/tmp/studio");
+
+    // Exporting underneath the project file's parent stores a relative path.
+    ws.remember_export_directory("/tmp/studio/crates/order-history");
+    assert_eq!(
+        ws.project.get_untracked().export.directory.as_deref(),
+        Some("crates/order-history")
+    );
+    ws.export_dialog.reset_for_project();
+    ws.open_export();
+    assert_eq!(
+        ws.export_dialog.output_dir.get_untracked(),
+        "/tmp/studio/crates/order-history"
+    );
+
+    // Exporting outside the project file's parent stores the absolute path.
+    ws.remember_export_directory("/tmp/other-root/order-history");
+    assert_eq!(
+        ws.project.get_untracked().export.directory.as_deref(),
+        Some("/tmp/other-root/order-history")
+    );
+    ws.export_dialog.reset_for_project();
+    ws.open_export();
+    assert_eq!(
+        ws.export_dialog.output_dir.get_untracked(),
+        "/tmp/other-root/order-history"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn complete_export_colocates_unsaved_project_and_reopens_by_folder() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("lumina-colocate-test-{nanos}"));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let ws = test_workspace();
+    let sample = sample_project();
+    ws.replace_project(sample.clone(), ProjectFile::untitled(&sample));
+    assert!(ws.file.borrow().path.is_none());
+
+    let saved = ws
+        .complete_export(&dir.to_string_lossy(), true)
+        .expect("unsaved project should be saved into crate folder");
+    assert_eq!(saved, dir.join("taskflow.lumina"));
+    assert!(saved.is_file());
+    assert!(
+        !ws.is_dirty(),
+        "co-located save should leave workspace clean"
+    );
+    assert_eq!(
+        ws.project.get_untracked().export.directory.as_deref(),
+        Some(".")
+    );
+
+    // A fresh workspace can reopen the crate folder directly and remembers
+    // the crate folder as its export target.
+    let ws2 = test_workspace();
+    assert!(ws2.open_path_or_folder(&dir));
+    assert_eq!(ws2.project.get_untracked().metadata.name, "Taskflow");
+    assert_eq!(ws2.file.borrow().path.as_deref(), Some(saved.as_path()));
+    ws2.open_export();
+    assert_eq!(
+        ws2.export_dialog.output_dir.get_untracked(),
+        dir.to_string_lossy()
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sample_project_screens_fit_within_their_artboards() {
+    use lumina::{TextMeasurer, ViewTree};
+    use lumina_ui::theme::ObsidianTheme;
+
+    struct CharMeasurer;
+    impl TextMeasurer for CharMeasurer {
+        fn measure_text(
+            &mut self,
+            text: &str,
+            font_size: f32,
+            line_height: f32,
+            max_width: Option<f32>,
+            _font_weight: Option<u16>,
+            _font_family: Option<&str>,
+        ) -> (f32, f32) {
+            let char_w = font_size * 0.55;
+            let natural_w = text.chars().count() as f32 * char_w;
+            match max_width {
+                Some(max_w) if max_w > 0.0 && natural_w > max_w => {
+                    let lines = (natural_w / max_w).ceil().max(1.0);
+                    (max_w, lines * line_height)
+                }
+                _ => (natural_w, line_height),
+            }
+        }
+    }
+
+    let viewports: &[(&str, f32, f32)] = &[
+        ("Desktop", SAMPLE_SCREEN_WIDTH, SAMPLE_SCREEN_HEIGHT),
+        ("Wide", 1280.0, 800.0),
+        ("Mobile", 390.0, 844.0),
+    ];
+
+    let project = sample_project();
+    let settings = Settings::default();
+    let prefs = PreferencesState::new(&settings, LiveAppearance::from_settings(&settings));
+    let kbd = KeyboardDirectoryState::new();
+    let ws = Workspace::new(project.clone(), prefs, kbd, settings);
+    let theme = ObsidianTheme::new();
+
+    for &(vp_name, vp_w, vp_h) in viewports {
+        for (idx, screen) in project.screens.iter().enumerate() {
+            ws.active_screen.set_unchecked(idx);
+            let view = if screen.presentation.is_overlay() {
+                ws.project.update(|p| {
+                    p.screens[idx].width = vp_w;
+                    p.screens[idx].height = vp_h;
+                });
+                ws.canvas.build_active()
+            } else {
+                ws.canvas.build(&screen.root, vp_w, vp_h, &theme)
+            };
+            let mut tree = ViewTree::new(view).expect("canvas tree");
+            tree.compute_layout_with_text(1600.0, 1200.0, &mut CharMeasurer)
+                .expect("layout");
+
+            let artboard_id = tree.find_view_by_key("artboard").expect("artboard");
+            let ab = tree.get_bounds(artboard_id).expect("artboard bounds");
+            assert!(
+                (ab.width - vp_w).abs() < 1.0 && (ab.height - vp_h).abs() < 1.0,
+                "screen '{}' ({vp_name}) artboard size mismatch: got {}x{}",
+                screen.name,
+                ab.width,
+                ab.height
+            );
+
+            // Controls inside a ScrollView may scroll vertically below the viewport;
+            // every control must still fit horizontally inside the artboard, and
+            // non-scrollable controls must fit vertically too.
+            let mut scroll_ids = Vec::new();
+            tree.for_each_view(|v| {
+                if v.a11y().role == Role::ScrollView {
+                    scroll_ids.push(v.id());
+                }
+            });
+            let is_inside_scroll = |mut id: lumina::ViewId| -> bool {
+                while let Some(parent) = tree.find_parent(id) {
+                    if scroll_ids.contains(&parent) {
+                        return true;
+                    }
+                    id = parent;
+                }
+                false
+            };
+
+            let mut saw_breadcrumb = false;
+            tree.for_each_view(|v| {
+                let role = v.a11y().role;
+                if role == Role::Navigation {
+                    saw_breadcrumb = true;
+                }
+                if matches!(
+                    role,
+                    Role::Button
+                        | Role::Checkbox
+                        | Role::Switch
+                        | Role::TextField
+                        | Role::Slider
+                        | Role::ComboBox
+                        | Role::RadioButton
+                        | Role::Link
+                        | Role::Navigation
+                ) {
+                    let b = tree.get_bounds(v.id()).expect("control bounds");
+                    assert!(
+                        b.x >= ab.x - 1.0 && b.x + b.width <= ab.x + ab.width + 1.0,
+                        "screen '{}' ({vp_name}) control {:?} ({:?}) overflows artboard horizontally {:?}: got {:?}",
+                        screen.name,
+                        role,
+                        v.a11y().label,
+                        ab,
+                        b
+                    );
+                    if !is_inside_scroll(v.id()) {
+                        assert!(
+                            b.y >= ab.y - 1.0 && b.y + b.height <= ab.y + ab.height + 1.0,
+                            "screen '{}' ({vp_name}) control {:?} ({:?}) overflows artboard vertically {:?}: got {:?}",
+                            screen.name,
+                            role,
+                            v.a11y().label,
+                            ab,
+                            b
+                        );
+                    }
+                }
+            });
+
+            if screen.name == "Tasks" {
+                if vp_name == "Mobile" {
+                    assert!(
+                        !saw_breadcrumb,
+                        "Tasks breadcrumb must hide on Mobile to avoid clipping"
+                    );
+                } else {
+                    assert!(
+                        saw_breadcrumb,
+                        "Tasks breadcrumb should be visible on {vp_name}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn undo_after_add_screen_clamps_active_screen() {
+    let ws = test_workspace();
+    let initial_screens = ws.project.get_untracked().screens.len();
+    ws.add_screen();
+    assert_eq!(
+        ws.project.get_untracked().screens.len(),
+        initial_screens + 1
+    );
+    assert_eq!(ws.active_screen.get_untracked(), initial_screens);
+
+    ws.undo();
+    assert_eq!(ws.project.get_untracked().screens.len(), initial_screens);
+    assert_eq!(
+        ws.active_screen.get_untracked(),
+        initial_screens - 1,
+        "active_screen must clamp back into range after undoing Add Screen"
+    );
+}
+
+#[test]
+fn undo_resyncs_app_theme_dropdown_index() {
+    let ws = test_workspace();
+    let original = ws.project.get_untracked().app_theme.index();
+    let next = (original + 1) % AppTheme::ALL.len();
+    ws.do_action(|p| {
+        p.app_theme = AppTheme::from_index(next);
+    });
+    ws.app_theme_idx.set(Some(next));
+
+    ws.undo();
+    assert_eq!(ws.app_theme_idx.get_untracked(), Some(original));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn restore_snapshot_keeps_disk_baseline_dirty() {
+    let ws = test_workspace();
+    assert!(!ws.is_dirty());
+
+    let older = Project::new("Older Snapshot");
+    assert!(ws.restore_snapshot(older));
+    assert!(
+        ws.is_dirty(),
+        "restoring an older snapshot must register as dirty until saved"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn startup_discovers_crashed_draft_supersedes_welcome_and_recovers() {
+    let recovery_dir =
+        std::env::temp_dir().join(format!("lumina-ws-recovery-e2e-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&recovery_dir).unwrap();
+
+    // Simulate a crashed session with an unsaved untitled project.
+    let mut crashed_project = Project::new("Crashed Draft");
+    crashed_project.screens[0].name = "Recovered Home".to_string();
+    {
+        let mut crashed = crate::autosave::RecoveryStore::new(recovery_dir.clone());
+        crashed.write_draft(&crashed_project, None).unwrap();
+    }
+
+    // Launch a new workspace pointing at the same recovery dir.
+    let settings = Settings::default();
+    let prefs = PreferencesState::new(&settings, LiveAppearance::from_settings(&settings));
+    let ws = Workspace::new_with_recovery_store(
+        Project::new("Untitled"),
+        prefs,
+        KeyboardDirectoryState::new(),
+        settings,
+        crate::autosave::RecoveryStore::new(recovery_dir.clone()),
+    );
+
+    assert!(ws.recovery_dialog.visible.get_untracked());
+    assert!(
+        !ws.welcome.visible.get_untracked(),
+        "Welcome should stay suppressed while recovery dialog is open"
+    );
+    assert_eq!(ws.recoverable_count.get_untracked(), 1);
+
+    let entry = ws.recovery_dialog.entries.get_untracked()[0].clone();
+    assert!(ws.recover_entry_confirmed(entry.clone()));
+    assert_eq!(ws.project.get_untracked().metadata.name, "Crashed Draft");
+    assert_eq!(ws.project.get_untracked().screens[0].name, "Recovered Home");
+    assert!(
+        ws.is_dirty(),
+        "recovered untitled project must stay dirty until saved"
+    );
+    assert!(
+        ws.autosave_saved_at.get_untracked().is_some(),
+        "active session must immediately re-protect recovered work"
+    );
+    assert!(
+        !entry.path.exists(),
+        "old crashed draft should be removed once active session protects it"
+    );
+    assert_eq!(ws.recoverable_count.get_untracked(), 0);
+
+    // Saving to disk clears the active session's draft and dirty indicator.
+    let save_path = recovery_dir.join("SavedRecovered.lumina");
+    assert!(ws.write_to(&save_path));
+    assert!(!ws.is_dirty());
+    assert!(ws.autosave_saved_at.get_untracked().is_none());
+    assert!(!ws.autosave.borrow().store().session_draft_path().exists());
+
+    let _ = std::fs::remove_dir_all(&recovery_dir);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn autosave_tick_writes_after_debounce_and_clears_on_undo_to_clean() {
+    let ws = test_workspace();
+    let t0 = web_time::Instant::now();
+
+    // Mutate the project via an undoable edit.
+    ws.do_action(|p| {
+        p.metadata.name = "Edited".to_string();
+    });
+    assert!(ws.is_dirty());
+
+    // First tick observes the edit; 4s later still debouncing; 5s later flushes.
+    ws.tick_autosave_at(t0);
+    assert!(ws.autosave_saved_at.get_untracked().is_none());
+    ws.tick_autosave_at(t0 + std::time::Duration::from_secs(4));
+    assert!(ws.autosave_saved_at.get_untracked().is_none());
+    ws.tick_autosave_at(t0 + std::time::Duration::from_secs(5));
+    assert!(ws.autosave_saved_at.get_untracked().is_some());
+    let draft_path = ws.autosave.borrow().store().session_draft_path();
+    assert!(draft_path.exists());
+
+    // Undo back to clean baseline removes the draft on next tick.
+    ws.undo();
+    assert!(!ws.is_dirty());
+    ws.tick_autosave_at(t0 + std::time::Duration::from_secs(6));
+    assert!(ws.autosave_saved_at.get_untracked().is_none());
+    assert!(!draft_path.exists());
+
+    let _ = std::fs::remove_dir_all(ws.autosave.borrow().store().dir());
+}
+
+#[test]
+fn add_overlay_screen_appends_activates_and_is_undoable() {
+    let ws = test_workspace();
+    let initial_len = ws.project.get_untracked().screens.len();
+    ws.add_overlay_screen(crate::description::ScreenPresentation::sheet());
+    let proj = ws.project.get_untracked();
+    assert_eq!(proj.screens.len(), initial_len + 1);
+    let added = proj.screens.last().unwrap();
+    assert!(added.is_overlay());
+    assert!(matches!(
+        added.presentation,
+        crate::description::ScreenPresentation::Sheet { .. }
+    ));
+    assert_eq!(ws.active_screen.get_untracked(), initial_len);
+    assert!(ws.undo.borrow().can_undo());
+
+    ws.undo();
+    assert_eq!(ws.project.get_untracked().screens.len(), initial_len);
+}
+
+#[test]
+fn switching_screen_presets_fits_and_centers_canvas_and_undo_restores() {
+    use lumina::{InteractionContext, PointerEvent, PointerEventKind, Role, ViewTree};
+
+    lumina_ui::reset_build_ids();
+    let ws = test_workspace();
+    let (vw, vh) = (1000.0, 800.0);
+    ws.canvas.center_in_viewport(vw, vh);
+
+    let expected_fit = |w: f32, h: f32| -> (f32, f32, f32) {
+        let z = ((vw - 64.0) / w).min((vh - 64.0) / h).min(1.0);
+        (z, (vw - w * z) / 2.0, (vh - h * z) / 2.0)
+    };
+    let assert_fitted = |w: f32, h: f32| {
+        let (ez, ex, ey) = expected_fit(w, h);
+        assert!(
+            (ws.canvas.zoom.get_untracked() - ez).abs() < 0.001,
+            "expected zoom {ez}, got {}",
+            ws.canvas.zoom.get_untracked()
+        );
+        assert!((ws.canvas.pan_x.get_untracked() - ex).abs() < 0.01);
+        assert!((ws.canvas.pan_y.get_untracked() - ey).abs() < 0.01);
+    };
+
+    let click_preset = |name: &str| {
+        let root = View::new()
+            .style(Style::new().width(300.0).height(900.0))
+            .child(ws.inspector.build());
+        let mut tree = ViewTree::new(root).expect("inspector view");
+        tree.compute_layout(300.0, 900.0).expect("layout");
+        let mut btn_bounds = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::RadioButton && v.a11y().label.as_deref() == Some(name) {
+                btn_bounds = tree.get_bounds(v.id());
+            }
+        });
+        let btn = btn_bounds.unwrap_or_else(|| panic!("{name} preset button"));
+        let mut ctx = InteractionContext::new();
+        let click = PointerEvent::new(btn.x + btn.width / 2.0, btn.y + btn.height / 2.0);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+    };
+
+    // Switch to Mobile (390×844) — fits vertically in 800px viewport and centers.
+    ws.canvas.zoom.set(1.5);
+    ws.canvas.pan_x.set(10.0);
+    ws.canvas.pan_y.set(10.0);
+    click_preset("Mobile");
+    assert_fitted(390.0, 844.0);
+
+    // Switch to Wide (1280×800) — fits horizontally in 1000px viewport and centers.
+    click_preset("Wide");
+    assert_fitted(1280.0, 800.0);
+
+    // Pan/zoom away and click already-active Wide — re-fits & centers without adding an undo step.
+    let depth_before = ws.undo.borrow().undo_depth();
+    ws.canvas.zoom.set(1.5);
+    ws.canvas.pan_x.set(123.0);
+    ws.canvas.pan_y.set(-45.0);
+    click_preset("Wide");
+    assert_eq!(ws.undo.borrow().undo_depth(), depth_before);
+    assert_fitted(1280.0, 800.0);
+
+    // Switch to Desktop (880×620) — fits at 100% and centers.
+    click_preset("Desktop");
+    assert_fitted(880.0, 620.0);
+
+    // Undo back to Wide — fits and centers Wide.
+    ws.undo();
+    assert_fitted(1280.0, 800.0);
+
+    // Redo back to Desktop — fits and centers Desktop.
+    ws.redo();
+    assert_fitted(880.0, 620.0);
+
+    // Undoing a non-resize edit preserves zoom and pan.
+    ws.do_action(|p| {
+        p.metadata.name = "Renamed".into();
+    });
+    ws.canvas.zoom.set(1.25);
+    ws.canvas.pan_x.set(77.0);
+    ws.canvas.pan_y.set(33.0);
+    ws.undo();
+    assert_eq!(ws.canvas.zoom.get_untracked(), 1.25);
+    assert_eq!(ws.canvas.pan_x.get_untracked(), 77.0);
+    assert_eq!(ws.canvas.pan_y.get_untracked(), 33.0);
+}
+
+#[test]
+fn toggling_design_lint_panel_animates_vertical_split_smoothly() {
+    use lumina::InteractionContext;
+
+    struct ApproxText;
+    impl lumina::TextMeasurer for ApproxText {
+        fn measure_text(
+            &mut self,
+            text: &str,
+            font_size: f32,
+            line_height: f32,
+            _max_width: Option<f32>,
+            _font_weight: Option<u16>,
+            _font_family: Option<&str>,
+        ) -> (f32, f32) {
+            (
+                text.len() as f32 * font_size * 0.5,
+                line_height.max(font_size),
+            )
+        }
+    }
+
+    let ws = test_workspace();
+    let build_root = || {
+        lumina_ui::reset_build_ids();
+        View::new()
+            .style(Style::new().size(1280.0, 800.0).column())
+            .child(ws.build())
+    };
+
+    let slot_key = format!("__split_second_px2_{:?}", ws.lint_panel.drawer_height.id());
+    let mut ctx = InteractionContext::new();
+    let mut tree = lumina::ViewTree::new(build_root()).expect("workspace tree");
+    let dt = 1.0 / 60.0;
+    ctx.layout_frame(&mut tree, 1280.0, 800.0, dt, &mut ApproxText)
+        .expect("initial");
+
+    let slot_height = |tree: &lumina::ViewTree| {
+        tree.get_bounds(tree.find_view_by_key(&slot_key).expect("lint split slot"))
+            .expect("slot bounds")
+            .height
+    };
+    assert_eq!(
+        slot_height(&tree),
+        0.0,
+        "lint panel starts collapsed at 0px"
+    );
+    assert!(
+        tree.get_style(tree.find_view_by_key(&slot_key).unwrap())
+            .unwrap()
+            .inert,
+        "collapsed lint slot must be inert"
+    );
+
+    // Open the Design Lint drawer and step frames: height must interpolate smoothly.
+    ws.lint_panel.open.set(true);
+    tree.set_root(build_root()).expect("update open");
+    let mut heights = Vec::new();
+    for _ in 0..45 {
+        ctx.layout_frame(&mut tree, 1280.0, 800.0, dt, &mut ApproxText)
+            .expect("step open");
+        heights.push(slot_height(&tree));
+    }
+    assert!(
+        heights.iter().any(|&h| h > 10.0 && h < 200.0),
+        "expected intermediate animated heights while opening, got: {heights:?}"
+    );
+    let settled_open = *heights.last().unwrap();
+    assert!(
+        (settled_open - 220.0).abs() < 4.0,
+        "expected open drawer to settle near 220px, got {settled_open}"
+    );
+
+    // Close the drawer and step frames: height must spring smoothly back to 0px.
+    ws.lint_panel.open.set(false);
+    tree.set_root(build_root()).expect("update close");
+    let mut close_heights = Vec::new();
+    for _ in 0..45 {
+        ctx.layout_frame(&mut tree, 1280.0, 800.0, dt, &mut ApproxText)
+            .expect("step close");
+        close_heights.push(slot_height(&tree));
+    }
+    assert!(
+        close_heights.iter().any(|&h| h > 10.0 && h < 200.0),
+        "expected intermediate animated heights while closing, got: {close_heights:?}"
+    );
+    let settled_closed = *close_heights.last().unwrap();
+    assert!(
+        settled_closed < 1.0,
+        "expected closed drawer to settle at 0px, got {settled_closed}"
+    );
+}
