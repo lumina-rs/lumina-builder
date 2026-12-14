@@ -1,0 +1,1530 @@
+use lumina::Style;
+
+use crate::description::{
+    BorderColors, ButtonVariant, ColorValue, ConfirmationGuard, Dimension, Edges, EventAction,
+    StackDirection, TableColumnDef, ToastReaction, TooltipConfig, TooltipPlacement, ValidationRule,
+    ValidationType, Widget,
+};
+use crate::validation::NUMBER;
+
+use super::*;
+use crate::validation::{MAX_TABLE_ROWS, validate};
+use lumina::{ImeEvent, InteractionContext, PointerEvent, PointerEventKind, ViewTree};
+
+struct FlatMeasurer;
+impl lumina::TextMeasurer for FlatMeasurer {
+    fn measure_text(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        line_height: f32,
+        _: Option<f32>,
+        _: Option<u16>,
+        _: Option<&str>,
+    ) -> (f32, f32) {
+        (text.len() as f32 * font_size * 0.6, line_height)
+    }
+}
+
+/// An inspector on a project whose one widget, `widget`, is selected.
+struct Inspecting {
+    inspector: InspectorState,
+    project: Signal<Project>,
+    undo: Rc<RefCell<UndoStack>>,
+    toasts: ToastHost,
+    id: String,
+}
+
+impl Inspecting {
+    fn new(widget: Widget) -> Self {
+        lumina_ui::reset_build_ids();
+        let node = WidgetNode::new(widget);
+        let id = node.id.0.clone();
+        let mut project = Project::new("Test");
+        project.screens[0].root.children.push(node);
+        let project = Signal::new(project);
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let toasts = ToastHost::new();
+        let inspector = InspectorState::new(
+            project.clone(),
+            Signal::new(0),
+            Signal::new(HashSet::from([id.clone()])),
+            undo.clone(),
+            toasts.clone(),
+        );
+        Self {
+            inspector,
+            project,
+            undo,
+            toasts,
+            id,
+        }
+    }
+
+    fn doc(&self) -> DocRef {
+        DocRef {
+            project: self.project.clone(),
+            active_screen: Signal::new(0),
+            undo: self.undo.clone(),
+            toasts: self.toasts.clone(),
+            assets: Rc::new(RefCell::new(crate::assets::AssetStore::new())),
+            assets_revision: Signal::new(0),
+            project_file: None,
+            on_open_icon_browser: None,
+            style_scope: None,
+            custom_widgets: Rc::new(RefCell::new(
+                crate::custom_widgets::CustomWidgetRegistry::new(),
+            )),
+        }
+    }
+
+    fn widget(&self) -> Widget {
+        self.project.get_untracked().screens[0].root.children[0]
+            .widget
+            .clone()
+    }
+
+    /// Focuses the inspector's `nth` text field from the top (the name
+    /// field is the first) and replaces what it holds with `text`, as a
+    /// platform edit or a screen reader's set-value does.
+    fn type_into_field(&self, nth: usize, text: &str) {
+        let root = View::new()
+            .style(lumina::Style::new().width(320.0).height(4000.0))
+            .child(self.inspector.build());
+        let mut tree = ViewTree::new(root).expect("inspector view");
+        tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+            .expect("layout");
+        let mut fields = Vec::new();
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::TextField
+                && let Some(bounds) = tree.get_bounds(v.id())
+            {
+                fields.push(bounds);
+            }
+        });
+        fields.sort_by(|a, b| a.y.total_cmp(&b.y));
+        let field = fields.get(nth).expect("the field");
+
+        let mut ctx = InteractionContext::new();
+        let press = PointerEvent::new(field.x + field.width / 2.0, field.y + field.height / 2.0);
+        tree.handle_pointer_event(&mut ctx, press, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, press, PointerEventKind::Up);
+        tree.handle_ime_event(
+            &ctx,
+            ImeEvent::ReplaceRange {
+                range: (0, usize::MAX),
+                text: text.to_string(),
+            },
+        );
+    }
+}
+
+fn table(row_count: usize) -> Widget {
+    Widget::Table {
+        columns: vec![],
+        row_count,
+    }
+}
+
+/// The Rows field is the second text field: the name comes first.
+const FIRST_PROPERTY: usize = 1;
+
+#[test]
+fn the_rows_field_takes_a_number_within_the_bound() {
+    let inspecting = Inspecting::new(table(3));
+    inspecting.type_into_field(FIRST_PROPERTY, "25");
+    assert_eq!(inspecting.widget(), table(25));
+}
+
+#[test]
+fn the_rows_field_clamps_a_number_past_the_bound() {
+    let inspecting = Inspecting::new(table(3));
+    inspecting.type_into_field(FIRST_PROPERTY, "4000000000");
+    assert_eq!(inspecting.widget(), table(MAX_TABLE_ROWS));
+    assert_eq!(inspecting.toasts.visible_count(), 0, "clamped, not refused");
+}
+
+#[test]
+fn a_number_too_long_to_be_finite_is_clamped() {
+    let inspecting = Inspecting::new(Widget::VStack { gap: Some(8.0) });
+    // Forty digits: more than an f32 holds, so it parses as infinity.
+    inspecting.type_into_field(FIRST_PROPERTY, &"9".repeat(40));
+    assert_eq!(
+        inspecting.widget(),
+        Widget::VStack {
+            gap: Some(NUMBER.max)
+        }
+    );
+    assert_eq!(validate(&inspecting.project.get_untracked()), Ok(()));
+}
+
+#[test]
+fn a_sliders_minimum_cannot_be_typed_above_its_maximum() {
+    let slider = Widget::Slider {
+        min: 0.0,
+        max: 100.0,
+        value: 50.0,
+        step: None,
+    };
+    let inspecting = Inspecting::new(slider.clone());
+    // Value, then Min.
+    inspecting.type_into_field(FIRST_PROPERTY + 1, "200");
+    assert_eq!(inspecting.widget(), slider);
+    assert_eq!(
+        inspecting.toasts.visible_count(),
+        1,
+        "refused, with the reason"
+    );
+    assert_eq!(inspecting.undo.borrow().undo_depth(), 0);
+}
+
+#[test]
+fn an_editor_cannot_commit_what_the_project_cannot_hold() {
+    let inspecting = Inspecting::new(table(3));
+    inspecting.doc().update_node(&inspecting.id, |node| {
+        node.widget = table(usize::MAX);
+    });
+    assert_eq!(inspecting.widget(), table(3));
+    assert_eq!(inspecting.toasts.visible_count(), 1);
+
+    inspecting.doc().update_node(&inspecting.id, |node| {
+        node.style.font_size = Some(0.0);
+    });
+    assert_eq!(validate(&inspecting.project.get_untracked()), Ok(()));
+    assert_eq!(inspecting.undo.borrow().undo_depth(), 0);
+}
+
+#[test]
+fn empty_selection_inspects_active_screen_and_presets_resize_artboard() {
+    lumina_ui::reset_build_ids();
+    let project = Signal::new(Project::new("Test"));
+    let active_screen = Signal::new(0);
+    let selection = Signal::new(HashSet::new());
+    let undo = Rc::new(RefCell::new(UndoStack::new()));
+    let toasts = ToastHost::new();
+    let inspector = InspectorState::new(project.clone(), active_screen, selection, undo, toasts);
+
+    let root = View::new()
+        .style(Style::new().width(300.0).height(800.0))
+        .child(inspector.build());
+    let mut tree = ViewTree::new(root).expect("screen inspector view");
+    tree.compute_layout_with_text(300.0, 800.0, &mut FlatMeasurer)
+        .expect("layout");
+
+    // Click the "Mobile" preset segment (390×844)
+    let mut mobile_bounds = None;
+    tree.for_each_view(|v| {
+        if v.a11y().role == Role::RadioButton && v.a11y().label.as_deref() == Some("Mobile") {
+            mobile_bounds = tree.get_bounds(v.id());
+        }
+    });
+    let btn = mobile_bounds.expect("Mobile preset button");
+    let mut ctx = InteractionContext::new();
+    let click = PointerEvent::new(btn.x + btn.width / 2.0, btn.y + btn.height / 2.0);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+
+    let screen = project.get_untracked().screens[0].clone();
+    assert_eq!(screen.width, 390.0);
+    assert_eq!(screen.height, 844.0);
+}
+
+#[test]
+fn screen_inspector_apply_size_to_all_screens_syncs_mismatched_screens() {
+    lumina_ui::reset_build_ids();
+    let mut proj = crate::workspace::sample_project();
+    proj.screens[0].width = 390.0;
+    proj.screens[0].height = 844.0;
+    let project = Signal::new(proj);
+    let active_screen = Signal::new(0);
+    let selection = Signal::new(HashSet::new());
+    let undo = Rc::new(RefCell::new(UndoStack::new()));
+    let toasts = ToastHost::new();
+    let inspector = InspectorState::new(project.clone(), active_screen, selection, undo, toasts);
+
+    let root = View::new()
+        .style(Style::new().width(300.0).height(1000.0))
+        .child(inspector.build());
+    let mut tree = ViewTree::new(root).expect("screen inspector view");
+    tree.compute_layout_with_text(300.0, 1000.0, &mut FlatMeasurer)
+        .expect("layout");
+
+    let (_, btn) = tree
+        .view_by_key("inspector-apply-size-all-screens")
+        .expect("Apply size to all screens button should show when screens differ");
+    let mut ctx = InteractionContext::new();
+    let click = PointerEvent::new(btn.x + btn.width / 2.0, btn.y + btn.height / 2.0);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+
+    let synced = project.get_untracked();
+    for s in &synced.screens {
+        assert_eq!(
+            (s.width, s.height),
+            (390.0, 844.0),
+            "screen '{}' should match Mobile size",
+            s.name
+        );
+    }
+
+    // Once all screens share the same size, the button hides cleanly.
+    let rebuilt = View::new()
+        .style(Style::new().width(300.0).height(1000.0))
+        .child(inspector.build());
+    let tree_after = ViewTree::new(rebuilt).expect("rebuilt inspector view");
+    assert!(
+        tree_after
+            .find_view_by_key("inspector-apply-size-all-screens")
+            .is_none(),
+        "button should hide once every screen has the same dimensions"
+    );
+}
+
+#[test]
+fn events_section_allows_editing_handler_name_and_removing_binding() {
+    let btn = WidgetNode::new(Widget::Button {
+        text: "Go".into(),
+        variant: ButtonVariant::Primary,
+        icon: None,
+    })
+    .with_event("on_click", "old_action");
+
+    let inspecting = Inspecting::new(btn.widget.clone());
+    inspecting.project.update(|p| {
+        p.screens[0].root.children[0].events = btn.events.clone();
+    });
+
+    let root = View::new()
+        .style(Style::new().width(320.0).height(4000.0))
+        .child(inspecting.inspector.build());
+    let mut tree = ViewTree::new(root).expect("view");
+    tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+        .expect("layout");
+    let mut fields = Vec::new();
+    let mut remove_btn = None;
+    tree.for_each_view(|v| {
+        if v.a11y().role == Role::TextField
+            && let Some(bounds) = tree.get_bounds(v.id())
+        {
+            fields.push(bounds);
+        } else if v.a11y().role == Role::Button
+            && v.a11y().label.as_deref() == Some("Remove on_click")
+        {
+            remove_btn = tree.get_bounds(v.id());
+        }
+    });
+    fields.sort_by(|a, b| a.y.total_cmp(&b.y));
+    assert_eq!(fields.len(), 4, "expected Name, Text, Icon, Handler fields");
+
+    // Focus Handler field (index 3) and replace "old_action" -> "save_item"
+    let field = fields[3];
+    let mut ctx = InteractionContext::new();
+    let press = PointerEvent::new(field.x + field.width / 2.0, field.y + field.height / 2.0);
+    tree.handle_pointer_event(&mut ctx, press, PointerEventKind::Down);
+    tree.handle_pointer_event(&mut ctx, press, PointerEventKind::Up);
+    tree.handle_ime_event(
+        &ctx,
+        ImeEvent::ReplaceRange {
+            range: (0, "old_action".len()),
+            text: "save_item".to_string(),
+        },
+    );
+    let ev = inspecting.project.get_untracked().screens[0].root.children[0]
+        .events
+        .get("on_click")
+        .cloned();
+    assert_eq!(ev, Some(EventAction::handler("save_item")));
+
+    // Clicking × removes the binding
+    let rb = remove_btn.expect("remove button");
+    let click = PointerEvent::new(rb.x + rb.width / 2.0, rb.y + rb.height / 2.0);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+    assert!(
+        inspecting.project.get_untracked().screens[0].root.children[0]
+            .events
+            .is_empty(),
+        "clicking × should remove the event binding"
+    );
+}
+
+#[test]
+fn style_sections_filter_by_widget_and_auto_expand_overrides() {
+    // VStack (non-text container) with padding override:
+    // - Alignment is present, Text is hidden, Spacing starts expanded.
+    let inspecting = Inspecting::new(Widget::VStack { gap: Some(8.0) });
+    inspecting.project.update(|p| {
+        p.screens[0].root.children[0].style.padding = Some(Edges::Uniform(12.0));
+    });
+    let root = View::new()
+        .style(Style::new().width(300.0).height(1600.0))
+        .child(inspecting.inspector.build());
+    let tree = ViewTree::new(root).expect("vstack inspector");
+
+    let mut disclosure_labels = Vec::new();
+    tree.for_each_view(|v| {
+        if v.a11y().role == Role::DisclosureTriangle
+            && let Some(lbl) = v.a11y().label.as_deref()
+        {
+            disclosure_labels.push(lbl.to_string());
+        }
+    });
+    assert!(disclosure_labels.iter().any(|l| l == "Alignment"));
+    assert!(!disclosure_labels.iter().any(|l| l == "Text"));
+    assert!(
+        inspecting
+            .inspector
+            .expanded_style_sections
+            .get_untracked()
+            .contains("Spacing"),
+        "Spacing should auto-expand when padding is overridden"
+    );
+    assert!(
+        !inspecting
+            .inspector
+            .expanded_style_sections
+            .get_untracked()
+            .contains("Visual"),
+        "Visual should stay collapsed when unset"
+    );
+
+    // Leaf Label without overrides: Text is present, Alignment is hidden.
+    let leaf = Inspecting::new(Widget::Label { text: "Hi".into() });
+    let root = View::new()
+        .style(Style::new().width(300.0).height(1600.0))
+        .child(leaf.inspector.build());
+    let tree = ViewTree::new(root).expect("label inspector");
+    let mut leaf_disclosures = Vec::new();
+    tree.for_each_view(|v| {
+        if v.a11y().role == Role::DisclosureTriangle
+            && let Some(lbl) = v.a11y().label.as_deref()
+        {
+            leaf_disclosures.push(lbl.to_string());
+        }
+    });
+    assert!(leaf_disclosures.iter().any(|l| l == "Text"));
+    assert!(!leaf_disclosures.iter().any(|l| l == "Alignment"));
+}
+
+#[test]
+fn individual_edges_checkbox_works_from_zero() {
+    let inspecting = Inspecting::new(Widget::VStack { gap: Some(8.0) });
+    // Prime initial build (auto-expands overridden sections), then expand Spacing.
+    let _ = inspecting.inspector.build();
+    inspecting.inspector.expanded_style_sections.update(|s| {
+        s.insert("Spacing");
+    });
+    let root = View::new()
+        .style(Style::new().width(300.0).height(1600.0))
+        .child(inspecting.inspector.build());
+    let mut tree = ViewTree::new(root).expect("spacing view");
+    tree.compute_layout_with_text(300.0, 1600.0, &mut FlatMeasurer)
+        .expect("layout");
+
+    // First "Individual" checkbox belongs to Padding (currently None / 0).
+    let mut checkbox_bounds = None;
+    tree.for_each_view(|v| {
+        if checkbox_bounds.is_none()
+            && v.a11y().role == Role::Checkbox
+            && v.a11y().label.as_deref() == Some("Individual")
+        {
+            checkbox_bounds = tree.get_bounds(v.id());
+        }
+    });
+    let cb = checkbox_bounds.expect("Padding Individual checkbox");
+    let mut ctx = InteractionContext::new();
+    let click = PointerEvent::new(cb.x + cb.width / 2.0, cb.y + cb.height / 2.0);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+
+    let padding = inspecting.project.get_untracked().screens[0].root.children[0]
+        .style
+        .padding
+        .clone();
+    assert_eq!(
+        padding,
+        Some(Edges::Individual {
+            top: 0.0,
+            right: 0.0,
+            bottom: 0.0,
+            left: 0.0,
+        }),
+        "checking Individual at 0 must open Individual mode instead of snapping back to None"
+    );
+}
+
+#[test]
+fn dimension_editor_hides_numeric_input_when_default_or_auto() {
+    let inspecting = Inspecting::new(Widget::VStack { gap: Some(8.0) });
+    // Prime cache and expand Dimensions (all 6 dimensions are Default = None)
+    let _ = inspecting.inspector.build();
+    inspecting.inspector.expanded_style_sections.update(|s| {
+        s.insert("Dimensions");
+    });
+
+    let count_text_fields = || {
+        let root = View::new()
+            .style(Style::new().width(300.0).height(1600.0))
+            .child(inspecting.inspector.build());
+        let tree = ViewTree::new(root).expect("dims view");
+        let mut n = 0usize;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::TextField {
+                n += 1;
+            }
+        });
+        n
+    };
+
+    // Name + Gap = 2 text fields (0 numeric dimension inputs while all are Default).
+    assert_eq!(count_text_fields(), 2);
+
+    // Setting Width to Px adds exactly 1 numeric input.
+    inspecting.project.update(|p| {
+        p.screens[0].root.children[0].style.width = Some(Dimension::Px(240.0));
+    });
+    assert_eq!(count_text_fields(), 3);
+}
+
+#[test]
+fn optional_properties_starting_as_none_can_be_set_and_cleared() {
+    let inspecting = Inspecting::new(Widget::Panel { glass: None });
+    let root = View::new()
+        .style(Style::new().width(300.0).height(800.0))
+        .child(inspecting.inspector.build());
+    let mut tree = ViewTree::new(root).expect("panel view");
+    tree.compute_layout_with_text(300.0, 800.0, &mut FlatMeasurer)
+        .expect("layout");
+
+    let mut set_btn = None;
+    tree.for_each_view(|v| {
+        if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("+ Set") {
+            set_btn = tree.get_bounds(v.id());
+        }
+    });
+    let b = set_btn.expect("+ Set button for Panel.glass");
+    let mut ctx = InteractionContext::new();
+    let click = PointerEvent::new(b.x + b.width / 2.0, b.y + b.height / 2.0);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+    assert_eq!(inspecting.widget(), Widget::Panel { glass: Some(12.0) });
+
+    // Rebuild and click × to clear back to None
+    let root = View::new()
+        .style(Style::new().width(300.0).height(800.0))
+        .child(inspecting.inspector.build());
+    let mut tree = ViewTree::new(root).expect("panel set view");
+    tree.compute_layout_with_text(300.0, 800.0, &mut FlatMeasurer)
+        .expect("layout");
+    let mut clear_btn = None;
+    tree.for_each_view(|v| {
+        if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("Clear Glass Blur") {
+            clear_btn = tree.get_bounds(v.id());
+        }
+    });
+    let cb = clear_btn.expect("× reset button for Panel.glass");
+    let click = PointerEvent::new(cb.x + cb.width / 2.0, cb.y + cb.height / 2.0);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+    assert_eq!(inspecting.widget(), Widget::Panel { glass: None });
+}
+
+#[test]
+fn select_options_and_table_columns_can_be_added_in_inspector() {
+    // Select: click "+ Add Option"
+    let sel = Inspecting::new(Widget::Select {
+        options: vec!["Admin".into()],
+        selected: Some(0),
+        placeholder: String::new(),
+    });
+    let root = View::new()
+        .style(Style::new().width(300.0).height(1200.0))
+        .child(sel.inspector.build());
+    let mut tree = ViewTree::new(root).expect("select view");
+    tree.compute_layout_with_text(300.0, 1200.0, &mut FlatMeasurer)
+        .expect("layout");
+    let mut add_opt = None;
+    tree.for_each_view(|v| {
+        if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("+ Add Option") {
+            add_opt = tree.get_bounds(v.id());
+        }
+    });
+    let b = add_opt.expect("+ Add Option button");
+    let mut ctx = InteractionContext::new();
+    let click = PointerEvent::new(b.x + b.width / 2.0, b.y + b.height / 2.0);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+    assert_eq!(
+        sel.widget(),
+        Widget::Select {
+            options: vec!["Admin".into(), "Option 2".into()],
+            selected: Some(0),
+            placeholder: String::new(),
+        }
+    );
+
+    // Table: click "+ Add Column"
+    let tbl = Inspecting::new(table(4));
+    let root = View::new()
+        .style(Style::new().width(300.0).height(1200.0))
+        .child(tbl.inspector.build());
+    let mut tree = ViewTree::new(root).expect("table view");
+    tree.compute_layout_with_text(300.0, 1200.0, &mut FlatMeasurer)
+        .expect("layout");
+    let mut add_col = None;
+    tree.for_each_view(|v| {
+        if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("+ Add Column") {
+            add_col = tree.get_bounds(v.id());
+        }
+    });
+    let cb = add_col.expect("+ Add Column button");
+    let click = PointerEvent::new(cb.x + cb.width / 2.0, cb.y + cb.height / 2.0);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+    assert_eq!(
+        tbl.widget(),
+        Widget::Table {
+            columns: vec![TableColumnDef::new("Column 1", 120.0)],
+            row_count: 4,
+        }
+    );
+}
+
+#[test]
+fn multi_selection_inspector_supports_hide_lock_wrap_and_delete() {
+    lumina_ui::reset_build_ids();
+    let a = WidgetNode::new(Widget::Label { text: "A".into() });
+    let b = WidgetNode::new(Widget::Label { text: "B".into() });
+    let id_a = a.id.0.clone();
+    let id_b = b.id.0.clone();
+    let mut project = Project::new("Test");
+    project.screens[0].root.children.push(a);
+    project.screens[0].root.children.push(b);
+
+    let project = Signal::new(project);
+    let selection = Signal::new(HashSet::from([id_a.clone(), id_b.clone()]));
+    let undo = Rc::new(RefCell::new(UndoStack::new()));
+    let toasts = ToastHost::new();
+    let inspector = InspectorState::new(
+        project.clone(),
+        Signal::new(0),
+        selection.clone(),
+        undo,
+        toasts,
+    );
+
+    let click_button = |label_name: &str| {
+        let root = View::new()
+            .style(Style::new().width(300.0).height(1000.0))
+            .child(inspector.build());
+        let mut tree = ViewTree::new(root).expect("multi view");
+        tree.compute_layout_with_text(300.0, 1000.0, &mut FlatMeasurer)
+            .expect("layout");
+        let mut rect = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some(label_name) {
+                rect = tree.get_bounds(v.id());
+            }
+        });
+        let r = rect.unwrap_or_else(|| panic!("missing button '{label_name}'"));
+        let mut ctx = InteractionContext::new();
+        let p = PointerEvent::new(r.x + r.width / 2.0, r.y + r.height / 2.0);
+        tree.handle_pointer_event(&mut ctx, p, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, p, PointerEventKind::Up);
+    };
+
+    // Hide All -> both hidden; button flips to Show All
+    click_button("Hide All");
+    let root_after = project.get_untracked().screens[0].root.clone();
+    assert!(root_after.find_node(&id_a).unwrap().hidden);
+    assert!(root_after.find_node(&id_b).unwrap().hidden);
+
+    // Lock All -> both locked
+    click_button("Lock All");
+    let root_after = project.get_untracked().screens[0].root.clone();
+    assert!(root_after.find_node(&id_a).unwrap().locked);
+    assert!(root_after.find_node(&id_b).unwrap().locked);
+
+    // Wrap in HStack -> both wrapped in one HStack and wrapper becomes selection
+    click_button("HStack");
+    let root_after = project.get_untracked().screens[0].root.clone();
+    assert_eq!(root_after.children.len(), 1);
+    assert!(matches!(
+        root_after.children[0].widget,
+        Widget::HStack { .. }
+    ));
+    assert_eq!(root_after.children[0].children.len(), 2);
+    assert_eq!(selection.get_untracked().len(), 1);
+}
+
+#[test]
+fn top_level_inspector_sections_use_disclosure_groups_and_collapse() {
+    let inspecting = Inspecting::new(Widget::Button {
+        text: "Go".into(),
+        variant: ButtonVariant::Primary,
+        icon: None,
+    });
+    let root = View::new()
+        .style(Style::new().width(320.0).height(2000.0))
+        .child(inspecting.inspector.build());
+    let mut tree = ViewTree::new(root).expect("inspector view");
+    tree.compute_layout_with_text(320.0, 2000.0, &mut FlatMeasurer)
+        .expect("layout");
+
+    let mut props_header = None;
+    let mut disclosure_labels = Vec::new();
+    tree.for_each_view(|v| {
+        if v.a11y().role == Role::DisclosureTriangle
+            && let Some(lbl) = v.a11y().label.as_deref()
+        {
+            disclosure_labels.push((lbl.to_string(), v.a11y().expanded));
+            if lbl == "Properties" {
+                props_header = tree.get_bounds(v.id());
+            }
+        }
+    });
+    assert!(
+        disclosure_labels
+            .iter()
+            .any(|(l, exp)| l == "Properties" && *exp == Some(true)),
+        "Properties should be an expanded disclosure group, got {disclosure_labels:?}"
+    );
+    assert!(
+        disclosure_labels
+            .iter()
+            .any(|(l, exp)| l == "Events" && *exp == Some(false)),
+        "Events should start collapsed when empty, got {disclosure_labels:?}"
+    );
+
+    let b = props_header.expect("Properties header bounds");
+    let mut ctx = InteractionContext::new();
+    let click = PointerEvent::new(b.x + 12.0, b.y + b.height / 2.0);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+    assert!(
+        !inspecting.inspector.sec_properties.get_untracked(),
+        "clicking Properties disclosure header should collapse it"
+    );
+}
+
+#[test]
+fn inspector_scrollbar_sits_flush_at_panel_edge_without_overlapping_inputs() {
+    let inspecting = Inspecting::new(Widget::Label { text: "73%".into() });
+    // Prime selection cache (first build resets scroll on node change).
+    let _ = inspecting.inspector.build();
+    // Seed overflowing scroll bounds so the scrollbar is built and laid out.
+    inspecting.inspector.scroll.scroll_signal().update(|s| {
+        s.set_vertical_bounds(1200.0, 400.0);
+    });
+    inspecting.inspector.scroll.scrollbar_signal().update(|b| {
+        b.opacity = 1.0;
+    });
+
+    let root = View::new()
+        .style(Style::new().width(280.0).height(400.0))
+        .child(inspecting.inspector.build());
+    let mut tree = ViewTree::new(root).expect("inspector view");
+    tree.compute_layout_with_text(280.0, 400.0, &mut FlatMeasurer)
+        .expect("layout");
+
+    let (_, bar_rect) = tree
+        .view_by_key("inspector-scrollbar")
+        .expect("inspector scrollbar");
+    assert!(
+        (bar_rect.x + bar_rect.width - 280.0).abs() <= 2.0,
+        "scrollbar right ({}) should sit flush against the 280px panel edge",
+        bar_rect.x + bar_rect.width
+    );
+
+    let mut field_count = 0usize;
+    tree.for_each_view(|v| {
+        if v.a11y().role == Role::TextField
+            && let Some(bounds) = tree.get_bounds(v.id())
+        {
+            field_count += 1;
+            assert!(
+                bounds.x + bounds.width <= bar_rect.x + 0.5,
+                "text field right ({}) must not overlap scrollbar left ({})",
+                bounds.x + bounds.width,
+                bar_rect.x
+            );
+        }
+    });
+    assert!(field_count >= 2, "expected Name and Text fields");
+}
+
+#[test]
+fn tooltip_and_validation_sections_render_and_preview_cleanly() {
+    let inspecting = Inspecting::new(Widget::TextInput {
+        placeholder: "you@example.com".into(),
+        value: String::new(),
+    });
+    let node_id = inspecting.id.clone();
+    inspecting.project.update(|proj| {
+        if let Some(node) = proj.screens[0].root.find_node_mut(&node_id) {
+            node.tooltip = Some(TooltipConfig {
+                text: "Work email".into(),
+                shortcut: Some("\u{2318}E".into()),
+                placement: TooltipPlacement::Below,
+            });
+            node.validation = vec![
+                ValidationRule::new(ValidationType::Required, "Email required"),
+                ValidationRule::new(ValidationType::Email, "Invalid email"),
+            ];
+        }
+    });
+    inspecting.inspector.sec_tooltip.set(true);
+    inspecting.inspector.sec_validation.set(true);
+
+    let root = View::new()
+        .style(Style::new().width(320.0).height(2400.0))
+        .child(inspecting.inspector.build());
+    let mut tree = ViewTree::new(root).expect("inspector view");
+    tree.compute_layout_with_text(320.0, 2400.0, &mut FlatMeasurer)
+        .expect("layout");
+
+    let mut labels = Vec::new();
+    tree.for_each_view(|v| {
+        if v.a11y().role == Role::DisclosureTriangle
+            && let Some(lbl) = v.a11y().label.as_deref()
+        {
+            labels.push(lbl.to_string());
+        }
+    });
+    assert!(
+        labels.iter().any(|l| l == "Tooltip"),
+        "missing Tooltip section: {labels:?}"
+    );
+    assert!(
+        labels.iter().any(|l| l == "Validation"),
+        "missing Validation section: {labels:?}"
+    );
+    assert!(
+        tree.view_by_key("inspector-tooltip-preview").is_some(),
+        "tooltip inline preview should render when tooltip text is non-empty"
+    );
+    assert!(
+        tree.view_by_key("inspector-validation-error-preview")
+            .is_some(),
+        "error preview toggle should render when validation rules exist"
+    );
+}
+
+#[test]
+fn reactions_and_shortcuts_render_in_event_and_project_inspectors() {
+    let inspecting = Inspecting::new(Widget::Button {
+        text: "Delete".into(),
+        variant: ButtonVariant::Danger,
+        icon: None,
+    });
+    let node_id = inspecting.id.clone();
+    inspecting.project.update(|proj| {
+        if let Some(node) = proj.screens[0].root.find_node_mut(&node_id) {
+            node.events
+                .insert("on_click".into(), EventAction::handler("DeleteItem"));
+        }
+        proj.toast_reactions
+            .insert("DeleteItem".into(), ToastReaction::new("Item deleted"));
+        proj.confirmation_guards.insert(
+            "DeleteItem".into(),
+            ConfirmationGuard::new("Delete Item", "This cannot be undone."),
+        );
+        proj.keyboard_shortcuts.push(KeyboardShortcut::new(
+            "Delete",
+            vec![crate::description::ShortcutModifier::Cmd],
+            "DeleteItem",
+        ));
+    });
+    inspecting.inspector.sec_events.set(true);
+
+    // Single-selection Event inspector with inline toast + guard previews + shortcut recorder
+    let root = View::new()
+        .style(Style::new().width(320.0).height(2600.0))
+        .child(inspecting.inspector.build());
+    let mut tree = ViewTree::new(root).expect("event inspector view");
+    tree.compute_layout_with_text(320.0, 2600.0, &mut FlatMeasurer)
+        .expect("layout");
+    assert!(
+        tree.view_by_key("inspector-shortcut-record-on_click")
+            .is_some(),
+        "shortcut recorder button should render"
+    );
+    assert!(
+        tree.view_by_key("inspector-toast-preview-on_click")
+            .is_some(),
+        "inline toast preview should render"
+    );
+    assert!(
+        tree.view_by_key("inspector-guard-preview-on_click")
+            .is_some(),
+        "inline guard dialog preview should render"
+    );
+
+    // Recording a shortcut commits to project and auto-populates tooltip hint when present
+    inspecting.project.update(|proj| {
+        if let Some(node) = proj.screens[0].root.find_node_mut(&node_id) {
+            node.tooltip = Some(TooltipConfig {
+                text: "Delete this item".into(),
+                shortcut: None,
+                placement: TooltipPlacement::Above,
+            });
+        }
+    });
+    inspecting
+        .inspector
+        .recording_shortcut
+        .set(Some(ShortcutRecordTarget::ForEvent {
+            event: "DeleteItem".into(),
+            node_id: Some(node_id.clone()),
+        }));
+    let claimed = inspecting.inspector.commit_recorded_shortcut(
+        lumina::Key::Backspace,
+        lumina::Modifiers {
+            meta: cfg!(target_os = "macos"),
+            ctrl: !cfg!(target_os = "macos"),
+            shift: false,
+            alt: false,
+        },
+    );
+    assert!(claimed);
+    assert!(
+        inspecting
+            .inspector
+            .recording_shortcut
+            .get_untracked()
+            .is_none()
+    );
+    let proj_after = inspecting.project.get_untracked();
+    assert_eq!(proj_after.keyboard_shortcuts[0].key, "Backspace");
+    assert!(
+        proj_after.screens[0]
+            .root
+            .find_node(&node_id)
+            .and_then(|n| n.tooltip.as_ref())
+            .and_then(|t| t.shortcut.as_ref())
+            .is_some(),
+        "recording a shortcut should auto-populate unset tooltip shortcut hint"
+    );
+
+    // Project-level Screen inspector (no selection) shows all three overview sections
+    inspecting.inspector.selection.set(HashSet::new());
+    inspecting.inspector.sec_toast_reactions.set(true);
+    inspecting.inspector.sec_confirmation_guards.set(true);
+    inspecting.inspector.sec_keyboard_shortcuts.set(true);
+    let proj_root = View::new()
+        .style(Style::new().width(320.0).height(2600.0))
+        .child(inspecting.inspector.build());
+    let mut proj_tree = ViewTree::new(proj_root).expect("project inspector view");
+    proj_tree
+        .compute_layout_with_text(320.0, 2600.0, &mut FlatMeasurer)
+        .expect("layout");
+    let mut sections = Vec::new();
+    proj_tree.for_each_view(|v| {
+        if v.a11y().role == Role::DisclosureTriangle
+            && let Some(lbl) = v.a11y().label.as_deref()
+        {
+            sections.push(lbl.to_string());
+        }
+    });
+    assert!(
+        sections.iter().any(|s| s.starts_with("Toast Reactions")),
+        "missing Toast Reactions section: {sections:?}"
+    );
+    assert!(
+        sections
+            .iter()
+            .any(|s| s.starts_with("Confirmation Guards")),
+        "missing Confirmation Guards section: {sections:?}"
+    );
+    assert!(
+        sections.iter().any(|s| s.starts_with("Keyboard Shortcuts")),
+        "missing Keyboard Shortcuts section: {sections:?}"
+    );
+}
+
+#[test]
+fn event_remove_and_shortcut_clear_buttons_have_distinct_keys_and_hover() {
+    lumina_ui::reset_build_ids();
+    let inspecting = Inspecting::new(Widget::Button {
+        text: "Action".into(),
+        variant: ButtonVariant::Primary,
+        icon: None,
+    });
+    let node_id = inspecting.id.clone();
+    inspecting.project.update(|proj| {
+        if let Some(node) = proj.screens[0].root.find_node_mut(&node_id) {
+            node.events
+                .insert("on_click".into(), EventAction::handler("Action"));
+        }
+        proj.keyboard_shortcuts.push(KeyboardShortcut::new(
+            "n",
+            vec![crate::description::ShortcutModifier::Cmd],
+            "Action",
+        ));
+    });
+    inspecting.inspector.sec_events.set(true);
+
+    let root = View::new()
+        .style(Style::new().width(320.0).height(1200.0))
+        .child(inspecting.inspector.build());
+    let mut tree = ViewTree::new(root).expect("event inspector view");
+    tree.compute_layout_with_text(320.0, 1200.0, &mut FlatMeasurer)
+        .expect("layout");
+
+    let mut remove_btn = None;
+    let mut clear_btn = None;
+    tree.for_each_view(|v| {
+        if v.a11y().role == Role::Button {
+            match v.a11y().label.as_deref() {
+                Some("Remove on_click") => {
+                    remove_btn = Some((v.id(), v.get_key().expect("keyed").to_string()));
+                }
+                Some("Clear shortcut") => {
+                    clear_btn = Some((v.id(), v.get_key().expect("keyed").to_string()));
+                }
+                _ => {}
+            }
+        }
+    });
+    let (remove_id, remove_key) = remove_btn.expect("Remove on_click button");
+    let (clear_id, clear_key) = clear_btn.expect("Clear shortcut button");
+    assert_ne!(
+        remove_key, clear_key,
+        "the two × buttons must not share a key"
+    );
+
+    let rb = tree.get_bounds(remove_id).expect("remove bounds");
+    let _cb = tree.get_bounds(clear_id).expect("clear bounds");
+    let mut ctx = InteractionContext::new();
+    let rx = rb.x + rb.width * 0.5;
+    let ry = rb.y + rb.height * 0.5;
+    tree.handle_pointer_event(&mut ctx, PointerEvent::new(rx, ry), PointerEventKind::Move);
+    assert!(
+        ctx.is_hovered(&remove_key),
+        "Remove on_click should be hovered"
+    );
+    assert!(
+        !ctx.is_hovered(&clear_key),
+        "Clear shortcut must not steal hover from Remove on_click"
+    );
+
+    tree.handle_pointer_event(&mut ctx, PointerEvent::new(rx, ry), PointerEventKind::Down);
+    tree.handle_pointer_event(&mut ctx, PointerEvent::new(rx, ry), PointerEventKind::Up);
+    let proj = inspecting.project.get_untracked();
+    assert!(
+        proj.screens[0]
+            .root
+            .find_node(&node_id)
+            .unwrap()
+            .events
+            .is_empty(),
+        "clicking Remove on_click must remove the event binding"
+    );
+    assert_eq!(
+        proj.keyboard_shortcuts.len(),
+        1,
+        "clicking Remove on_click must not clear the shortcut"
+    );
+}
+
+#[test]
+fn inspector_states_section_header_add_rename_and_layout() {
+    let mut proj = Project::new("InspStates");
+    let card = WidgetNode::new(Widget::Panel { glass: None })
+        .with_name("Order Card")
+        .with_child(WidgetNode::new(Widget::Label {
+            text: "Orders".into(),
+        }));
+    let card_id = card.id.0.clone();
+    proj.screens[0].root.children.push(card);
+
+    let project = Signal::new(proj);
+    let active_screen = Signal::new(0);
+    let selection = Signal::new(HashSet::from([card_id.clone()]));
+    let undo = Rc::new(RefCell::new(UndoStack::new()));
+    let active_states = Signal::new(BTreeMap::new());
+    let insp = InspectorState::new(
+        project.clone(),
+        active_screen,
+        selection.clone(),
+        undo,
+        ToastHost::new(),
+    )
+    .with_active_states(active_states.clone());
+
+    // Invalid state name rejected, valid name accepted and activates new state.
+    assert!(insp.add_node_state(&card_id, "default").is_err());
+    assert!(insp.add_node_state(&card_id, "loading").is_ok());
+    assert_eq!(
+        active_states
+            .get_untracked()
+            .get(&card_id)
+            .map(String::as_str),
+        Some("loading")
+    );
+
+    // Inspector build shows the state-specific header and state rows cleanly.
+    let mut tree = ViewTree::new(insp.build()).expect("inspector states tree");
+    tree.compute_layout(300.0, 800.0).expect("inspector layout");
+    assert!(
+        tree.find_view_by_key("inspector-state-row-default")
+            .is_some()
+    );
+    assert!(
+        tree.find_view_by_key("inspector-state-row-loading")
+            .is_some()
+    );
+    assert!(tree.find_view_by_key("inspector-add-state-btn").is_some());
+    let row_bounds = tree
+        .get_bounds(
+            tree.find_view_by_key("inspector-state-row-loading")
+                .unwrap(),
+        )
+        .expect("loading row bounds");
+    assert!(
+        row_bounds.width > 40.0 && row_bounds.height >= 20.0,
+        "unexpected state row bounds: {row_bounds:?}"
+    );
+
+    // Rename and remove work cleanly.
+    assert!(insp.rename_node_state(&card_id, "loading", "empty").is_ok());
+    assert_eq!(
+        active_states
+            .get_untracked()
+            .get(&card_id)
+            .map(String::as_str),
+        Some("empty")
+    );
+    insp.remove_node_state(&card_id, "empty");
+    assert!(active_states.get_untracked().is_empty());
+    assert!(selection.get_untracked().contains(&card_id));
+}
+
+#[test]
+fn style_slider_rows_accept_large_values_full_radius_and_explicit_zero() {
+    let inspecting = Inspecting::new(Widget::Panel { glass: None });
+    let _ = inspecting.inspector.build();
+    inspecting.inspector.expanded_style_sections.update(|s| {
+        s.insert("Flex");
+        s.insert("Visual");
+    });
+
+    // Helper: find the TextField sharing the same row as a keyed slider and type `text`.
+    let type_next_to_slider = |slider_key: &str, text: &str| {
+        let root = View::new()
+            .style(Style::new().width(320.0).height(4000.0))
+            .child(inspecting.inspector.build());
+        let mut tree = ViewTree::new(root).expect("inspector view");
+        tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+            .expect("layout");
+        let slider_id = tree.find_view_by_key(slider_key).expect("slider key");
+        let sb = tree.get_bounds(slider_id).expect("slider bounds");
+        let mut target = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::TextField
+                && let Some(b) = tree.get_bounds(v.id())
+                && (b.y + b.height * 0.5 - (sb.y + sb.height * 0.5)).abs() < 12.0
+                && b.x > sb.x
+            {
+                target = Some(b);
+            }
+        });
+        let field = target.expect("paired number input");
+        assert!(
+            field.x >= sb.x + sb.width - 0.5,
+            "slider and number input must not overlap"
+        );
+        let mut ctx = InteractionContext::new();
+        let press = PointerEvent::new(field.x + field.width * 0.5, field.y + field.height * 0.5);
+        tree.handle_pointer_event(&mut ctx, press, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, press, PointerEventKind::Up);
+        tree.handle_ime_event(
+            &ctx,
+            ImeEvent::ReplaceRange {
+                range: (0, usize::MAX),
+                text: text.to_string(),
+            },
+        );
+    };
+
+    // Corner radius past the slider's 64px soft track persists unclamped.
+    type_next_to_slider("style-corner-radius", "200");
+    assert_eq!(
+        inspecting.project.get_untracked().screens[0].root.children[0]
+            .style
+            .corner_radius,
+        Some(200.0)
+    );
+    // Rebuilding the inspector keeps the large value intact.
+    let _ = inspecting.inspector.build();
+    assert_eq!(
+        inspecting.project.get_untracked().screens[0].root.children[0]
+            .style
+            .corner_radius,
+        Some(200.0)
+    );
+
+    // Border width and Flex Grow past their 10px/10x soft tracks persist unclamped.
+    type_next_to_slider("style-border-width", "24");
+    type_next_to_slider("style-flex-grow", "12");
+    let style = inspecting.project.get_untracked().screens[0].root.children[0]
+        .style
+        .clone();
+    assert_eq!(style.border_width, Some(Edges::Uniform(24.0)));
+    assert_eq!(style.flex_grow, Some(12.0));
+
+    // Clicking the Full button sets Radius::Full (9999.0) and exports Radius::Full.
+    let click_button = |key_or_label: &str, by_key: bool| {
+        let root = View::new()
+            .style(Style::new().width(320.0).height(4000.0))
+            .child(inspecting.inspector.build());
+        let mut tree = ViewTree::new(root).expect("inspector view");
+        tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+            .expect("layout");
+        let bounds = if by_key {
+            let id = tree.find_view_by_key(key_or_label).expect("button by key");
+            tree.get_bounds(id).expect("button bounds")
+        } else {
+            let mut found = None;
+            tree.for_each_view(|v| {
+                if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some(key_or_label)
+                {
+                    found = tree.get_bounds(v.id());
+                }
+            });
+            found.expect("button by label")
+        };
+        let mut ctx = InteractionContext::new();
+        let click = PointerEvent::new(
+            bounds.x + bounds.width * 0.5,
+            bounds.y + bounds.height * 0.5,
+        );
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+    };
+
+    let full_radius = Radius::Full.resolve(&lumina::RadiusScale::default());
+    click_button("style-corner-radius-full", true);
+    let proj_full = inspecting.project.get_untracked();
+    assert_eq!(
+        proj_full.screens[0].root.children[0].style.corner_radius,
+        Some(full_radius)
+    );
+    let exported = crate::export::generate(&proj_full).expect("export");
+    assert!(
+        exported.ui_rs.contains("Radius::Full"),
+        "Full corner radius must emit Radius::Full"
+    );
+
+    // Full button and Clear Corner Radius button sit cleanly side by side without overlap.
+    {
+        let root = View::new()
+            .style(Style::new().width(320.0).height(4000.0))
+            .child(inspecting.inspector.build());
+        let mut tree = ViewTree::new(root).expect("inspector view");
+        tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+            .expect("layout");
+        let full_b = tree
+            .get_bounds(tree.find_view_by_key("style-corner-radius-full").unwrap())
+            .expect("full bounds");
+        let mut clear_b = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::Button
+                && v.a11y().label.as_deref() == Some("Clear Corner Radius")
+            {
+                clear_b = tree.get_bounds(v.id());
+            }
+        });
+        let clear_b = clear_b.expect("Clear Corner Radius button");
+        assert!(
+            clear_b.x >= full_b.x + full_b.width - 0.5,
+            "Full ({full_b:?}) and Clear ({clear_b:?}) must not overlap"
+        );
+    }
+
+    // Explicitly typing 0 stores Some(0.0) (sharp corners), distinct from None.
+    type_next_to_slider("style-corner-radius", "0");
+    assert_eq!(
+        inspecting.project.get_untracked().screens[0].root.children[0]
+            .style
+            .corner_radius,
+        Some(0.0)
+    );
+
+    // Clicking Clear Corner Radius resets back to None (theme default).
+    click_button("Clear Corner Radius", false);
+    assert_eq!(
+        inspecting.project.get_untracked().screens[0].root.children[0]
+            .style
+            .corner_radius,
+        None
+    );
+    assert_eq!(validate(&inspecting.project.get_untracked()), Ok(()));
+}
+
+#[test]
+fn inspector_breakpoint_scope_edits_responsive_overrides_without_touching_base() {
+    let inspecting = Inspecting::new(Widget::HStack { gap: Some(16.0) });
+
+    // Prime the inspector cache for this node, then switch breakpoint scope to Compact
+    // and expand Visual so the Full corner radius button is visible.
+    let _ = inspecting.inspector.build();
+    inspecting
+        .inspector
+        .active_breakpoint_scope
+        .set(Some(ResponsiveSizeClass::Compact));
+    inspecting.inspector.expanded_style_sections.update(|s| {
+        s.insert("Visual");
+    });
+
+    let click_key = |key: &str| {
+        let root = View::new()
+            .style(Style::new().width(320.0).height(4000.0))
+            .child(inspecting.inspector.build());
+        let mut tree = ViewTree::new(root).expect("inspector view");
+        tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+            .expect("layout");
+        let vid = tree.find_view_by_key(key).expect(key);
+        let b = tree.get_bounds(vid).expect("bounds");
+        let cx = b.x + b.width * 0.5;
+        let cy = b.y + b.height * 0.5;
+        let mut ctx = InteractionContext::new();
+        let click = PointerEvent::new(cx, cy);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+    };
+
+    click_key("inspector-bp-dir-1");
+    click_key("inspector-bp-vis-2");
+    click_key("style-corner-radius-full");
+
+    let proj = inspecting.project.get_untracked();
+    let node = &proj.screens[0].root.children[0];
+    // Base properties remain completely untouched
+    assert_eq!(node.widget, Widget::HStack { gap: Some(16.0) });
+    assert!(!node.hidden);
+    assert_eq!(node.style.corner_radius, None);
+
+    // Compact override holds all three edits
+    let ov = node
+        .responsive_override(ResponsiveSizeClass::Compact)
+        .expect("compact override");
+    assert_eq!(ov.direction, Some(StackDirection::Vertical));
+    assert_eq!(ov.hidden, Some(true));
+    assert!(ov.style.corner_radius.is_some());
+
+    // Clear removes the entire Compact override cleanly
+    click_key("inspector-bp-clear-override");
+    let proj_after = inspecting.project.get_untracked();
+    let node_after = &proj_after.screens[0].root.children[0];
+    assert!(!node_after.has_responsive_overrides());
+}
+
+#[test]
+fn inspector_per_edge_border_editor_toggles_and_updates_individual_edges() {
+    let inspecting = Inspecting::new(Widget::Panel { glass: None });
+    inspecting.project.update(|p| {
+        let s = &mut p.screens[0].root.children[0].style;
+        s.border_width = Some(Edges::Uniform(1.0));
+        s.border_color = Some(BorderColors::Uniform(ColorValue::hex("#3B82F6")));
+    });
+    let _ = inspecting.inspector.build();
+    inspecting.inspector.expanded_style_sections.update(|s| {
+        s.insert("Visual");
+    });
+
+    let click_key = |key: &str| {
+        let root = View::new()
+            .style(Style::new().width(320.0).height(4000.0))
+            .child(inspecting.inspector.build());
+        let mut tree = ViewTree::new(root).expect("inspector view");
+        tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+            .expect("layout");
+        let vid = tree.find_view_by_key(key).expect(key);
+        let b = tree.get_bounds(vid).expect("bounds");
+        let mut ctx = InteractionContext::new();
+        let click = PointerEvent::new(b.x + b.width * 0.5, b.y + b.height * 0.5);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+    };
+
+    // Switch to Per Edge mode — uniform 1px becomes Individual { 1, 1, 1, 1 }.
+    click_key("style-border-mode-bar-1");
+    assert_eq!(
+        inspecting.project.get_untracked().screens[0].root.children[0]
+            .style
+            .border_width,
+        Some(Edges::Individual {
+            top: 1.0,
+            right: 1.0,
+            bottom: 1.0,
+            left: 1.0,
+        })
+    );
+
+    // Edit Left border width to 5px via the Left number input.
+    {
+        let root = View::new()
+            .style(Style::new().width(320.0).height(4000.0))
+            .child(inspecting.inspector.build());
+        let mut tree = ViewTree::new(root).expect("inspector view");
+        tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+            .expect("layout");
+        let left_id = tree
+            .find_view_by_key("style-border-left-w")
+            .expect("left border number input");
+        let lb = tree.get_bounds(left_id).expect("bounds");
+        let mut field = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::TextField
+                && let Some(b) = tree.get_bounds(v.id())
+                && b.x >= lb.x - 1.0
+                && b.x + b.width <= lb.x + lb.width + 1.0
+                && b.y >= lb.y - 1.0
+                && b.y + b.height <= lb.y + lb.height + 1.0
+            {
+                field = Some(b);
+            }
+        });
+        let fb = field.expect("left border text field");
+        let mut ctx = InteractionContext::new();
+        let click = PointerEvent::new(fb.x + fb.width * 0.5, fb.y + fb.height * 0.5);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+        tree.handle_ime_event(
+            &ctx,
+            ImeEvent::ReplaceRange {
+                range: (0, usize::MAX),
+                text: "5".to_string(),
+            },
+        );
+    }
+
+    assert_eq!(
+        inspecting.project.get_untracked().screens[0].root.children[0]
+            .style
+            .border_width,
+        Some(Edges::Individual {
+            top: 1.0,
+            right: 1.0,
+            bottom: 1.0,
+            left: 5.0,
+        })
+    );
+
+    // Switching back to All collapses to the prominent edge (5px).
+    click_key("style-border-mode-bar-0");
+    assert_eq!(
+        inspecting.project.get_untracked().screens[0].root.children[0]
+            .style
+            .border_width,
+        Some(Edges::Uniform(5.0))
+    );
+}
+
+#[test]
+fn inspector_color_well_alpha_slider_persists_across_rebuild() {
+    use lumina::OverlayResolver;
+    use lumina_ui::overlay::StandardResolver;
+
+    let inspecting = Inspecting::new(Widget::VStack { gap: None });
+    // First build primes the node cache (which resets expanded sections).
+    let _ = inspecting.inspector.build();
+    inspecting.inspector.expanded_style_sections.update(|s| {
+        s.insert("Visual");
+    });
+
+    let build_tree = || {
+        let root = View::new()
+            .style(Style::new().width(360.0).height(4000.0))
+            .child(inspecting.inspector.build());
+        let mut tree = ViewTree::new(root).expect("inspector view");
+        tree.compute_layout_with_text(360.0, 4000.0, &mut FlatMeasurer)
+            .expect("layout");
+        tree
+    };
+
+    // Click the Background color well to open its popover.
+    let mut tree = build_tree();
+    let well_id = tree
+        .find_view_by_key("__style_Background__")
+        .expect("Background color well");
+    let well_b = tree.get_bounds(well_id).expect("well bounds");
+    let mut ctx = InteractionContext::new();
+    let well_pt = PointerEvent::new(
+        well_b.x + well_b.width * 0.5,
+        well_b.y + well_b.height * 0.5,
+    );
+    tree.handle_pointer_event(&mut ctx, well_pt, PointerEventKind::Down);
+    tree.handle_pointer_event(&mut ctx, well_pt, PointerEventKind::Up);
+
+    // Resolve the open popover and find the alpha slider bar.
+    let resolver = StandardResolver::new();
+    let mut layers = resolver.resolve(&tree, &mut FlatMeasurer, (360.0, 4000.0));
+    assert_eq!(layers.len(), 1, "Background swatch opens one popover");
+    let mut pop_tree = layers.pop().unwrap().tree;
+
+    let find_alpha_bar = |t: &ViewTree| -> (lumina::ViewId, String) {
+        t.view_node_pairs()
+            .map(|(id, _)| *id)
+            .find_map(|id| {
+                let a = t.get_a11y(id)?;
+                let lbl = a.label.as_deref()?;
+                (a.role == Role::Slider && lbl.starts_with("Opacity:"))
+                    .then(|| (id, lbl.to_string()))
+            })
+            .expect("Opacity slider in color picker popover")
+    };
+
+    let (alpha_id, initial_lbl) = find_alpha_bar(&pop_tree);
+    assert_eq!(initial_lbl, "Opacity: 100%");
+
+    // Click at 25% along the alpha bar (in window coordinates — pop_tree
+    // applies its own RenderTransform offset during hit-testing).
+    let alpha_b = pop_tree.get_bounds(alpha_id).expect("alpha bar bounds");
+    let origin = pop_tree.transform().map_or((0.0, 0.0), |t| t.offset);
+    let click_x = origin.0 + alpha_b.x + alpha_b.width * 0.25;
+    let click_y = origin.1 + alpha_b.y + alpha_b.height * 0.5;
+    let mut pop_ctx = InteractionContext::new();
+    let click = PointerEvent::new(click_x, click_y);
+    pop_tree.handle_pointer_event(&mut pop_ctx, click, PointerEventKind::Down);
+    pop_tree.handle_pointer_event(&mut pop_ctx, click, PointerEventKind::Up);
+
+    // The document must record an 8-digit #RRGGBBAA hex with ~25% alpha.
+    let proj = inspecting.project.get_untracked();
+    let bg = proj.screens[0].root.children[0]
+        .style
+        .background
+        .as_ref()
+        .expect("background color written");
+    assert_eq!(
+        bg.0.len(),
+        9,
+        "translucent color serializes as #RRGGBBAA: {}",
+        bg.0
+    );
+    let parsed = bg.to_color().expect("valid #RRGGBBAA");
+    assert!(
+        (parsed.a - 0.25).abs() < 0.03,
+        "stored alpha should be ~0.25, got {} ({})",
+        parsed.a,
+        bg.0
+    );
+    assert_eq!(validate(&proj), Ok(()));
+
+    // Rebuild the inspector (simulating the reactive rebuild after edit)
+    // and re-resolve the popover: swatch_state::seed must NOT reset alpha
+    // back to 100%.
+    let rebuilt = build_tree();
+    let layers_after = resolver.resolve(&rebuilt, &mut FlatMeasurer, (360.0, 4000.0));
+    assert_eq!(layers_after.len(), 1, "popover stays open after rebuild");
+    let (_, after_lbl) = find_alpha_bar(&layers_after[0].tree);
+    assert_ne!(
+        after_lbl, "Opacity: 100%",
+        "alpha must not snap back to 100% on rebuild"
+    );
+    assert!(
+        after_lbl == "Opacity: 25%" || after_lbl == "Opacity: 24%" || after_lbl == "Opacity: 26%",
+        "expected ~25% opacity after rebuild, got {after_lbl}"
+    );
+}
