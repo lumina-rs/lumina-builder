@@ -2,16 +2,19 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{FileDialog, FileDialogConfig};
+#[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::widgets;
 
-use crate::description::{AppTheme, Project};
+use crate::description::Project;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::description::{ProjectCustomTheme, ThemeFileFormat};
+use crate::description::{AppTheme, ProjectCustomTheme, ThemeFileFormat};
 use crate::project_file::ProjectFile;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::project_file::{self, FILE_EXTENSION, FILE_FILTER};
 
-use super::{Workspace, sample_project, sanitize_filename};
+#[cfg(not(target_arch = "wasm32"))]
+use super::sanitize_filename;
+use super::{Workspace, sample_project};
 
 impl Workspace {
     /// Returns the disk path of the currently watched custom app theme file, if any.

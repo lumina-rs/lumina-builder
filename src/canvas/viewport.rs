@@ -19,6 +19,8 @@ use crate::description::{Widget, WidgetNode};
 use crate::keybindings;
 use crate::preferences::{CanvasBackground, parse_hex_color};
 
+#[cfg(feature = "profiler")]
+use super::RENDER_NODE_COUNT;
 use super::artboard::{build_artboard, build_canvas_surface_units};
 use super::overlays::collect_selectable_ids;
 use super::{CanvasState, MarqueeState, SELECTION_COLOR, ToolMode, apply_zoom_at, clamp_pan};

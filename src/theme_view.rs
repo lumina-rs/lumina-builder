@@ -22,7 +22,9 @@ use lumina_ui::widgets::{
 };
 use lumina_ui::{ThemeColorRole, ThemeConfig, ThemeSeed};
 
-use crate::description::{AppTheme, AppearanceMode, Project, ThemeFileFormat};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::description::ThemeFileFormat;
+use crate::description::{AppTheme, AppearanceMode, Project};
 use crate::edit;
 use crate::preferences::{BuilderTheme, LiveAppearance, Settings};
 use crate::theme_editor::{

@@ -18,6 +18,8 @@ use crate::description::{
 };
 use crate::edit;
 
+#[cfg(feature = "profiler")]
+use super::RENDER_NODE_COUNT;
 use super::overlays::canvas_node_key;
 use super::widgets::{
     build_empty_container_placeholder, hidden_node_view, preview_copy_view, render_preview_subtree,
@@ -26,8 +28,6 @@ use super::widgets::{
 use super::{
     CanvasDragPayload, CanvasState, PaletteDragPayload, SELECTION_COLOR, resolve_project_theme,
 };
-#[cfg(feature = "profiler")]
-use super::{RENDER_NODE_COUNT, RENDER_NODE_MAX_DEPTH};
 
 impl CanvasState {
     /// Renders a WidgetNode with selection, drag, and drop wrappers.

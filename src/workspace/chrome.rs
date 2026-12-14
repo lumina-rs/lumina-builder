@@ -18,7 +18,9 @@ use lumina_ui::widgets::{
 };
 
 use crate::canvas::{AlignAction, ToolMode};
-use crate::description::{AppTheme, Project};
+use crate::description::AppTheme;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::description::Project;
 use crate::edit;
 use crate::icons::ToolbarIcons;
 use crate::keybindings;

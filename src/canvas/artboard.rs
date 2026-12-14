@@ -19,6 +19,8 @@ use crate::description::{
 };
 use crate::preferences::{CanvasBackground, parse_hex_color};
 
+#[cfg(feature = "profiler")]
+use super::RENDER_NODE_COUNT;
 use super::render::render_screen_with_theme_at_class;
 use super::{
     ArtboardMoveDrag, ArtboardResizeDrag, ArtboardResizeKind, CanvasState, OverlayResizeDrag,

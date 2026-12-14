@@ -6,6 +6,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+#[cfg(feature = "profiler")]
+use web_time::Instant;
+
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::FileDialog;
 use lumina::{Signal, Style, View};
@@ -16,7 +19,9 @@ use lumina_ui::theme::Space;
 use lumina_ui::widgets::{self, TextFieldState, ToastHost, split_view};
 
 use crate::canvas::CanvasState;
-use crate::description::{NavMode, NavTransitionKind, Project, Screen, Widget, WidgetNode};
+use crate::description::{NavMode, NavTransitionKind, Project, Screen};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::description::{Widget, WidgetNode};
 use crate::edit;
 use crate::flow_view::{FlowActions, FlowViewState};
 use crate::inspector::InspectorState;

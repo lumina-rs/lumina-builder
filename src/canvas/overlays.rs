@@ -3,9 +3,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
-#[cfg(feature = "profiler")]
-use web_time::Instant;
-
 use lumina::{
     AlignItems, Color, CursorStyle, EventResult, FontWeight, JustifyContent, Overflow,
     OverlayFocus, OverlayLayer, Rect, Signal, Style, Transition, View, ViewTransition, ViewTree,
