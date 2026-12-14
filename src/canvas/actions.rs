@@ -1,0 +1,619 @@
+//! Canvas editing actions: zoom, alignment, clipboard, delete, lock/hide, wrap/unwrap, and screen moves.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use lumina_ui::widgets;
+
+use crate::description::{Project, RepeaterBinding, Widget, WidgetNode};
+use crate::edit;
+
+use super::{
+    AlignAction, AlignProperty, BuilderClipboard, CanvasState, MAX_ZOOM, MIN_ZOOM, apply_zoom_at,
+    compute_artboard_layout,
+};
+
+impl CanvasState {
+    // ── Zoom Operations ────────────────────────────────────────────────
+
+    /// Zoom in one discrete step around the center of the canvas viewport.
+    pub fn zoom_in(&self) {
+        let [vw, vh] = self.viewport_size.get_untracked();
+        apply_zoom_at(
+            &self.zoom,
+            &self.pan_x,
+            &self.pan_y,
+            vw / 2.0,
+            vh / 2.0,
+            1.15,
+            true,
+        );
+    }
+
+    /// Zoom out one discrete step around the center of the canvas viewport.
+    pub fn zoom_out(&self) {
+        let [vw, vh] = self.viewport_size.get_untracked();
+        apply_zoom_at(
+            &self.zoom,
+            &self.pan_x,
+            &self.pan_y,
+            vw / 2.0,
+            vh / 2.0,
+            1.0 / 1.15,
+            true,
+        );
+    }
+
+    /// Zoom to fit: fits all artboards for the active screen inside the viewport
+    /// (capped at the user's configured default zoom, 100% by default) and centers them.
+    pub fn zoom_to_fit(&self) {
+        let default_zoom = self.default_zoom.get_untracked().clamp(MIN_ZOOM, MAX_ZOOM);
+        let [vw, vh] = self.viewport_size.get_untracked();
+        if vw > 0.0 && vh > 0.0 {
+            let proj = self.project.get_untracked();
+            let idx = self.active_screen.get_untracked();
+            let artboards = proj.effective_artboards(idx);
+            let layout = compute_artboard_layout(&artboards, proj.artboard_gap);
+            let total_w = layout.bounds.width;
+            let total_h = layout.bounds.height;
+            let target_zoom = if total_w > 0.0 && total_h > 0.0 {
+                let pad = 64.0;
+                let fit_w = (vw - pad).max(1.0) / total_w;
+                let fit_h = (vh - pad).max(1.0) / total_h;
+                fit_w.min(fit_h).min(default_zoom).clamp(MIN_ZOOM, MAX_ZOOM)
+            } else {
+                default_zoom
+            };
+            self.zoom.set(target_zoom);
+            self.center_in_viewport(vw, vh);
+        } else {
+            // No viewport dimensions known yet — reset to default zoom at origin
+            self.zoom.set(default_zoom);
+            self.pan_x.set(0.0);
+            self.pan_y.set(0.0);
+        }
+    }
+
+    /// Zoom to selection: frames the selected node(s)' rendered bounds in the
+    /// viewport (or resets to 100% centered if bounds haven't been measured yet).
+    pub fn zoom_to_selection(&self) {
+        let sel = self.selection.get_untracked();
+        if sel.is_empty() {
+            return;
+        }
+        let [vw, vh] = self.viewport_size.get_untracked();
+        let bounds_map = self.last_node_bounds.borrow();
+        let mut union: Option<(f32, f32, f32, f32)> = None;
+        for id in &sel {
+            if let Some(r) = bounds_map.get(id)
+                && (r.width > 0.0 || r.height > 0.0)
+            {
+                union = Some(match union {
+                    None => (r.x, r.y, r.x + r.width, r.y + r.height),
+                    Some((x0, y0, x1, y1)) => (
+                        x0.min(r.x),
+                        y0.min(r.y),
+                        x1.max(r.x + r.width),
+                        y1.max(r.y + r.height),
+                    ),
+                });
+            }
+        }
+        drop(bounds_map);
+
+        if let Some((vx0, vy0, vx1, vy1)) = union
+            && vw > 80.0
+            && vh > 80.0
+        {
+            let cur_zoom = self.zoom.get_untracked().max(0.05);
+            let cur_pan_x = self.pan_x.get_untracked();
+            let cur_pan_y = self.pan_y.get_untracked();
+            // Convert viewport-local selection box back into unzoomed world space.
+            let wx = (vx0 - cur_pan_x) / cur_zoom;
+            let wy = (vy0 - cur_pan_y) / cur_zoom;
+            let ww = ((vx1 - vx0) / cur_zoom).max(16.0);
+            let wh = ((vy1 - vy0) / cur_zoom).max(16.0);
+
+            let pad = 64.0;
+            let fit_z = ((vw - pad * 2.0) / ww)
+                .min((vh - pad * 2.0) / wh)
+                .clamp(0.25, 2.0);
+            let target_pan_x = vw * 0.5 - (wx + ww * 0.5) * fit_z;
+            let target_pan_y = vh * 0.5 - (wy + wh * 0.5) * fit_z;
+            self.zoom.set(fit_z);
+            self.pan_x.set(target_pan_x);
+            self.pan_y.set(target_pan_y);
+            return;
+        }
+
+        self.zoom.set(1.0);
+        self.recenter();
+    }
+
+    // ── Alignment Operations ──────────────────────────────────────────
+
+    /// Returns whether alignment tools should be enabled:
+    /// at least one node selected, and its parent is a flow container.
+    pub fn can_align(&self) -> bool {
+        let sel = self.selection.get_untracked();
+        if sel.is_empty() {
+            return false;
+        }
+        let proj = self.project.get_untracked();
+        let idx = self.active_screen.get_untracked();
+        let Some(screen) = proj.screens.get(idx) else {
+            return false;
+        };
+        let first_id = sel.iter().next().cloned();
+        let Some(first_id) = first_id else {
+            return false;
+        };
+        // Check if parent is a flow container (HStack or VStack).
+        screen
+            .root
+            .find_parent_of(&first_id)
+            .is_some_and(|(parent, _)| {
+                matches!(parent.widget, Widget::VStack { .. } | Widget::HStack { .. })
+            })
+    }
+
+    /// Applies an alignment action to the parent container of the selected nodes.
+    ///
+    /// Alignment sets the parent's `align_items` or `justify_content` based on:
+    /// - The requested direction (horizontal or vertical)
+    /// - The parent's axis (HStack = row, VStack = column)
+    pub fn align_selected(&self, align: AlignAction) {
+        let sel = self.selection.get_untracked();
+        if sel.is_empty() {
+            return;
+        }
+        let first_id = match sel.iter().next() {
+            Some(id) => id.clone(),
+            None => return,
+        };
+
+        // Find parent and determine its axis. Alignment only makes sense on
+        // flow containers (HStack / VStack); other parents (ZStack, Panel,
+        // etc.) don't have a main axis to align along, so this is a no-op
+        // rather than pushing a misleading undo snapshot.
+        let proj = self.project.get_untracked();
+        let idx = self.active_screen.get_untracked();
+        let Some(screen) = proj.screens.get(idx) else {
+            return;
+        };
+        let Some((parent, _)) = screen.root.find_parent_of(&first_id) else {
+            return;
+        };
+
+        let is_row = match parent.widget {
+            Widget::HStack { .. } => true,
+            Widget::VStack { .. } => false,
+            _ => return,
+        };
+
+        // Determine which property to set.
+        let (property, value) = align.resolve(is_row);
+
+        // Apply to the parent node's style.
+        let parent_id = parent.id.0.clone();
+        self.edit_active_root(|root| {
+            let Some(parent_node) = root.find_node_mut(&parent_id) else {
+                return;
+            };
+            match property {
+                AlignProperty::AlignItems => {
+                    parent_node.style.align_items = Some(value.into_align_items());
+                }
+                AlignProperty::JustifyContent => {
+                    parent_node.style.justify_content = Some(value.into_justify_content());
+                }
+            }
+        });
+    }
+
+    // ── Canvas Operations ──────────────────────────────────────────────
+
+    /// Applies an edit to the project as one undoable step. Returns `false`,
+    /// having told the user why, if the project it would leave is invalid.
+    fn edit(&self, f: impl FnOnce(&mut Project)) -> bool {
+        edit::commit(&self.project, &self.undo, &self.toasts, f)
+    }
+
+    /// [`edit`](Self::edit), on the active screen's tree.
+    pub(super) fn edit_active_root(&self, f: impl FnOnce(&mut WidgetNode)) -> bool {
+        let idx = self.active_screen.get_untracked();
+        self.edit(move |proj| {
+            if let Some(screen) = proj.screens.get_mut(idx) {
+                f(&mut screen.root);
+            }
+        })
+    }
+
+    /// Delete all selected nodes (skipping locked ones). Clears selection.
+    pub fn delete_selected(&self) {
+        let sel = self.selection.get_untracked();
+        if sel.is_empty() {
+            return;
+        }
+
+        // Collect IDs to delete (skip locked)
+        let proj = self.project.get();
+        let idx = self.active_screen.get_untracked();
+        let Some(screen) = proj.screens.get(idx) else {
+            return;
+        };
+        let ids_to_delete: Vec<String> = sel
+            .iter()
+            .filter(|id| {
+                screen.root.find_state_root_owner(id).is_none()
+                    && screen
+                        .root
+                        .find_node(id)
+                        .map(|n| !n.locked)
+                        .unwrap_or(false)
+            })
+            .cloned()
+            .collect();
+
+        if ids_to_delete.is_empty()
+            && sel
+                .iter()
+                .any(|id| screen.root.find_state_root_owner(id).is_some())
+        {
+            self.toasts.show(
+                widgets::toast("Remove a state variant from the Inspector's States section")
+                    .variant(widgets::ToastVariant::Info),
+                std::time::Duration::from_secs(3),
+            );
+            return;
+        }
+
+        if !ids_to_delete.is_empty() {
+            self.edit_active_root(|root| {
+                for id in &ids_to_delete {
+                    root.remove_node(id);
+                }
+            });
+            self.prune_active_states();
+        }
+        self.selection.update(|s| s.clear());
+    }
+
+    /// Copy selected nodes to the internal clipboard.
+    pub fn copy_selected(&self) {
+        let sel = self.selection.get_untracked();
+        if sel.is_empty() {
+            return;
+        }
+        let proj = self.project.get();
+        let idx = self.active_screen.get_untracked();
+        let Some(screen) = proj.screens.get(idx) else {
+            return;
+        };
+        let nodes: Vec<WidgetNode> = sel
+            .iter()
+            .filter_map(|id| screen.root.find_node(id).cloned())
+            .collect();
+        self.clipboard.set(BuilderClipboard { nodes });
+    }
+
+    /// Paste from clipboard into the selected container (or root), selecting the pasted nodes.
+    pub fn paste(&self) {
+        let cb = self.clipboard.get();
+        if cb.nodes.is_empty() {
+            return;
+        }
+        let sel = self.selection.get_untracked();
+        let target_id = sel.iter().next().cloned();
+        let pasted_ids: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let pasted_ids_mut = pasted_ids.clone();
+
+        let committed = self.edit_active_root(|root| {
+            let cloned: Vec<WidgetNode> = cb.nodes.iter().map(|n| n.deep_clone()).collect();
+            let new_ids: Vec<String> = cloned.iter().map(|n| n.id.0.clone()).collect();
+            // Try to paste into selected container
+            if let Some(ref tid) = target_id {
+                if let Some(node) = root.find_node_mut(tid)
+                    && node.widget.is_container()
+                {
+                    node.children.extend(cloned);
+                    *pasted_ids_mut.borrow_mut() = new_ids;
+                    return;
+                }
+                // State isolation: if the selection lives inside a state variant,
+                // fall back to that variant's root container rather than escaping
+                // to the screen root.
+                if let Some((owner, state_name)) = root.find_state_owner(tid) {
+                    let owner_id = owner.id.0.clone();
+                    let state_name = state_name.to_string();
+                    if let Some(owner_mut) = root.find_node_mut(&owner_id)
+                        && let Some(variant) = owner_mut.states.get_mut(&state_name)
+                        && variant.widget.is_container()
+                    {
+                        variant.children.extend(cloned);
+                        *pasted_ids_mut.borrow_mut() = new_ids;
+                        return;
+                    }
+                    return;
+                }
+            }
+            // Fallback: paste into root
+            root.children.extend(cloned);
+            *pasted_ids_mut.borrow_mut() = new_ids;
+        });
+        let ids = pasted_ids.borrow();
+        if committed && !ids.is_empty() {
+            self.selection.update(|s| {
+                s.clear();
+                for id in ids.iter() {
+                    s.insert(id.clone());
+                }
+            });
+        }
+    }
+
+    /// Duplicate selected nodes (copy + paste as siblings), selecting the new copies.
+    pub fn duplicate_selected(&self) {
+        let sel = self.selection.get_untracked();
+        if sel.is_empty() {
+            return;
+        }
+        let dup_ids: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let dup_ids_mut = dup_ids.clone();
+
+        let committed = self.edit_active_root(|root| {
+            let ids: Vec<String> = sel.iter().cloned().collect();
+            for id in &ids {
+                if let Some((children, idx)) = root.find_parent_of_mut(id) {
+                    let cloned = children[idx].deep_clone();
+                    dup_ids_mut.borrow_mut().push(cloned.id.0.clone());
+                    children.insert(idx + 1, cloned);
+                }
+            }
+        });
+        let ids = dup_ids.borrow();
+        if committed && !ids.is_empty() {
+            self.selection.update(|s| {
+                s.clear();
+                for id in ids.iter() {
+                    s.insert(id.clone());
+                }
+            });
+        }
+    }
+
+    /// Cut selected nodes (copy + delete).
+    pub fn cut_selected(&self) {
+        self.copy_selected();
+        self.delete_selected();
+    }
+
+    /// Toggle locked state on a specific node.
+    pub fn toggle_lock(&self, node_id: &str) {
+        let id = node_id.to_string();
+        self.edit_active_root(|root| {
+            if let Some(node) = root.find_node_mut(&id) {
+                node.locked = !node.locked;
+            }
+        });
+    }
+
+    /// Toggle hidden state on a specific node.
+    pub fn toggle_hide(&self, node_id: &str) {
+        let id = node_id.to_string();
+        self.edit_active_root(|root| {
+            if let Some(node) = root.find_node_mut(&id) {
+                node.hidden = !node.hidden;
+            }
+        });
+    }
+
+    /// Toggle repeater binding on a container node (no-op on non-containers).
+    pub fn toggle_repeater(&self, node_id: &str) {
+        let is_container = {
+            let proj = self.project.get_untracked();
+            let idx = self.active_screen.get_untracked();
+            proj.screens
+                .get(idx)
+                .and_then(|s| s.root.find_node(node_id))
+                .is_some_and(|n| n.widget.is_container())
+        };
+        if !is_container {
+            return;
+        }
+        let id = node_id.to_string();
+        self.edit_active_root(|root| {
+            if let Some(node) = root.find_node_mut(&id) {
+                node.repeater = if node.repeater.is_some() {
+                    None
+                } else {
+                    Some(RepeaterBinding::default())
+                };
+            }
+        });
+    }
+
+    /// Rename a node. Empty or whitespace-only names clear the custom name
+    /// (the node falls back to its widget type name in the layers tree and
+    /// inspector). Trims surrounding whitespace.
+    pub fn rename_node(&self, node_id: &str, new_name: &str) {
+        let trimmed = new_name.trim();
+        let id = node_id.to_string();
+        // Read current name first to skip no-op renames — avoids polluting
+        // undo history with dozens of identical snapshots when the user
+        // opens and cancels an inline rename without typing.
+        let current = {
+            let proj = self.project.get_untracked();
+            let screen_idx = self.active_screen.get_untracked();
+            proj.screens
+                .get(screen_idx)
+                .and_then(|s| s.root.find_node(&id))
+                .and_then(|n| n.name.clone())
+        };
+        let next: Option<String> = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+        if current == next {
+            return;
+        }
+        self.edit_active_root(|root| {
+            if let Some(node) = root.find_node_mut(&id) {
+                node.name = next;
+            }
+        });
+    }
+
+    /// Move a node to the end of another screen's root. Undoable. No-op if
+    /// either the target screen doesn't exist or the node can't be found.
+    /// The moved node becomes the new selection and the target screen
+    /// becomes active, mirroring Finder "Move to Folder" behavior.
+    pub fn move_node_to_screen(&self, node_id: &str, target_screen_idx: usize) {
+        let id = node_id.to_string();
+        let source_idx = self.active_screen.get_untracked();
+        if source_idx == target_screen_idx {
+            return;
+        }
+
+        // Pre-flight: both screens exist, and the node is reachable from the
+        // source screen's root. Avoids pushing undo for a no-op.
+        {
+            let proj = self.project.get_untracked();
+            if proj.screens.get(target_screen_idx).is_none() {
+                return;
+            }
+            let Some(source) = proj.screens.get(source_idx) else {
+                return;
+            };
+            if source.root.find_node(&id).is_none() {
+                return;
+            }
+        }
+
+        let moved = self.edit(|proj| {
+            // Remove from source, then push into target. The two indices are
+            // read fresh here so the update closure doesn't capture stale
+            // references.
+            let removed = proj
+                .screens
+                .get_mut(source_idx)
+                .and_then(|s| s.root.remove_node(&id));
+            if let Some(node) = removed
+                && let Some(target) = proj.screens.get_mut(target_screen_idx)
+            {
+                target.root.children.push(node);
+            }
+        });
+        if !moved {
+            return;
+        }
+        self.active_screen.set(target_screen_idx);
+        self.selection.update(|s| {
+            s.clear();
+            s.insert(id);
+        });
+    }
+
+    /// Wrap selected nodes in a specific container widget and select the new wrapper.
+    pub fn wrap_selected_in(&self, container: Widget) {
+        let sel = self.selection.get_untracked();
+        if sel.is_empty() {
+            return;
+        }
+        let wrapper_id: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+        let wrapper_id_mut = wrapper_id.clone();
+
+        let wrapped = self.edit_active_root(|root| {
+            let ids: Vec<String> = sel.iter().cloned().collect();
+
+            let Some(first_id) = ids.first() else {
+                return;
+            };
+            let Some((parent_children, first_idx)) = root.find_parent_of_mut(first_id) else {
+                return;
+            };
+
+            let mut indices: Vec<usize> = Vec::new();
+            for (i, child) in parent_children.iter().enumerate() {
+                if ids.contains(&child.id.0) {
+                    indices.push(i);
+                }
+            }
+            indices.sort();
+
+            let mut removed: Vec<WidgetNode> = Vec::new();
+            for &i in indices.iter().rev() {
+                removed.push(parent_children.remove(i));
+            }
+            removed.reverse();
+
+            let wrapper = WidgetNode::new(container.clone()).with_children(removed);
+            *wrapper_id_mut.borrow_mut() = Some(wrapper.id.0.clone());
+            let insert_at = first_idx.min(parent_children.len());
+            parent_children.insert(insert_at, wrapper);
+        });
+
+        if wrapped {
+            let next_id = wrapper_id.borrow().clone();
+            self.selection.update(|s| {
+                s.clear();
+                if let Some(id) = next_id {
+                    s.insert(id);
+                }
+            });
+        }
+    }
+
+    /// Wrap selected nodes in a VStack container.
+    pub fn wrap_selected(&self) {
+        self.wrap_selected_in(Widget::VStack { gap: Some(8.0) });
+    }
+
+    /// Unwrap selected container — replace it with its children and select them.
+    pub fn unwrap_selected(&self) {
+        let sel = self.selection.get_untracked();
+        if sel.len() != 1 {
+            return;
+        }
+        let id = sel.iter().next().cloned();
+        let Some(id) = id else { return };
+        let child_ids: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let child_ids_mut = child_ids.clone();
+
+        let committed = self.edit_active_root(|root| {
+            // Check if the node is a container with children
+            let is_container_with_children = root
+                .find_node(&id)
+                .map(|n| n.widget.is_container() && !n.children.is_empty())
+                .unwrap_or(false);
+
+            if !is_container_with_children {
+                return;
+            }
+
+            let Some((parent_children, idx)) = root.find_parent_of_mut(&id) else {
+                return;
+            };
+
+            let removed = parent_children.remove(idx);
+            let mut promoted = Vec::with_capacity(removed.children.len());
+            // Insert removed node's children at the same position
+            for (i, child) in removed.children.into_iter().enumerate() {
+                promoted.push(child.id.0.clone());
+                parent_children.insert(idx + i, child);
+            }
+            *child_ids_mut.borrow_mut() = promoted;
+        });
+
+        if committed {
+            let promoted = child_ids.borrow();
+            self.selection.update(|s| {
+                s.clear();
+                for cid in promoted.iter() {
+                    s.insert(cid.clone());
+                }
+            });
+        }
+    }
+}
