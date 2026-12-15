@@ -14,56 +14,48 @@ fn ensure_test_theme() {
 }
 
 fn sample_snapshot(base_id: u64) -> WidgetSnapshot {
-    WidgetSnapshot {
-        id: base_id,
-        type_name: "View".into(),
-        display_label: "Root".into(),
-        bounds: [0.0, 0.0, 1024.0, 720.0],
-        padding: [16.0, 16.0, 16.0, 16.0],
-        margin: [0.0; 4],
-        children: vec![
-            WidgetSnapshot {
-                id: base_id + 1,
-                type_name: "Nav".into(),
-                display_label: "Header".into(),
-                bounds: [16.0, 16.0, 992.0, 48.0],
-                padding: [8.0, 12.0, 8.0, 12.0],
-                margin: [0.0, 0.0, 12.0, 0.0],
-                role: Some("Nav".into()),
-                label: Some("Header".into()),
-                children: vec![WidgetSnapshot {
-                    id: base_id + 2,
-                    type_name: "Button".into(),
-                    display_label: "Save".into(),
-                    bounds: [28.0, 24.0, 96.0, 32.0],
-                    padding: [6.0, 12.0, 6.0, 12.0],
-                    margin: [0.0; 4],
-                    role: Some("Button".into()),
-                    label: Some("Save".into()),
-                    text: Some("Save".into()),
-                    focused: Some(true),
-                    children: vec![],
-                    ..Default::default()
-                }],
-                ..Default::default()
-            },
-            WidgetSnapshot {
-                id: base_id + 3,
-                type_name: "Button".into(),
-                display_label: "Cancel".into(),
-                bounds: [16.0, 80.0, 120.0, 36.0],
-                padding: [6.0, 12.0, 6.0, 12.0],
-                margin: [4.0, 4.0, 4.0, 4.0],
-                role: Some("Button".into()),
-                label: Some("Cancel".into()),
-                text: Some("Cancel".into()),
-                disabled: Some(true),
-                children: vec![],
-                ..Default::default()
-            },
-        ],
-        ..Default::default()
-    }
+    let mut save = WidgetSnapshot::default();
+    save.id = base_id + 2;
+    save.type_name = "Button".into();
+    save.display_label = "Save".into();
+    save.bounds = [28.0, 24.0, 96.0, 32.0];
+    save.padding = [6.0, 12.0, 6.0, 12.0];
+    save.role = Some("Button".into());
+    save.label = Some("Save".into());
+    save.text = Some("Save".into());
+    save.focused = Some(true);
+
+    let mut header = WidgetSnapshot::default();
+    header.id = base_id + 1;
+    header.type_name = "Nav".into();
+    header.display_label = "Header".into();
+    header.bounds = [16.0, 16.0, 992.0, 48.0];
+    header.padding = [8.0, 12.0, 8.0, 12.0];
+    header.margin = [0.0, 0.0, 12.0, 0.0];
+    header.role = Some("Nav".into());
+    header.label = Some("Header".into());
+    header.children = vec![save];
+
+    let mut cancel = WidgetSnapshot::default();
+    cancel.id = base_id + 3;
+    cancel.type_name = "Button".into();
+    cancel.display_label = "Cancel".into();
+    cancel.bounds = [16.0, 80.0, 120.0, 36.0];
+    cancel.padding = [6.0, 12.0, 6.0, 12.0];
+    cancel.margin = [4.0, 4.0, 4.0, 4.0];
+    cancel.role = Some("Button".into());
+    cancel.label = Some("Cancel".into());
+    cancel.text = Some("Cancel".into());
+    cancel.disabled = Some(true);
+
+    let mut root = WidgetSnapshot::default();
+    root.id = base_id;
+    root.type_name = "View".into();
+    root.display_label = "Root".into();
+    root.bounds = [0.0, 0.0, 1024.0, 720.0];
+    root.padding = [16.0, 16.0, 16.0, 16.0];
+    root.children = vec![header, cancel];
+    root
 }
 
 fn eventually(timeout: Duration, mut check: impl FnMut() -> bool) -> bool {
@@ -394,43 +386,24 @@ fn live_tree_overflows_horizontally_for_deeply_nested_widgets() {
     });
 
     // Build a 14-level deep snapshot mimicking `widgets_demo` leaf controls.
-    let mut node = WidgetSnapshot {
-        id: 500,
-        type_name: "Button".into(),
-        display_label: "Deeply Nested Primary Action Button".into(),
-        bounds: [200.0, 200.0, 180.0, 36.0],
-        padding: [4.0; 4],
-        margin: [0.0; 4],
-        children: vec![],
-        role: Some("Button".into()),
-        label: Some("Deeply Nested Primary Action Button".into()),
-        text: Some("Submit".into()),
-        value: None,
-        disabled: Some(false),
-        expanded: None,
-        selected: None,
-        checked: None,
-        focused: None,
-    };
+    let mut node = WidgetSnapshot::default();
+    node.id = 500;
+    node.type_name = "Button".into();
+    node.display_label = "Deeply Nested Primary Action Button".into();
+    node.bounds = [200.0, 200.0, 180.0, 36.0];
+    node.padding = [4.0; 4];
+    node.role = Some("Button".into());
+    node.label = Some("Deeply Nested Primary Action Button".into());
+    node.text = Some("Submit".into());
+    node.disabled = Some(false);
     for depth in (0..14).rev() {
-        node = WidgetSnapshot {
-            id: 400 + depth as u64,
-            type_name: "View".into(),
-            display_label: format!("Container level {depth}"),
-            bounds: [0.0, 0.0, 1024.0, 720.0],
-            padding: [0.0; 4],
-            margin: [0.0; 4],
-            children: vec![node],
-            role: None,
-            label: None,
-            text: None,
-            value: None,
-            disabled: None,
-            expanded: None,
-            selected: None,
-            checked: None,
-            focused: None,
-        };
+        let mut parent = WidgetSnapshot::default();
+        parent.id = 400 + depth as u64;
+        parent.type_name = "View".into();
+        parent.display_label = format!("Container level {depth}");
+        parent.bounds = [0.0, 0.0, 1024.0, 720.0];
+        parent.children = vec![node];
+        node = parent;
     }
 
     let state = LiveConnectState::new();
