@@ -2151,6 +2151,7 @@ impl Workspace {
         let status = self.live_connect.status.get();
         let snapshot = self.live_connect.snapshot.get();
         let selected_id = self.live_connect.selected_id.get();
+        let override_count = self.live_connect.total_override_count.get();
 
         let addr = status.short_address().unwrap_or("Disconnected").to_string();
 
@@ -2179,6 +2180,21 @@ impl Workspace {
         ];
 
         let mut right_items = Vec::new();
+        if override_count > 0 {
+            let noun = if override_count == 1 { "edit" } else { "edits" };
+            right_items.push(
+                label(format!("{override_count} live {noun}"))
+                    .typography(small)
+                    .color(tc.primary)
+                    .weight(lumina::FontWeight::SemiBold)
+                    .build()
+                    .with_style(|s| {
+                        s.padding_vh(Space::Px(1.0), Space::Px(6.0))
+                            .background(tc.primary.with_alpha(0.14))
+                            .corner_radius(Radius::Px(4.0))
+                    }),
+            );
+        }
         if let Some(id) = selected_id {
             right_items.push(
                 label(format!("Selected #{id}"))

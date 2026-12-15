@@ -692,7 +692,7 @@ impl Workspace {
             theme_view,
             materials_view,
             #[cfg(not(target_arch = "wasm32"))]
-            live_connect: crate::live_connect::LiveConnectState::new(),
+            live_connect: crate::live_connect::LiveConnectState::new().with_toasts(toasts.clone()),
             #[cfg(not(target_arch = "wasm32"))]
             build_runner,
             distribute_view,

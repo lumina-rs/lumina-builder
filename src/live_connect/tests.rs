@@ -435,3 +435,511 @@ fn live_tree_overflows_horizontally_for_deeply_nested_widgets() {
         viewport.width
     );
 }
+
+#[test]
+fn hex_color_parse_and_format_round_trip() {
+    use super::snippet::{format_srgba_hex, parse_hex_srgba};
+
+    let c6 = parse_hex_srgba("#2A2825").expect("6-digit hex");
+    assert_eq!(format_srgba_hex(c6), "#2A2825");
+
+    let c8 = parse_hex_srgba("F1CF8880").expect("8-digit hex without #");
+    assert_eq!(format_srgba_hex(c8), "#F1CF8880");
+
+    let c3 = parse_hex_srgba("#0f8").expect("3-digit shorthand");
+    assert_eq!(format_srgba_hex(c3), "#00FF88");
+
+    let c4 = parse_hex_srgba("#f084").expect("4-digit shorthand");
+    assert_eq!(format_srgba_hex(c4), "#FF008844");
+
+    assert!(parse_hex_srgba("").is_none());
+    assert!(parse_hex_srgba("#12").is_none());
+    assert!(parse_hex_srgba("#ZZZZZZ").is_none());
+}
+
+#[test]
+fn format_live_overrides_rust_covers_single_multi_mut_and_leaf_text() {
+    use lumina::{AlignItems, Dimension, FlexDirection, JustifyContent};
+    use lumina_devtools::{LivePropertyField, LiveStyleSnapshot};
+
+    let empty = LiveStyleSnapshot::default();
+    assert_eq!(format_live_overrides_rust(&empty), None);
+
+    // Single style method stays compact on one line.
+    let mut single = LiveStyleSnapshot::default();
+    single.opacity = 0.75;
+    single.overridden_fields = vec![LivePropertyField::Opacity];
+    assert_eq!(
+        format_live_overrides_rust(&single).as_deref(),
+        Some(".with_style(|s| s.opacity(0.75))")
+    );
+
+    // Leaf text alone emits no empty `.with_style(...)`.
+    let mut text_only = LiveStyleSnapshot::default();
+    text_only.text = Some("Hello \"world\"".into());
+    text_only.font_size = Some(18.0);
+    text_only.overridden_fields = vec![LivePropertyField::Text, LivePropertyField::FontSize];
+    assert_eq!(
+        format_live_overrides_rust(&text_only).as_deref(),
+        Some(".text(\"Hello \\\"world\\\"\")\n.font_size(18.0)")
+    );
+
+    // Multi-property chain with deduplicated border and shorthand spacing.
+    let mut multi = LiveStyleSnapshot::default();
+    multi.width = Dimension::Px(240.0);
+    multi.height = Dimension::Percent(100.0);
+    multi.flex_direction = FlexDirection::Column;
+    multi.justify_content = JustifyContent::SpaceBetween;
+    multi.align_items = AlignItems::Center;
+    multi.padding = [8.0, 16.0, 8.0, 16.0];
+    multi.margin = [4.0; 4];
+    multi.gap = 12.0;
+    multi.background = [1.0, 0.0, 0.5, 1.0];
+    multi.border_width = 2.0;
+    multi.border_color = [1.0, 1.0, 1.0, 0.5];
+    multi.corner_radius = [4.0, 8.0, 4.0, 8.0];
+    multi.overridden_fields = vec![
+        LivePropertyField::Width,
+        LivePropertyField::Height,
+        LivePropertyField::FlexDirection,
+        LivePropertyField::JustifyContent,
+        LivePropertyField::AlignItems,
+        LivePropertyField::Padding,
+        LivePropertyField::Margin,
+        LivePropertyField::Gap,
+        LivePropertyField::Background,
+        LivePropertyField::BorderWidth,
+        LivePropertyField::BorderColor,
+        LivePropertyField::CornerRadius,
+    ];
+    let code = format_live_overrides_rust(&multi).expect("multi snippet");
+    assert!(code.starts_with(".with_style(|s| {"));
+    assert!(code.contains("s.width(240.0)"));
+    assert!(code.contains(".height_percent(100.0)"));
+    assert!(code.contains(".column()"));
+    assert!(code.contains(".justify(JustifyContent::SpaceBetween)"));
+    assert!(code.contains(".align(AlignItems::Center)"));
+    assert!(code.contains(".padding_vh(Space::Px(8.0), Space::Px(16.0))"));
+    assert!(code.contains(".margin(4.0)"));
+    assert!(code.contains(".gap(Space::Px(12.0))"));
+    assert!(code.contains(".background(Color::hex(0xFF0080))"));
+    assert_eq!(code.matches(".border(").count(), 1);
+    assert!(code.contains(".border(2.0, Color::hex(0xFFFFFF).with_alpha(0.5))"));
+    assert!(code.contains(
+        ".corner_radii([Radius::Px(4.0), Radius::Px(8.0), Radius::Px(4.0), Radius::Px(8.0)])"
+    ));
+
+    // Dimension::Auto / min-max Percent switches to `|mut s|` assignment form.
+    let mut with_auto = LiveStyleSnapshot::default();
+    with_auto.width = Dimension::Auto;
+    with_auto.min_width = Dimension::Percent(50.0);
+    with_auto.opacity = 0.5;
+    with_auto.overridden_fields = vec![
+        LivePropertyField::Width,
+        LivePropertyField::MinWidth,
+        LivePropertyField::Opacity,
+    ];
+    let auto_code = format_live_overrides_rust(&with_auto).expect("auto snippet");
+    assert!(auto_code.starts_with(".with_style(|mut s| {"));
+    assert!(auto_code.contains("s.width = Dimension::Auto;"));
+    assert!(auto_code.contains("s.min_width = Dimension::Percent(50.0);"));
+    assert!(auto_code.contains("s = s.opacity(0.5);"));
+}
+
+#[test]
+fn loopback_live_editing_round_trip_style_edits_resets_and_rebuild_churn() {
+    use lumina::api::design::Space;
+    use lumina::{Dimension, ViewId};
+    use lumina_devtools::{KeyStability, LiveProperty, LivePropertyField};
+
+    fn build_app_root(label_text: &str) -> (View, u64) {
+        let leaf = View::new()
+            .key("save-btn")
+            .label("Save Button")
+            .text(label_text)
+            .font_size(14.0)
+            .style(
+                Style::new()
+                    .width(96.0)
+                    .height(32.0)
+                    .padding(Space::Px(6.0))
+                    .opacity(1.0),
+            );
+        let leaf_id = leaf.id().0;
+        let root = View::new()
+            .key("app-root")
+            .style(Style::new().width(400.0).height(300.0).column())
+            .child(leaf);
+        (root, leaf_id)
+    }
+
+    let (root, leaf_id) = build_app_root("Save");
+    let mut tree = ViewTree::new(root).expect("tree");
+    tree.compute_layout(400.0, 300.0).expect("layout");
+
+    let mut server = DevToolsServer::new(0);
+    server.start().expect("start devtools server");
+    let port = server.port();
+
+    let state = LiveConnectState::new();
+    state.connect(&format!("127.0.0.1:{port}"));
+
+    assert!(
+        eventually(Duration::from_secs(3), || {
+            state.poll_events();
+            state.is_connected()
+        }),
+        "client should connect to loopback DevToolsServer"
+    );
+
+    // Helper that mimics lumina-ui's app loop command handling for live edits.
+    let process_server = |srv: &DevToolsServer, vt: &mut ViewTree, sel: &mut Option<u64>| {
+        let _ = srv.drain_input(None);
+        for cmd in srv.drain_inspector_commands() {
+            match cmd {
+                InspectorCommand::Select { id } => *sel = Some(id),
+                InspectorCommand::ClearSelection => *sel = None,
+                InspectorCommand::RequestNodeStyle { id } => srv.send_node_style(vt, id),
+                InspectorCommand::SetProperty { id, property } => {
+                    vt.set_live_property(ViewId(id), property);
+                    vt.compute_layout(400.0, 300.0).expect("relayout");
+                    srv.send_node_style(vt, id);
+                    srv.broadcast_snapshot(vt);
+                }
+                InspectorCommand::ClearProperty { id, field } => {
+                    vt.clear_live_property(ViewId(id), field);
+                    vt.compute_layout(400.0, 300.0).expect("relayout");
+                    srv.send_node_style(vt, id);
+                    srv.broadcast_snapshot(vt);
+                }
+                InspectorCommand::ClearAllProperties => {
+                    vt.clear_all_live_properties();
+                    vt.compute_layout(400.0, 300.0).expect("relayout");
+                    if let Some(id) = *sel {
+                        srv.send_node_style(vt, id);
+                    }
+                    srv.broadcast_snapshot(vt);
+                }
+                InspectorCommand::RequestSnapshot => srv.broadcast_snapshot(vt),
+                _ => {}
+            }
+        }
+    };
+
+    let mut server_sel: Option<u64> = None;
+    server.broadcast_snapshot(&tree);
+    assert!(
+        eventually(Duration::from_secs(2), || {
+            process_server(&server, &mut tree, &mut server_sel);
+            state.poll_events();
+            state.snapshot.get_untracked().is_some()
+        }),
+        "client should receive initial snapshot"
+    );
+
+    // 1. Selecting the leaf automatically requests and populates NodeStyle.
+    state.select_node(Some(leaf_id));
+    assert!(
+        eventually(Duration::from_secs(2), || {
+            process_server(&server, &mut tree, &mut server_sel);
+            state.poll_events();
+            state
+                .node_style
+                .with_untracked(|s| s.as_ref().is_some_and(|st| st.id == leaf_id))
+        }),
+        "selecting node should fetch LiveStyleSnapshot"
+    );
+    let initial = state.node_style.get_untracked().expect("initial style");
+    assert_eq!(initial.key_stability, KeyStability::Explicit);
+    assert_eq!(initial.text.as_deref(), Some("Save"));
+    assert_eq!(initial.font_size, Some(14.0));
+    assert!(initial.overridden_fields.is_empty());
+
+    // 2. Apply multiple live edits (layout, appearance, leaf text).
+    state.set_live_property(leaf_id, LiveProperty::Width(Dimension::Px(180.0)));
+    state.set_live_property(leaf_id, LiveProperty::Opacity(0.6));
+    state.set_live_property(leaf_id, LiveProperty::Text("Apply".into()));
+
+    assert!(
+        eventually(Duration::from_secs(2), || {
+            process_server(&server, &mut tree, &mut server_sel);
+            state.poll_events();
+            tree.live_override_count() == 3
+                && state.total_override_count.get_untracked() == 3
+                && state.node_style.with_untracked(|s| {
+                    s.as_ref().is_some_and(|st| {
+                        st.overridden_fields.len() == 3
+                            && st.text.as_deref() == Some("Apply")
+                            && (st.opacity - 0.6).abs() < 1e-3
+                    })
+                })
+        }),
+        "live edits should apply on target ViewTree and sync back to LiveConnectState"
+    );
+    let edited = state.node_style.get_untracked().expect("edited style");
+    let snippet = format_live_overrides_rust(&edited).expect("rust snippet");
+    assert!(snippet.contains(".text(\"Apply\")"));
+    assert!(snippet.contains("width(180.0)"));
+    assert!(snippet.contains("opacity(0.6)"));
+
+    // 3. Single-field clear restores Opacity while keeping Width + Text.
+    state.clear_live_property(leaf_id, LivePropertyField::Opacity);
+    assert!(
+        eventually(Duration::from_secs(2), || {
+            process_server(&server, &mut tree, &mut server_sel);
+            state.poll_events();
+            tree.live_override_count() == 2
+                && state.total_override_count.get_untracked() == 2
+                && state.node_style.with_untracked(|s| {
+                    s.as_ref().is_some_and(|st| {
+                        !st.overridden_fields.contains(&LivePropertyField::Opacity)
+                            && (st.opacity - 1.0).abs() < 1e-3
+                    })
+                })
+        }),
+        "clearing Opacity should restore base value and decrement override count"
+    );
+
+    // 4. Target app rebuilds with fresh ViewIds; selection remaps AND re-fetches
+    //    NodeStyle with the persisted overrides intact.
+    let (rebuilt_root, new_leaf_id) = build_app_root("Save");
+    assert_ne!(new_leaf_id, leaf_id);
+    tree.set_root(rebuilt_root).expect("set_root");
+    tree.compute_layout(400.0, 300.0).expect("relayout");
+    server.broadcast_snapshot(&tree);
+    assert!(
+        eventually(Duration::from_secs(2), || {
+            process_server(&server, &mut tree, &mut server_sel);
+            state.poll_events();
+            state.selected_id.get_untracked() == Some(new_leaf_id)
+                && state.node_style.with_untracked(|s| {
+                    s.as_ref().is_some_and(|st| {
+                        st.id == new_leaf_id
+                            && st.overridden_fields.len() == 2
+                            && st.text.as_deref() == Some("Apply")
+                    })
+                })
+        }),
+        "rebuilt tree should remap selection and fetch persisted live overrides"
+    );
+
+    // 5. Reset Node clears all remaining overrides on the selected widget.
+    state.reset_selected_node();
+    assert!(
+        eventually(Duration::from_secs(2), || {
+            process_server(&server, &mut tree, &mut server_sel);
+            state.poll_events();
+            tree.live_override_count() == 0
+                && state.total_override_count.get_untracked() == 0
+                && state.node_style.with_untracked(|s| {
+                    s.as_ref().is_some_and(|st| st.overridden_fields.is_empty())
+                })
+        }),
+        "Reset Node should clear all active overrides on the selected node"
+    );
+
+    // 6. Reset All clears overrides across the entire tree.
+    let root_id = tree.root().id().0;
+    state.set_live_property(root_id, LiveProperty::Gap(16.0));
+    assert!(
+        eventually(Duration::from_secs(2), || {
+            process_server(&server, &mut tree, &mut server_sel);
+            state.poll_events();
+            tree.live_override_count() == 1
+        }),
+        "root override should apply"
+    );
+    state.clear_all_properties();
+    assert!(
+        eventually(Duration::from_secs(2), || {
+            process_server(&server, &mut tree, &mut server_sel);
+            state.poll_events();
+            tree.live_override_count() == 0 && state.total_override_count.get_untracked() == 0
+        }),
+        "ClearAllProperties should reset all active overrides"
+    );
+
+    // 7. NodeStyleNotFound clears stale node_style cleanly.
+    server.send_node_style(&tree, 999_999);
+    state.selected_id.set(Some(999_999));
+    assert!(
+        eventually(Duration::from_secs(2), || {
+            state.poll_events();
+            state.node_style.get_untracked().is_none()
+        }),
+        "NodeStyleNotFound for selected ID should clear node_style"
+    );
+
+    state.disconnect();
+    server.stop();
+}
+
+#[test]
+fn live_inspector_editing_ui_layout_populated_with_overrides_and_leaf_text() {
+    use lumina::Dimension;
+    use lumina::layout::TextMeasurer;
+    use lumina_devtools::{KeyStability, LivePropertyField, LiveStyleSnapshot};
+
+    struct FixedCharMeasurer;
+    impl TextMeasurer for FixedCharMeasurer {
+        fn measure_text(
+            &mut self,
+            text: &str,
+            font_size: f32,
+            line_height: f32,
+            _max_width: Option<f32>,
+            _font_weight: Option<u16>,
+            _font_family: Option<&str>,
+        ) -> (f32, f32) {
+            (
+                text.chars().count() as f32 * (font_size * 0.55),
+                line_height,
+            )
+        }
+    }
+
+    ensure_test_theme();
+    lumina_ui::viewport().set(lumina_ui::layout::Viewport {
+        width: 1280.0,
+        height: 720.0,
+    });
+
+    for &inspector_w in &[320.0_f32, 240.0_f32] {
+        let state = LiveConnectState::new();
+        state.right_width.set(inspector_w);
+        state.status.set(ConnectionStatus::Connected {
+            address: "ws://127.0.0.1:9230".into(),
+        });
+        state.apply_snapshot(sample_snapshot(100));
+        state.selected_id.set(Some(102)); // Button "Save"
+
+        let mut style = LiveStyleSnapshot::default();
+        style.id = 102;
+        style.key_stability = KeyStability::Positional;
+        style.padding = [6.0, 12.0, 6.0, 12.0]; // triggers Individual 2x2 grid
+        style.margin = [4.0, 4.0, 4.0, 4.0];
+        style.gap = 8.0;
+        style.width = Dimension::Px(96.0);
+        style.height = Dimension::Px(32.0);
+        style.min_width = Dimension::Px(64.0); // auto-opens Min / Max Constraints
+        style.background = [0.18, 0.42, 0.85, 1.0];
+        style.border_width = 1.0;
+        style.border_color = [1.0, 1.0, 1.0, 0.4];
+        style.corner_radius = [6.0, 6.0, 6.0, 6.0];
+        style.opacity = 0.85;
+        style.text = Some("Save".into());
+        style.font_size = Some(14.0);
+        style.text_color = Some([1.0, 1.0, 1.0, 1.0]);
+        style.overridden_fields = vec![
+            LivePropertyField::Padding,
+            LivePropertyField::Width,
+            LivePropertyField::Background,
+            LivePropertyField::Opacity,
+            LivePropertyField::Text,
+        ];
+        style.total_override_count = 5;
+        state.total_override_count.set(5);
+        state.node_style.set(Some(style));
+
+        let root = View::new()
+            .style(Style::new().width(1280.0).height(720.0).column())
+            .child(state.build_workspace_view());
+
+        let mut tree = ViewTree::new(root).expect("populated live inspector tree");
+        tree.compute_layout_with_text(1280.0, 720.0, &mut FixedCharMeasurer)
+            .expect("populated live inspector layout");
+
+        let snap = tree.snapshot();
+        fn find_by_label<'a>(
+            node: &'a lumina::tools::WidgetSnapshot,
+            lbl: &str,
+        ) -> Option<&'a lumina::tools::WidgetSnapshot> {
+            if node.label.as_deref() == Some(lbl) {
+                return Some(node);
+            }
+            node.children.iter().find_map(|c| find_by_label(c, lbl))
+        }
+
+        let inspector = find_by_label(&snap, "Live property inspector").expect("inspector pane");
+        assert!(
+            inspector.bounds[2] >= 238.0,
+            "inspector pane width collapsed at right_width={inspector_w}: {:?}",
+            inspector.bounds
+        );
+        assert!(
+            inspector.bounds[3] >= 600.0,
+            "inspector pane height collapsed at right_width={inspector_w}: {:?}",
+            inspector.bounds
+        );
+
+        // Header, top divider, scroll wrapper, footer divider, and sticky
+        // override footer must stack vertically without overlapping or collapsing.
+        assert!(
+            inspector.children.len() >= 5,
+            "populated inspector panel should have header, divider, body, footer divider, and override footer"
+        );
+        let mut prev_bottom = inspector.bounds[1] - 0.5;
+        for child in &inspector.children {
+            assert!(
+                child.bounds[1] >= prev_bottom - 0.5,
+                "inspector child overlapped previous section at width={inspector_w}: prev_bottom={prev_bottom}, bounds={:?}",
+                child.bounds
+            );
+            assert!(
+                child.bounds[3] >= 1.0,
+                "inspector section/separator collapsed at width={inspector_w}: {:?}",
+                child.bounds
+            );
+            prev_bottom = child.bounds[1] + child.bounds[3];
+        }
+
+        // Scroll viewport retains generous height even with the sticky override footer.
+        let (_, scroll_vp) = tree
+            .view_by_key("live-inspector-scroll-viewport")
+            .expect("live-inspector-scroll-viewport");
+        let (_, content_h) = tree
+            .content_size_by_key("live-inspector-scroll-viewport")
+            .expect("live-inspector content size");
+        assert!(
+            scroll_vp.height >= 460.0,
+            "inspector scroll viewport crushed at width={inspector_w}: {scroll_vp:?}"
+        );
+        assert!(
+            content_h > scroll_vp.height + 100.0,
+            "populated editing inspector ({content_h}px) should exceed viewport ({}px)",
+            scroll_vp.height
+        );
+
+        // Sticky override footer + Copy Rust + Reset Node sit cleanly below the scroll viewport.
+        let (_, bar) = tree
+            .view_by_key("live-override-action-bar")
+            .expect("live-override-action-bar");
+        assert!(
+            bar.y >= scroll_vp.y + scroll_vp.height - 0.5,
+            "sticky override footer should sit below scroll viewport: bar={bar:?} vp={scroll_vp:?}"
+        );
+        let (_, copy_btn) = tree
+            .view_by_key("live-copy-rust-btn")
+            .expect("live-copy-rust-btn");
+        let (_, reset_btn) = tree
+            .view_by_key("live-reset-node-btn")
+            .expect("live-reset-node-btn");
+        assert!(bar.width >= 180.0 && bar.height >= 24.0, "bar: {bar:?}");
+        assert!(
+            copy_btn.width >= 40.0 && copy_btn.height >= 20.0,
+            "copy_btn: {copy_btn:?}"
+        );
+        assert!(
+            reset_btn.width >= 40.0 && reset_btn.height >= 20.0,
+            "reset_btn: {reset_btn:?}"
+        );
+        assert!(
+            copy_btn.x + copy_btn.width <= reset_btn.x + 0.5,
+            "Copy Rust and Reset Node overlapped at width={inspector_w}: copy={copy_btn:?} reset={reset_btn:?}"
+        );
+        assert!(
+            reset_btn.x + reset_btn.width <= bar.x + bar.width + 0.5,
+            "Reset Node overflowed override action bar at width={inspector_w}: reset={reset_btn:?} bar={bar:?}"
+        );
+    }
+}

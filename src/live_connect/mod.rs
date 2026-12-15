@@ -18,16 +18,24 @@ use std::thread;
 use std::time::Duration;
 
 use lumina::Signal;
-use lumina_devtools::{InspectorCommand, ProtocolMessage, WidgetSnapshot};
-use lumina_ui::widgets::TextFieldState;
+use lumina_devtools::{
+    InspectorCommand, LiveProperty, LivePropertyField, LiveStyleSnapshot, ProtocolMessage,
+    WidgetSnapshot,
+};
+use lumina_ui::widgets::{TextFieldState, ToastHost, ToastVariant, toast};
 use lumina_ui::{MainThreadSender, ScrollController};
 use tungstenite::{Error as WsError, Message};
 
 mod dialog;
+mod inspector;
+mod snippet;
 mod view;
 
 #[cfg(test)]
 mod tests;
+
+use inspector::LiveEditorCache;
+pub use snippet::format_live_overrides_rust;
 
 /// Default address pre-filled in the Connect dialog.
 pub const DEFAULT_ADDRESS: &str = "localhost:9229";
@@ -111,6 +119,14 @@ enum LiveEvent {
         session: u64,
         id: Option<u64>,
     },
+    NodeStyle {
+        session: u64,
+        style: LiveStyleSnapshot,
+    },
+    NodeStyleNotFound {
+        session: u64,
+        id: u64,
+    },
     Disconnected {
         session: u64,
     },
@@ -173,6 +189,11 @@ pub struct LiveConnectState {
     pub selected_id: Signal<Option<u64>>,
     /// Currently hovered live widget ID (`ViewId.0`).
     pub hovered_id: Signal<Option<u64>>,
+    /// Authored editable style and active live-override state for the currently
+    /// selected widget, populated via `RequestNodeStyle` / `NodeStyle`.
+    pub node_style: Signal<Option<LiveStyleSnapshot>>,
+    /// Total active live property overrides across the connected app.
+    pub total_override_count: Signal<usize>,
     /// Search/filter query for the Live Tree panel.
     pub search_query: TextFieldState,
     /// Expanded tree nodes, keyed by stable structural-path hash so expansion
@@ -186,6 +207,10 @@ pub struct LiveConnectState {
     pub left_width: Signal<f32>,
     /// Width of the right Live Inspector split pane.
     pub right_width: Signal<f32>,
+    /// Per-selected-node UI editor state cache (inputs, popovers, disclosures).
+    editor_cache: Rc<RefCell<LiveEditorCache>>,
+    /// Toast host used for clipboard feedback ("Copy Rust").
+    toasts: ToastHost,
     /// Shared queue populated by the WebSocket worker thread.
     events: Arc<Mutex<EventQueue>>,
     /// Non-reactive client handles (session, channels, wake sender).
@@ -203,15 +228,25 @@ impl LiveConnectState {
             snapshot: Signal::new(None),
             selected_id: Signal::new(None),
             hovered_id: Signal::new(None),
+            node_style: Signal::new(None),
+            total_override_count: Signal::new(0),
             search_query: TextFieldState::new(""),
             expanded_paths: Signal::new(HashSet::new()),
             tree_scroll: ScrollController::both(0.0, 0.0, 0.0, 0.0).key_prefix("live-tree"),
             inspector_scroll: ScrollController::new(0.0, 0.0).key_prefix("live-inspector"),
             left_width: Signal::new(280.0),
-            right_width: Signal::new(300.0),
+            right_width: Signal::new(320.0),
+            editor_cache: Rc::new(RefCell::new(LiveEditorCache::default())),
+            toasts: ToastHost::new(),
             events: Arc::new(Mutex::new(EventQueue::default())),
             runtime: Rc::new(RefCell::new(ClientRuntime::default())),
         }
+    }
+
+    /// Attaches the workspace's shared [`ToastHost`] for clipboard and live-edit notifications.
+    pub fn with_toasts(mut self, toasts: ToastHost) -> Self {
+        self.toasts = toasts;
+        self
     }
 
     /// Registers the app runner's `MainThreadSender` once so inbound WebSocket
@@ -292,6 +327,9 @@ impl LiveConnectState {
         self.snapshot.set_unchecked(None);
         self.selected_id.set(None);
         self.hovered_id.set(None);
+        self.node_style.set(None);
+        self.total_override_count.set(0);
+        self.editor_cache.borrow_mut().clear();
         self.expanded_paths.set(HashSet::new());
         self.status.set(ConnectionStatus::Connecting {
             address: url.clone(),
@@ -332,12 +370,16 @@ impl LiveConnectState {
         self.snapshot.set_unchecked(None);
         self.selected_id.set(None);
         self.hovered_id.set(None);
+        self.node_style.set(None);
+        self.total_override_count.set(0);
+        self.editor_cache.borrow_mut().clear();
         self.view_active.set(false);
     }
 
-    /// Selects a live widget node (or clears selection when `None`) and sends
-    /// `Select` / `ClearSelection` to the running app.
+    /// Selects a live widget node (or clears selection when `None`), sends
+    /// `Select` / `ClearSelection`, and requests editable styles for the node.
     pub fn select_node(&self, id: Option<u64>) {
+        let changed = self.selected_id.get_untracked() != id;
         self.selected_id.set(id);
         let (fingerprint, ancestor_hashes) = match id {
             Some(target) => self.snapshot.with_untracked(|snap| {
@@ -366,12 +408,102 @@ impl LiveConnectState {
             });
         }
         match id {
-            Some(node_id) => self.send_command(InspectorCommand::Select { id: node_id }),
+            Some(node_id) => {
+                if changed
+                    && self
+                        .node_style
+                        .with_untracked(|s| s.as_ref().is_some_and(|st| st.id != node_id))
+                {
+                    self.node_style.set(None);
+                }
+                self.send_command(InspectorCommand::Select { id: node_id });
+                self.send_command(InspectorCommand::RequestNodeStyle { id: node_id });
+            }
             None => {
                 self.hovered_id.set(None);
+                self.node_style.set(None);
                 self.send_command(InspectorCommand::ClearSelection);
             }
         }
+    }
+
+    /// Applies a typed live property override on `id`, updating local style
+    /// state optimistically so consecutive edits do not race the WebSocket round-trip.
+    pub fn set_live_property(&self, id: u64, property: LiveProperty) {
+        let mut updated_total = None;
+        self.node_style.update(|slot| {
+            if let Some(style) = slot.as_mut()
+                && style.id == id
+            {
+                apply_optimistic_property(style, &property);
+                updated_total = Some(style.total_override_count);
+            }
+        });
+        if let Some(total) = updated_total {
+            self.total_override_count.set(total);
+        }
+        self.send_command(InspectorCommand::SetProperty { id, property });
+    }
+
+    /// Clears a single live property override on `id`, restoring its base value.
+    pub fn clear_live_property(&self, id: u64, field: LivePropertyField) {
+        self.send_command(InspectorCommand::ClearProperty { id, field });
+    }
+
+    /// Clears every active live override on the currently selected widget.
+    pub fn reset_selected_node(&self) {
+        let target = self
+            .node_style
+            .with_untracked(|slot| slot.as_ref().map(|s| (s.id, s.overridden_fields.clone())));
+        let Some((id, fields)) = target else {
+            return;
+        };
+        for field in fields {
+            self.send_command(InspectorCommand::ClearProperty { id, field });
+        }
+    }
+
+    /// Clears every active live property override across the connected app.
+    pub fn clear_all_properties(&self) {
+        self.total_override_count.set(0);
+        self.send_command(InspectorCommand::ClearAllProperties);
+        if let Some(sel) = self.selected_id.get_untracked() {
+            self.send_command(InspectorCommand::RequestNodeStyle { id: sel });
+        }
+    }
+
+    /// Formats the selected node's active live overrides as a Rust snippet and
+    /// copies it to the system clipboard.
+    pub fn copy_rust_snippet(&self) {
+        let snippet = self
+            .node_style
+            .with_untracked(|slot| slot.as_ref().and_then(format_live_overrides_rust));
+        let Some(code) = snippet else {
+            return;
+        };
+        match lumina::Clipboard::new().and_then(|mut cb| cb.set_text(&code)) {
+            Ok(()) => {
+                self.toasts.show(
+                    toast("Copied live overrides as Rust snippet").variant(ToastVariant::Success),
+                    Duration::from_secs(3),
+                );
+            }
+            Err(err) => {
+                self.toasts.show(
+                    toast(format!("Clipboard error: {err}")).variant(ToastVariant::Error),
+                    Duration::from_secs(5),
+                );
+            }
+        }
+    }
+
+    /// Stable cache identity for the currently selected node so editor widget
+    /// state survives `ViewId` churn on the same node across target rebuilds.
+    pub(super) fn selected_cache_key(&self, id: u64) -> String {
+        if let Some(ref fp) = self.runtime.borrow().selected_fingerprint {
+            return format!("{:?}:{}", fp.path, fp.type_name);
+        }
+        format!("id:{id}")
     }
 
     /// Updates hovered live widget state and sends `Highlight` to the running app.
@@ -398,9 +530,13 @@ impl LiveConnectState {
         }
     }
 
-    /// Requests a fresh widget tree snapshot from the running app.
+    /// Requests a fresh widget tree snapshot (and selected node style, if any)
+    /// from the running app.
     pub fn request_snapshot(&self) {
         self.send_command(InspectorCommand::RequestSnapshot);
+        if let Some(sel) = self.selected_id.get_untracked() {
+            self.send_command(InspectorCommand::RequestNodeStyle { id: sel });
+        }
     }
 
     /// Drains queued events and the latest coalesced snapshot from the worker
@@ -426,6 +562,17 @@ impl LiveConnectState {
                 LiveEvent::SelectionChanged { session, id } if session == active_session => {
                     self.apply_remote_selection(id);
                 }
+                LiveEvent::NodeStyle { session, style } if session == active_session => {
+                    self.total_override_count.set(style.total_override_count);
+                    if self.selected_id.get_untracked() == Some(style.id) {
+                        self.node_style.set(Some(style));
+                    }
+                }
+                LiveEvent::NodeStyleNotFound { session, id } if session == active_session => {
+                    if self.selected_id.get_untracked() == Some(id) {
+                        self.node_style.set(None);
+                    }
+                }
                 LiveEvent::Disconnected { session } if session == active_session => {
                     self.clear_runtime_handles();
                     self.status.set(ConnectionStatus::Disconnected);
@@ -433,6 +580,9 @@ impl LiveConnectState {
                     self.snapshot.set_unchecked(None);
                     self.selected_id.set(None);
                     self.hovered_id.set(None);
+                    self.node_style.set(None);
+                    self.total_override_count.set(0);
+                    self.editor_cache.borrow_mut().clear();
                 }
                 LiveEvent::Error {
                     session,
@@ -484,8 +634,10 @@ impl LiveConnectState {
                 if let Some(new_id) = remapped {
                     self.selected_id.set(Some(new_id));
                     self.runtime.borrow_mut().selected_fingerprint = fingerprint_of(&root, new_id);
+                    self.send_command(InspectorCommand::RequestNodeStyle { id: new_id });
                 } else {
                     self.selected_id.set(None);
+                    self.node_style.set(None);
                     self.runtime.borrow_mut().selected_fingerprint = None;
                 }
             }
@@ -495,8 +647,10 @@ impl LiveConnectState {
     }
 
     fn apply_remote_selection(&self, id: Option<u64>) {
+        let changed = self.selected_id.get_untracked() != id;
         self.selected_id.set(id);
         let Some(target_id) = id else {
+            self.node_style.set(None);
             self.runtime.borrow_mut().selected_fingerprint = None;
             return;
         };
@@ -518,6 +672,14 @@ impl LiveConnectState {
                 }
             });
         }
+        if changed
+            && self
+                .node_style
+                .with_untracked(|s| s.as_ref().is_some_and(|st| st.id != target_id))
+        {
+            self.node_style.set(None);
+        }
+        self.send_command(InspectorCommand::RequestNodeStyle { id: target_id });
     }
 
     fn send_command(&self, cmd: InspectorCommand) {
@@ -741,6 +903,20 @@ fn run_ws_client(
                                     &events,
                                     &main_sender,
                                     LiveEvent::SelectionChanged { session, id },
+                                );
+                            }
+                            ProtocolMessage::NodeStyle { style } => {
+                                push_event(
+                                    &events,
+                                    &main_sender,
+                                    LiveEvent::NodeStyle { session, style },
+                                );
+                            }
+                            ProtocolMessage::NodeStyleNotFound { id } => {
+                                push_event(
+                                    &events,
+                                    &main_sender,
+                                    LiveEvent::NodeStyleNotFound { session, id },
                                 );
                             }
                             _ => {}
@@ -972,6 +1148,68 @@ fn ancestor_path_hashes(root: &WidgetSnapshot, target_id: u64) -> Vec<u64> {
     let mut out = Vec::new();
     walk(root, target_id, &mut Vec::new(), &mut out);
     out
+}
+
+fn apply_optimistic_property(style: &mut LiveStyleSnapshot, property: &LiveProperty) {
+    match property {
+        LiveProperty::Padding(v) => {
+            style.padding = [v[0].max(0.0), v[1].max(0.0), v[2].max(0.0), v[3].max(0.0)];
+        }
+        LiveProperty::Margin(v) => style.margin = *v,
+        LiveProperty::Gap(v) => style.gap = v.max(0.0),
+        LiveProperty::Width(d) => style.width = *d,
+        LiveProperty::Height(d) => style.height = *d,
+        LiveProperty::MinWidth(d) => style.min_width = *d,
+        LiveProperty::MinHeight(d) => style.min_height = *d,
+        LiveProperty::MaxWidth(d) => style.max_width = *d,
+        LiveProperty::MaxHeight(d) => style.max_height = *d,
+        LiveProperty::FlexDirection(d) => style.flex_direction = *d,
+        LiveProperty::JustifyContent(j) => style.justify_content = *j,
+        LiveProperty::AlignItems(a) => style.align_items = *a,
+        LiveProperty::FlexGrow(v) => style.flex_grow = v.max(0.0),
+        LiveProperty::FlexShrink(v) => style.flex_shrink = v.max(0.0),
+        LiveProperty::Background(c) => style.background = *c,
+        LiveProperty::BorderWidth(w) => {
+            let w = w.max(0.0);
+            style.border_width = w;
+            if w <= 0.0 {
+                style.border_color = [0.0; 4];
+            } else if style.border_color[3] <= 0.0 {
+                style.border_color = [1.0, 1.0, 1.0, 1.0];
+            }
+        }
+        LiveProperty::BorderColor(c) => {
+            style.border_color = *c;
+            if style.border_width <= 0.0 {
+                style.border_width = 1.0;
+            }
+        }
+        LiveProperty::CornerRadius(v) => {
+            style.corner_radius = [v[0].max(0.0), v[1].max(0.0), v[2].max(0.0), v[3].max(0.0)];
+        }
+        LiveProperty::Opacity(v) => style.opacity = v.clamp(0.0, 1.0),
+        LiveProperty::Text(t) => {
+            if style.text.is_some() {
+                style.text = Some(t.clone());
+            } else {
+                return;
+            }
+        }
+        LiveProperty::FontSize(sz) => {
+            if style.font_size.is_some() && *sz > 0.0 {
+                style.font_size = Some(*sz);
+            } else {
+                return;
+            }
+        }
+        LiveProperty::TextColor(c) => style.text_color = Some(*c),
+        _ => return,
+    }
+    let field = property.field();
+    if !style.overridden_fields.contains(&field) {
+        style.overridden_fields.push(field);
+        style.total_override_count = style.total_override_count.saturating_add(1);
+    }
 }
 
 fn collect_initial_expanded_paths(

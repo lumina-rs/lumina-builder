@@ -45,11 +45,11 @@ Every widget the builder needs to both *use* in its chrome and *offer* on the pa
 
 ## Current State
 
-**Phases 0–3, Phase 4 (§4.1–4.4), and Phase 5 Live Connect (§5.1–5.2) are complete.** Every core builder subsystem (§1.1–1.21), Phase 2 Asset Management (§2.1–2.3), Phase 3 Design Tokens & Reactive Theming (§3.1–3.3), Phase 4 Accessibility Auditing, Simulation, Reports, and Headless CI (§4.1–4.4), and Phase 5 Live Connect runtime inspection (§5.1–5.2) has landed on `main`.
+**Phases 0–3, Phase 4 (§4.1–4.4), and Phase 5 Live Connect (§5.1–5.3) are complete.** Every core builder subsystem (§1.1–1.21), Phase 2 Asset Management (§2.1–2.3), Phase 3 Design Tokens & Reactive Theming (§3.1–3.3), Phase 4 Accessibility Auditing, Simulation, Reports, and Headless CI (§4.1–4.4), and Phase 5 Live Connect runtime inspection and live editing (§5.1–5.3) is implemented.
 
-- **Five workspaces + Live Connect:** `Screens` (artboards, responsive breakpoints, App Shell with `RouteOutlet` and dimmed shell frame, drag/drop canvas with export-parity widget previews, Inspector, Layers, Palette/Icons/Assets/Tokens), `Flow` (screen graph & transitions), `Theme` (16 built-in themes incl. Windows 11 Light/Dark, DNA/Tokens/Widgets editor, paired Light/Dark poles, WCAG AA contrast health), `Materials` (GPU optical surface studio), `Distribute` (`cargo-ship` native & Web/PWA packaging), and **Live Connect** (3-pane runtime widget tree, scaled layout wireframe map, and live inspector over WebSocket with bidirectional F12 picking).
+- **Five workspaces + Live Connect:** `Screens` (artboards, responsive breakpoints, App Shell with `RouteOutlet` and dimmed shell frame, drag/drop canvas with export-parity widget previews, Inspector, Layers, Palette/Icons/Assets/Tokens), `Flow` (screen graph & transitions), `Theme` (16 built-in themes incl. Windows 11 Light/Dark, DNA/Tokens/Widgets editor, paired Light/Dark poles, WCAG AA contrast health), `Materials` (GPU optical surface studio), `Distribute` (`cargo-ship` native & Web/PWA packaging), and **Live Connect** (3-pane runtime widget tree, scaled layout wireframe map, and live-editing inspector over WebSocket with bidirectional F12 picking and "Copy Rust" export).
 - **Signal-native export & safety:** Full crate codegen (`ui.rs`, `main.rs`, `app.rs`, `slots.rs`, `assets/`, custom `.theme.toml`/`.json`, `.lumina-export-manifest.json`), Design Lint panel & export warnings, autosave & crash recovery (desktop + web), version history, custom remappable keybindings, and headless `lumina-builder audit`.
-- **Remaining roadmap:** §4.5 AI Accessibility Assistant (depends on AI infrastructure in `VISION.md`), §5.3 Live Editing (runtime `SetProperty` patching in `lumina`, deferred), and Phase 6 Hot Reload & Scripting.
+- **Remaining roadmap:** §4.5 AI Accessibility Assistant (depends on AI infrastructure in `VISION.md`), §5.3b complex nested live style editors (`MaterialConfig`, gradients, shadows, CSS Grid, 3D transforms), and Phase 6 Hot Reload & Scripting.
 
 ### Resolved Upstream Primitives
 
@@ -1364,7 +1364,7 @@ Extends the rule-based checks above with AI-powered contextual understanding (de
 
 ---
 
-## Phase 5: Live Connect (§5.1–5.2 ✅, §5.3 Deferred)
+## Phase 5: Live Connect (§5.1–5.3 ✅)
 
 Inspect and edit running Lumina applications from the builder.
 
@@ -1382,11 +1382,11 @@ Inspect and edit running Lumina applications from the builder.
 - [x] Bidirectional picking: hover/click in Builder's tree or wireframe map draws the remote box-model highlight overlay in the running app; `F12` pick in the running app selects the widget and expands its ancestors in Builder
 - [x] Live Inspector showing Identity + breadcrumb, Box Model diagram, Layout geometry, and Content & Accessibility state
 
-### 5.3 Live Editing (Slice A ✅, Slice B Deferred)
+### 5.3 Live Editing ✅
 
 - [x] Typed `LiveProperty` / `LiveStyleSnapshot` protocol, `#[non_exhaustive]` wire types, and `RequestNodeStyle` / `SetProperty` / `ClearProperty` / `ClearAllProperties` commands in `lumina` + `lumina-devtools`
 - [x] Keyed runtime style/text override patching in `lumina::ViewTree` (survives `set_root` & `patch_subtree`, restores tokens/base values on clear, auto-clears on disconnect in `lumina-ui`)
-- [ ] Builder Live Inspector editing UI, diff/reset controls, and "Copy Rust" snippet export (Slice B — optional for `0.1.x`)
+- [x] Builder Live Inspector editing UI, diff/reset controls, and "Copy Rust" snippet export (Slice B)
 
 See [live-connect.md](live-connect.md) for the architecture, workflow, and Slice A / Slice B details.
 

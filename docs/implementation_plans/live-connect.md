@@ -1,6 +1,6 @@
 # Live Connect: Inspecting Running Lumina Apps from the Builder
 
-**Status:** §5.1 Inspector Protocol, §5.2 Runtime Inspection, and §5.3 Slice A (typed protocol, `#[non_exhaustive]` wire types, `ViewTree` live-override engine, and `lumina-ui` command/disconnect handling) **shipped on `main`** (2026-12-15). §5.3 Slice B (Builder Live Inspector editing UI) is **deferred / optional for `0.1.x`**.
+**Status:** §5.1 Inspector Protocol, §5.2 Runtime Inspection, and §5.3 Live Editing (Slice A protocol/runtime + Slice B Builder Live Inspector editing UI) **complete** (2026-12-15). Follow-up §5.3b (complex nested style editors like `MaterialConfig`, `GradientDefinition`, `BoxShadow`, CSS Grid tracks, 3D transforms) remains deferred.
 
 ## Overview
 
@@ -56,13 +56,15 @@ Lumina Builder acts as a **runtime inspector** for any running Lumina applicatio
 
 | Module | Role |
 |---|---|
-| `src/live_connect/mod.rs` | `LiveConnectState`, URL normalization, background WebSocket worker thread, snapshot coalescing, `ViewId` churn fingerprinting, and ancestor path expansion |
+| `src/live_connect/mod.rs` | `LiveConnectState`, URL normalization, background WebSocket worker thread, snapshot coalescing, `NodeStyle` sync, optimistic live-edit commands, `ViewId` churn fingerprinting, and ancestor path expansion |
 | `src/live_connect/dialog.rs` | Toolbar **Connect / Disconnect** modal dialog with inline connection error banners |
-| `src/live_connect/view.rs` | 3-pane Live Connect workspace (`Live Widget Tree`, `Live Layout Wireframe`, `Live Inspector`) |
-| `src/live_connect/tests.rs` | Unit, loopback WebSocket round-trip, closed-port error, and headless 3-pane / deep-tree horizontal-overflow layout tests |
+| `src/live_connect/view.rs` | 3-pane Live Connect workspace shell (`Live Widget Tree`, `Live Layout Wireframe`) |
+| `src/live_connect/inspector.rs` | Right-hand **Live Inspector** pane: key-stability badge, computed box model, inline style & leaf-text editors, per-field/node/app reset controls, and sticky override action footer |
+| `src/live_connect/snippet.rs` | sRGBA ↔ hex conversion and **"Copy Rust"** snippet generator (`.text(...)` / `.font_size(...)` / `.with_style(|s| ...)`) |
+| `src/live_connect/tests.rs` | Unit, hex/snippet, loopback WebSocket live-edit/reset/churn round-trip, closed-port error, and headless 3-pane / populated-inspector / deep-tree layout tests |
 | `src/workspace.rs` & `src/workspace/chrome.rs` | Toolbar **Connect** / `Live :<port>` pill, status bar indicator, and non-destructive switching between Live Connect and the five design workspaces |
 
-## Planned Work: §5.3 Live Editing
+## §5.3 Live Editing (Shipped)
 
 **Design model:** Chrome DevTools Styles pane — live-patch a curated, typed subset of `View::style` (and leaf text properties) on a running app, with immediate visual feedback, rebuild persistence, diff/reset controls, and "Copy Rust" snippet export.
 
@@ -114,4 +116,4 @@ Lumina Builder acts as a **runtime inspector** for any running Lumina applicatio
 ### Delivery Slices (0.1 SemVer Split)
 
 - **Slice A — Protocol + Runtime (`lumina`, `lumina-devtools`, `lumina-ui`) ✅ Shipped on `main` (2026-12-15):** `#[non_exhaustive]` audit on inspector wire types, typed `SetProperty` / `ClearProperty` / `ClearAllProperties` / `RequestNodeStyle` / `NodeStyle`, `ViewTree` `live_overrides` persistence + immediate invalidation, `lumina-ui` command handling + disconnect cleanup, and unit/rebuild-persistence tests (`lumina` `649ef60b`, `lumina-devtools` `7218db5`, `lumina-ui` `ba819fd`, `lumina-builder` `a3e1309`). Eliminates immediate `0.1 → 0.2` wire/API churn.
-- **Slice B — Live Inspector Editing UI (`lumina-builder`) [0.1 optional or immediate `0.1.x`]:** inline property editors, override diff/reset controls, "Copy Rust" snippet generator, and loopback WebSocket round-trip tests. Since Builder is a binary app crate, Slice B can land either right after Slice A or in `0.1.x` without any crate SemVer break.
+- **Slice B — Live Inspector Editing UI (`lumina-builder`) ✅ Complete (2026-12-15):** inline property editors across Box & Spacing, Layout & Sizing (with collapsible Min/Max Constraints), Appearance, and Leaf Text, key-stability badge (`keyed` vs `positional`), per-field accent dots & reset buttons, header total-override count + **Reset All**, sticky bottom override footer with **"Copy Rust"** snippet export and **Reset Node**, status-bar live edit pill, and unit/layout/loopback WebSocket round-trip tests.
