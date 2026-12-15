@@ -8,9 +8,7 @@ use lumina::{AlignItems as LuminaAlignItems, EventResult, FontWeight, Role, Sign
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier};
-use lumina_ui::widgets::{
-    self, ControlSize, SelectOption, select_items, select_option, text_input,
-};
+use lumina_ui::widgets::{self, SelectOption, select_items, select_option, text_input};
 
 use crate::canvas::resolve_project_theme;
 use crate::description::{
@@ -190,7 +188,6 @@ pub(super) fn build_screen_inspector(
             .color(tc.text_secondary)
             .build(),
         text_input(&name_state)
-            .size(ControlSize::Small)
             .placeholder("Screen name")
             .on_submit({
                 let commit = commit_name.clone();
@@ -252,7 +249,6 @@ pub(super) fn build_screen_inspector(
             .color(tc.text_secondary)
             .build(),
         widgets::number_input(&w_num)
-            .size(ControlSize::Small)
             .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
             .step(10.0)
             .on_change({
@@ -289,7 +285,6 @@ pub(super) fn build_screen_inspector(
             .color(tc.text_secondary)
             .build(),
         widgets::number_input(&h_num)
-            .size(ControlSize::Small)
             .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
             .step(10.0)
             .on_change({
@@ -385,7 +380,6 @@ pub(super) fn build_screen_inspector(
         })
         .key("inspector-quick-presets")
         .label("Quick artboard size presets")
-        .size(ControlSize::Small)
         .full_width(true)
         .theme(theme)
         .build();
@@ -494,7 +488,6 @@ pub(super) fn build_screen_inspector(
             .color(tc.text_secondary)
             .build(),
         select_items(&device_opts, &dev_sig, &dev_open)
-            .size(ControlSize::Small)
             .theme(theme)
             .build()
             .with_style(|s| s.width_percent(100.0)),
@@ -512,7 +505,6 @@ pub(super) fn build_screen_inspector(
         widgets::button(format!("Flip \u{21C4} {orient_label}"))
             .key("inspector-flip-orientation")
             .variant(widgets::ButtonVariant::Secondary)
-            .size(ControlSize::Small)
             .build()
             .with_style(|s| s.flex_grow(1.0).min_width(0.0))
             .on_click_event({
@@ -547,7 +539,6 @@ pub(super) fn build_screen_inspector(
             widgets::button("Fit Content")
                 .key("inspector-fit-content")
                 .variant(widgets::ButtonVariant::Secondary)
-                .size(ControlSize::Small)
                 .build()
                 .on_click_event(move |_| {
                     on_fit_content();
@@ -609,7 +600,6 @@ pub(super) fn build_screen_inspector(
     };
     let save_custom_row = hstack(vec![
         text_input(&cp_name_state)
-            .size(ControlSize::Small)
             .placeholder("Save preset name\u{2026}")
             .on_submit({
                 let save = save_custom_preset.clone();
@@ -619,7 +609,6 @@ pub(super) fn build_screen_inspector(
             .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
         widgets::button("Save")
             .variant(widgets::ButtonVariant::Secondary)
-            .size(ControlSize::Small)
             .build()
             .on_click_event({
                 let save = save_custom_preset;
@@ -664,7 +653,6 @@ pub(super) fn build_screen_inspector(
         artboard_items.push(
             widgets::button("Apply size to all screens")
                 .variant(widgets::ButtonVariant::Secondary)
-                .size(ControlSize::Small)
                 .build()
                 .key("inspector-apply-size-all-screens")
                 .with_style(|s| s.width_percent(100.0))
@@ -742,7 +730,6 @@ pub(super) fn build_screen_inspector(
             identity_items.push(
                 widgets::button("+ Insert Route Outlet")
                     .variant(widgets::ButtonVariant::Secondary)
-                    .size(ControlSize::Small)
                     .build()
                     .key("inspector-insert-route-outlet")
                     .with_style(|s| s.width_percent(100.0))
@@ -784,7 +771,6 @@ pub(super) fn build_screen_inspector(
             let edit_shell_btn = widgets::button("Edit")
                 .key("inspector-edit-shell-screen")
                 .variant(widgets::ButtonVariant::Ghost)
-                .size(ControlSize::Small)
                 .build()
                 .label(format!("Edit shell screen {}", shell.name))
                 .on_click_event(move |_| {
@@ -898,7 +884,6 @@ pub(super) fn build_screen_inspector(
             .color(tc.text_secondary)
             .build(),
         select_items(&def_tr_options, &def_tr_sig, &def_tr_open)
-            .size(ControlSize::Small)
             .theme(theme)
             .build()
             .with_style(|s| s.width_percent(100.0)),
@@ -1066,7 +1051,6 @@ pub(super) fn build_multi_selection_inspector(
         let ids = ids_vec.clone();
         widgets::button(btn_label)
             .variant(widgets::ButtonVariant::Secondary)
-            .size(ControlSize::Small)
             .build()
             .with_style(|s| s.flex_grow(1.0).min_width(0.0))
             .on_click_event(move |_| {
@@ -1121,7 +1105,6 @@ pub(super) fn build_multi_selection_inspector(
     let hide_btn = widgets::button(if all_hidden { "Show All" } else { "Hide All" })
         .key("inspector-bulk-hide")
         .variant(widgets::ButtonVariant::Secondary)
-        .size(ControlSize::Small)
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0))
         .on_click_event({
@@ -1144,7 +1127,6 @@ pub(super) fn build_multi_selection_inspector(
     let lock_btn = widgets::button(if all_locked { "Unlock All" } else { "Lock All" })
         .key("inspector-bulk-lock")
         .variant(widgets::ButtonVariant::Secondary)
-        .size(ControlSize::Small)
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0))
         .on_click_event({
@@ -1171,7 +1153,6 @@ pub(super) fn build_multi_selection_inspector(
 
     let clear_styles_btn = widgets::button("Clear Style Overrides")
         .variant(widgets::ButtonVariant::Secondary)
-        .size(ControlSize::Small)
         .disabled(!any_styled)
         .build()
         .with_style(|s| s.width_percent(100.0))
@@ -1196,7 +1177,6 @@ pub(super) fn build_multi_selection_inspector(
 
     let delete_btn = widgets::button("Delete Selected")
         .variant(widgets::ButtonVariant::Danger)
-        .size(ControlSize::Small)
         .disabled(deletable_count == 0)
         .build()
         .with_style(|s| s.width_percent(100.0))

@@ -24,7 +24,7 @@ use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     ButtonVariant, ColorSwatchState, ControlSize, NumberInputState, TextFieldState, ToastHost,
     ToastVariant, TreeNode, button, collapsible, color_swatch, icon_button, number_input,
-    scroll_view, segmented_control_controlled, text_input, toast, tree_view,
+    scroll_view, segmented_control_controlled, text_input, toast, tree_view, with_control_size,
 };
 use lumina_ui::{
     Alignment as OverlayAlignment, Radius, ScrollController, ThemeColorRole, Tooltip, best_ink,
@@ -443,6 +443,10 @@ impl TokenInspectorState {
 
     /// Builds the complete Token Inspector panel for the left sidebar.
     pub fn build(&self) -> View {
+        with_control_size(ControlSize::Small, || self.build_inner())
+    }
+
+    fn build_inner(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
         let caption = theme.text_style(TextTier::Caption);
@@ -461,7 +465,6 @@ impl TokenInspectorState {
         let search_box = text_input(&self.search)
             .key("token-inspector-search")
             .placeholder("Filter tokens\u{2026}")
-            .size(ControlSize::Small)
             .build()
             .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
@@ -479,7 +482,6 @@ impl TokenInspectorState {
                 } else {
                     ButtonVariant::Secondary
                 })
-                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let sig = self.show_batch.clone();
@@ -510,7 +512,6 @@ impl TokenInspectorState {
                 } else {
                     ButtonVariant::Secondary
                 })
-                .size(ControlSize::Small)
                 .build()
                 .label("Add custom design token")
                 .on_click({
@@ -540,7 +541,6 @@ impl TokenInspectorState {
                         button("Theme")
                             .key("token-inspector-open-theme")
                             .variant(ButtonVariant::Ghost)
-                            .size(ControlSize::Small)
                             .build()
                             .on_click(move || cb()),
                     )
@@ -701,7 +701,6 @@ impl TokenInspectorState {
                         button(lbl)
                             .key(key)
                             .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Small)
                             .build()
                             .on_click(move || st.run_batch(op)),
                     )
@@ -740,7 +739,6 @@ impl TokenInspectorState {
                 button(format!("Tokenize Raw Values ({tokenize_count})"))
                     .key("batch-tokenize-raw")
                     .variant(ButtonVariant::Secondary)
-                    .size(ControlSize::Small)
                     .build()
                     .on_click(move || st.run_batch(BatchEditOp::TokenizeRawValues))
                     .with_style(|s| s.width_percent(100.0)),
@@ -878,7 +876,6 @@ impl TokenInspectorState {
         )
         .key("token-add-kind-seg")
         .label("New token category")
-        .size(ControlSize::Small)
         .build();
 
         let placeholder = match kind {
@@ -890,7 +887,6 @@ impl TokenInspectorState {
         let st_submit = self.clone();
         let name_input = text_input(&self.new_token_name)
             .key("token-add-name-input")
-            .size(ControlSize::Small)
             .placeholder(placeholder)
             .on_submit(move |_| st_submit.commit_add_custom_token())
             .build()
@@ -902,7 +898,6 @@ impl TokenInspectorState {
                 .build()
         } else if kind == 3 {
             number_input(&self.new_token_num)
-                .size(ControlSize::Small)
                 .range(0.0, 1.0)
                 .step(0.05)
                 .precision(2)
@@ -910,7 +905,6 @@ impl TokenInspectorState {
                 .with_style(|s| s.width(68.0).flex_shrink(0.0))
         } else {
             number_input(&self.new_token_num)
-                .size(ControlSize::Small)
                 .range(0.0, 256.0)
                 .step(1.0)
                 .precision(0)
@@ -922,7 +916,6 @@ impl TokenInspectorState {
         let add_confirm = button("Add")
             .key("token-add-confirm-btn")
             .variant(ButtonVariant::Primary)
-            .size(ControlSize::Small)
             .build()
             .on_click(move || st_add.commit_add_custom_token());
 
@@ -1625,7 +1618,6 @@ impl TokenInspectorState {
                     edit_row.push(
                         button("Delete")
                             .variant(ButtonVariant::Ghost)
-                            .size(ControlSize::Small)
                             .build()
                             .on_click(move || {
                                 let pole = st_del.active_pole.get_untracked();
@@ -1664,7 +1656,6 @@ impl TokenInspectorState {
                             .trigger(
                                 button(lbl)
                                     .variant(ButtonVariant::Secondary)
-                                    .size(ControlSize::Small)
                                     .build()
                                     .on_click(move || {
                                         st.apply_selected_token_to_selection(&t, target)
@@ -1715,7 +1706,6 @@ impl TokenInspectorState {
                         .build(),
                     number_input(&self.edit_scalar)
                         .key("token-inline-spacing-input")
-                        .size(ControlSize::Small)
                         .range(NON_NEGATIVE.min, 256.0)
                         .step(1.0)
                         .precision(1)
@@ -1753,7 +1743,6 @@ impl TokenInspectorState {
                     edit_row.push(
                         button("Delete")
                             .variant(ButtonVariant::Ghost)
-                            .size(ControlSize::Small)
                             .build()
                             .on_click(move || {
                                 let k = k.clone();
@@ -1799,7 +1788,6 @@ impl TokenInspectorState {
                             .trigger(
                                 button("Set Padding")
                                     .variant(ButtonVariant::Secondary)
-                                    .size(ControlSize::Small)
                                     .build()
                                     .on_click(move || {
                                         st_p.apply_selected_token_to_selection(&t_p, "padding")
@@ -1817,7 +1805,6 @@ impl TokenInspectorState {
                             .trigger(
                                 button("Set Gap")
                                     .variant(ButtonVariant::Secondary)
-                                    .size(ControlSize::Small)
                                     .build()
                                     .on_click(move || {
                                         st_g.apply_selected_token_to_selection(&t_g, "gap")
@@ -1844,7 +1831,6 @@ impl TokenInspectorState {
                         .build(),
                     number_input(&self.edit_scalar)
                         .key("token-inline-radius-input")
-                        .size(ControlSize::Small)
                         .range(NON_NEGATIVE.min, 9999.0)
                         .step(1.0)
                         .precision(1)
@@ -1882,7 +1868,6 @@ impl TokenInspectorState {
                     edit_row.push(
                         button("Delete")
                             .variant(ButtonVariant::Ghost)
-                            .size(ControlSize::Small)
                             .build()
                             .on_click(move || {
                                 let k = k.clone();
@@ -1925,7 +1910,6 @@ impl TokenInspectorState {
                         .trigger(
                             button("Apply Radius to Selection")
                                 .variant(ButtonVariant::Secondary)
-                                .size(ControlSize::Small)
                                 .build()
                                 .on_click(move || {
                                     st_b.apply_selected_token_to_selection(&t_b, "radius")
@@ -1952,7 +1936,6 @@ impl TokenInspectorState {
                                 .build(),
                             number_input(&self.edit_scalar)
                                 .key("token-inline-type-input")
-                                .size(ControlSize::Small)
                                 .range(FONT_SIZE.min, FONT_SIZE.max)
                                 .step(1.0)
                                 .precision(1)
@@ -1998,7 +1981,6 @@ impl TokenInspectorState {
                         };
                         let mut btn = button(format!("Apply \"{}\" to Selection", tok.name))
                             .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Small)
                             .disabled(!selection_has_text_widget)
                             .build()
                             .with_style(|s| s.width_percent(100.0));
@@ -2033,7 +2015,6 @@ impl TokenInspectorState {
                                 .build(),
                             number_input(&self.edit_shadow_blur)
                                 .key("token-inline-shadow-blur")
-                                .size(ControlSize::Small)
                                 .range(0.0, 64.0)
                                 .step(1.0)
                                 .precision(1)
@@ -2065,7 +2046,6 @@ impl TokenInspectorState {
                                 .build(),
                             number_input(&self.edit_shadow_y)
                                 .key("token-inline-shadow-y")
-                                .size(ControlSize::Small)
                                 .range(-32.0, 48.0)
                                 .step(1.0)
                                 .precision(1)
@@ -2108,7 +2088,6 @@ impl TokenInspectorState {
                             .trigger(
                                 button("Apply Shadow to Selection")
                                     .variant(ButtonVariant::Secondary)
-                                    .size(ControlSize::Small)
                                     .build()
                                     .on_click(move || {
                                         st_b.apply_selected_token_to_selection(&t_b, "shadow")
@@ -2133,7 +2112,6 @@ impl TokenInspectorState {
                         .build(),
                     number_input(&self.edit_scalar)
                         .key("token-inline-opacity-input")
-                        .size(ControlSize::Small)
                         .range(UNIT.min, UNIT.max)
                         .step(0.05)
                         .precision(2)
@@ -2160,7 +2138,6 @@ impl TokenInspectorState {
                     edit_row.push(
                         button("Delete")
                             .variant(ButtonVariant::Ghost)
-                            .size(ControlSize::Small)
                             .build()
                             .on_click(move || {
                                 let k = k.clone();
@@ -2203,7 +2180,6 @@ impl TokenInspectorState {
                         .trigger(
                             button("Apply Opacity to Selection")
                                 .variant(ButtonVariant::Secondary)
-                                .size(ControlSize::Small)
                                 .build()
                                 .on_click(move || {
                                     st_b.apply_selected_token_to_selection(&t_b, "opacity")
@@ -2232,7 +2208,6 @@ impl TokenInspectorState {
                         .trigger(
                             button("Edit in Materials")
                                 .variant(ButtonVariant::Secondary)
-                                .size(ControlSize::Small)
                                 .build()
                                 .on_click(move || cb(&name_c)),
                         )
@@ -2254,7 +2229,6 @@ impl TokenInspectorState {
                         .trigger(
                             button("Apply Material")
                                 .variant(ButtonVariant::Primary)
-                                .size(ControlSize::Small)
                                 .build()
                                 .on_click(move || {
                                     st_b.apply_selected_token_to_selection(&t_b, "material")

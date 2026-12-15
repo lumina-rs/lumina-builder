@@ -16,7 +16,9 @@ use lumina::{
 };
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier, ThemeColors, ThemeContext};
-use lumina_ui::widgets::{self, ButtonVariant, ControlSize, icon, icon_button, tabs};
+use lumina_ui::widgets::{
+    self, ButtonVariant, ControlSize, icon, icon_button, tabs, with_control_size,
+};
 use lumina_ui::{Alignment as OverlayAlignment, Popover, Radius, Tooltip, WidgetIcons};
 
 use crate::icons::ToolbarIcons;
@@ -521,6 +523,16 @@ pub fn build_guide_popover_content(
     mode: WorkspaceMode,
     actions: &GuideActions,
 ) -> View {
+    with_control_size(ControlSize::Small, || {
+        build_guide_popover_content_inner(state, mode, actions)
+    })
+}
+
+fn build_guide_popover_content_inner(
+    state: &ViewGuideState,
+    mode: WorkspaceMode,
+    actions: &GuideActions,
+) -> View {
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
     let body = theme.text_style(TextTier::Body);
@@ -763,7 +775,6 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
     ))
     .key("view-guide-shortcuts")
     .variant(ButtonVariant::Ghost)
-    .size(ControlSize::Small)
     .build()
     .on_click(move || {
         shortcuts_state.close();
@@ -779,7 +790,6 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
         .trigger(
             widgets::button("Manual \u{2197}")
                 .variant(ButtonVariant::Ghost)
-                .size(ControlSize::Small)
                 .build()
                 .on_click(move || {
                     docs_state.close();
@@ -804,7 +814,6 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
         widgets::button(format!("Next: {} \u{2192}", next.label()))
             .key("view-guide-next")
             .variant(ButtonVariant::Secondary)
-            .size(ControlSize::Small)
             .build()
             .on_click(move || {
                 next_state.advance_to(next);
@@ -815,7 +824,6 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
         widgets::button("Done")
             .key("view-guide-next")
             .variant(ButtonVariant::Primary)
-            .size(ControlSize::Small)
             .build()
             .on_click(move || done_state.close())
     };

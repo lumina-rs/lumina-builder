@@ -21,7 +21,7 @@ use lumina_ui::overlay::{
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     self, ButtonVariant, ControlSize, MenuEntry, SelectOption, menu, menu_item, menu_separator,
-    scroll_view, select_items, select_option,
+    scroll_view, select_items, select_option, with_control_size,
 };
 use lumina_ui::{Radius, ScrollController, ScrollState};
 
@@ -667,6 +667,19 @@ impl FlowViewState {
         actions: &FlowActions,
         theme: &dyn lumina_ui::theme::Theme,
     ) -> View {
+        with_control_size(ControlSize::Small, || {
+            self.build_top_bar_inner(proj, edges, zoom, actions, theme)
+        })
+    }
+
+    fn build_top_bar_inner(
+        &self,
+        proj: &Project,
+        edges: &[NavEdge],
+        zoom: f32,
+        actions: &FlowActions,
+        theme: &dyn lumina_ui::theme::Theme,
+    ) -> View {
         let tc = theme.colors();
         let small = theme.text_style(TextTier::Caption);
         let broken = edges
@@ -711,7 +724,6 @@ impl FlowViewState {
             spacer().into(),
             widgets::button("-")
                 .variant(ButtonVariant::Ghost)
-                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let st = self.clone();
@@ -723,7 +735,6 @@ impl FlowViewState {
                 .build(),
             widgets::button("+")
                 .variant(ButtonVariant::Ghost)
-                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let st = self.clone();
@@ -731,7 +742,6 @@ impl FlowViewState {
                 }),
             widgets::button("Fit")
                 .variant(ButtonVariant::Ghost)
-                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let st = self.clone();
@@ -739,7 +749,6 @@ impl FlowViewState {
                 }),
             widgets::button("Reset Layout")
                 .variant(ButtonVariant::Ghost)
-                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let st = self.clone();
@@ -747,7 +756,6 @@ impl FlowViewState {
                 }),
             widgets::button("+ Screen")
                 .variant(ButtonVariant::Secondary)
-                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let add = Rc::clone(&actions.add_screen);

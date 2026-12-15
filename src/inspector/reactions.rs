@@ -8,8 +8,8 @@ use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{
-    self, ButtonVariant as UiButtonVariant, ControlSize, SelectOption, alert_dialog, button,
-    confirm_dialog, select_items, select_option, text_input,
+    self, ButtonVariant as UiButtonVariant, SelectOption, alert_dialog, button, confirm_dialog,
+    select_items, select_option, text_input,
 };
 
 use crate::description::{
@@ -67,7 +67,6 @@ pub(super) fn build_event_shortcut_row(
     };
     let mut rec_btn = button(&btn_label)
         .variant(btn_variant)
-        .size(ControlSize::Small)
         .build()
         .key(format!("inspector-shortcut-record-{slot_key}"))
         .on_click({
@@ -978,7 +977,6 @@ pub(super) fn build_project_toast_list(
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
             button("+ Add")
                 .variant(UiButtonVariant::Secondary)
-                .size(ControlSize::Small)
                 .build()
                 .on_click(commit_add_toast),
         ])
@@ -1092,7 +1090,6 @@ pub(super) fn build_project_guard_list(
                         .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
                     button("Add Guard")
                         .variant(UiButtonVariant::Ghost)
-                        .size(ControlSize::Small)
                         .build()
                         .on_click({
                             let doc = doc.clone();
@@ -1154,7 +1151,6 @@ pub(super) fn build_project_guard_list(
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
             button("+ Add")
                 .variant(UiButtonVariant::Secondary)
-                .size(ControlSize::Small)
                 .build()
                 .on_click(commit_add_guard),
         ])
@@ -1227,7 +1223,6 @@ pub(super) fn build_project_shortcut_list(
             } else {
                 UiButtonVariant::Secondary
             })
-            .size(ControlSize::Small)
             .build()
             .on_click({
                 let rec_sig = inspector.recording_shortcut.clone();
@@ -1337,7 +1332,6 @@ pub(super) fn build_project_shortcut_list(
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
                 button("Cancel")
                     .variant(UiButtonVariant::Ghost)
-                    .size(ControlSize::Small)
                     .build()
                     .on_click(move || rec_sig.set(None)),
             ])
@@ -1385,7 +1379,6 @@ pub(super) fn build_project_shortcut_list(
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
             button("Record")
                 .variant(UiButtonVariant::Secondary)
-                .size(ControlSize::Small)
                 .build()
                 .on_click(start_recording_new),
         ])

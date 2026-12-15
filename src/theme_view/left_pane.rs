@@ -6,7 +6,9 @@ use lumina::{
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{StyledText, TextTier, ThemeContext};
-use lumina_ui::widgets::{self, ButtonVariant, ControlSize, color_swatch, scroll_view, text_input};
+use lumina_ui::widgets::{
+    self, ButtonVariant, ControlSize, color_swatch, scroll_view, text_input, with_control_size,
+};
 use lumina_ui::{BUILTIN_THEME_NAMES, best_ink};
 
 use crate::description::{AppearanceMode, Project, ThemeFileFormat};
@@ -21,6 +23,19 @@ impl ThemeViewState {
     // ── Left Pane: Active Theme & Built-in Bases ────────────────────────────
 
     pub(super) fn build_left_pane(
+        &self,
+        project: &Project,
+        doc: &ThemeDocument,
+        is_custom: bool,
+        is_paired: bool,
+        active_pole: ThemePole,
+    ) -> View {
+        with_control_size(ControlSize::Small, || {
+            self.build_left_pane_inner(project, doc, is_custom, is_paired, active_pole)
+        })
+    }
+
+    fn build_left_pane_inner(
         &self,
         project: &Project,
         doc: &ThemeDocument,
@@ -45,7 +60,6 @@ impl ThemeViewState {
                 spacer().into(),
                 widgets::button("Import\u{2026}")
                     .variant(ButtonVariant::Secondary)
-                    .size(ControlSize::Small)
                     .build()
                     .on_click(move || st.import_file()),
             ]
@@ -534,7 +548,6 @@ impl ThemeViewState {
         };
         let add_pal_row = hstack([
             text_input(&self.controls.new_palette_name)
-                .size(ControlSize::Small)
                 .placeholder("brand_gold")
                 .on_submit({
                     let add = add_palette_entry.clone();
@@ -547,7 +560,6 @@ impl ThemeViewState {
                 .build(),
             widgets::button("+")
                 .variant(ButtonVariant::Secondary)
-                .size(ControlSize::Small)
                 .build()
                 .on_click(add_palette_entry),
         ])

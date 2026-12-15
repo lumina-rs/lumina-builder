@@ -9,7 +9,7 @@ use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{
-    self, ButtonVariant as UiButtonVariant, ControlSize, SelectOption, disclosure_group_controlled,
+    self, ButtonVariant as UiButtonVariant, SelectOption, disclosure_group_controlled,
     select_items, select_option,
 };
 
@@ -110,7 +110,6 @@ pub(super) fn slider_row(
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
     let ni = widgets::number_input(&num)
-        .size(ControlSize::Small)
         .range(bounds.min, bounds.max)
         .step(if precision == 0 {
             1.0
@@ -226,14 +225,12 @@ pub(super) fn dimension_editor(
     let has_numeric_value = matches!(mode_idx, 2 | 3);
 
     let mode_select = select_items(&options, &mode_sig, &open_sig)
-        .size(ControlSize::Small)
         .theme(theme)
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
     let row = if has_numeric_value {
         let ni = widgets::number_input(&val_num)
-            .size(ControlSize::Small)
             .range(NUMBER.min, NUMBER.max)
             .step(1.0)
             .on_change({
@@ -292,7 +289,6 @@ fn token_select_row(
         .borrow_mut()
         .open_signal(&format!("__tok_open_{cache_key}__"));
     select_items(&options, &sig, &open)
-        .size(ControlSize::Small)
         .theme(theme)
         .build()
         .with_style(|s| s.width_percent(100.0))
@@ -477,7 +473,6 @@ pub(super) fn edges_editor(
                 .borrow_mut()
                 .number_state(&format!("__edges_{label_text}_{i}__"), val);
             let ni = widgets::number_input(&num)
-                .size(ControlSize::Small)
                 .range(NUMBER.min, NUMBER.max)
                 .step(1.0)
                 .on_change({
@@ -555,7 +550,6 @@ pub(super) fn edges_editor(
             .borrow_mut()
             .number_state(&format!("__edges_{label_text}_uniform__"), top);
         let ni = widgets::number_input(&num)
-            .size(ControlSize::Small)
             .range(NUMBER.min, NUMBER.max)
             .step(1.0)
             .on_change({
@@ -644,7 +638,6 @@ pub(super) fn color_editor(
     if value.is_some() {
         let clear = widgets::button("Clear")
             .variant(lumina_ui::widgets::ButtonVariant::Ghost)
-            .size(ControlSize::Small)
             .theme(theme)
             .build()
             .on_click_event({
@@ -769,7 +762,6 @@ pub(super) fn inline_contrast_badge(
             widgets::button(btn_label)
                 .key("inspector-contrast-fix")
                 .variant(lumina_ui::widgets::ButtonVariant::Ghost)
-                .size(ControlSize::Small)
                 .theme(theme)
                 .build()
                 .on_click_event(move |_| {
@@ -844,7 +836,6 @@ pub(super) fn border_editor(
     )
     .key("style-border-mode-bar")
     .label("Border mode")
-    .size(ControlSize::Small)
     .theme(theme)
     .build();
 
@@ -864,7 +855,6 @@ pub(super) fn border_editor(
             widgets::button("Clear")
                 .key("style-border-clear")
                 .variant(UiButtonVariant::Ghost)
-                .size(ControlSize::Small)
                 .theme(theme)
                 .build()
                 .on_click_event(move |_| {
@@ -902,7 +892,6 @@ pub(super) fn border_editor(
                 .number_state(&format!("__style_border_w_{i}__"), widths[i]);
             let ni = widgets::number_input(&num_state)
                 .key(format!("style-border-{side_slug}-w"))
-                .size(ControlSize::Small)
                 .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
                 .step(0.5)
                 .precision(1)
@@ -1040,7 +1029,6 @@ pub(super) fn style_select_editor(
         .build();
 
     let sel = select_items(&options, &sig, &open)
-        .size(ControlSize::Small)
         .theme(theme)
         .build()
         .with_style(|s| s.width_percent(100.0));
@@ -1640,7 +1628,6 @@ pub(super) fn build_style_editors(
                 } else {
                     widgets::ButtonVariant::Ghost
                 })
-                .size(ControlSize::Small)
                 .build()
                 .on_click_event({
                     let doc = doc.clone();
@@ -1882,7 +1869,6 @@ pub(super) fn build_style_editors(
                         .build()
                         .with_style(|s| s.width_percent(100.0)),
                     widgets::number_input(&fs_num)
-                        .size(ControlSize::Small)
                         .range(FONT_SIZE.min, FONT_SIZE.max)
                         .precision(1)
                         .step(1.0)

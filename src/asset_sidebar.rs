@@ -19,6 +19,7 @@ use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     ButtonVariant, ControlSize, TextFieldState, ToastHost, ToastVariant, TreeNode, button,
     dialog_shell, draggable, icon, panel, scroll_view, text_input, toast, tree_view,
+    with_control_size,
 };
 use lumina_ui::{Radius, ScrollController};
 
@@ -200,6 +201,10 @@ impl AssetSidebarState {
 
     /// Builds the Project Asset Sidebar panel view.
     pub fn build(&self) -> View {
+        with_control_size(ControlSize::Small, || self.build_inner())
+    }
+
+    fn build_inner(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
         let body = theme.text_style(TextTier::Body);
@@ -247,7 +252,6 @@ impl AssetSidebarState {
             action_row_children.push(
                 button("+ Image")
                     .variant(ButtonVariant::Secondary)
-                    .size(ControlSize::Small)
                     .build()
                     .on_click(move || {
                         let mut cfg = lumina::FileDialogConfig::new()
@@ -292,7 +296,6 @@ impl AssetSidebarState {
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
                 button("Re-link\u{2026}")
                     .variant(ButtonVariant::Secondary)
-                    .size(ControlSize::Small)
                     .build()
                     .on_click(move || {
                         if let Some(ref entry) = first_broken {
@@ -532,7 +535,6 @@ impl AssetSidebarState {
                             row_parts.push(
                                 button("Fix")
                                     .variant(ButtonVariant::Secondary)
-                                    .size(ControlSize::Small)
                                     .build()
                                     .on_click_event(move |_| {
                                         st_r.open_relink(src_r.clone(), uc);

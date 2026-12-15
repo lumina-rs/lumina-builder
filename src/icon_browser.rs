@@ -17,9 +17,9 @@ use lumina_ui::Radius;
 use lumina_ui::layout::{divider, hstack, label, vstack};
 use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
-use lumina_ui::widgets::ControlSize;
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::widgets::{ButtonVariant, button};
+use lumina_ui::widgets::{ControlSize, with_control_size};
 use lumina_ui::widgets::{
     ListItem, ListState, TextFieldState, ToastHost, ToastVariant, draggable, icon_button,
     list_view, panel, select, text_input, toast,
@@ -218,6 +218,10 @@ impl IconBrowserState {
 
     /// Builds the Icon Browser panel view.
     pub fn build(&self) -> View {
+        with_control_size(ControlSize::Small, || self.build_inner())
+    }
+
+    fn build_inner(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
         let body = theme.text_style(TextTier::Body);
@@ -247,7 +251,6 @@ impl IconBrowserState {
 
         // ── Set filter dropdown + Folder button on one compact row ──────
         let set_picker = select(&option_refs, &self.set_index, &self.set_open)
-            .size(ControlSize::Small)
             .build()
             .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
@@ -259,7 +262,6 @@ impl IconBrowserState {
             top_row_children.push(
                 button("+ Folder")
                     .variant(ButtonVariant::Secondary)
-                    .size(ControlSize::Small)
                     .build()
                     .on_click(move || st.add_svg_folder()),
             );
@@ -274,7 +276,6 @@ impl IconBrowserState {
         let search_text = self.search.get();
         let search_input = text_input(&self.search)
             .key("icon-browser-search")
-            .size(ControlSize::Small)
             .placeholder("Search icons\u{2026}")
             .consume_vertical_arrows(false)
             .build()

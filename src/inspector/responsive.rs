@@ -10,7 +10,7 @@ use lumina::{
 use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier};
-use lumina_ui::widgets::{self, ControlSize, SelectOption, select_items, select_option};
+use lumina_ui::widgets::{self, SelectOption, select_items, select_option};
 
 use crate::description::{
     Artboard, DEFAULT_ARTBOARD_GAP, DEFAULT_DRAWER_SIZE, DrawerEdgeKind, Project,
@@ -69,7 +69,6 @@ pub(super) fn build_artboards_manager_section(
             .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
             widgets::button("Dup")
                 .variant(widgets::ButtonVariant::Ghost)
-                .size(ControlSize::Small)
                 .build()
                 .on_click_event({
                     let doc = doc.clone();
@@ -168,7 +167,6 @@ pub(super) fn build_artboards_manager_section(
                     ab_name.to_ascii_lowercase()
                 ))
                 .variant(widgets::ButtonVariant::Secondary)
-                .size(ControlSize::Small)
                 .build()
                 .on_click_event({
                     let doc = doc.clone();
@@ -228,7 +226,6 @@ pub(super) fn build_artboards_manager_section(
             layout_row.push(
                 widgets::button("Auto-Arrange")
                     .variant(widgets::ButtonVariant::Ghost)
-                    .size(ControlSize::Small)
                     .build()
                     .on_click_event({
                         let doc = doc.clone();
@@ -350,7 +347,6 @@ pub(super) fn build_breakpoints_section(
         items.push(
             widgets::button("Reset to Defaults (600 / 1024)")
                 .variant(widgets::ButtonVariant::Ghost)
-                .size(ControlSize::Small)
                 .build()
                 .on_click_event({
                     let doc = doc.clone();
@@ -525,7 +521,6 @@ pub(super) fn build_responsive_scope_controls(
                     widgets::button("Clear")
                         .key("inspector-bp-clear-override")
                         .variant(widgets::ButtonVariant::Ghost)
-                        .size(ControlSize::Small)
                         .build()
                         .on_click_event(move |_| {
                             doc_c.update_node(&id, move |n| n.clear_responsive_override(class));
@@ -553,7 +548,6 @@ pub(super) fn build_responsive_scope_controls(
         })
         .key("inspector-bp-scope")
         .label("Responsive breakpoint scope")
-        .size(ControlSize::Small)
         .full_width(true)
         .theme(theme)
         .build();
@@ -615,7 +609,6 @@ pub(super) fn build_responsive_scope_controls(
             )
             .key("inspector-bp-vis")
             .label("Responsive visibility override")
-            .size(ControlSize::Small)
             .theme(theme)
             .build();
             body.push(
@@ -661,7 +654,6 @@ pub(super) fn build_responsive_scope_controls(
                 )
                 .key("inspector-bp-dir")
                 .label("Responsive direction override")
-                .size(ControlSize::Small)
                 .theme(theme)
                 .build();
                 body.push(
@@ -692,7 +684,6 @@ pub(super) fn build_responsive_scope_controls(
                         .build(),
                     spacer().into(),
                     widgets::number_input(&gap_num)
-                        .size(ControlSize::Small)
                         .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
                         .step(2.0)
                         .on_change({

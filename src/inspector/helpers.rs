@@ -8,8 +8,8 @@ use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{
-    self, ButtonVariant as UiButtonVariant, ControlSize, SelectOption, button, select_items,
-    select_option, text_input,
+    self, ButtonVariant as UiButtonVariant, SelectOption, button, select_items, select_option,
+    text_input,
 };
 
 use crate::description::{ColorValue, TableColumnDef, Widget};
@@ -90,7 +90,6 @@ pub(super) fn icon_preview_row(
         row_children.push(
             button("Icons")
                 .variant(UiButtonVariant::Secondary)
-                .size(ControlSize::Small)
                 .theme(theme)
                 .build()
                 .on_click(move || cb()),
@@ -157,7 +156,6 @@ pub(super) fn item_icons_editor(
         header_children.push(
             button("Browse")
                 .variant(UiButtonVariant::Ghost)
-                .size(ControlSize::Small)
                 .theme(theme)
                 .build()
                 .on_click(move || cb()),
@@ -772,7 +770,6 @@ pub(super) fn text_editor(
         .color(tc.text_secondary)
         .build();
     let input = text_input(&state)
-        .size(ControlSize::Small)
         .on_change({
             let doc = doc.clone();
             let id = node_id.to_string();
@@ -849,7 +846,6 @@ pub(super) fn number_editor_with_precision(
         .color(tc.text_secondary)
         .build();
     let input = widgets::number_input(&state)
-        .size(ControlSize::Small)
         .range(bounds.min, bounds.max)
         .precision(precision)
         .step(step)
@@ -893,7 +889,6 @@ pub(super) fn enum_editor(
         .color(tc.text_secondary)
         .build();
     let sel = widgets::select(options, &sig, &open)
-        .size(ControlSize::Small)
         .on_change({
             let doc = doc.clone();
             let id = node_id.to_string();
@@ -953,7 +948,6 @@ pub(super) fn name_editor(
         .color(tc.text_secondary)
         .build();
     let input = text_input(&state)
-        .size(ControlSize::Small)
         .placeholder("(unnamed)")
         .on_change({
             let doc = doc.clone();

@@ -18,6 +18,7 @@ use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{
     self, ButtonVariant as UiButtonVariant, ColorSwatchState, ControlSize, NumberInputState,
     TextFieldState, ToastHost, button, confirm_dialog, disclosure_group, panel, scroll_view,
+    with_control_size,
 };
 use lumina_ui::{PresentExt, Radius, ScrollController, ScrollState};
 
@@ -668,6 +669,10 @@ impl InspectorState {
 
     /// Builds the inspector panel view.
     pub fn build(&self) -> View {
+        with_control_size(ControlSize::Small, || self.build_inner())
+    }
+
+    fn build_inner(&self) -> View {
         #[cfg(feature = "profiler")]
         let build_start = Instant::now();
 
@@ -894,7 +899,6 @@ impl InspectorState {
                     spacer().into(),
                     button("Default")
                         .variant(UiButtonVariant::Ghost)
-                        .size(ControlSize::Small)
                         .theme(&*theme)
                         .build()
                         .on_click(move || insp.select_node_state(&enc_owner_id, None)),

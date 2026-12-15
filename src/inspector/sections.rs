@@ -11,8 +11,8 @@ use lumina::{
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{
-    self, ButtonVariant as UiButtonVariant, ControlSize, SelectOption, button, select_items,
-    select_option, text_input,
+    self, ButtonVariant as UiButtonVariant, SelectOption, button, select_items, select_option,
+    text_input,
 };
 use lumina_ui::{Radius, Tooltip};
 
@@ -215,7 +215,6 @@ pub(super) fn build_repeater_editors(
         let mut btn_row = vec![
             button("Apply JSON")
                 .variant(UiButtonVariant::Secondary)
-                .size(ControlSize::Small)
                 .theme(theme)
                 .build()
                 .on_click({
@@ -261,7 +260,6 @@ pub(super) fn build_repeater_editors(
             btn_row.push(
                 button("Clear")
                     .variant(UiButtonVariant::Ghost)
-                    .size(ControlSize::Small)
                     .theme(theme)
                     .build()
                     .on_click({
@@ -389,7 +387,6 @@ pub(super) fn build_tooltip_editors(
         sc_header_items.push(
             button(format!("Use {hint_sc}"))
                 .variant(UiButtonVariant::Ghost)
-                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let doc = doc.clone();
@@ -503,7 +500,6 @@ pub(super) fn build_tooltip_editors(
                     spacer().into(),
                     button("Clear")
                         .variant(UiButtonVariant::Ghost)
-                        .size(ControlSize::Small)
                         .build()
                         .on_click({
                             let doc = doc.clone();
@@ -614,7 +610,6 @@ pub(super) fn build_accessibility_editors(
                 .color(tc.text_secondary)
                 .build(),
             text_input(&label_state)
-                .size(ControlSize::Small)
                 .placeholder("Override screen reader name\u{2026}")
                 .on_change({
                     let doc = doc.clone();
@@ -668,9 +663,7 @@ pub(super) fn build_accessibility_editors(
                 .typography(body)
                 .color(tc.text_secondary)
                 .build(),
-            select_items(&role_options, &role_sig, &role_open)
-                .size(ControlSize::Small)
-                .build(),
+            select_items(&role_options, &role_sig, &role_open).build(),
         ])
         .gap(Space::Xs)
         .build(),
@@ -686,7 +679,6 @@ pub(super) fn build_accessibility_editors(
                 .color(tc.text_secondary)
                 .build(),
             text_input(&desc_state)
-                .size(ControlSize::Small)
                 .placeholder("Extra context announced after role\u{2026}")
                 .on_change({
                     let doc = doc.clone();
@@ -825,7 +817,6 @@ pub(super) fn build_validation_editors(
             .collect();
 
         let type_select = select_items(&type_opts, &type_sig, &type_open)
-            .size(ControlSize::Small)
             .theme(theme)
             .build()
             .with_style(|s| s.flex_grow(1.0).min_width(0.0));
@@ -1122,7 +1113,6 @@ pub(super) fn build_validation_editors(
     items.push(
         button("+ Add Rule")
             .variant(UiButtonVariant::Secondary)
-            .size(ControlSize::Small)
             .build()
             .with_style(|s| s.width_percent(100.0))
             .on_click({
@@ -1351,7 +1341,6 @@ pub(super) fn build_states_editors(
                 hstack(vec![
                     button("Save")
                         .variant(UiButtonVariant::Primary)
-                        .size(ControlSize::Small)
                         .theme(theme)
                         .build()
                         .on_click(move || {
@@ -1366,7 +1355,6 @@ pub(super) fn build_states_editors(
                         }),
                     button("Cancel")
                         .variant(UiButtonVariant::Ghost)
-                        .size(ControlSize::Small)
                         .theme(theme)
                         .build()
                         .on_click(move || {
@@ -1452,7 +1440,6 @@ pub(super) fn build_states_editors(
 
         let rename_btn = button("Rename")
             .variant(UiButtonVariant::Ghost)
-            .size(ControlSize::Small)
             .theme(theme)
             .build()
             .key(format!("inspector-state-rename-{state_name}"))
@@ -1561,7 +1548,6 @@ pub(super) fn build_states_editors(
             hstack(vec![
                 button("Add")
                     .variant(UiButtonVariant::Primary)
-                    .size(ControlSize::Small)
                     .theme(theme)
                     .build()
                     .key("inspector-confirm-add-state-btn")
@@ -1578,7 +1564,6 @@ pub(super) fn build_states_editors(
                     }),
                 button("Cancel")
                     .variant(UiButtonVariant::Ghost)
-                    .size(ControlSize::Small)
                     .theme(theme)
                     .build()
                     .on_click(move || {
@@ -1601,7 +1586,6 @@ pub(super) fn build_states_editors(
         items.push(
             button("+ Add State")
                 .variant(UiButtonVariant::Secondary)
-                .size(ControlSize::Small)
                 .theme(theme)
                 .build()
                 .key("inspector-add-state-btn")

@@ -18,7 +18,7 @@ use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::{Space, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     ButtonVariant, ControlSize, ScrollController, ToastHost, ToastVariant, button, scroll_view,
-    toast,
+    toast, with_control_size,
 };
 use lumina_ui::{ActionRegistry, Radius, StyledText};
 
@@ -179,6 +179,10 @@ impl LintPanelState {
 
     /// Builds the collapsible Design Lint panel UI.
     pub fn build(&self) -> View {
+        with_control_size(ControlSize::Small, || self.build_inner())
+    }
+
+    fn build_inner(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
         let heading = theme.text_style(TextTier::Subheading);
@@ -510,7 +514,6 @@ impl LintPanelState {
             button("\u{00D7}")
                 .key("lint-panel-close")
                 .variant(ButtonVariant::Ghost)
-                .size(ControlSize::Small)
                 .theme(&*theme)
                 .build()
                 .label("Close Design Lint panel")
@@ -591,7 +594,6 @@ impl LintPanelState {
                 empty_items.push(
                     button("Clear Filters")
                         .variant(ButtonVariant::Ghost)
-                        .size(ControlSize::Small)
                         .theme(&*theme)
                         .build()
                         .on_click_event(move |_| {
@@ -732,7 +734,6 @@ impl LintPanelState {
             actions.push(
                 button("Show me")
                     .variant(ButtonVariant::Ghost)
-                    .size(ControlSize::Small)
                     .theme(theme)
                     .build()
                     .on_click_event(move |_| {
@@ -754,7 +755,6 @@ impl LintPanelState {
             actions.push(
                 button(fix_label)
                     .variant(ButtonVariant::Secondary)
-                    .size(ControlSize::Small)
                     .theme(theme)
                     .build()
                     .on_click_event(move |_| {
@@ -785,7 +785,6 @@ impl LintPanelState {
             actions.push(
                 button(btn_lbl)
                     .variant(ButtonVariant::Ghost)
-                    .size(ControlSize::Small)
                     .theme(theme)
                     .build()
                     .on_click_event(move |_| {

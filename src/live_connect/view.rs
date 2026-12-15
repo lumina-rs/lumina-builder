@@ -19,7 +19,7 @@ use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     self, ButtonVariant, ControlSize, ScrollAxis, TreeNode, panel, scroll_view, split_view,
-    text_input, tree_view,
+    text_input, tree_view, with_control_size,
 };
 use lumina_ui::{Radius, component};
 
@@ -39,6 +39,10 @@ const WIREFRAME_PADDING: f32 = 24.0;
 impl LiveConnectState {
     /// Builds the 3-pane Live Connect workspace body.
     pub fn build_workspace_view(&self) -> View {
+        with_control_size(ControlSize::Small, || self.build_workspace_view_inner())
+    }
+
+    fn build_workspace_view_inner(&self) -> View {
         let left_pane = component("live_tree_pane", {
             let state = self.clone();
             move || build_live_tree_pane(&state)
@@ -128,7 +132,6 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
 
     let disconnect_btn = widgets::button("Disconnect")
         .variant(ButtonVariant::Ghost)
-        .size(ControlSize::Small)
         .build()
         .on_click({
             let state = state.clone();
@@ -428,7 +431,6 @@ fn build_live_wireframe_pane(state: &LiveConnectState) -> View {
 
     let refresh_btn = widgets::button("Refresh")
         .variant(ButtonVariant::Ghost)
-        .size(ControlSize::Small)
         .build()
         .on_click({
             let state = state.clone();
@@ -463,7 +465,6 @@ fn build_live_wireframe_pane(state: &LiveConnectState) -> View {
         header_items.push(
             widgets::button("Clear")
                 .variant(ButtonVariant::Ghost)
-                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let state = state.clone();
@@ -781,7 +782,6 @@ fn build_live_inspector_pane(state: &LiveConnectState) -> View {
         header_items.push(
             widgets::button("Clear")
                 .variant(ButtonVariant::Ghost)
-                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let state = state.clone();

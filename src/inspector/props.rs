@@ -10,7 +10,7 @@ use lumina::{
 };
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier};
-use lumina_ui::widgets::{self, ButtonVariant as UiButtonVariant, ControlSize, button, text_input};
+use lumina_ui::widgets::{self, ButtonVariant as UiButtonVariant, button, text_input};
 use lumina_ui::{Radius, Tooltip};
 
 use crate::description::{BadgeVariant, ButtonVariant, ImageFit, RepeaterBinding, Widget};
@@ -71,7 +71,6 @@ fn bindable_prop(
         let (bound_bg, bound_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
         let unbind_btn = button("\u{1F517} Bound")
             .variant(UiButtonVariant::Ghost)
-            .size(ControlSize::Small)
             .theme(theme)
             .build()
             .with_style(move |s| {
@@ -183,7 +182,6 @@ fn bindable_prop(
     let default_expr = format!("{item_var}.{prop_key}");
     let bind_btn = button("\u{1F517}")
         .variant(UiButtonVariant::Ghost)
-        .size(ControlSize::Small)
         .theme(theme)
         .build()
         .with_style(|s| s.flex_shrink(0.0))
@@ -894,7 +892,6 @@ pub(super) fn build_property_editors(
                     button(browse_label)
                         .key("inspector-image-browse")
                         .variant(UiButtonVariant::Secondary)
-                        .size(ControlSize::Small)
                         .theme(theme)
                         .build()
                         .on_click(move || {
@@ -975,7 +972,6 @@ pub(super) fn build_property_editors(
                 action_btns.push(
                     button("Clear")
                         .variant(UiButtonVariant::Ghost)
-                        .size(ControlSize::Small)
                         .theme(theme)
                         .build()
                         .on_click(move || {

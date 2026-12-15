@@ -40,7 +40,7 @@ use lumina_ui::widgets::{
     self, ButtonVariant, ColorSwatchState, ControlSize, HandleVisibility, MenuEntry,
     NumberInputState, ScrollController, TextFieldState, ToastHost, ToastVariant, color_swatch,
     disclosure_group, menu, menu_item, menu_separator, number_input, rotatable, scroll_view,
-    select, slider, split_view, toast, toggle, xy_pad,
+    select, slider, split_view, toast, toggle, with_control_size, xy_pad,
 };
 
 use crate::description::{
@@ -900,6 +900,10 @@ impl MaterialsViewState {
 
     /// Builds the 3-pane Materials workspace view (Browser | Stage | Controls).
     pub fn build(&self) -> View {
+        with_control_size(ControlSize::Small, || self.build_inner())
+    }
+
+    fn build_inner(&self) -> View {
         let project = self.project.get();
         let (title, cfg, preset_opt, is_named) = self.resolve_active(&project);
         self.controls.sync_from(&cfg);
@@ -1063,7 +1067,6 @@ impl MaterialsViewState {
         // Header row with "+ New" button — starts from a clean blank Material::new()
         let new_btn = widgets::button("+ New")
             .variant(ButtonVariant::Secondary)
-            .size(ControlSize::Small)
             .build()
             .on_click({
                 let st = self.clone();
@@ -1399,7 +1402,6 @@ impl MaterialsViewState {
             &self.backdrop_idx,
             &self.backdrop_open,
         )
-        .size(ControlSize::Small)
         .on_change({
             let st = self.clone();
             move |idx, _| {
@@ -1416,7 +1418,6 @@ impl MaterialsViewState {
         })
         .key("materials-card-shape")
         .variant(ButtonVariant::Secondary)
-        .size(ControlSize::Small)
         .build()
         .on_click({
             let shape = self.card_shape.clone();
@@ -1430,7 +1431,6 @@ impl MaterialsViewState {
 
         let reset_btn = widgets::button("Reset Card")
             .variant(ButtonVariant::Ghost)
-            .size(ControlSize::Small)
             .build()
             .on_click({
                 let st = self.clone();
@@ -1449,7 +1449,6 @@ impl MaterialsViewState {
         {
             let img_btn = widgets::button("Image\u{2026}")
                 .variant(ButtonVariant::Secondary)
-                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let st = self.clone();
@@ -1632,7 +1631,6 @@ impl MaterialsViewState {
         // Header: material title + "Copy Rust" button (+ "Save to Project" for presets)
         let copy_btn = widgets::button("Copy Rust")
             .variant(ButtonVariant::Primary)
-            .size(ControlSize::Small)
             .build()
             .on_click({
                 let st = self.clone();
@@ -1661,7 +1659,6 @@ impl MaterialsViewState {
         if let Some(preset) = preset_opt {
             let fork_btn = widgets::button("Save to Project")
                 .variant(ButtonVariant::Secondary)
-                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let st = self.clone();
@@ -2371,7 +2368,6 @@ impl MaterialsViewState {
             widgets::button(label_text)
                 .key(key)
                 .variant(variant)
-                .size(ControlSize::Small)
                 .build()
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0))
                 .on_click(move || st.set_border_mode(to_per_edge))
@@ -2776,9 +2772,9 @@ impl MaterialsViewState {
 
 fn build_stage_backdrop(mode: &StageBackdrop, project: &Project, active_screen: usize) -> View {
     match mode {
-        StageBackdrop::CurrentScreen => {
+        StageBackdrop::CurrentScreen => with_control_size(ControlSize::Regular, || {
             crate::canvas::render_screen_backdrop(project, active_screen)
-        }
+        }),
         StageBackdrop::ColorShapes => build_color_shapes_backdrop(),
         StageBackdrop::TextDocument => build_text_document_backdrop(),
         StageBackdrop::Checkerboard => build_checkerboard_backdrop(),

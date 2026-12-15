@@ -18,7 +18,7 @@ use lumina_ui::theme::{Space, StyledText, TextTier, Theme, ThemeContext};
 use lumina_ui::widgets::{
     self, ButtonVariant as UiButtonVariant, ControlSize, NumberInputState, SelectOption,
     TextFieldState, ToastHost, alert_dialog, confirm_dialog, scroll_view, select_items,
-    select_option, shortcut_overlay,
+    select_option, shortcut_overlay, with_control_size,
 };
 use lumina_ui::{
     FieldRule, NavPath, NavTransition, NavigationStack, PresentExt, Radius, ScrollController,
@@ -956,242 +956,236 @@ impl PreviewState {
             .collect::<Vec<_>>()
             .join(" \u{203A} ");
 
-        let mut hud_items: Vec<View> = vec![
-            widgets::button("\u{2190} Back")
-                .variant(UiButtonVariant::Secondary)
-                .size(ControlSize::Small)
-                .disabled(!can_pop)
-                .build()
-                .on_click({
-                    let nav = self.nav.clone();
-                    move || {
-                        nav.back();
-                    }
-                }),
-            label(if trail.is_empty() {
-                "Preview".to_string()
-            } else {
-                trail
-            })
-            .typography(studio.text_style(TextTier::Body))
-            .color(stc.text)
-            .weight(FontWeight::SemiBold)
-            .truncate()
-            .build()
-            .with_style(|s| s.flex_shrink(1.0).min_width(0.0)),
-            label(format!(
-                "{}\u{00D7}{} \u{00B7} {} \u{00B7} Default: {}",
-                artboard_w.round() as i32,
-                artboard_h.round() as i32,
-                proj.breakpoints.classify(artboard_w).label(),
-                proj.default_transition.short_label(),
-            ))
-            .typography(studio.text_style(TextTier::Caption))
-            .color(stc.text_secondary)
-            .build()
-            .with_style(|s| s.flex_shrink(0.0)),
-            spacer().into(),
-        ];
-
-        // Adaptive Light/Dark appearance toggle in Preview HUD
-        if proj.is_adaptive() {
-            let dm = self.dark_mode.clone();
-            hud_items.push(
-                widgets::segmented_control_controlled(
-                    &["Light", "Dark"],
-                    Some(usize::from(dark)),
-                    move |idx| dm.set(idx == 1),
-                )
-                .key("preview-appearance-pole")
-                .label("Preview appearance")
-                .size(ControlSize::Small)
-                .theme(&*studio)
-                .build(),
-            );
-        }
-
-        // Live responsive viewport preset buttons + orientation flip (§1.10)
-        {
-            let mut vp_btns: Vec<View> = QUICK_SCREEN_PRESETS
-                .iter()
-                .map(|preset| {
-                    let pw = preset.width;
-                    let ph = preset.height;
-                    let active = (artboard_w - pw).abs() < 1.0 && (artboard_h - ph).abs() < 1.0;
-                    let vp_sig = self.viewport_size.clone();
-                    widgets::button(preset.name)
-                        .key(format!("preview-vp-{}", preset.name.to_ascii_lowercase()))
-                        .variant(if active {
-                            UiButtonVariant::Secondary
-                        } else {
-                            UiButtonVariant::Ghost
-                        })
-                        .size(ControlSize::Small)
-                        .build()
-                        .on_click(move || vp_sig.set((pw, ph)))
-                })
-                .collect();
-            let vp_flip = self.viewport_size.clone();
-            let next_orient = if artboard_w > artboard_h {
-                "Portrait"
-            } else {
-                "Landscape"
-            };
-            let flip_tip = format!(
-                "Rotate to {next_orient} ({}\u{00D7}{})",
-                artboard_h.round() as i32,
-                artboard_w.round() as i32
-            );
-            vp_btns.push(
-                widgets::icon_button(
-                    crate::icons::ROTATE_ORIENTATION_ICON,
-                    format!("Rotate viewport to {next_orient}"),
-                )
-                .tooltip(flip_tip)
-                .size(15.0)
-                .build()
-                .key("preview-vp-flip")
-                .on_click(move || {
-                    let (w, h) = vp_flip.get_untracked();
-                    vp_flip.set((h, w));
-                }),
-            );
-            hud_items.push(
-                hstack(vp_btns)
-                    .gap(Space::Px(2.0))
-                    .align(AlignItems::Center)
-                    .build(),
-            );
-            // Visual separator between viewport controls and preview session actions.
-            hud_items.push(
-                View::new().style(
-                    Style::new()
-                        .width(1.0)
-                        .height(18.0)
-                        .background(stc.border)
-                        .flex_shrink(0.0),
-                ),
-            );
-        }
-
         let active_node_states = self.node_states.get();
-        let active_overlays_for_val = self.overlay_stack.get();
-        let validation_target_idx = active_overlays_for_val
-            .last()
-            .map(|ov| ov.screen_idx)
-            .unwrap_or(current_idx);
-        let current_has_validation = proj
-            .screens
-            .get(validation_target_idx)
-            .is_some_and(|s| subtree_has_validation(&s.root, &active_node_states));
-
-        if current_has_validation {
-            hud_items.push(
-                widgets::button("Validate Form")
+        let hud_items: Vec<View> = with_control_size(ControlSize::Small, || {
+            let mut hud_items: Vec<View> = vec![
+                widgets::button("\u{2190} Back")
                     .variant(UiButtonVariant::Secondary)
-                    .size(ControlSize::Small)
+                    .disabled(!can_pop)
                     .build()
                     .on_click({
-                        let st = self.clone();
+                        let nav = self.nav.clone();
                         move || {
-                            let (ok, errors) = st.validate_current_screen();
-                            if ok {
-                                st.toasts.show(
-                                    widgets::toast("All fields are valid")
-                                        .variant(widgets::ToastVariant::Success),
-                                    std::time::Duration::from_secs(3),
-                                );
+                            nav.back();
+                        }
+                    }),
+                label(if trail.is_empty() {
+                    "Preview".to_string()
+                } else {
+                    trail
+                })
+                .typography(studio.text_style(TextTier::Body))
+                .color(stc.text)
+                .weight(FontWeight::SemiBold)
+                .truncate()
+                .build()
+                .with_style(|s| s.flex_shrink(1.0).min_width(0.0)),
+                label(format!(
+                    "{}\u{00D7}{} \u{00B7} {} \u{00B7} Default: {}",
+                    artboard_w.round() as i32,
+                    artboard_h.round() as i32,
+                    proj.breakpoints.classify(artboard_w).label(),
+                    proj.default_transition.short_label(),
+                ))
+                .typography(studio.text_style(TextTier::Caption))
+                .color(stc.text_secondary)
+                .build()
+                .with_style(|s| s.flex_shrink(0.0)),
+                spacer().into(),
+            ];
+
+            // Adaptive Light/Dark appearance toggle in Preview HUD
+            if proj.is_adaptive() {
+                let dm = self.dark_mode.clone();
+                hud_items.push(
+                    widgets::segmented_control_controlled(
+                        &["Light", "Dark"],
+                        Some(usize::from(dark)),
+                        move |idx| dm.set(idx == 1),
+                    )
+                    .key("preview-appearance-pole")
+                    .label("Preview appearance")
+                    .theme(&*studio)
+                    .build(),
+                );
+            }
+
+            // Live responsive viewport preset buttons + orientation flip (§1.10)
+            {
+                let mut vp_btns: Vec<View> = QUICK_SCREEN_PRESETS
+                    .iter()
+                    .map(|preset| {
+                        let pw = preset.width;
+                        let ph = preset.height;
+                        let active = (artboard_w - pw).abs() < 1.0 && (artboard_h - ph).abs() < 1.0;
+                        let vp_sig = self.viewport_size.clone();
+                        widgets::button(preset.name)
+                            .key(format!("preview-vp-{}", preset.name.to_ascii_lowercase()))
+                            .variant(if active {
+                                UiButtonVariant::Secondary
                             } else {
-                                st.toasts.show(
-                                    widgets::toast(format!(
-                                        "{errors} validation error{} found",
-                                        if errors == 1 { "" } else { "s" }
-                                    ))
-                                    .variant(widgets::ToastVariant::Error),
-                                    std::time::Duration::from_secs(3),
-                                );
-                            }
-                        }
-                    }),
-            );
-        }
-
-        if !proj.keyboard_shortcuts.is_empty() {
-            let count = proj.keyboard_shortcuts.len();
-            hud_items.push(
-                widgets::button(format!("Shortcuts ({count})"))
-                    .variant(UiButtonVariant::Secondary)
-                    .size(ControlSize::Small)
+                                UiButtonVariant::Ghost
+                            })
+                            .build()
+                            .on_click(move || vp_sig.set((pw, ph)))
+                    })
+                    .collect();
+                let vp_flip = self.viewport_size.clone();
+                let next_orient = if artboard_w > artboard_h {
+                    "Portrait"
+                } else {
+                    "Landscape"
+                };
+                let flip_tip = format!(
+                    "Rotate to {next_orient} ({}\u{00D7}{})",
+                    artboard_h.round() as i32,
+                    artboard_w.round() as i32
+                );
+                vp_btns.push(
+                    widgets::icon_button(
+                        crate::icons::ROTATE_ORIENTATION_ICON,
+                        format!("Rotate viewport to {next_orient}"),
+                    )
+                    .tooltip(flip_tip)
+                    .size(15.0)
                     .build()
-                    .key("preview-shortcuts-btn")
-                    .on_click({
-                        let vis = self.shortcut_overlay_visible.clone();
-                        move || {
-                            vis.set(!vis.get_untracked());
-                        }
+                    .key("preview-vp-flip")
+                    .on_click(move || {
+                        let (w, h) = vp_flip.get_untracked();
+                        vp_flip.set((h, w));
                     }),
-            );
-        }
+                );
+                hud_items.push(
+                    hstack(vp_btns)
+                        .gap(Space::Px(2.0))
+                        .align(AlignItems::Center)
+                        .build(),
+                );
+                // Visual separator between viewport controls and preview session actions.
+                hud_items.push(
+                    View::new().style(
+                        Style::new()
+                            .width(1.0)
+                            .height(18.0)
+                            .background(stc.border)
+                            .flex_shrink(0.0),
+                    ),
+                );
+            }
 
-        if self.edge_replay.borrow().is_some() {
+            let active_overlays_for_val = self.overlay_stack.get();
+            let validation_target_idx = active_overlays_for_val
+                .last()
+                .map(|ov| ov.screen_idx)
+                .unwrap_or(current_idx);
+            let current_has_validation = proj
+                .screens
+                .get(validation_target_idx)
+                .is_some_and(|s| subtree_has_validation(&s.root, &active_node_states));
+
+            if current_has_validation {
+                hud_items.push(
+                    widgets::button("Validate Form")
+                        .variant(UiButtonVariant::Secondary)
+                        .build()
+                        .on_click({
+                            let st = self.clone();
+                            move || {
+                                let (ok, errors) = st.validate_current_screen();
+                                if ok {
+                                    st.toasts.show(
+                                        widgets::toast("All fields are valid")
+                                            .variant(widgets::ToastVariant::Success),
+                                        std::time::Duration::from_secs(3),
+                                    );
+                                } else {
+                                    st.toasts.show(
+                                        widgets::toast(format!(
+                                            "{errors} validation error{} found",
+                                            if errors == 1 { "" } else { "s" }
+                                        ))
+                                        .variant(widgets::ToastVariant::Error),
+                                        std::time::Duration::from_secs(3),
+                                    );
+                                }
+                            }
+                        }),
+                );
+            }
+
+            if !proj.keyboard_shortcuts.is_empty() {
+                let count = proj.keyboard_shortcuts.len();
+                hud_items.push(
+                    widgets::button(format!("Shortcuts ({count})"))
+                        .variant(UiButtonVariant::Secondary)
+                        .build()
+                        .key("preview-shortcuts-btn")
+                        .on_click({
+                            let vis = self.shortcut_overlay_visible.clone();
+                            move || {
+                                vis.set(!vis.get_untracked());
+                            }
+                        }),
+                );
+            }
+
+            if self.edge_replay.borrow().is_some() {
+                hud_items.push(
+                    widgets::button("\u{21BB} Replay Transition")
+                        .variant(UiButtonVariant::Secondary)
+                        .build()
+                        .on_click({
+                            let st = self.clone();
+                            move || st.replay_edge()
+                        }),
+                );
+            }
+
+            // Accessibility Simulation toggle button in Preview HUD (§4.3)
+            {
+                let sim_bar_open = self.sim_bar_open.get();
+                let sim_any = sim.is_any_active();
+                let btn_label = if sim_any {
+                    format!("A11y \u{00B7} {}", sim.active_summary())
+                } else {
+                    "A11y".to_string()
+                };
+                let open_sig = self.sim_bar_open.clone();
+                hud_items.push(
+                    widgets::button(btn_label)
+                        .key("preview-a11y-sim-btn")
+                        .variant(if sim_any || sim_bar_open {
+                            UiButtonVariant::Primary
+                        } else {
+                            UiButtonVariant::Secondary
+                        })
+                        .build()
+                        .on_click(move || {
+                            open_sig.set(!open_sig.get_untracked());
+                        }),
+                );
+            }
+
             hud_items.push(
-                widgets::button("\u{21BB} Replay Transition")
-                    .variant(UiButtonVariant::Secondary)
-                    .size(ControlSize::Small)
+                widgets::button("Restart")
+                    .variant(UiButtonVariant::Ghost)
                     .build()
                     .on_click({
                         let st = self.clone();
-                        move || st.replay_edge()
+                        move || st.restart()
                     }),
             );
-        }
-
-        // Accessibility Simulation toggle button in Preview HUD (§4.3)
-        {
-            let sim_bar_open = self.sim_bar_open.get();
-            let sim_any = sim.is_any_active();
-            let btn_label = if sim_any {
-                format!("A11y \u{00B7} {}", sim.active_summary())
-            } else {
-                "A11y".to_string()
-            };
-            let open_sig = self.sim_bar_open.clone();
             hud_items.push(
-                widgets::button(btn_label)
-                    .key("preview-a11y-sim-btn")
-                    .variant(if sim_any || sim_bar_open {
-                        UiButtonVariant::Primary
-                    } else {
-                        UiButtonVariant::Secondary
-                    })
-                    .size(ControlSize::Small)
+                widgets::button("Exit Preview")
+                    .variant(UiButtonVariant::Secondary)
                     .build()
-                    .on_click(move || {
-                        open_sig.set(!open_sig.get_untracked());
+                    .on_click({
+                        let st = self.clone();
+                        move || st.close()
                     }),
             );
-        }
-
-        hud_items.push(
-            widgets::button("Restart")
-                .variant(UiButtonVariant::Ghost)
-                .size(ControlSize::Small)
-                .build()
-                .on_click({
-                    let st = self.clone();
-                    move || st.restart()
-                }),
-        );
-        hud_items.push(
-            widgets::button("Exit Preview")
-                .variant(UiButtonVariant::Secondary)
-                .size(ControlSize::Small)
-                .build()
-                .on_click({
-                    let st = self.clone();
-                    move || st.close()
-                }),
-        );
+            hud_items
+        });
 
         let hud = View::new()
             .key("preview-hud")
@@ -1539,6 +1533,16 @@ impl PreviewState {
     /// Preview HUD (§4.3: Screen Reader, Reduced Motion, High Contrast, 200%
     /// Large Text, and Color Vision Deficiency simulation).
     fn build_simulation_toolbar(&self, sim: AccessibilitySimulation, studio: &dyn Theme) -> View {
+        with_control_size(ControlSize::Small, || {
+            self.build_simulation_toolbar_inner(sim, studio)
+        })
+    }
+
+    fn build_simulation_toolbar_inner(
+        &self,
+        sim: AccessibilitySimulation,
+        studio: &dyn Theme,
+    ) -> View {
         let stc = studio.colors();
         let caption = studio.text_style(TextTier::Caption);
         let (chip_active_bg, chip_active_fg) =
@@ -1696,7 +1700,6 @@ impl PreviewState {
             })
             .key("preview-sim-cvd")
             .label("Color vision simulation")
-            .size(ControlSize::Small)
             .theme(studio)
             .build(),
             spacer().into(),
@@ -1707,7 +1710,6 @@ impl PreviewState {
                 widgets::button("Reset")
                     .key("preview-sim-reset")
                     .variant(UiButtonVariant::Ghost)
-                    .size(ControlSize::Small)
                     .build()
                     .on_click(move || {
                         st_reset.set_simulation(AccessibilitySimulation::default());
@@ -3644,6 +3646,17 @@ impl PreviewState {
         active_states: &BTreeMap<String, String>,
         studio: &dyn Theme,
     ) -> Option<View> {
+        with_control_size(ControlSize::Small, || {
+            self.build_preview_state_bar_inner(root, active_states, studio)
+        })
+    }
+
+    fn build_preview_state_bar_inner(
+        &self,
+        root: &WidgetNode,
+        active_states: &BTreeMap<String, String>,
+        studio: &dyn Theme,
+    ) -> Option<View> {
         let mut stateful = Vec::new();
         collect_visible_stateful_nodes(root, active_states, &mut stateful);
         if stateful.is_empty() {
@@ -3749,7 +3762,6 @@ impl PreviewState {
                 bar_items.push(
                     widgets::button(format!("{owner_label}: {current_label} \u{25B8}"))
                         .variant(UiButtonVariant::Secondary)
-                        .size(ControlSize::Small)
                         .build()
                         .key(format!("preview-cycle-state-{owner_id}"))
                         .on_click(move || st.cycle_node_state(&oid)),
@@ -3764,7 +3776,6 @@ impl PreviewState {
                 .trigger(
                     widgets::button("Cycle")
                         .variant(UiButtonVariant::Ghost)
-                        .size(ControlSize::Small)
                         .build()
                         .key("preview-cycle-states-btn")
                         .on_click(move || {

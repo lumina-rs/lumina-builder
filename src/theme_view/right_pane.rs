@@ -12,6 +12,7 @@ use lumina_ui::theme::{StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     self, BadgeVariant, ButtonVariant, ControlSize, IconSource, NumberInputState, badge,
     collapsible, color_swatch, disclosure_group, icon, scroll_view, tabs, text_input,
+    with_control_size,
 };
 use lumina_ui::{MotionProfile, Oklch, ThemeColorRole, ThemeConfig, ThemePolarity, contrast_ratio};
 
@@ -32,6 +33,20 @@ impl ThemeViewState {
     // ── Right Pane: Contrast Header + Provenance + DNA / Tokens / Widgets ───
 
     pub(super) fn build_right_pane(
+        &self,
+        project: &Project,
+        doc: &ThemeDocument,
+        resolved: &ThemeConfig,
+        audit: &ContrastAudit,
+        is_adaptive: bool,
+        active_pole: ThemePole,
+    ) -> View {
+        with_control_size(ControlSize::Small, || {
+            self.build_right_pane_inner(project, doc, resolved, audit, is_adaptive, active_pole)
+        })
+    }
+
+    fn build_right_pane_inner(
         &self,
         project: &Project,
         doc: &ThemeDocument,
@@ -71,7 +86,6 @@ impl ThemeViewState {
         let copy_btn = widgets::button(copy_label)
             .key("theme-copy-source")
             .variant(ButtonVariant::Primary)
-            .size(ControlSize::Small)
             .build()
             .on_click({
                 let st = self.clone();
@@ -83,7 +97,6 @@ impl ThemeViewState {
             copy_btn,
             widgets::button("Export\u{2026}")
                 .variant(ButtonVariant::Secondary)
-                .size(ControlSize::Small)
                 .build()
                 .on_click({
                     let st = self.clone();
@@ -173,7 +186,6 @@ impl ThemeViewState {
                 hstack([
                     widgets::button("Edit Token")
                         .variant(ButtonVariant::Secondary)
-                        .size(ControlSize::Small)
                         .build()
                         .on_click(move || {
                             tab_tok.set(1);
@@ -181,7 +193,6 @@ impl ThemeViewState {
                         }),
                     widgets::button(format!("Override {}", widget.label()))
                         .variant(ButtonVariant::Secondary)
-                        .size(ControlSize::Small)
                         .build()
                         .on_click(move || {
                             sel_w.set(widget);
@@ -449,7 +460,6 @@ impl ThemeViewState {
             let st = self.clone();
             widgets::button(lbl)
                 .variant(ButtonVariant::Secondary)
-                .size(ControlSize::Small)
                 .build()
                 .on_click(move || {
                     st.edit_doc(|doc, res| {
@@ -899,7 +909,6 @@ impl ThemeViewState {
             let st = self.clone();
             widgets::button(lbl)
                 .variant(ButtonVariant::Secondary)
-                .size(ControlSize::Small)
                 .build()
                 .on_click(move || {
                     st.edit_doc(|doc, _| {
