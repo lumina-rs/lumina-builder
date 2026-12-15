@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{BadgeVariant, ButtonVariant, ColorValue, ImageFit, is_false};
+use super::{BadgeVariant, ButtonVariant, ColorValue, ImageFit, TextTier, is_false};
 
 // =============================================================================
 // Widget Enum (27 types)
@@ -319,39 +319,527 @@ fn default_slider_max() -> f32 {
     100.0
 }
 
+/// Natural keyboard focus interaction model of a [`Widget`] in `lumina-ui`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WidgetFocusKind {
+    /// Standard single Tab stop (`Button`, `TextInput`, `Checkbox`, `Toggle`, etc.).
+    Control,
+    /// Composite widget navigating internal items horizontally (`Tabs`, `MenuBar`, `Breadcrumb`).
+    CompositeHorizontal,
+    /// Composite widget navigating internal items vertically (`Table`, `TreeView`, `ListView`, `Menu`, `RadioGroup`).
+    CompositeVertical,
+}
+
+/// How a widget's text foreground and backing surface are paired for contrast auditing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WidgetTextContrastModel {
+    Button(ButtonVariant),
+    Badge(BadgeVariant),
+    Chip { selected: bool },
+    InputWell,
+    SurfaceText,
+    None,
+}
+
 impl Widget {
     /// Returns `true` if this widget type can contain children.
     pub fn is_container(&self) -> bool {
-        matches!(
-            self,
+        match self {
             Widget::VStack { .. }
-                | Widget::HStack { .. }
-                | Widget::ZStack
-                | Widget::ScrollView
-                | Widget::SplitView { .. }
-                | Widget::Panel { .. }
-                | Widget::Toolbar
-                | Widget::StatusBar
-        )
-        // Custom widgets are not containers by default
+            | Widget::HStack { .. }
+            | Widget::ZStack
+            | Widget::ScrollView
+            | Widget::SplitView { .. }
+            | Widget::Panel { .. }
+            | Widget::Toolbar
+            | Widget::StatusBar => true,
+            Widget::Spacer { .. }
+            | Widget::Divider { .. }
+            | Widget::RouteOutlet
+            | Widget::Button { .. }
+            | Widget::Checkbox { .. }
+            | Widget::Toggle { .. }
+            | Widget::RadioGroup { .. }
+            | Widget::Slider { .. }
+            | Widget::TextInput { .. }
+            | Widget::TextArea { .. }
+            | Widget::NumberInput { .. }
+            | Widget::ColorPicker
+            | Widget::Select { .. }
+            | Widget::Label { .. }
+            | Widget::Image { .. }
+            | Widget::Icon { .. }
+            | Widget::Tabs { .. }
+            | Widget::ProgressBar { .. }
+            | Widget::Badge { .. }
+            | Widget::Chip { .. }
+            | Widget::Table { .. }
+            | Widget::TreeView { .. }
+            | Widget::ListView { .. }
+            | Widget::Breadcrumb { .. }
+            | Widget::MenuBar { .. }
+            | Widget::Spinner { .. }
+            | Widget::RichLabel { .. }
+            | Widget::IconButton { .. }
+            | Widget::Menu { .. }
+            | Widget::Custom { .. } => false,
+        }
     }
 
     /// Returns true if this widget is a form input that supports validation
     /// rules (§1.21): `TextInput`, `TextArea`, `NumberInput`, or `Select`.
     pub fn supports_validation(&self) -> bool {
-        matches!(
-            self,
+        match self {
             Widget::TextInput { .. }
-                | Widget::TextArea { .. }
-                | Widget::NumberInput { .. }
-                | Widget::Select { .. }
-        )
+            | Widget::TextArea { .. }
+            | Widget::NumberInput { .. }
+            | Widget::Select { .. } => true,
+            Widget::VStack { .. }
+            | Widget::HStack { .. }
+            | Widget::ZStack
+            | Widget::Spacer { .. }
+            | Widget::Divider { .. }
+            | Widget::RouteOutlet
+            | Widget::ScrollView
+            | Widget::SplitView { .. }
+            | Widget::Panel { .. }
+            | Widget::Button { .. }
+            | Widget::Checkbox { .. }
+            | Widget::Toggle { .. }
+            | Widget::RadioGroup { .. }
+            | Widget::Slider { .. }
+            | Widget::ColorPicker
+            | Widget::Label { .. }
+            | Widget::Image { .. }
+            | Widget::Icon { .. }
+            | Widget::Tabs { .. }
+            | Widget::ProgressBar { .. }
+            | Widget::Badge { .. }
+            | Widget::Chip { .. }
+            | Widget::Table { .. }
+            | Widget::TreeView { .. }
+            | Widget::ListView { .. }
+            | Widget::Breadcrumb { .. }
+            | Widget::MenuBar { .. }
+            | Widget::Spinner { .. }
+            | Widget::RichLabel { .. }
+            | Widget::IconButton { .. }
+            | Widget::Menu { .. }
+            | Widget::Toolbar
+            | Widget::StatusBar
+            | Widget::Custom { .. } => false,
+        }
     }
 
     /// Returns `true` if this widget can display an inline keyboard shortcut
     /// hint when bound to an event with a project shortcut (§1.19).
     pub fn supports_shortcut_hint(&self) -> bool {
-        matches!(self, Widget::Button { .. } | Widget::Menu { .. })
+        match self {
+            Widget::Button { .. } | Widget::Menu { .. } => true,
+            Widget::VStack { .. }
+            | Widget::HStack { .. }
+            | Widget::ZStack
+            | Widget::Spacer { .. }
+            | Widget::Divider { .. }
+            | Widget::RouteOutlet
+            | Widget::ScrollView
+            | Widget::SplitView { .. }
+            | Widget::Panel { .. }
+            | Widget::Checkbox { .. }
+            | Widget::Toggle { .. }
+            | Widget::RadioGroup { .. }
+            | Widget::Slider { .. }
+            | Widget::TextInput { .. }
+            | Widget::TextArea { .. }
+            | Widget::NumberInput { .. }
+            | Widget::ColorPicker
+            | Widget::Select { .. }
+            | Widget::Label { .. }
+            | Widget::Image { .. }
+            | Widget::Icon { .. }
+            | Widget::Tabs { .. }
+            | Widget::ProgressBar { .. }
+            | Widget::Badge { .. }
+            | Widget::Chip { .. }
+            | Widget::Table { .. }
+            | Widget::TreeView { .. }
+            | Widget::ListView { .. }
+            | Widget::Breadcrumb { .. }
+            | Widget::MenuBar { .. }
+            | Widget::Spinner { .. }
+            | Widget::RichLabel { .. }
+            | Widget::IconButton { .. }
+            | Widget::Toolbar
+            | Widget::StatusBar
+            | Widget::Custom { .. } => false,
+        }
+    }
+
+    /// Returns `true` if this widget renders text that responds to Text style overrides.
+    pub fn uses_text(&self) -> bool {
+        match self {
+            Widget::Button { .. }
+            | Widget::Checkbox { .. }
+            | Widget::Toggle { .. }
+            | Widget::RadioGroup { .. }
+            | Widget::TextInput { .. }
+            | Widget::TextArea { .. }
+            | Widget::NumberInput { .. }
+            | Widget::Select { .. }
+            | Widget::Label { .. }
+            | Widget::Tabs { .. }
+            | Widget::Badge { .. }
+            | Widget::Chip { .. }
+            | Widget::Table { .. }
+            | Widget::TreeView { .. }
+            | Widget::ListView { .. }
+            | Widget::Breadcrumb { .. }
+            | Widget::MenuBar { .. }
+            | Widget::Spinner { .. }
+            | Widget::RichLabel { .. }
+            | Widget::IconButton { .. }
+            | Widget::Menu { .. }
+            | Widget::Custom { .. } => true,
+            Widget::VStack { .. }
+            | Widget::HStack { .. }
+            | Widget::ZStack
+            | Widget::Spacer { .. }
+            | Widget::Divider { .. }
+            | Widget::RouteOutlet
+            | Widget::ScrollView
+            | Widget::SplitView { .. }
+            | Widget::Panel { .. }
+            | Widget::Image { .. }
+            | Widget::Icon { .. }
+            | Widget::ColorPicker
+            | Widget::ProgressBar { .. }
+            | Widget::Slider { .. }
+            | Widget::Toolbar
+            | Widget::StatusBar => false,
+        }
+    }
+
+    /// Returns `true` when this widget intrinsically stretches to `width: 100%`
+    /// unless overridden by an explicit `NodeStyle::width`.
+    pub fn fills_width_by_default(&self) -> bool {
+        match self {
+            Widget::Divider { vertical, .. } => !*vertical,
+            Widget::ProgressBar { .. }
+            | Widget::Slider { .. }
+            | Widget::Table { .. }
+            | Widget::ColorPicker
+            | Widget::ScrollView
+            | Widget::SplitView { .. }
+            | Widget::Toolbar
+            | Widget::StatusBar => true,
+            Widget::VStack { .. }
+            | Widget::HStack { .. }
+            | Widget::ZStack
+            | Widget::Spacer { .. }
+            | Widget::RouteOutlet
+            | Widget::Panel { .. }
+            | Widget::Button { .. }
+            | Widget::Checkbox { .. }
+            | Widget::Toggle { .. }
+            | Widget::RadioGroup { .. }
+            | Widget::TextInput { .. }
+            | Widget::TextArea { .. }
+            | Widget::NumberInput { .. }
+            | Widget::Select { .. }
+            | Widget::Label { .. }
+            | Widget::Image { .. }
+            | Widget::Icon { .. }
+            | Widget::Tabs { .. }
+            | Widget::Badge { .. }
+            | Widget::Chip { .. }
+            | Widget::TreeView { .. }
+            | Widget::ListView { .. }
+            | Widget::Breadcrumb { .. }
+            | Widget::MenuBar { .. }
+            | Widget::Spinner { .. }
+            | Widget::RichLabel { .. }
+            | Widget::IconButton { .. }
+            | Widget::Menu { .. }
+            | Widget::Custom { .. } => false,
+        }
+    }
+
+    /// Returns `true` for standalone interactive controls checked for minimum
+    /// pointer/touch target sizing.
+    pub fn is_interactive_control(&self) -> bool {
+        match self {
+            Widget::Button { .. }
+            | Widget::IconButton { .. }
+            | Widget::Checkbox { .. }
+            | Widget::Toggle { .. }
+            | Widget::RadioGroup { .. }
+            | Widget::Slider { .. }
+            | Widget::TextInput { .. }
+            | Widget::TextArea { .. }
+            | Widget::NumberInput { .. }
+            | Widget::ColorPicker
+            | Widget::Select { .. }
+            | Widget::Chip { .. } => true,
+            Widget::VStack { .. }
+            | Widget::HStack { .. }
+            | Widget::ZStack
+            | Widget::Spacer { .. }
+            | Widget::Divider { .. }
+            | Widget::RouteOutlet
+            | Widget::ScrollView
+            | Widget::SplitView { .. }
+            | Widget::Panel { .. }
+            | Widget::Label { .. }
+            | Widget::Image { .. }
+            | Widget::Icon { .. }
+            | Widget::Tabs { .. }
+            | Widget::ProgressBar { .. }
+            | Widget::Badge { .. }
+            | Widget::Table { .. }
+            | Widget::TreeView { .. }
+            | Widget::ListView { .. }
+            | Widget::Breadcrumb { .. }
+            | Widget::MenuBar { .. }
+            | Widget::Spinner { .. }
+            | Widget::RichLabel { .. }
+            | Widget::Menu { .. }
+            | Widget::Toolbar
+            | Widget::StatusBar
+            | Widget::Custom { .. } => false,
+        }
+    }
+
+    /// Natural keyboard focus kind in `lumina-ui` before explicit accessibility opt-ins.
+    pub fn natural_focus_kind(&self) -> Option<WidgetFocusKind> {
+        match self {
+            Widget::Button { .. }
+            | Widget::IconButton { .. }
+            | Widget::Checkbox { .. }
+            | Widget::Toggle { .. }
+            | Widget::Slider { .. }
+            | Widget::TextInput { .. }
+            | Widget::TextArea { .. }
+            | Widget::NumberInput { .. }
+            | Widget::Select { .. }
+            | Widget::Chip { .. }
+            | Widget::ColorPicker => Some(WidgetFocusKind::Control),
+
+            Widget::Tabs { labels, .. } | Widget::MenuBar { labels } => {
+                (!labels.is_empty()).then_some(WidgetFocusKind::CompositeHorizontal)
+            }
+            // The final breadcrumb segment is a static label; only preceding segments are links.
+            Widget::Breadcrumb { segments, .. } => {
+                (segments.len() > 1).then_some(WidgetFocusKind::CompositeHorizontal)
+            }
+
+            Widget::RadioGroup { options, .. } => {
+                (!options.is_empty()).then_some(WidgetFocusKind::CompositeVertical)
+            }
+            Widget::Table { .. } => Some(WidgetFocusKind::CompositeVertical),
+            Widget::TreeView { items, .. }
+            | Widget::ListView { items }
+            | Widget::Menu { items, .. } => {
+                (!items.is_empty()).then_some(WidgetFocusKind::CompositeVertical)
+            }
+
+            Widget::VStack { .. }
+            | Widget::HStack { .. }
+            | Widget::ZStack
+            | Widget::Spacer { .. }
+            | Widget::Divider { .. }
+            | Widget::RouteOutlet
+            | Widget::ScrollView
+            | Widget::SplitView { .. }
+            | Widget::Panel { .. }
+            | Widget::Toolbar
+            | Widget::StatusBar
+            | Widget::Label { .. }
+            | Widget::RichLabel { .. }
+            | Widget::Image { .. }
+            | Widget::Icon { .. }
+            | Widget::ProgressBar { .. }
+            | Widget::Badge { .. }
+            | Widget::Spinner { .. }
+            | Widget::Custom { .. } => None,
+        }
+    }
+
+    /// Default spoken accessibility role name when no explicit `accessibility.role` is set.
+    pub fn default_a11y_role(&self, text_tier: Option<TextTier>) -> &'static str {
+        match self {
+            Widget::Button { .. } | Widget::IconButton { .. } | Widget::Chip { .. } => "button",
+            Widget::Checkbox { .. } => "checkbox",
+            Widget::Toggle { .. } => "switch",
+            Widget::RadioGroup { .. } => "radio group",
+            Widget::Slider { .. } => "slider",
+            Widget::TextInput { .. } => "text field",
+            Widget::TextArea { .. } => "multiline text field",
+            Widget::NumberInput { .. } => "spin button",
+            Widget::Select { .. } => "combo box",
+            Widget::ColorPicker => "color well",
+            Widget::Label { .. } | Widget::RichLabel { .. } => match text_tier {
+                Some(TextTier::Title) => "heading level 1",
+                Some(TextTier::Heading) => "heading level 2",
+                Some(TextTier::Subheading) => "heading level 3",
+                _ => "static text",
+            },
+            Widget::Image { .. } | Widget::Icon { .. } => "image",
+            Widget::Tabs { .. } => "tab list",
+            Widget::ProgressBar { .. } => "progress bar",
+            Widget::Badge { .. } | Widget::Spinner { .. } | Widget::StatusBar => "status",
+            Widget::Table { .. } => "table",
+            Widget::TreeView { .. } => "tree",
+            Widget::ListView { .. } => "list",
+            Widget::Breadcrumb { .. } => "navigation",
+            Widget::MenuBar { .. } => "menu bar",
+            Widget::Menu { .. } => "menu",
+            Widget::Toolbar => "toolbar",
+            Widget::ScrollView => "scroll view",
+            Widget::Panel { .. } => "group",
+            Widget::VStack { .. }
+            | Widget::HStack { .. }
+            | Widget::ZStack
+            | Widget::SplitView { .. } => "container",
+            Widget::Divider { .. } => "separator",
+            Widget::Spacer { .. } => "spacer",
+            Widget::RouteOutlet => "route outlet",
+            Widget::Custom { .. } => "custom widget",
+        }
+    }
+
+    /// Returns `true` when this widget intrinsically requires an accessible name.
+    pub fn requires_a11y_label(&self) -> bool {
+        match self {
+            Widget::Button { .. }
+            | Widget::IconButton { .. }
+            | Widget::Checkbox { .. }
+            | Widget::Toggle { .. }
+            | Widget::Slider { .. }
+            | Widget::TextInput { .. }
+            | Widget::TextArea { .. }
+            | Widget::NumberInput { .. }
+            | Widget::Select { .. }
+            | Widget::ColorPicker
+            | Widget::Image { .. }
+            | Widget::Chip { .. } => true,
+            Widget::RadioGroup { .. }
+            | Widget::Label { .. }
+            | Widget::RichLabel { .. }
+            | Widget::Icon { .. }
+            | Widget::Tabs { .. }
+            | Widget::ProgressBar { .. }
+            | Widget::Badge { .. }
+            | Widget::Table { .. }
+            | Widget::TreeView { .. }
+            | Widget::ListView { .. }
+            | Widget::Breadcrumb { .. }
+            | Widget::MenuBar { .. }
+            | Widget::Menu { .. }
+            | Widget::Spinner { .. }
+            | Widget::Toolbar
+            | Widget::StatusBar
+            | Widget::ScrollView
+            | Widget::Panel { .. }
+            | Widget::VStack { .. }
+            | Widget::HStack { .. }
+            | Widget::ZStack
+            | Widget::SplitView { .. }
+            | Widget::Divider { .. }
+            | Widget::Spacer { .. }
+            | Widget::RouteOutlet
+            | Widget::Custom { .. } => false,
+        }
+    }
+
+    /// Estimated baseline control height (px) used by validation-error clipping checks.
+    pub fn validation_control_height(&self) -> f32 {
+        match self {
+            Widget::TextArea { rows, .. } => (rows.unwrap_or(3) as f32) * 20.0 + 16.0,
+            Widget::TextInput { .. }
+            | Widget::NumberInput { .. }
+            | Widget::Select { .. }
+            | Widget::VStack { .. }
+            | Widget::HStack { .. }
+            | Widget::ZStack
+            | Widget::Spacer { .. }
+            | Widget::Divider { .. }
+            | Widget::RouteOutlet
+            | Widget::ScrollView
+            | Widget::SplitView { .. }
+            | Widget::Panel { .. }
+            | Widget::Button { .. }
+            | Widget::Checkbox { .. }
+            | Widget::Toggle { .. }
+            | Widget::RadioGroup { .. }
+            | Widget::Slider { .. }
+            | Widget::ColorPicker
+            | Widget::Label { .. }
+            | Widget::Image { .. }
+            | Widget::Icon { .. }
+            | Widget::Tabs { .. }
+            | Widget::ProgressBar { .. }
+            | Widget::Badge { .. }
+            | Widget::Chip { .. }
+            | Widget::Table { .. }
+            | Widget::TreeView { .. }
+            | Widget::ListView { .. }
+            | Widget::Breadcrumb { .. }
+            | Widget::MenuBar { .. }
+            | Widget::Spinner { .. }
+            | Widget::RichLabel { .. }
+            | Widget::IconButton { .. }
+            | Widget::Menu { .. }
+            | Widget::Toolbar
+            | Widget::StatusBar
+            | Widget::Custom { .. } => 34.0,
+        }
+    }
+
+    /// Categorizes how this widget's text foreground and backing surface are
+    /// resolved for contrast linting.
+    pub fn text_contrast_model(&self) -> WidgetTextContrastModel {
+        match self {
+            Widget::Button { variant, .. } => WidgetTextContrastModel::Button(*variant),
+            Widget::Badge { variant, .. } => WidgetTextContrastModel::Badge(*variant),
+            Widget::Chip { selected, .. } => WidgetTextContrastModel::Chip {
+                selected: *selected,
+            },
+            Widget::TextInput { .. }
+            | Widget::TextArea { .. }
+            | Widget::NumberInput { .. }
+            | Widget::Select { .. } => WidgetTextContrastModel::InputWell,
+            Widget::Label { .. }
+            | Widget::RichLabel { .. }
+            | Widget::Checkbox { .. }
+            | Widget::Toggle { .. }
+            | Widget::RadioGroup { .. }
+            | Widget::Tabs { .. }
+            | Widget::Breadcrumb { .. }
+            | Widget::MenuBar { .. }
+            | Widget::Menu { .. }
+            | Widget::Table { .. }
+            | Widget::TreeView { .. }
+            | Widget::ListView { .. }
+            | Widget::ProgressBar { .. }
+            | Widget::Spinner { .. } => WidgetTextContrastModel::SurfaceText,
+            Widget::VStack { .. }
+            | Widget::HStack { .. }
+            | Widget::ZStack
+            | Widget::Spacer { .. }
+            | Widget::Divider { .. }
+            | Widget::RouteOutlet
+            | Widget::ScrollView
+            | Widget::SplitView { .. }
+            | Widget::Panel { .. }
+            | Widget::Slider { .. }
+            | Widget::ColorPicker
+            | Widget::Image { .. }
+            | Widget::Icon { .. }
+            | Widget::IconButton { .. }
+            | Widget::Toolbar
+            | Widget::StatusBar
+            | Widget::Custom { .. } => WidgetTextContrastModel::None,
+        }
     }
 
     /// Creates a default widget instance for the given type name.

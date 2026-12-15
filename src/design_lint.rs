@@ -2321,10 +2321,7 @@ fn check_form_validation(
         }
     } else {
         // 2. Error text clipping check (§1.21): input needs ~18px beneath it for the error caption.
-        let control_h = match &node.widget {
-            Widget::TextArea { rows, .. } => (rows.unwrap_or(3) as f32) * 20.0 + 16.0,
-            _ => 34.0,
-        };
+        let control_h = node.widget.validation_control_height();
         let needed_with_error = control_h + 18.0;
         if let Some(Dimension::Px(h)) = node.style.height
             && h < needed_with_error
@@ -2732,8 +2729,8 @@ fn resolve_widget_text_pair(
         .and_then(|cv| lint_resolve_color(cv, cfg));
     let has_explicit_fg = explicit_fg.is_some();
 
-    let (raw_fg, bg) = match &node.widget {
-        Widget::Button { variant, .. } => {
+    let (raw_fg, bg) = match node.widget.text_contrast_model() {
+        crate::description::WidgetTextContrastModel::Button(variant) => {
             let default_bg = match variant {
                 ButtonVariant::Primary => cfg.button.primary_background.unwrap_or(c.primary),
                 ButtonVariant::Secondary => cfg.button.secondary_background.unwrap_or(c.surface),
@@ -2754,7 +2751,7 @@ fn resolve_widget_text_pair(
             };
             (explicit_fg.unwrap_or(default_fg), bg)
         }
-        Widget::Badge { variant, .. } => {
+        crate::description::WidgetTextContrastModel::Badge(variant) => {
             let tint = match variant {
                 BadgeVariant::Default => c.surface,
                 BadgeVariant::Success => c.success.with_alpha(0.18),
@@ -2781,21 +2778,18 @@ fn resolve_widget_text_pair(
             }
             (explicit_fg.unwrap_or(default_fg), bg)
         }
-        Widget::Chip { selected, .. } => {
-            let default_bg = if *selected { c.primary } else { c.surface };
+        crate::description::WidgetTextContrastModel::Chip { selected } => {
+            let default_bg = if selected { c.primary } else { c.surface };
             let bg = node
                 .style
                 .background
                 .as_ref()
                 .and_then(|cv| lint_resolve_color(cv, cfg))
                 .map_or(default_bg, |b| composite_over(b, parent_bg));
-            let default_fg = if *selected { best_ink(bg) } else { c.text };
+            let default_fg = if selected { best_ink(bg) } else { c.text };
             (explicit_fg.unwrap_or(default_fg), bg)
         }
-        Widget::TextInput { .. }
-        | Widget::TextArea { .. }
-        | Widget::NumberInput { .. }
-        | Widget::Select { .. } => {
+        crate::description::WidgetTextContrastModel::InputWell => {
             let default_bg = cfg.text_input.background.unwrap_or(c.surface);
             let bg = node
                 .style
@@ -2805,21 +2799,10 @@ fn resolve_widget_text_pair(
                 .map_or(default_bg, |b| composite_over(b, parent_bg));
             (explicit_fg.unwrap_or(c.text), bg)
         }
-        Widget::Label { .. }
-        | Widget::RichLabel { .. }
-        | Widget::Checkbox { .. }
-        | Widget::Toggle { .. }
-        | Widget::RadioGroup { .. }
-        | Widget::Tabs { .. }
-        | Widget::Breadcrumb { .. }
-        | Widget::MenuBar { .. }
-        | Widget::Menu { .. }
-        | Widget::Table { .. }
-        | Widget::TreeView { .. }
-        | Widget::ListView { .. }
-        | Widget::ProgressBar { .. }
-        | Widget::Spinner { .. } => (explicit_fg.unwrap_or(c.text), surface_bg),
-        _ => return None,
+        crate::description::WidgetTextContrastModel::SurfaceText => {
+            (explicit_fg.unwrap_or(c.text), surface_bg)
+        }
+        crate::description::WidgetTextContrastModel::None => return None,
     };
 
     // `NodeStyle.opacity` lowers to `lumina::Style::subtree_opacity`, which
@@ -2974,21 +2957,7 @@ fn screen_touch_target_min(project: &Project, screen: &Screen) -> (f32, &'static
 }
 
 fn is_interactive_widget(node: &WidgetNode) -> bool {
-    matches!(
-        node.widget,
-        Widget::Button { .. }
-            | Widget::IconButton { .. }
-            | Widget::Checkbox { .. }
-            | Widget::Toggle { .. }
-            | Widget::RadioGroup { .. }
-            | Widget::Slider { .. }
-            | Widget::TextInput { .. }
-            | Widget::TextArea { .. }
-            | Widget::NumberInput { .. }
-            | Widget::ColorPicker
-            | Widget::Select { .. }
-            | Widget::Chip { .. }
-    ) || node.events.contains_key("on_click")
+    node.widget.is_interactive_control() || node.events.contains_key("on_click")
 }
 
 fn explicit_widget_size(node: &WidgetNode) -> Option<(f32, f32)> {

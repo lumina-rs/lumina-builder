@@ -1038,25 +1038,7 @@ pub(super) fn style_select_editor(
 
 /// Returns whether a widget renders text that responds to Text style overrides.
 pub(super) fn widget_uses_text(widget: &Widget) -> bool {
-    !matches!(
-        widget,
-        Widget::VStack { .. }
-            | Widget::HStack { .. }
-            | Widget::ZStack
-            | Widget::Spacer { .. }
-            | Widget::Divider { .. }
-            | Widget::RouteOutlet
-            | Widget::ScrollView
-            | Widget::SplitView { .. }
-            | Widget::Panel { .. }
-            | Widget::Image { .. }
-            | Widget::Icon { .. }
-            | Widget::ColorPicker
-            | Widget::ProgressBar { .. }
-            | Widget::Slider { .. }
-            | Widget::Toolbar
-            | Widget::StatusBar
-    )
+    widget.uses_text()
 }
 
 /// Counts active (non-default) overrides in each style subsection.

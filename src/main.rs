@@ -52,6 +52,7 @@ mod version_history;
 mod version_history_dialog;
 mod view_guide;
 mod welcome;
+mod widget_render;
 mod workspace;
 
 use std::cell::{Cell, RefCell};

@@ -10,10 +10,10 @@ use std::rc::Rc;
 
 use lumina::{
     AlignItems, ChildAnimation, Color, ColorScheme, CursorStyle, Dimension, EventResult,
-    FontWeight, JustifyContent, Key, Modifiers, Overflow, PanAxis, PanGesture, PanPhase, Role,
-    ShortcutRegistry, Signal, Style, StyleOverride, View, ViewTransition,
+    FontWeight, Key, Modifiers, Overflow, PanAxis, PanGesture, PanPhase, Role, ShortcutRegistry,
+    Signal, Style, StyleOverride, View, ViewTransition,
 };
-use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
+use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier, Theme, ThemeContext};
 use lumina_ui::widgets::{
     self, ButtonVariant as UiButtonVariant, ControlSize, NumberInputState, SelectOption,
@@ -29,13 +29,13 @@ use crate::a11y_audit::{
     AccessibilitySimulation, ColorVisionMode, ScreenReaderAnnouncement, resolve_simulated_theme,
     speak_announcement, stop_speech,
 };
-use crate::canvas::{apply_node_style, resolve_project_theme_for_pole, resolved_text};
+use crate::canvas::{apply_node_style, resolve_project_theme_for_pole};
 use crate::description::{
-    BadgeVariant, ButtonVariant, ConfirmationGuard, DrawerEdgeKind, EventAction,
-    FontWeight as DescFontWeight, GuardVariant, NavMode, NavTransitionKind, NodeStyle, Project,
-    QUICK_SCREEN_PRESETS, ResponsiveSizeClass, ScreenPresentation, TextTier as DescTextTier,
-    ValidationRule, Widget, WidgetNode,
+    ButtonVariant, ConfirmationGuard, DrawerEdgeKind, EventAction, GuardVariant, NavMode,
+    NavTransitionKind, NodeStyle, Project, QUICK_SCREEN_PRESETS, ResponsiveSizeClass,
+    ScreenPresentation, ValidationRule, Widget, WidgetNode,
 };
+use crate::widget_render::{self, SharedWidgetCtx, WidgetRenderMode};
 
 const HUD_H: f32 = 44.0;
 
@@ -57,6 +57,7 @@ struct PreviewWidgetState {
     indices: HashMap<String, Signal<usize>>,
     opt_indices: HashMap<String, Signal<Option<usize>>>,
     floats: HashMap<String, Signal<f32>>,
+    colors: HashMap<String, Signal<widgets::Hsv>>,
     texts: HashMap<String, TextFieldState>,
     numbers: HashMap<String, NumberInputState>,
     scrolls: HashMap<String, ScrollController>,
@@ -68,6 +69,7 @@ impl PreviewWidgetState {
         self.indices.clear();
         self.opt_indices.clear();
         self.floats.clear();
+        self.colors.clear();
         self.texts.clear();
         self.numbers.clear();
         self.scrolls.clear();
@@ -98,6 +100,13 @@ impl PreviewWidgetState {
         self.floats
             .entry(key.to_string())
             .or_insert_with(|| Signal::new(initial))
+            .clone()
+    }
+
+    fn hsv_sig(&mut self, key: &str) -> Signal<widgets::Hsv> {
+        self.colors
+            .entry(key.to_string())
+            .or_insert_with(|| Signal::new(widgets::Hsv::new(0.0, 0.0, 1.0)))
             .clone()
     }
 
@@ -2702,6 +2711,8 @@ impl PreviewState {
             .as_ref()
             .and_then(|r| r.resolve(&proj.materials, scheme));
 
+        let had_outlet_slot = matches!(eff_widget.as_ref(), Widget::RouteOutlet)
+            && outlet_slot.is_some_and(|s| s.borrow().is_some());
         let view = self.render_widget(
             node,
             &eff_widget,
@@ -2720,8 +2731,21 @@ impl PreviewState {
             resolved_material
         };
         let view = apply_node_style(view, &eff_style, apply_material, &resolved_tokens);
-        let mut view =
-            apply_outer_layout_style(view, &eff_widget, &eff_style, is_root, &resolved_tokens);
+        let mut view = widget_render::apply_outer_layout_style(
+            view,
+            &eff_widget,
+            &eff_style,
+            is_root,
+            &resolved_tokens,
+        );
+        if had_outlet_slot {
+            let min_h = eff_style.min_height.unwrap_or(Dimension::Px(0.0));
+            view = view.with_style(move |mut s| {
+                s.min_height = min_h;
+                s.overflow = Overflow::Hidden;
+                s
+            });
+        }
         if view.get_key().is_none() {
             let scoped_key = match item_ctx {
                 Some(ctx) => format!("pv-{}#{}", node.id.0, ctx.scope_key),
@@ -2846,27 +2870,24 @@ impl PreviewState {
             None
         };
 
+        #[cfg(not(target_arch = "wasm32"))]
+        let proj_dir = self.project_dir();
+        let shared = SharedWidgetCtx {
+            theme,
+            tokens,
+            assets: &self.assets,
+            custom_widgets: Some(&self.custom_widgets),
+            #[cfg(not(target_arch = "wasm32"))]
+            project_dir: proj_dir.as_deref(),
+            mode: WidgetRenderMode::LivePreview,
+        };
+
         match effective_widget {
             // ── Layout ──────────────────────────────────────────────────
-            Widget::VStack { gap } => {
-                let mut s = vstack(children);
-                if let Some(g) = tokens.effective_gap(style, *gap) {
-                    s = s.gap(Space::Px(g));
-                }
-                s.build()
-            }
-            Widget::HStack { gap } => {
-                let mut s = hstack(children);
-                if let Some(g) = tokens.effective_gap(style, *gap) {
-                    s = s.gap(Space::Px(g));
-                }
-                s.build()
-            }
-            Widget::ZStack => zstack(children).build(),
-            Widget::Spacer { min_size } => match min_size {
-                Some(min) => spacer().min(*min).into(),
-                None => spacer().into(),
-            },
+            Widget::VStack { gap } => widget_render::render_vstack(children, *gap, style, tokens),
+            Widget::HStack { gap } => widget_render::render_hstack(children, *gap, style, tokens),
+            Widget::ZStack => widget_render::render_zstack(children),
+            Widget::Spacer { min_size } => widget_render::render_spacer(*min_size),
             Widget::RouteOutlet => {
                 if let Some(outlet_view) = outlet_slot.and_then(|slot| slot.borrow_mut().take()) {
                     View::new()
@@ -2880,7 +2901,7 @@ impl PreviewState {
                         )
                         .child(outlet_view)
                 } else {
-                    placeholder_box("Route Outlet", theme)
+                    widget_render::render_route_outlet_placeholder(theme)
                 }
             }
             Widget::Divider {
@@ -2888,42 +2909,21 @@ impl PreviewState {
                 thickness,
                 color,
             } => {
-                let mut d = if *vertical {
-                    lumina_ui::layout::Divider::vertical()
-                } else {
-                    divider()
-                };
-                if let Some(t) = thickness {
-                    d = d.thickness(*t);
-                }
-                if let Some(c) = color.as_ref().and_then(|cv| cv.resolve(tokens)) {
-                    d = d.color(c);
-                }
-                d.build()
+                widget_render::render_divider(*vertical, *thickness, color.as_ref(), theme, tokens)
             }
             Widget::ScrollView => {
                 let ctrl = self.widget_state.borrow_mut().scroll_controller(id);
                 let inner = vstack(children).build();
                 scroll_view(inner).controller(&ctrl).build()
             }
-            Widget::SplitView { vertical, .. } => {
-                if *vertical {
-                    vstack(children).build()
-                } else {
-                    hstack(children).build()
-                }
+            Widget::SplitView { ratio, vertical } => {
+                widget_render::render_split_view(children, *ratio, *vertical, true, theme)
             }
             Widget::Panel { glass } => {
-                let mut p = widgets::panel().theme(theme);
-                if let Some(mat) = material {
-                    p = p.material(mat.clone());
-                } else if let Some(blur) = glass {
-                    p = p.glass(*blur);
-                }
-                p.build(children)
+                widget_render::render_panel(children, *glass, material, theme)
             }
-            Widget::Toolbar => hstack(children).gap(Space::Sm).build(),
-            Widget::StatusBar => hstack(children).gap(Space::Md).build(),
+            Widget::Toolbar => widget_render::render_toolbar(children, theme),
+            Widget::StatusBar => widget_render::render_status_bar(children, theme),
 
             // ── Interactive Input & Action Controls ─────────────────────
             Widget::Button {
@@ -2931,52 +2931,18 @@ impl PreviewState {
                 variant,
                 icon: icon_name,
             } => {
-                let ui_variant = if is_active_route {
-                    UiButtonVariant::Primary
-                } else {
-                    match variant {
-                        ButtonVariant::Primary => UiButtonVariant::Primary,
-                        ButtonVariant::Secondary => UiButtonVariant::Secondary,
-                        ButtonVariant::Ghost => UiButtonVariant::Ghost,
-                        ButtonVariant::Danger => UiButtonVariant::Danger,
-                    }
-                };
-                let resolved_icon = icon_name
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty())
-                    .and_then(|name| self.assets.borrow().icons.resolve(name));
-                let mut b = widgets::button(text)
-                    .variant(ui_variant)
-                    .theme(theme)
-                    .shortcut_opt(inline_shortcut);
-                if let Some(ref res) = resolved_icon
-                    && let Some(src) = res.as_icon_source()
-                {
-                    b = b.icon(src);
-                } else if let Some(name) = icon_name.as_deref().filter(|s| !s.trim().is_empty())
-                    && resolved_icon.is_none()
-                {
-                    b = b.icon(widgets::IconSource::glyph(
-                        name.chars().next().unwrap_or('\u{2022}'),
-                    ));
-                }
-                if let Some(ts) = resolved_text(style, theme) {
-                    b = b.font_size(ts.size).font_weight(ts.weight);
-                } else if let Some(size) = style.font_size {
-                    b = b.font_size(size);
-                }
-                if let Some(DescFontWeight::Bold) = style.font_weight {
-                    b = b.font_weight(FontWeight::Bold);
-                }
+                let v = widget_render::render_button(
+                    text,
+                    *variant,
+                    icon_name.as_deref(),
+                    style,
+                    &shared,
+                    inline_shortcut,
+                    is_active_route,
+                );
                 if matches!(style.disabled, Some(true)) {
-                    b = b.disabled(true);
-                }
-                let v = if is_active_route {
-                    b.build().a11y_checked(true)
-                } else {
-                    b.build()
-                };
-                if let Some(cb) = self.make_event_callback(node, "on_click", item_ctx) {
+                    v
+                } else if let Some(cb) = self.make_event_callback(node, "on_click", item_ctx) {
                     let is_primary_handler = matches!(variant, ButtonVariant::Primary)
                         && matches!(
                             node.events.get("on_click"),
@@ -3011,41 +2977,14 @@ impl PreviewState {
                 label: lbl,
                 size,
             } => {
-                let sz = size.unwrap_or(20.0);
-                let resolved = self.assets.borrow().icons.resolve(icon_name);
-                let source = resolved
-                    .as_ref()
-                    .and_then(|r| r.as_icon_source())
-                    .unwrap_or_else(|| {
-                        widgets::IconSource::glyph(icon_name.chars().next().unwrap_or('\u{2022}'))
-                    });
-                let v = if let Some(ref res) = resolved
-                    && res.as_icon_source().is_none()
-                {
-                    let pad = (sz * 0.25).max(4.0);
-                    let total = sz + pad * 2.0;
-                    View::new()
-                        .role(lumina::Role::Button)
-                        .label(lbl)
-                        .style(
-                            Style::new()
-                                .size(total, total)
-                                .corner_radius(Radius::Px(total * 0.25))
-                                .justify(JustifyContent::Center)
-                                .align(AlignItems::Center)
-                                .cursor(CursorStyle::Pointer),
-                        )
-                        .child(crate::assets::render_resolved_icon(res, sz, tc.text))
-                } else {
-                    let mut ib = widgets::icon_button(source, lbl)
-                        .size(sz)
-                        .theme(theme)
-                        .active(is_active_route);
-                    if node.has_tooltip() {
-                        ib = ib.no_tooltip();
-                    }
-                    ib.build()
-                };
+                let v = widget_render::render_icon_button(
+                    icon_name,
+                    lbl,
+                    *size,
+                    &shared,
+                    is_active_route,
+                    node.has_tooltip(),
+                );
                 if matches!(style.disabled, Some(true)) {
                     v
                 } else if let Some(cb) = self.make_event_callback(node, "on_click", item_ctx) {
@@ -3055,7 +2994,7 @@ impl PreviewState {
                 }
             }
             Widget::Chip { text, selected } => {
-                let mut c = widgets::chip(text).selected(*selected).theme(theme).build();
+                let mut c = widget_render::render_chip(text, *selected, style, theme);
                 if let Some(cb) = self.make_event_callback(node, "on_click", item_ctx) {
                     c = c.on_click_event(move |_| {
                         cb();
@@ -3366,46 +3305,13 @@ impl PreviewState {
             }
 
             // ── Display & Data ──────────────────────────────────────────
-            Widget::Label { text } => {
-                let tier = match style.text_tier {
-                    Some(DescTextTier::Display) => TextTier::Display,
-                    Some(DescTextTier::Title) => TextTier::Title,
-                    Some(DescTextTier::Subtitle) => TextTier::Subtitle,
-                    Some(DescTextTier::Heading) => TextTier::Heading,
-                    Some(DescTextTier::Subheading) => TextTier::Subheading,
-                    Some(DescTextTier::Control) => TextTier::Control,
-                    Some(DescTextTier::Callout) => TextTier::Callout,
-                    Some(DescTextTier::Caption) => TextTier::Caption,
-                    Some(DescTextTier::Footnote) => TextTier::Footnote,
-                    Some(DescTextTier::Body) | None => TextTier::Body,
-                };
-                let mut l = label(text)
-                    .typography(theme.text_style(tier))
-                    .color(tc.text);
-                if let Some(size) = style.font_size {
-                    l = l.font_size(size);
-                }
-                if let Some(w) = style.font_weight {
-                    l = l.weight(match w {
-                        DescFontWeight::Normal => FontWeight::Normal,
-                        DescFontWeight::Bold => FontWeight::Bold,
-                    });
-                }
-                if let Some(c) = style.text_color.as_ref().and_then(|cv| cv.resolve(tokens)) {
-                    l = l.color(c);
-                }
-                l.build()
-            }
+            Widget::Label { text } => widget_render::render_label(text, style, theme, tokens),
             Widget::Badge { text, variant } => {
-                let ui_var = match variant {
-                    BadgeVariant::Default => widgets::BadgeVariant::Default,
-                    BadgeVariant::Success => widgets::BadgeVariant::Success,
-                    BadgeVariant::Warning => widgets::BadgeVariant::Warning,
-                    BadgeVariant::Error => widgets::BadgeVariant::Error,
-                };
-                widgets::badge(text).variant(ui_var).theme(theme).build()
+                widget_render::render_badge(text, *variant, style, theme)
             }
-            Widget::ProgressBar { value, .. } => widgets::progress_bar(*value).theme(theme).build(),
+            Widget::ProgressBar { value, label: lbl } => {
+                widget_render::render_progress_bar(*value, lbl.as_deref(), theme)
+            }
             Widget::Spinner { label: lbl, size } => {
                 if self.simulation.get_untracked().reduced_motion {
                     let text = lbl.as_deref().unwrap_or("Loading\u{2026}");
@@ -3429,19 +3335,9 @@ impl PreviewState {
                                 .build(),
                         );
                 }
-                let mut sp = widgets::spinner().theme(theme);
-                if let Some(sz) = size {
-                    sp = sp.size(*sz);
-                }
-                if let Some(l) = lbl {
-                    sp = sp.label(l);
-                }
-                sp.build()
+                widget_render::render_spinner(*size, lbl.as_deref(), theme)
             }
-            Widget::RichLabel { text } => {
-                let rt = lumina::RichText::new().text(text);
-                widgets::rich_label(rt).theme(theme).build()
-            }
+            Widget::RichLabel { text } => widget_render::render_rich_label(text, theme),
             Widget::Image {
                 source,
                 fit,
@@ -3450,114 +3346,33 @@ impl PreviewState {
                 corner_radius,
             } => {
                 let _ = self.assets_revision.get();
-                #[cfg(not(target_arch = "wasm32"))]
-                let status = {
-                    let dir = self.project_dir();
-                    self.assets.borrow_mut().load_image(source, dir.as_deref())
-                };
-                #[cfg(target_arch = "wasm32")]
-                let status = self.assets.borrow_mut().load_image(source);
-                let sizing = crate::assets::ImageBoxSizing::for_preview_node(&node.style, &status);
-                crate::assets::render_image_view_with_tokens(
-                    &status,
+                widget_render::render_image(
                     source,
-                    alt,
                     *fit,
+                    alt,
                     tint.as_ref(),
                     *corner_radius,
-                    sizing,
-                    theme,
-                    Some(tokens),
+                    style,
+                    &shared,
                 )
             }
             Widget::Icon { name, size, color } => {
                 let _ = self.assets_revision.get();
-                let sz = size.unwrap_or(24.0);
-                let tint = color
-                    .as_ref()
-                    .and_then(|c| c.resolve(tokens))
-                    .unwrap_or(tc.text);
-                let store = self.assets.borrow();
-                crate::assets::render_icon_by_name(&store.icons, name, sz, tint)
+                widget_render::render_icon(name, *size, color.as_ref(), &shared)
             }
-            Widget::ColorPicker => placeholder_box("Color Picker", theme),
+            Widget::ColorPicker => {
+                let sig = self.widget_state.borrow_mut().hsv_sig(id);
+                let cb = self.make_event_callback(node, "on_change", item_ctx);
+                widget_render::render_color_picker(Some(&sig), cb, theme)
+            }
             Widget::Menu { items, item_icons } => {
                 let cb = self.make_event_callback(node, "on_select", item_ctx);
-                let store = self.assets.borrow();
-                let entries: Vec<widgets::MenuEntry> = items
-                    .iter()
-                    .enumerate()
-                    .map(|(i, item)| {
-                        let mut entry = widgets::menu_item(item);
-                        if let Some(icon_name) = item_icons
-                            .get(i)
-                            .and_then(|o| o.as_deref())
-                            .filter(|s| !s.trim().is_empty())
-                            && let Some(src) = store
-                                .icons
-                                .resolve(icon_name)
-                                .and_then(|r| r.as_icon_source())
-                        {
-                            entry = entry.icon(src);
-                        }
-                        if let Some(ref f) = cb {
-                            let f = f.clone();
-                            entry = entry.action(move || f());
-                        }
-                        if i == 0
-                            && let Some(ref sc) = inline_shortcut
-                        {
-                            entry = entry.shortcut(sc.clone());
-                        }
-                        entry.into()
-                    })
-                    .collect();
-                widgets::menu(entries).theme(theme).build()
+                widget_render::render_menu(items, item_icons, &shared, inline_shortcut, cb)
             }
-            Widget::MenuBar { labels } => hstack(
-                labels
-                    .iter()
-                    .map(|m| {
-                        label(m)
-                            .typography(theme.text_style(TextTier::Caption))
-                            .color(tc.text)
-                            .build()
-                    })
-                    .collect::<Vec<_>>(),
-            )
-            .gap(Space::Md)
-            .build(),
+            Widget::MenuBar { labels } => widget_render::render_menu_bar(labels, theme),
             Widget::Custom { type_name, .. } => {
                 let _ = self.custom_widgets_revision.get();
-                let preview_path = self
-                    .custom_widgets
-                    .borrow()
-                    .get(type_name)
-                    .and_then(|m| m.preview.clone());
-                if let Some(rel_path) = preview_path.as_deref().filter(|s| !s.trim().is_empty()) {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    let status = {
-                        let dir = self.project_dir();
-                        self.assets
-                            .borrow_mut()
-                            .load_image(rel_path, dir.as_deref())
-                    };
-                    #[cfg(target_arch = "wasm32")]
-                    let status = self.assets.borrow_mut().load_image(rel_path);
-                    if matches!(status, crate::assets::ImageAssetStatus::Loaded(_)) {
-                        return crate::assets::render_image_view(
-                            &status,
-                            rel_path,
-                            type_name,
-                            Some(crate::description::ImageFit::Contain),
-                            None,
-                            None,
-                            crate::assets::ImageBoxSizing::for_preview_node(style, &status),
-                            theme,
-                        );
-                    }
-                }
-                placeholder_box(type_name, theme)
+                widget_render::render_custom(type_name, style, &shared)
             }
             Widget::ListView { items } => {
                 let cb = self.make_event_callback(node, "on_select", item_ctx);
@@ -3917,109 +3732,6 @@ fn apply_nav_op(
         }
         (NavMode::Reset, None) => nav.set_root(target_idx),
     }
-}
-
-fn apply_outer_layout_style(
-    view: View,
-    widget: &Widget,
-    style: &NodeStyle,
-    is_root: bool,
-    tokens: &crate::tokens::ResolvedTokens,
-) -> View {
-    let w = style.width;
-    let h = style.height;
-    let min_w = style.min_width;
-    let min_h = style.min_height;
-    let max_w = style.max_width;
-    let max_h = style.max_height;
-    let fg = style.flex_grow;
-    let fs = style.flex_shrink;
-    let fb = style.flex_basis;
-    let margin = tokens.effective_margin(style);
-    let fill_width = matches!(
-        widget,
-        Widget::ProgressBar { .. } | Widget::Slider { .. } | Widget::Table { .. }
-    );
-    let is_scroll = matches!(widget, Widget::ScrollView);
-    let has_outer = is_root
-        || fill_width
-        || is_scroll
-        || w.is_some()
-        || h.is_some()
-        || min_w.is_some()
-        || min_h.is_some()
-        || max_w.is_some()
-        || max_h.is_some()
-        || fg.is_some()
-        || fs.is_some()
-        || fb.is_some()
-        || margin.is_some();
-    if !has_outer {
-        return view;
-    }
-    view.with_style(move |mut s| {
-        if is_root {
-            s.width = Dimension::Percent(100.0);
-            s.height = Dimension::Percent(100.0);
-        }
-        if fill_width {
-            s.width = Dimension::Percent(100.0);
-        }
-        if is_scroll {
-            s.min_height = Dimension::Px(0.0);
-        }
-        if let Some(v) = w {
-            s.width = v;
-        }
-        if let Some(v) = h {
-            s.height = v;
-        }
-        if let Some(v) = min_w {
-            s.min_width = v;
-        }
-        if let Some(v) = min_h {
-            s.min_height = v;
-        }
-        if let Some(v) = max_w {
-            s.max_width = v;
-        }
-        if let Some(v) = max_h {
-            s.max_height = v;
-        }
-        if let Some([top, right, bottom, left]) = margin {
-            s = s.margin_edges(top, right, bottom, left);
-        }
-        if let Some(v) = fg {
-            s.flex_grow = v;
-        }
-        if let Some(v) = fs {
-            s.flex_shrink = v;
-        }
-        if let Some(v) = fb {
-            s.flex_basis = v;
-        }
-        s
-    })
-}
-
-fn placeholder_box(title: &str, theme: &dyn Theme) -> View {
-    let tc = theme.colors();
-    View::new()
-        .style(
-            Style::new()
-                .padding_vh(Space::Px(6.0), Space::Px(10.0))
-                .corner_radius(Radius::Px(6.0))
-                .background(tc.surface)
-                .border(1.0, tc.border)
-                .justify(JustifyContent::Center)
-                .align(AlignItems::Center),
-        )
-        .child(
-            label(title)
-                .typography(theme.text_style(TextTier::Caption))
-                .color(tc.text_secondary)
-                .build(),
-        )
 }
 
 // Suppress unused imports in minimal configurations.
@@ -4730,10 +4442,10 @@ mod tests {
                     if let Some(interactive) = v.interactive_styles()
                         && let Some(key) = v.get_key()
                         && let Some(anim) = ctx.get_animation(key)
-                        && let Some(sel) = interactive.selected.as_ref()
-                        && anim.selected.position() > 0.0
+                        && let Some(sel) = interactive.selected().as_ref()
+                        && anim.selected().position() > 0.0
                     {
-                        s = s.apply_override(sel, anim.selected.position());
+                        s = s.apply_override(sel, anim.selected().position());
                     }
                     found = Some(s.background);
                 }
@@ -5132,5 +4844,55 @@ mod tests {
             "modal exit should animate over multiple frames, got {exit_frames}"
         );
         assert!(!tree.has_active_presence(&ctx));
+    }
+
+    #[test]
+    fn preview_color_picker_renders_real_widget_not_placeholder() {
+        use lumina::ViewTree;
+
+        let mut project = Project::new("ColorPickerPreview");
+        let picker_node = WidgetNode::new(Widget::ColorPicker);
+        let picker_key = format!("pv-{}", picker_node.id.0);
+        project.screens[0].root.children.push(picker_node);
+
+        let proj_sig = Signal::new(project);
+        let preview = PreviewState::new(proj_sig);
+        preview.open_at(Some(0));
+
+        let mut tree = ViewTree::new(preview.build()).expect("preview tree");
+        tree.compute_layout(1280.0, 900.0).expect("layout");
+
+        let mut saw_placeholder = false;
+        let mut picker_id = None;
+        tree.for_each_view(|v| {
+            if v.text_content().is_some_and(|t| t.text == "Color Picker") {
+                saw_placeholder = true;
+            }
+            if v.get_key() == Some(picker_key.as_str()) {
+                picker_id = Some(v.id());
+            }
+        });
+
+        assert!(
+            !saw_placeholder,
+            "Preview must render a real ColorPicker widget, not a placeholder box"
+        );
+        let pid = picker_id.expect("expected ColorPicker view in preview tree");
+        let picker_style = tree.get_style(pid).expect("picker style");
+        assert_eq!(
+            picker_style.width,
+            Dimension::Percent(100.0),
+            "ColorPicker in Preview should share Canvas's 100% default width fill"
+        );
+        let mut picker_child_count = 0usize;
+        tree.for_each_view(|v| {
+            if tree.find_parent(v.id()) == Some(pid) {
+                picker_child_count += 1;
+            }
+        });
+        assert!(
+            picker_child_count >= 2,
+            "real ColorPicker should have multiple interactive child controls, got {picker_child_count}"
+        );
     }
 }

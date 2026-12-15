@@ -25,7 +25,7 @@ use lumina_ui::theme::{
     ShortcutTheme, SliderTheme, SpacingScale, SplitViewTheme, StatusBarTheme, TableTheme,
     TabsTheme, TextInputTheme, TextTier, Theme, ThemeColors, ThemeTiming, ThumbMaterial,
     ThumbVisuals, ToastTheme, ToggleTheme, ToolbarTheme, TooltipTheme, TypeRamp, TypeScale,
-    accessible_ink, composite_over, contrast_ratio, derive_focus_ring,
+    accessible_ink, composite_over, contrast_ratio, derive_focus_ring, tinted_surface,
 };
 
 // =============================================================================
@@ -60,10 +60,8 @@ pub fn accent_pill(accent: Color, surface: Color, base_alpha: f32) -> (Color, Co
     if contrast_ratio(accent.with_alpha(alpha), opaque_surface) < 1.16 {
         alpha = (alpha * 2.6).clamp(0.32, 0.48);
     }
-    let bg = accent.with_alpha(alpha);
-    let eff_bg = composite_over(bg, opaque_surface);
-    let fg = accessible_ink(accent, eff_bg, 4.5);
-    (bg, fg)
+    let tint = tinted_surface(accent, opaque_surface, alpha, 0.0);
+    (tint.background, tint.ink)
 }
 
 /// Returns `(background, foreground, indicator)` for an active sidebar/list

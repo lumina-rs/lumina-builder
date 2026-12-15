@@ -5,9 +5,7 @@ use std::rc::Rc;
 use lumina::{CursorStyle, DragData, EventResult, Key, KeyEvent, Role, Style, StyleOverride, View};
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, label, vstack};
-use lumina_ui::overlay::{
-    Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration,
-};
+use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     self, MenuEntry, drop_zone, menu, menu_item, menu_separator, panel, scroll_view, text_input,
@@ -399,15 +397,11 @@ impl Workspace {
             let ws = self.clone();
             Rc::new(move || ws.build_screen_context_menu_content())
         };
-        OverlayRegistration::ContextMenu(ContextMenuRegistration {
-            visible: self.screen_ctx_visible.clone(),
-            position: self.screen_ctx_position.clone(),
+        OverlayRegistration::ContextMenu(ContextMenuRegistration::new(
+            self.screen_ctx_visible.clone(),
+            self.screen_ctx_position.clone(),
             content,
-            placement: OverlayAlignment::BottomStart,
-            offset: 0.0,
-            flip: true,
-            dismiss_on_outside: true,
-        })
+        ))
     }
 
     fn build_screen_context_menu_content(&self) -> View {

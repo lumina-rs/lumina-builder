@@ -13,9 +13,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use lumina::{Color, Signal, Style, View};
-use lumina_ui::overlay::{
-    Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration,
-};
+use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::widgets::{
     ColorSwatchState, MenuEntry, NumberInputState, ScrollController, TextFieldState, ToastHost,
     ToastVariant, menu, menu_item, menu_separator, split_view, toast,
@@ -1308,15 +1306,11 @@ impl ThemeViewState {
             let st = self.clone();
             Rc::new(move || st.build_context_menu_content())
         };
-        OverlayRegistration::ContextMenu(ContextMenuRegistration {
-            visible: self.ctx_visible.clone(),
-            position: self.ctx_position.clone(),
+        OverlayRegistration::ContextMenu(ContextMenuRegistration::new(
+            self.ctx_visible.clone(),
+            self.ctx_position.clone(),
             content,
-            placement: OverlayAlignment::BottomStart,
-            offset: 0.0,
-            flip: true,
-            dismiss_on_outside: true,
-        })
+        ))
     }
 
     fn build_context_menu_content(&self) -> View {

@@ -53,7 +53,8 @@ pub use responsive::{
 };
 pub use widget::{
     AccessibilityConfig, AccessibleRole, TableColumnDef, TooltipConfig, TooltipPlacement,
-    ValidationRule, ValidationTrigger, ValidationType, Widget,
+    ValidationRule, ValidationTrigger, ValidationType, Widget, WidgetFocusKind,
+    WidgetTextContrastModel,
 };
 
 use responsive::{default_artboard_gap, is_default_artboard_gap};

@@ -14,9 +14,7 @@ use lumina::{
     Shortcut, Signal, Style, StyleOverride, View,
 };
 use lumina_ui::layout::{hstack, label, vstack};
-use lumina_ui::overlay::{
-    Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration,
-};
+use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{
@@ -339,15 +337,11 @@ pub fn build_keyboard_directory(state: &KeyboardDirectoryState) -> View {
 
 fn build_badge_context_menu_registration(state: &KeyboardDirectoryState) -> OverlayRegistration {
     let state = state.clone();
-    OverlayRegistration::ContextMenu(ContextMenuRegistration {
-        visible: state.ctx_visible.clone(),
-        position: state.ctx_position.clone(),
-        content: Rc::new(move || build_badge_context_menu_content(&state)),
-        placement: OverlayAlignment::BottomStart,
-        offset: 0.0,
-        flip: true,
-        dismiss_on_outside: true,
-    })
+    OverlayRegistration::ContextMenu(ContextMenuRegistration::new(
+        state.ctx_visible.clone(),
+        state.ctx_position.clone(),
+        Rc::new(move || build_badge_context_menu_content(&state)),
+    ))
 }
 
 fn build_badge_context_menu_content(state: &KeyboardDirectoryState) -> View {

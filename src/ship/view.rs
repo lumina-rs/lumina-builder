@@ -29,9 +29,7 @@ use lumina_ui::icons as ui_icons;
 use lumina_ui::layout::{divider, hstack};
 use lumina_ui::layout::{label, vstack};
 #[cfg(not(target_arch = "wasm32"))]
-use lumina_ui::overlay::{
-    Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration,
-};
+use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::theme::ThemeColors;
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
@@ -582,15 +580,11 @@ impl DistributeViewState {
             let st = self.clone();
             Rc::new(move || st.build_context_menu_content())
         };
-        OverlayRegistration::ContextMenu(ContextMenuRegistration {
-            visible: self.ctx_visible.clone(),
-            position: self.ctx_position.clone(),
+        OverlayRegistration::ContextMenu(ContextMenuRegistration::new(
+            self.ctx_visible.clone(),
+            self.ctx_position.clone(),
             content,
-            placement: OverlayAlignment::BottomStart,
-            offset: 0.0,
-            flip: true,
-            dismiss_on_outside: true,
-        })
+        ))
     }
 
     fn copy_text_with_toast(&self, text: &str, success_msg: &str) {

@@ -4,21 +4,17 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use lumina::{
-    AlignItems, Color, Dimension, EventResult, FontWeight, JustifyContent, Overflow, Signal,
-    StrokePattern, Style, View,
+    AlignItems, Color, Dimension, EventResult, FontWeight, Overflow, Signal, StrokePattern, Style,
+    View,
 };
 use lumina_ui::Radius;
-use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
-use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier, Theme};
-use lumina_ui::widgets::{
-    self, ButtonVariant as UiButtonVariant, MenuEntry, NumberInputState, TextFieldState, menu,
-    menu_item,
-};
+use lumina_ui::layout::{hstack, label, vstack};
+use lumina_ui::theme::{Space, StyledText, TextTier, Theme};
+use lumina_ui::widgets::{self, NumberInputState, TextFieldState};
 
-use crate::description::{
-    BadgeVariant, ButtonVariant, FontWeight as DescFontWeight, NodeStyle, ResponsiveSizeClass,
-    Widget, WidgetNode,
-};
+use crate::description::{NodeStyle, ResponsiveSizeClass, Widget, WidgetNode};
+pub(crate) use crate::widget_render::resolved_text;
+use crate::widget_render::{self, SharedWidgetCtx, WidgetRenderMode};
 
 use super::render::{RenderContext, RepeaterSampleCtx, build_node_widget};
 
@@ -178,10 +174,6 @@ pub(super) fn preview_copy_view(
 
 /// Computes the outer layout/flex style for a canvas selection wrapper so the
 /// node participates in its parent container identically to the exported app.
-///
-/// Without forwarding outer sizing (`width`, `height`, `flex_grow`, `margin`,
-/// and intrinsic fill rules for `Spacer`/`Divider`/`Slider`/`ProgressBar`),
-/// a bare `View::new()` wrapper breaks `Spacer`, `width: 100%`, and `flex_grow`.
 #[inline(never)]
 pub(super) fn wrapper_layout_style(
     widget: &Widget,
@@ -189,98 +181,7 @@ pub(super) fn wrapper_layout_style(
     is_root: bool,
     tokens: &crate::tokens::ResolvedTokens,
 ) -> Style {
-    let mut s = Style::new();
-    s.flex_direction = lumina::FlexDirection::Column;
-    s.align_items = lumina::AlignItems::Stretch;
-
-    if is_root {
-        s.width = Dimension::Percent(100.0);
-        s.height = Dimension::Percent(100.0);
-    }
-
-    match widget {
-        Widget::Spacer { min_size } => {
-            s.flex_grow = 1.0;
-            if let Some(min) = min_size {
-                s.min_width = Dimension::Px(*min);
-                s.min_height = Dimension::Px(*min);
-            }
-        }
-        Widget::RouteOutlet => {
-            s.flex_grow = 1.0;
-            s.min_width = Dimension::Px(0.0);
-            s.min_height = Dimension::Px(120.0);
-        }
-        Widget::Divider { vertical, .. } => {
-            if *vertical {
-                s.height = Dimension::Percent(100.0);
-            } else {
-                s.width = Dimension::Percent(100.0);
-            }
-            s.flex_shrink = 0.0;
-        }
-        Widget::ProgressBar { .. }
-        | Widget::Slider { .. }
-        | Widget::Table { .. }
-        | Widget::ColorPicker => {
-            s.width = Dimension::Percent(100.0);
-        }
-        Widget::ScrollView => {
-            s.width = Dimension::Percent(100.0);
-            s.min_width = Dimension::Px(0.0);
-            s.min_height = Dimension::Px(0.0);
-            s.overflow = Overflow::Hidden;
-            if !is_root && style.height.is_none() {
-                s.flex_grow = 1.0;
-                s.flex_shrink = 1.0;
-                s.flex_basis = Dimension::Px(0.0);
-            }
-        }
-        Widget::SplitView { .. } => {
-            s.width = Dimension::Percent(100.0);
-            s.height = Dimension::Percent(100.0);
-            s.min_width = Dimension::Px(0.0);
-            s.min_height = Dimension::Px(0.0);
-        }
-        Widget::Toolbar | Widget::StatusBar => {
-            s.width = Dimension::Percent(100.0);
-            s.flex_shrink = 0.0;
-        }
-        _ => {}
-    }
-
-    if let Some(w) = style.width {
-        s.width = w;
-    }
-    if let Some(h) = style.height {
-        s.height = h;
-    }
-    if let Some(mw) = style.min_width {
-        s.min_width = mw;
-    }
-    if let Some(mh) = style.min_height {
-        s.min_height = mh;
-    }
-    if let Some(mw) = style.max_width {
-        s.max_width = mw;
-    }
-    if let Some(mh) = style.max_height {
-        s.max_height = mh;
-    }
-    if let Some([top, right, bottom, left]) = tokens.effective_margin(style) {
-        s = s.margin_edges(top, right, bottom, left);
-    }
-    if let Some(fg) = style.flex_grow {
-        s.flex_grow = fg;
-    }
-    if let Some(fs) = style.flex_shrink {
-        s.flex_shrink = fs;
-    }
-    if let Some(fb) = style.flex_basis {
-        s.flex_basis = fb;
-    }
-
-    s
+    widget_render::outer_wrapper_style(widget, style, is_root, tokens)
 }
 
 /// Renders a Widget to a View, with children provided for containers.
@@ -516,6 +417,18 @@ fn render_widget_with_validation_inner(
 
 static FALLBACK_SCROLL_SEQ: AtomicU64 = AtomicU64::new(1);
 
+fn shared_ctx<'a>(ctx: &'a RenderContext<'a>) -> SharedWidgetCtx<'a> {
+    SharedWidgetCtx {
+        theme: ctx.theme,
+        tokens: ctx.tokens,
+        assets: ctx.assets,
+        custom_widgets: ctx.custom_widgets,
+        #[cfg(not(target_arch = "wasm32"))]
+        project_dir: ctx.project_dir,
+        mode: WidgetRenderMode::StaticCanvas,
+    }
+}
+
 #[inline(never)]
 fn render_layout_widget(
     widget: &Widget,
@@ -527,73 +440,16 @@ fn render_layout_widget(
     scroll_key_prefix: Option<&str>,
 ) -> View {
     match widget {
-        Widget::VStack { gap } => {
-            let mut s = vstack(children);
-            if let Some(g) = tokens.effective_gap(style, *gap) {
-                s = s.gap(Space::Px(g));
-            }
-            s.build()
-        }
-        Widget::HStack { gap } => {
-            let mut s = hstack(children);
-            if let Some(g) = tokens.effective_gap(style, *gap) {
-                s = s.gap(Space::Px(g));
-            }
-            s.build()
-        }
-        Widget::ZStack => zstack(children).build(),
-        Widget::Spacer { min_size } => match min_size {
-            Some(min) => spacer().min(*min).into(),
-            None => spacer().into(),
-        },
-        Widget::RouteOutlet => {
-            let tc = theme.colors();
-            let body = theme.text_style(TextTier::Body);
-            let small = theme.text_style(TextTier::Caption);
-            vstack(vec![
-                label("Route Outlet")
-                    .typography(body)
-                    .weight(FontWeight::SemiBold)
-                    .color(tc.primary)
-                    .build(),
-                label("Routed screens render here")
-                    .typography(small)
-                    .color(tc.text_secondary)
-                    .build(),
-            ])
-            .gap(Space::Xs)
-            .build()
-            .with_style(move |s| {
-                s.width_percent(100.0)
-                    .min_height(120.0)
-                    .flex_grow(1.0)
-                    .center()
-                    .padding(Space::Md)
-                    .background(tc.primary.with_alpha(0.06))
-                    .border(1.5, tc.primary.with_alpha(0.45))
-                    .stroke_pattern(StrokePattern::dashed(6.0, 4.0))
-                    .corner_radius(Radius::Md)
-            })
-        }
+        Widget::VStack { gap } => widget_render::render_vstack(children, *gap, style, tokens),
+        Widget::HStack { gap } => widget_render::render_hstack(children, *gap, style, tokens),
+        Widget::ZStack => widget_render::render_zstack(children),
+        Widget::Spacer { min_size } => widget_render::render_spacer(*min_size),
+        Widget::RouteOutlet => widget_render::render_route_outlet_placeholder(theme),
         Widget::Divider {
             vertical,
             thickness,
             color,
-        } => {
-            let mut d = if *vertical {
-                lumina_ui::layout::Divider::vertical()
-            } else {
-                divider()
-            };
-            if let Some(t) = thickness {
-                d = d.thickness(*t);
-            }
-            let resolved_color = color
-                .as_ref()
-                .and_then(|cv| cv.resolve(tokens))
-                .unwrap_or(theme.colors().divider);
-            d.color(resolved_color).build()
-        }
+        } => widget_render::render_divider(*vertical, *thickness, color.as_ref(), theme, tokens),
         Widget::ScrollView => {
             let prefix = scroll_key_prefix.map(str::to_owned).unwrap_or_else(|| {
                 let seq = FALLBACK_SCROLL_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -606,40 +462,11 @@ fn render_layout_widget(
                 .build()
         }
         Widget::SplitView { ratio, vertical } => {
-            let mut panes = children.into_iter();
-            let first = panes.next().unwrap_or_default();
-            let mut rest: Vec<View> = panes.collect();
-            let second = match rest.len() {
-                0 => View::new(),
-                1 => rest.remove(0),
-                _ => vstack(rest).build(),
-            };
-            let mut sv = widgets::split_view(first, second)
-                .initial_ratio(*ratio)
-                .resizable(false)
-                .theme(theme);
-            if *vertical {
-                sv = sv.vertical();
-            }
-            sv.build()
+            widget_render::render_split_view(children, *ratio, *vertical, false, theme)
         }
-        Widget::Panel { glass } => {
-            let mut p = widgets::panel().theme(theme);
-            if let Some(mat) = material {
-                p = p.material(mat.clone());
-            } else if let Some(blur) = glass {
-                p = p.glass(*blur);
-            }
-            p.build(children)
-        }
-        Widget::Toolbar => {
-            let items = children
-                .into_iter()
-                .map(widgets::ToolbarItem::custom)
-                .collect();
-            widgets::toolbar(items).theme(theme).build()
-        }
-        Widget::StatusBar => widgets::status_bar().left(children).theme(theme).build(),
+        Widget::Panel { glass } => widget_render::render_panel(children, *glass, material, theme),
+        Widget::Toolbar => widget_render::render_toolbar(children, theme),
+        Widget::StatusBar => widget_render::render_status_bar(children, theme),
         _ => unreachable!("dispatched by category"),
     }
 }
@@ -654,81 +481,21 @@ fn render_input_widget(
     is_active_route: bool,
 ) -> View {
     let theme = ctx.theme;
+    let shared = shared_ctx(ctx);
     match widget {
         Widget::Button {
             text,
             variant,
             icon: icon_name,
-        } => {
-            let ui_variant = if is_active_route {
-                UiButtonVariant::Primary
-            } else {
-                match variant {
-                    ButtonVariant::Primary => UiButtonVariant::Primary,
-                    ButtonVariant::Secondary => UiButtonVariant::Secondary,
-                    ButtonVariant::Ghost => UiButtonVariant::Ghost,
-                    ButtonVariant::Danger => UiButtonVariant::Danger,
-                }
-            };
-            let resolved_icon = icon_name
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .and_then(|name| ctx.assets.borrow().icons.resolve(name));
-            let mut b = widgets::button(text)
-                .variant(ui_variant)
-                .theme(theme)
-                .shortcut_opt(shortcut_hint);
-            if let Some(ref res) = resolved_icon
-                && let Some(src) = res.as_icon_source()
-            {
-                b = b.icon(src);
-            } else if let Some(name) = icon_name.as_deref().filter(|s| !s.trim().is_empty())
-                && resolved_icon.is_none()
-            {
-                b = b.icon(widgets::IconSource::glyph(
-                    name.chars().next().unwrap_or('\u{2022}'),
-                ));
-            }
-            if let Some(ts) = resolved_text(style, theme) {
-                b = b.font_size(ts.size).font_weight(ts.weight);
-            } else if let Some(size) = style.font_size {
-                b = b.font_size(size);
-            }
-            if let Some(DescFontWeight::Bold) = style.font_weight {
-                b = b.font_weight(FontWeight::Bold);
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            if let Some(ref res) = resolved_icon
-                && res.as_icon_source().is_none()
-            {
-                let tc = theme.colors();
-                let (bg, fg, border_col) = match variant {
-                    ButtonVariant::Primary => (tc.primary, Color::WHITE, tc.primary),
-                    ButtonVariant::Danger => (tc.error, Color::WHITE, tc.error),
-                    ButtonVariant::Secondary => (tc.surface_elevated, tc.text, tc.border),
-                    ButtonVariant::Ghost => (Color::TRANSPARENT, tc.text, Color::TRANSPARENT),
-                };
-                let fsize = style
-                    .font_size
-                    .or_else(|| resolved_text(style, theme).map(|t| t.size))
-                    .unwrap_or(13.0);
-                return View::new()
-                    .style(
-                        Style::new()
-                            .row()
-                            .align(AlignItems::Center)
-                            .justify(JustifyContent::Center)
-                            .padding_vh(Space::Px(6.0), Space::Px(12.0))
-                            .background(bg)
-                            .border(1.0, border_col)
-                            .corner_radius(Radius::Md),
-                    )
-                    .child(crate::assets::render_button_with_dynamic_icon(
-                        text, res, fg, fsize,
-                    ));
-            }
-            b.build()
-        }
+        } => widget_render::render_button(
+            text,
+            *variant,
+            icon_name.as_deref(),
+            style,
+            &shared,
+            shortcut_hint,
+            is_active_route,
+        ),
         Widget::Checkbox {
             label: lbl,
             checked,
@@ -806,9 +573,7 @@ fn render_input_widget(
             }
             ni.build()
         }
-        Widget::ColorPicker => widgets::color_picker_static(Color::WHITE)
-            .theme(theme)
-            .build(),
+        Widget::ColorPicker => widget_render::render_color_picker(None, None, theme),
         Widget::Select {
             options,
             selected,
@@ -834,57 +599,26 @@ fn render_display_and_chrome_widget(
     is_active_route: bool,
 ) -> View {
     let theme = ctx.theme;
+    let shared = shared_ctx(ctx);
     match widget {
-        Widget::Label { text } => {
-            let mut l = label(text);
-            if let Some(ts) = resolved_text(style, theme) {
-                l = l.typography(ts);
-            } else if let Some(size) = style.font_size {
-                l = l.font_size(size);
-            }
-            if let Some(DescFontWeight::Bold) = style.font_weight {
-                l = l.weight(FontWeight::Bold);
-            }
-            let color = style
-                .text_color
-                .as_ref()
-                .and_then(|c| c.resolve(ctx.tokens))
-                .unwrap_or(theme.colors().text);
-            l = l.color(color);
-            l.build()
-        }
+        Widget::Label { text } => widget_render::render_label(text, style, theme, ctx.tokens),
         Widget::Image {
             source,
             fit,
             alt,
             tint,
             corner_radius,
-        } => {
-            #[cfg(not(target_arch = "wasm32"))]
-            let status = ctx.assets.borrow_mut().load_image(source, ctx.project_dir);
-            #[cfg(target_arch = "wasm32")]
-            let status = ctx.assets.borrow_mut().load_image(source);
-            let sizing = crate::assets::ImageBoxSizing::for_canvas_node(style, &status);
-            crate::assets::render_image_view_with_tokens(
-                &status,
-                source,
-                alt,
-                *fit,
-                tint.as_ref(),
-                *corner_radius,
-                sizing,
-                theme,
-                Some(ctx.tokens),
-            )
-        }
+        } => widget_render::render_image(
+            source,
+            *fit,
+            alt,
+            tint.as_ref(),
+            *corner_radius,
+            style,
+            &shared,
+        ),
         Widget::Icon { name, size, color } => {
-            let sz = size.unwrap_or(24.0);
-            let tint = color
-                .as_ref()
-                .and_then(|c| c.resolve(ctx.tokens))
-                .unwrap_or(theme.colors().text);
-            let store = ctx.assets.borrow();
-            crate::assets::render_icon_by_name(&store.icons, name, sz, tint)
+            widget_render::render_icon(name, *size, color.as_ref(), &shared)
         }
         Widget::Tabs { labels, active } => {
             let sig = Signal::new(*active);
@@ -892,197 +626,39 @@ fn render_display_and_chrome_widget(
             widgets::tabs(&label_refs, &sig).theme(theme).build()
         }
         Widget::ProgressBar { value, label: lbl } => {
-            let mut pb = widgets::progress_bar(*value).theme(theme);
-            if let Some(l) = lbl {
-                pb = pb.label(l);
-            }
-            pb.build()
+            widget_render::render_progress_bar(*value, lbl.as_deref(), theme)
         }
         Widget::Badge { text, variant } => {
-            let ui_variant = match variant {
-                BadgeVariant::Default => widgets::BadgeVariant::Default,
-                BadgeVariant::Success => widgets::BadgeVariant::Success,
-                BadgeVariant::Warning => widgets::BadgeVariant::Warning,
-                BadgeVariant::Error => widgets::BadgeVariant::Error,
-            };
-            let mut b = widgets::badge(text).variant(ui_variant).theme(theme);
-            if let Some(ts) = resolved_text(style, theme) {
-                b = b.font_size(ts.size).font_weight(ts.weight);
-            } else if let Some(size) = style.font_size {
-                b = b.font_size(size);
-            }
-            if let Some(DescFontWeight::Bold) = style.font_weight {
-                b = b.font_weight(FontWeight::Bold);
-            }
-            b.build()
+            widget_render::render_badge(text, *variant, style, theme)
         }
         Widget::Chip { text, selected } => {
-            let mut c = widgets::chip(text).selected(*selected).theme(theme);
-            if let Some(ts) = resolved_text(style, theme) {
-                c = c.font_size(ts.size).font_weight(ts.weight);
-            } else if let Some(size) = style.font_size {
-                c = c.font_size(size);
-            }
-            if let Some(DescFontWeight::Bold) = style.font_weight {
-                c = c.font_weight(FontWeight::Bold);
-            }
-            c.build()
+            widget_render::render_chip(text, *selected, style, theme)
         }
         Widget::Breadcrumb { segments, .. } => {
             let seg_refs: Vec<&str> = segments.iter().map(|s| s.as_str()).collect();
             widgets::breadcrumb(&seg_refs).theme(theme).build()
         }
-        Widget::MenuBar { labels } => {
-            let bar_items: Vec<widgets::MenuBarItem> = labels
-                .iter()
-                .map(|l| widgets::menu_bar_item(l, vec![]))
-                .collect();
-            widgets::menu_bar(bar_items).theme(theme).build()
-        }
+        Widget::MenuBar { labels } => widget_render::render_menu_bar(labels, theme),
         Widget::Spinner { size, label: lbl } => {
-            let mut s = widgets::spinner().theme(theme);
-            if let Some(sz) = size {
-                s = s.size(*sz);
-            }
-            if let Some(l) = lbl {
-                s = s.label(l);
-            }
-            s.build()
+            widget_render::render_spinner(*size, lbl.as_deref(), theme)
         }
-        Widget::RichLabel { text } => {
-            let rt = lumina::RichText::new().text(text);
-            widgets::rich_label(rt).theme(theme).build()
-        }
+        Widget::RichLabel { text } => widget_render::render_rich_label(text, theme),
         Widget::IconButton {
             icon: icon_name,
             label: lbl,
             size,
-        } => {
-            let sz = size.unwrap_or(20.0);
-            let resolved = ctx.assets.borrow().icons.resolve(icon_name);
-            if let Some(ref res) = resolved {
-                if let Some(src) = res.as_icon_source() {
-                    widgets::icon_button(src, lbl)
-                        .size(sz)
-                        .theme(theme)
-                        .active(is_active_route)
-                        .build()
-                } else {
-                    let pad = (sz * 0.25).max(4.0);
-                    let total = sz + pad * 2.0;
-                    View::new()
-                        .style(
-                            Style::new()
-                                .size(total, total)
-                                .corner_radius(Radius::Px(total * 0.25))
-                                .justify(JustifyContent::Center)
-                                .align(AlignItems::Center),
-                        )
-                        .child(crate::assets::render_resolved_icon(
-                            res,
-                            sz,
-                            theme.colors().text,
-                        ))
-                }
-            } else {
-                let source =
-                    widgets::IconSource::glyph(icon_name.chars().next().unwrap_or('\u{2022}'));
-                widgets::icon_button(source, lbl)
-                    .size(sz)
-                    .theme(theme)
-                    .build()
-            }
-        }
+        } => widget_render::render_icon_button(
+            icon_name,
+            lbl,
+            *size,
+            &shared,
+            is_active_route,
+            false,
+        ),
         Widget::Menu { items, item_icons } => {
-            let store = ctx.assets.borrow();
-            let entries: Vec<MenuEntry> = items
-                .iter()
-                .enumerate()
-                .map(|(i, item)| {
-                    let mut entry = menu_item(item);
-                    if let Some(icon_name) = item_icons
-                        .get(i)
-                        .and_then(|o| o.as_deref())
-                        .filter(|s| !s.trim().is_empty())
-                        && let Some(src) = store
-                            .icons
-                            .resolve(icon_name)
-                            .and_then(|r| r.as_icon_source())
-                    {
-                        entry = entry.icon(src);
-                    }
-                    if i == 0
-                        && let Some(ref sc) = shortcut_hint
-                    {
-                        entry = entry.shortcut(sc.clone());
-                    }
-                    entry.into()
-                })
-                .collect();
-            menu(entries).theme(theme).build()
+            widget_render::render_menu(items, item_icons, &shared, shortcut_hint, None)
         }
-        Widget::Custom { type_name, .. } => {
-            let manifest_info = ctx.custom_widgets.and_then(|reg| {
-                let reg = reg.borrow();
-                reg.get(type_name).map(|m| (true, m.preview.clone()))
-            });
-            let (is_manifested, preview_path) = match manifest_info {
-                Some((m, p)) => (m, p),
-                None => (false, None),
-            };
-            if let Some(rel_path) = preview_path.as_deref().filter(|s| !s.trim().is_empty()) {
-                #[cfg(not(target_arch = "wasm32"))]
-                let status = ctx
-                    .assets
-                    .borrow_mut()
-                    .load_image(rel_path, ctx.project_dir);
-                #[cfg(target_arch = "wasm32")]
-                let status = ctx.assets.borrow_mut().load_image(rel_path);
-                if matches!(status, crate::assets::ImageAssetStatus::Loaded(_)) {
-                    let sizing = crate::assets::ImageBoxSizing::for_canvas_node(style, &status);
-                    return crate::assets::render_image_view(
-                        &status,
-                        rel_path,
-                        type_name,
-                        Some(crate::description::ImageFit::Contain),
-                        None,
-                        None,
-                        sizing,
-                        theme,
-                    );
-                }
-            }
-            let subtitle = if is_manifested {
-                "Custom Widget"
-            } else {
-                "Slot"
-            };
-            View::new()
-                .style(
-                    Style::new()
-                        .min_width(120.0)
-                        .min_height(48.0)
-                        .padding_vh(Space::Px(8.0), Space::Px(12.0))
-                        .background(theme.colors().surface)
-                        .border(1.0, theme.colors().border)
-                        .corner_radius(Radius::Px(6.0))
-                        .column()
-                        .align(AlignItems::Center)
-                        .justify(JustifyContent::Center)
-                        .gap(Space::Px(2.0)),
-                )
-                .children(vec![
-                    label(type_name)
-                        .font_size(12.0)
-                        .weight(FontWeight::SemiBold)
-                        .color(theme.colors().text)
-                        .build(),
-                    label(subtitle)
-                        .font_size(10.0)
-                        .color(theme.colors().text_tertiary)
-                        .build(),
-                ])
-        }
+        Widget::Custom { type_name, .. } => widget_render::render_custom(type_name, style, &shared),
         _ => unreachable!("dispatched by category"),
     }
 }
@@ -1188,15 +764,6 @@ const PLACEHOLDER_BORDER_COLOR: Color = Color::hex(0x888888);
 /// Renders as a dashed-border box with the container type label centered inside.
 /// This is purely a design-time affordance — it doesn't exist in the description
 /// format and won't appear in exported code.
-/// The node's text style when it names a ramp tier: the tier resolved
-/// through the designed app's theme, rescaled to an explicit `font_size` if
-/// one is set so the override keeps the tier's leading ratio.
-pub(crate) fn resolved_text(style: &NodeStyle, theme: &dyn Theme) -> Option<TextMetrics> {
-    let tier = style.text_tier?;
-    let ts = theme.text_style(tier.into());
-    Some(style.font_size.map_or(ts, |size| ts.with_size(size)))
-}
-
 #[inline(never)]
 pub(super) fn build_empty_container_placeholder(
     type_name: &str,

@@ -23,9 +23,7 @@ use lumina::{Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, Styl
 use lumina_ui::layout::hstack;
 use lumina_ui::layout::{Divider, columns, label, vstack};
 #[cfg(not(target_arch = "wasm32"))]
-use lumina_ui::overlay::{
-    Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration,
-};
+use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::theme::{Theme, ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, dialog_shell, scroll_view};
@@ -318,15 +316,11 @@ fn build_recent_context_menu_registration(
         let actions = actions.clone();
         Rc::new(move || build_recent_context_menu_content(&state, &actions))
     };
-    OverlayRegistration::ContextMenu(ContextMenuRegistration {
-        visible: state.ctx_visible.clone(),
-        position: state.ctx_position.clone(),
+    OverlayRegistration::ContextMenu(ContextMenuRegistration::new(
+        state.ctx_visible.clone(),
+        state.ctx_position.clone(),
         content,
-        placement: OverlayAlignment::BottomStart,
-        offset: 0.0,
-        flip: true,
-        dismiss_on_outside: true,
-    })
+    ))
 }
 
 #[cfg(not(target_arch = "wasm32"))]

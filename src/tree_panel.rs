@@ -17,7 +17,7 @@ use lumina::{
 };
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::label;
-use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
+use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{
@@ -578,15 +578,11 @@ impl TreePanelState {
             Rc::new(move || panel.build_context_menu_content())
         };
 
-        OverlayRegistration::ContextMenu(ContextMenuRegistration {
-            visible: self.ctx_visible.clone(),
-            position: self.ctx_position.clone(),
+        OverlayRegistration::ContextMenu(ContextMenuRegistration::new(
+            self.ctx_visible.clone(),
+            self.ctx_position.clone(),
             content,
-            placement: Alignment::BottomStart,
-            offset: 0.0,
-            flip: true,
-            dismiss_on_outside: true,
-        })
+        ))
     }
 
     /// Builds the context menu items for the currently targeted node.

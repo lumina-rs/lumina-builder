@@ -23,7 +23,7 @@ use lumina_ui::{Radius, WidgetIcons};
 use crate::a11y_audit::{ScreenReaderAnnouncement, infer_adjacent_label, synthesize_announcement};
 use crate::description::{
     AccessibleRole, EventAction, NodeStyle, Project, ResponsiveSizeClass, Screen,
-    ScreenPresentation, Widget, WidgetNode,
+    ScreenPresentation, Widget, WidgetFocusKind, WidgetNode,
 };
 
 /// Key for the canvas keyboard navigation overlay layer.
@@ -136,70 +136,19 @@ fn classify_widget(
 ) -> FocusClassification {
     let disabled = ancestor_disabled || matches!(style.disabled, Some(true));
 
-    let natural_kind = match widget {
-        Widget::Button { .. }
-        | Widget::IconButton { .. }
-        | Widget::Checkbox { .. }
-        | Widget::Toggle { .. }
-        | Widget::Slider { .. }
-        | Widget::TextInput { .. }
-        | Widget::TextArea { .. }
-        | Widget::NumberInput { .. }
-        | Widget::Select { .. }
-        | Widget::Chip { .. }
-        | Widget::ColorPicker => Some(FocusStopKind::Control),
-
-        Widget::Tabs { labels, .. } => {
-            (!labels.is_empty()).then_some(FocusStopKind::CompositeHorizontal)
+    let natural_kind = match widget.natural_focus_kind() {
+        Some(WidgetFocusKind::Control) => Some(FocusStopKind::Control),
+        Some(WidgetFocusKind::CompositeHorizontal) => Some(FocusStopKind::CompositeHorizontal),
+        Some(WidgetFocusKind::CompositeVertical) => Some(FocusStopKind::CompositeVertical),
+        None if node.accessibility.focusable
+            || node
+                .accessibility
+                .role
+                .is_some_and(AccessibleRole::is_interactive) =>
+        {
+            Some(FocusStopKind::Control)
         }
-        Widget::MenuBar { labels } => {
-            (!labels.is_empty()).then_some(FocusStopKind::CompositeHorizontal)
-        }
-        // The final breadcrumb segment is a static label; only preceding segments are links.
-        Widget::Breadcrumb { segments, .. } => {
-            (segments.len() > 1).then_some(FocusStopKind::CompositeHorizontal)
-        }
-
-        Widget::RadioGroup { options, .. } => {
-            (!options.is_empty()).then_some(FocusStopKind::CompositeVertical)
-        }
-        Widget::Table { .. } => Some(FocusStopKind::CompositeVertical),
-        Widget::TreeView { items, .. }
-        | Widget::ListView { items }
-        | Widget::Menu { items, .. } => {
-            (!items.is_empty()).then_some(FocusStopKind::CompositeVertical)
-        }
-
-        Widget::VStack { .. }
-        | Widget::HStack { .. }
-        | Widget::ZStack
-        | Widget::Spacer { .. }
-        | Widget::Divider { .. }
-        | Widget::RouteOutlet
-        | Widget::ScrollView
-        | Widget::SplitView { .. }
-        | Widget::Panel { .. }
-        | Widget::Toolbar
-        | Widget::StatusBar
-        | Widget::Label { .. }
-        | Widget::RichLabel { .. }
-        | Widget::Image { .. }
-        | Widget::Icon { .. }
-        | Widget::ProgressBar { .. }
-        | Widget::Badge { .. }
-        | Widget::Spinner { .. }
-        | Widget::Custom { .. } => {
-            if node.accessibility.focusable
-                || node
-                    .accessibility
-                    .role
-                    .is_some_and(AccessibleRole::is_interactive)
-            {
-                Some(FocusStopKind::Control)
-            } else {
-                None
-            }
-        }
+        None => None,
     };
 
     match natural_kind {

@@ -1,0 +1,1154 @@
+//! Shared widget rendering core and outer-layout rules used by both the design
+//! canvas (`canvas::widgets`) and Live Preview (`preview`).
+//!
+//! Keeping outer-layout rules and stateless/visual widget builders in one
+//! module prevents drift between Canvas, Preview, and exported apps. Canvas
+//! still applies its inert/pointer-events wrapper in `canvas::widgets`, while
+//! Preview attaches interactive widget signals, validation, and event handlers
+//! in `preview`.
+
+use std::cell::RefCell;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
+use std::rc::Rc;
+
+use lumina::{
+    AlignItems, Color, CursorStyle, Dimension, FontWeight, JustifyContent, Overflow, Role, Signal,
+    StrokePattern, Style, View,
+};
+use lumina_ui::Radius;
+use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
+use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier, Theme};
+use lumina_ui::widgets::{self, ButtonVariant as UiButtonVariant, Hsv, MenuEntry, menu, menu_item};
+
+use crate::assets::{AssetStore, ImageAssetStatus, ImageBoxSizing};
+use crate::custom_widgets::CustomWidgetRegistry;
+use crate::description::{
+    BadgeVariant, ButtonVariant, ColorValue, FontWeight as DescFontWeight, ImageFit, NodeStyle,
+    Widget,
+};
+use crate::tokens::ResolvedTokens;
+
+// =============================================================================
+// Render Mode & Context
+// =============================================================================
+
+/// Distinguishes static canvas previews from interactive Live Preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WidgetRenderMode {
+    /// Design-time canvas preview (inert, no live click/resize state).
+    StaticCanvas,
+    /// Interactive Live Preview inside the artboard simulator.
+    LivePreview,
+}
+
+/// Shared read-only environment needed by both Canvas and Preview when building
+/// individual widget views.
+pub(crate) struct SharedWidgetCtx<'a> {
+    pub theme: &'a dyn Theme,
+    pub tokens: &'a ResolvedTokens,
+    pub assets: &'a RefCell<AssetStore>,
+    pub custom_widgets: Option<&'a RefCell<CustomWidgetRegistry>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub project_dir: Option<&'a Path>,
+    pub mode: WidgetRenderMode,
+}
+
+// =============================================================================
+// Shared Outer Layout Rules
+// =============================================================================
+
+/// Applies shared outer layout/flex rules (root fill, intrinsic widget fill and
+/// sizing, and explicit `NodeStyle` dimension/margin/flex overrides) onto `s`.
+///
+/// Both Canvas (`outer_wrapper_style`, on the selection wrapper) and Live
+/// Preview (`apply_outer_layout_style`, directly on the widget view) call this
+/// function so every widget participates in parent flex containers identically.
+pub(crate) fn apply_outer_layout_to_style(
+    s: &mut Style,
+    widget: &Widget,
+    style: &NodeStyle,
+    is_root: bool,
+    tokens: &ResolvedTokens,
+) {
+    if is_root {
+        s.width = Dimension::Percent(100.0);
+        s.height = Dimension::Percent(100.0);
+    }
+
+    if widget.fills_width_by_default() {
+        s.width = Dimension::Percent(100.0);
+    }
+
+    match widget {
+        Widget::Spacer { min_size } => {
+            s.flex_grow = 1.0;
+            if let Some(min) = min_size {
+                s.min_width = Dimension::Px(*min);
+                s.min_height = Dimension::Px(*min);
+            }
+        }
+        Widget::RouteOutlet => {
+            s.flex_grow = 1.0;
+            s.min_width = Dimension::Px(0.0);
+            s.min_height = Dimension::Px(120.0);
+        }
+        Widget::Divider { vertical, .. } => {
+            if *vertical {
+                s.height = Dimension::Percent(100.0);
+            }
+            s.flex_shrink = 0.0;
+        }
+        Widget::ScrollView => {
+            s.min_width = Dimension::Px(0.0);
+            s.min_height = Dimension::Px(0.0);
+            s.overflow = Overflow::Hidden;
+            if !is_root && style.height.is_none() {
+                s.flex_grow = 1.0;
+                s.flex_shrink = 1.0;
+                s.flex_basis = Dimension::Px(0.0);
+            }
+        }
+        Widget::SplitView { .. } => {
+            s.height = Dimension::Percent(100.0);
+            s.min_width = Dimension::Px(0.0);
+            s.min_height = Dimension::Px(0.0);
+        }
+        Widget::Toolbar | Widget::StatusBar => {
+            s.flex_shrink = 0.0;
+        }
+        Widget::VStack { .. }
+        | Widget::HStack { .. }
+        | Widget::ZStack
+        | Widget::Panel { .. }
+        | Widget::Button { .. }
+        | Widget::Checkbox { .. }
+        | Widget::Toggle { .. }
+        | Widget::RadioGroup { .. }
+        | Widget::Slider { .. }
+        | Widget::TextInput { .. }
+        | Widget::TextArea { .. }
+        | Widget::NumberInput { .. }
+        | Widget::ColorPicker
+        | Widget::Select { .. }
+        | Widget::Label { .. }
+        | Widget::Image { .. }
+        | Widget::Icon { .. }
+        | Widget::Tabs { .. }
+        | Widget::ProgressBar { .. }
+        | Widget::Badge { .. }
+        | Widget::Chip { .. }
+        | Widget::Table { .. }
+        | Widget::TreeView { .. }
+        | Widget::ListView { .. }
+        | Widget::Breadcrumb { .. }
+        | Widget::MenuBar { .. }
+        | Widget::Spinner { .. }
+        | Widget::RichLabel { .. }
+        | Widget::IconButton { .. }
+        | Widget::Menu { .. }
+        | Widget::Custom { .. } => {}
+    }
+
+    if let Some(w) = style.width {
+        s.width = w;
+    }
+    if let Some(h) = style.height {
+        s.height = h;
+    }
+    if let Some(mw) = style.min_width {
+        s.min_width = mw;
+    }
+    if let Some(mh) = style.min_height {
+        s.min_height = mh;
+    }
+    if let Some(mw) = style.max_width {
+        s.max_width = mw;
+    }
+    if let Some(mh) = style.max_height {
+        s.max_height = mh;
+    }
+    if let Some([top, right, bottom, left]) = tokens.effective_margin(style) {
+        *s = s.clone().margin_edges(top, right, bottom, left);
+    }
+    if let Some(fg) = style.flex_grow {
+        s.flex_grow = fg;
+    }
+    if let Some(fs) = style.flex_shrink {
+        s.flex_shrink = fs;
+    }
+    if let Some(fb) = style.flex_basis {
+        s.flex_basis = fb;
+    }
+}
+
+/// Computes the outer layout/flex style for a canvas selection wrapper so the
+/// node participates in its parent container identically to the exported app.
+#[inline(never)]
+pub(crate) fn outer_wrapper_style(
+    widget: &Widget,
+    style: &NodeStyle,
+    is_root: bool,
+    tokens: &ResolvedTokens,
+) -> Style {
+    let mut s = Style::new();
+    s.flex_direction = lumina::FlexDirection::Column;
+    s.align_items = AlignItems::Stretch;
+    apply_outer_layout_to_style(&mut s, widget, style, is_root, tokens);
+    s
+}
+
+/// Applies the shared outer layout/flex rules directly onto a Preview widget's
+/// `View`.
+#[inline(never)]
+pub(crate) fn apply_outer_layout_style(
+    view: View,
+    widget: &Widget,
+    style: &NodeStyle,
+    is_root: bool,
+    tokens: &ResolvedTokens,
+) -> View {
+    let widget = widget.clone();
+    let style = style.clone();
+    let margin = tokens.effective_margin(&style);
+    view.with_style(move |mut s| {
+        apply_outer_layout_to_style_with_margin(&mut s, &widget, &style, is_root, margin);
+        s
+    })
+}
+
+fn apply_outer_layout_to_style_with_margin(
+    s: &mut Style,
+    widget: &Widget,
+    style: &NodeStyle,
+    is_root: bool,
+    margin: Option<[f32; 4]>,
+) {
+    let empty_tokens = ResolvedTokens::default();
+    let mut style_without_margin = style.clone();
+    style_without_margin.margin = None;
+    style_without_margin.tokens.margin = None;
+    apply_outer_layout_to_style(s, widget, &style_without_margin, is_root, &empty_tokens);
+    if let Some([top, right, bottom, left]) = margin {
+        *s = s.clone().margin_edges(top, right, bottom, left);
+    }
+}
+
+// =============================================================================
+// Shared Typography Helper
+// =============================================================================
+
+/// The node's text style when it names a ramp tier: the tier resolved through
+/// the designed app's theme, rescaled to an explicit `font_size` if one is set
+/// so the override keeps the tier's leading ratio.
+pub(crate) fn resolved_text(style: &NodeStyle, theme: &dyn Theme) -> Option<TextMetrics> {
+    let tier = style.text_tier?;
+    let ts = theme.text_style(tier.into());
+    Some(style.font_size.map_or(ts, |size| ts.with_size(size)))
+}
+
+// =============================================================================
+// Shared Layout & Container Widget Builders
+// =============================================================================
+
+pub(crate) fn render_vstack(
+    children: Vec<View>,
+    gap: Option<f32>,
+    style: &NodeStyle,
+    tokens: &ResolvedTokens,
+) -> View {
+    let mut s = vstack(children);
+    if let Some(g) = tokens.effective_gap(style, gap) {
+        s = s.gap(Space::Px(g));
+    }
+    s.build()
+}
+
+pub(crate) fn render_hstack(
+    children: Vec<View>,
+    gap: Option<f32>,
+    style: &NodeStyle,
+    tokens: &ResolvedTokens,
+) -> View {
+    let mut s = hstack(children);
+    if let Some(g) = tokens.effective_gap(style, gap) {
+        s = s.gap(Space::Px(g));
+    }
+    s.build()
+}
+
+pub(crate) fn render_zstack(children: Vec<View>) -> View {
+    zstack(children).build()
+}
+
+pub(crate) fn render_spacer(min_size: Option<f32>) -> View {
+    match min_size {
+        Some(min) => spacer().min(min).into(),
+        None => spacer().into(),
+    }
+}
+
+pub(crate) fn render_route_outlet_placeholder(theme: &dyn Theme) -> View {
+    let tc = theme.colors();
+    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
+    vstack(vec![
+        label("Route Outlet")
+            .typography(body)
+            .weight(FontWeight::SemiBold)
+            .color(tc.primary)
+            .build(),
+        label("Routed screens render here")
+            .typography(small)
+            .color(tc.text_secondary)
+            .build(),
+    ])
+    .gap(Space::Xs)
+    .build()
+    .with_style(move |s| {
+        s.width_percent(100.0)
+            .min_height(120.0)
+            .flex_grow(1.0)
+            .center()
+            .padding(Space::Md)
+            .background(tc.primary.with_alpha(0.06))
+            .border(1.5, tc.primary.with_alpha(0.45))
+            .stroke_pattern(StrokePattern::dashed(6.0, 4.0))
+            .corner_radius(Radius::Md)
+    })
+}
+
+pub(crate) fn render_divider(
+    vertical: bool,
+    thickness: Option<f32>,
+    color: Option<&ColorValue>,
+    theme: &dyn Theme,
+    tokens: &ResolvedTokens,
+) -> View {
+    let mut d = if vertical {
+        lumina_ui::layout::Divider::vertical()
+    } else {
+        divider()
+    };
+    if let Some(t) = thickness {
+        d = d.thickness(t);
+    }
+    let resolved_color = color
+        .and_then(|cv| cv.resolve(tokens))
+        .unwrap_or(theme.colors().divider);
+    d.color(resolved_color).build()
+}
+
+pub(crate) fn render_split_view(
+    children: Vec<View>,
+    ratio: f32,
+    vertical: bool,
+    resizable: bool,
+    theme: &dyn Theme,
+) -> View {
+    let mut panes = children.into_iter();
+    let first = panes.next().unwrap_or_default();
+    let mut rest: Vec<View> = panes.collect();
+    let second = match rest.len() {
+        0 => View::new(),
+        1 => rest.remove(0),
+        _ => vstack(rest).build(),
+    };
+    let mut sv = widgets::split_view(first, second)
+        .initial_ratio(ratio)
+        .resizable(resizable)
+        .theme(theme);
+    if vertical {
+        sv = sv.vertical();
+    }
+    sv.build()
+}
+
+pub(crate) fn render_panel(
+    children: Vec<View>,
+    glass: Option<f32>,
+    material: Option<&lumina::Material>,
+    theme: &dyn Theme,
+) -> View {
+    let mut p = widgets::panel().theme(theme);
+    if let Some(mat) = material {
+        p = p.material(mat.clone());
+    } else if let Some(blur) = glass {
+        p = p.glass(blur);
+    }
+    p.build(children)
+}
+
+pub(crate) fn render_toolbar(children: Vec<View>, theme: &dyn Theme) -> View {
+    let items = children
+        .into_iter()
+        .map(widgets::ToolbarItem::custom)
+        .collect();
+    widgets::toolbar(items).theme(theme).build()
+}
+
+pub(crate) fn render_status_bar(children: Vec<View>, theme: &dyn Theme) -> View {
+    widgets::status_bar().left(children).theme(theme).build()
+}
+
+// =============================================================================
+// Shared Control, Display & Chrome Widget Builders
+// =============================================================================
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_button(
+    text: &str,
+    variant: ButtonVariant,
+    icon_name: Option<&str>,
+    style: &NodeStyle,
+    ctx: &SharedWidgetCtx<'_>,
+    shortcut_hint: Option<lumina::Shortcut>,
+    is_active_route: bool,
+) -> View {
+    let theme = ctx.theme;
+    let ui_variant = if is_active_route {
+        UiButtonVariant::Primary
+    } else {
+        match variant {
+            ButtonVariant::Primary => UiButtonVariant::Primary,
+            ButtonVariant::Secondary => UiButtonVariant::Secondary,
+            ButtonVariant::Ghost => UiButtonVariant::Ghost,
+            ButtonVariant::Danger => UiButtonVariant::Danger,
+        }
+    };
+    let resolved_icon = icon_name
+        .filter(|s| !s.trim().is_empty())
+        .and_then(|name| ctx.assets.borrow().icons.resolve(name));
+    let mut b = widgets::button(text)
+        .variant(ui_variant)
+        .theme(theme)
+        .shortcut_opt(shortcut_hint);
+    if let Some(ref res) = resolved_icon
+        && let Some(src) = res.as_icon_source()
+    {
+        b = b.icon(src);
+    } else if let Some(name) = icon_name.filter(|s| !s.trim().is_empty())
+        && resolved_icon.is_none()
+    {
+        b = b.icon(widgets::IconSource::glyph(
+            name.chars().next().unwrap_or('\u{2022}'),
+        ));
+    }
+    if let Some(ts) = resolved_text(style, theme) {
+        b = b.font_size(ts.size).font_weight(ts.weight);
+    } else if let Some(size) = style.font_size {
+        b = b.font_size(size);
+    }
+    if let Some(DescFontWeight::Bold) = style.font_weight {
+        b = b.font_weight(FontWeight::Bold);
+    }
+    if ctx.mode == WidgetRenderMode::LivePreview && matches!(style.disabled, Some(true)) {
+        b = b.disabled(true);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(ref res) = resolved_icon
+        && res.as_icon_source().is_none()
+    {
+        let tc = theme.colors();
+        let (bg, fg, border_col) = match variant {
+            ButtonVariant::Primary => (tc.primary, Color::WHITE, tc.primary),
+            ButtonVariant::Danger => (tc.error, Color::WHITE, tc.error),
+            ButtonVariant::Secondary => (tc.surface_elevated, tc.text, tc.border),
+            ButtonVariant::Ghost => (Color::TRANSPARENT, tc.text, Color::TRANSPARENT),
+        };
+        let fsize = style
+            .font_size
+            .or_else(|| resolved_text(style, theme).map(|t| t.size))
+            .unwrap_or(13.0);
+        let mut style_box = Style::new()
+            .row()
+            .align(AlignItems::Center)
+            .justify(JustifyContent::Center)
+            .padding_vh(Space::Px(6.0), Space::Px(12.0))
+            .background(bg)
+            .border(1.0, border_col)
+            .corner_radius(Radius::Md);
+        if ctx.mode == WidgetRenderMode::LivePreview && !matches!(style.disabled, Some(true)) {
+            style_box = style_box.cursor(CursorStyle::Pointer);
+        }
+        let mut view =
+            View::new()
+                .style(style_box)
+                .child(crate::assets::render_button_with_dynamic_icon(
+                    text, res, fg, fsize,
+                ));
+        if ctx.mode == WidgetRenderMode::LivePreview {
+            view = view.role(Role::Button).label(text);
+            if is_active_route {
+                view = view.a11y_checked(true);
+            }
+        }
+        return view;
+    }
+
+    let view = b.build();
+    if ctx.mode == WidgetRenderMode::LivePreview && is_active_route {
+        view.a11y_checked(true)
+    } else {
+        view
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_icon_button(
+    icon_name: &str,
+    lbl: &str,
+    size: Option<f32>,
+    ctx: &SharedWidgetCtx<'_>,
+    is_active_route: bool,
+    suppress_builtin_tooltip: bool,
+) -> View {
+    let theme = ctx.theme;
+    let sz = size.unwrap_or(20.0);
+    let resolved = ctx.assets.borrow().icons.resolve(icon_name);
+    if let Some(ref res) = resolved
+        && res.as_icon_source().is_none()
+    {
+        let pad = (sz * 0.25).max(4.0);
+        let total = sz + pad * 2.0;
+        let mut s = Style::new()
+            .size(total, total)
+            .corner_radius(Radius::Px(total * 0.25))
+            .justify(JustifyContent::Center)
+            .align(AlignItems::Center);
+        if ctx.mode == WidgetRenderMode::LivePreview {
+            s = s.cursor(CursorStyle::Pointer);
+        }
+        let mut view = View::new()
+            .style(s)
+            .child(crate::assets::render_resolved_icon(
+                res,
+                sz,
+                theme.colors().text,
+            ));
+        if ctx.mode == WidgetRenderMode::LivePreview {
+            view = view.role(Role::Button).label(lbl);
+        }
+        return view;
+    }
+
+    let source = resolved
+        .as_ref()
+        .and_then(|r| r.as_icon_source())
+        .unwrap_or_else(|| {
+            widgets::IconSource::glyph(icon_name.chars().next().unwrap_or('\u{2022}'))
+        });
+    let mut ib = widgets::icon_button(source, lbl)
+        .size(sz)
+        .theme(theme)
+        .active(is_active_route);
+    if suppress_builtin_tooltip {
+        ib = ib.no_tooltip();
+    }
+    ib.build()
+}
+
+pub(crate) fn render_color_picker(
+    hsv_signal: Option<&Signal<Hsv>>,
+    on_change: Option<Rc<dyn Fn()>>,
+    theme: &dyn Theme,
+) -> View {
+    let mut cp = match hsv_signal {
+        Some(sig) => widgets::color_picker(sig).theme(theme),
+        None => widgets::color_picker_static(Color::WHITE).theme(theme),
+    };
+    if let Some(cb) = on_change {
+        cp = cp.on_change(move |_| cb());
+    }
+    cp.build()
+}
+
+pub(crate) fn render_label(
+    text: &str,
+    style: &NodeStyle,
+    theme: &dyn Theme,
+    tokens: &ResolvedTokens,
+) -> View {
+    let mut l = label(text);
+    if let Some(ts) = resolved_text(style, theme) {
+        l = l.typography(ts);
+    } else if let Some(size) = style.font_size {
+        l = l.font_size(size);
+    }
+    if let Some(w) = style.font_weight {
+        l = l.weight(match w {
+            DescFontWeight::Normal => FontWeight::Normal,
+            DescFontWeight::Bold => FontWeight::Bold,
+        });
+    }
+    let color = style
+        .text_color
+        .as_ref()
+        .and_then(|c| c.resolve(tokens))
+        .unwrap_or(theme.colors().text);
+    l.color(color).build()
+}
+
+pub(crate) fn render_badge(
+    text: &str,
+    variant: BadgeVariant,
+    style: &NodeStyle,
+    theme: &dyn Theme,
+) -> View {
+    let ui_variant = match variant {
+        BadgeVariant::Default => widgets::BadgeVariant::Default,
+        BadgeVariant::Success => widgets::BadgeVariant::Success,
+        BadgeVariant::Warning => widgets::BadgeVariant::Warning,
+        BadgeVariant::Error => widgets::BadgeVariant::Error,
+    };
+    let mut b = widgets::badge(text).variant(ui_variant).theme(theme);
+    if let Some(ts) = resolved_text(style, theme) {
+        b = b.font_size(ts.size).font_weight(ts.weight);
+    } else if let Some(size) = style.font_size {
+        b = b.font_size(size);
+    }
+    if let Some(DescFontWeight::Bold) = style.font_weight {
+        b = b.font_weight(FontWeight::Bold);
+    }
+    b.build()
+}
+
+pub(crate) fn render_chip(
+    text: &str,
+    selected: bool,
+    style: &NodeStyle,
+    theme: &dyn Theme,
+) -> View {
+    let mut c = widgets::chip(text).selected(selected).theme(theme);
+    if let Some(ts) = resolved_text(style, theme) {
+        c = c.font_size(ts.size).font_weight(ts.weight);
+    } else if let Some(size) = style.font_size {
+        c = c.font_size(size);
+    }
+    if let Some(DescFontWeight::Bold) = style.font_weight {
+        c = c.font_weight(FontWeight::Bold);
+    }
+    c.build()
+}
+
+pub(crate) fn render_progress_bar(value: f32, lbl: Option<&str>, theme: &dyn Theme) -> View {
+    let mut pb = widgets::progress_bar(value).theme(theme);
+    if let Some(l) = lbl {
+        pb = pb.label(l);
+    }
+    pb.build()
+}
+
+pub(crate) fn render_spinner(size: Option<f32>, lbl: Option<&str>, theme: &dyn Theme) -> View {
+    let mut s = widgets::spinner().theme(theme);
+    if let Some(sz) = size {
+        s = s.size(sz);
+    }
+    if let Some(l) = lbl {
+        s = s.label(l);
+    }
+    s.build()
+}
+
+pub(crate) fn render_rich_label(text: &str, theme: &dyn Theme) -> View {
+    let rt = lumina::RichText::new().text(text);
+    widgets::rich_label(rt).theme(theme).build()
+}
+
+pub(crate) fn render_icon(
+    name: &str,
+    size: Option<f32>,
+    color: Option<&ColorValue>,
+    ctx: &SharedWidgetCtx<'_>,
+) -> View {
+    let sz = size.unwrap_or(24.0);
+    let tint = color
+        .and_then(|c| c.resolve(ctx.tokens))
+        .unwrap_or(ctx.theme.colors().text);
+    let store = ctx.assets.borrow();
+    crate::assets::render_icon_by_name(&store.icons, name, sz, tint)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_image(
+    source: &str,
+    fit: Option<ImageFit>,
+    alt: &str,
+    tint: Option<&ColorValue>,
+    corner_radius: Option<f32>,
+    style: &NodeStyle,
+    ctx: &SharedWidgetCtx<'_>,
+) -> View {
+    #[cfg(not(target_arch = "wasm32"))]
+    let status = ctx.assets.borrow_mut().load_image(source, ctx.project_dir);
+    #[cfg(target_arch = "wasm32")]
+    let status = ctx.assets.borrow_mut().load_image(source);
+    let sizing = match ctx.mode {
+        WidgetRenderMode::StaticCanvas => ImageBoxSizing::for_canvas_node(style, &status),
+        WidgetRenderMode::LivePreview => ImageBoxSizing::for_preview_node(style, &status),
+    };
+    crate::assets::render_image_view_with_tokens(
+        &status,
+        source,
+        alt,
+        fit,
+        tint,
+        corner_radius,
+        sizing,
+        ctx.theme,
+        Some(ctx.tokens),
+    )
+}
+
+pub(crate) fn render_menu(
+    items: &[String],
+    item_icons: &[Option<String>],
+    ctx: &SharedWidgetCtx<'_>,
+    shortcut_hint: Option<lumina::Shortcut>,
+    on_select: Option<Rc<dyn Fn()>>,
+) -> View {
+    let store = ctx.assets.borrow();
+    let entries: Vec<MenuEntry> = items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let mut entry = menu_item(item);
+            if let Some(icon_name) = item_icons
+                .get(i)
+                .and_then(|o| o.as_deref())
+                .filter(|s| !s.trim().is_empty())
+                && let Some(src) = store
+                    .icons
+                    .resolve(icon_name)
+                    .and_then(|r| r.as_icon_source())
+            {
+                entry = entry.icon(src);
+            }
+            if let Some(ref cb) = on_select {
+                let cb = cb.clone();
+                entry = entry.action(move || cb());
+            }
+            if i == 0
+                && let Some(ref sc) = shortcut_hint
+            {
+                entry = entry.shortcut(sc.clone());
+            }
+            entry.into()
+        })
+        .collect();
+    menu(entries).theme(ctx.theme).build()
+}
+
+pub(crate) fn render_menu_bar(labels: &[String], theme: &dyn Theme) -> View {
+    let bar_items: Vec<widgets::MenuBarItem> = labels
+        .iter()
+        .map(|l| widgets::menu_bar_item(l, vec![]))
+        .collect();
+    widgets::menu_bar(bar_items).theme(theme).build()
+}
+
+pub(crate) fn render_custom(type_name: &str, style: &NodeStyle, ctx: &SharedWidgetCtx<'_>) -> View {
+    let manifest_info = ctx.custom_widgets.and_then(|reg| {
+        let reg = reg.borrow();
+        reg.get(type_name).map(|m| (true, m.preview.clone()))
+    });
+    let (is_manifested, preview_path) = match manifest_info {
+        Some((m, p)) => (m, p),
+        None => (false, None),
+    };
+    if let Some(rel_path) = preview_path.as_deref().filter(|s| !s.trim().is_empty()) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let status = ctx
+            .assets
+            .borrow_mut()
+            .load_image(rel_path, ctx.project_dir);
+        #[cfg(target_arch = "wasm32")]
+        let status = ctx.assets.borrow_mut().load_image(rel_path);
+        if matches!(status, ImageAssetStatus::Loaded(_)) {
+            let sizing = match ctx.mode {
+                WidgetRenderMode::StaticCanvas => ImageBoxSizing::for_canvas_node(style, &status),
+                WidgetRenderMode::LivePreview => ImageBoxSizing::for_preview_node(style, &status),
+            };
+            return crate::assets::render_image_view(
+                &status,
+                rel_path,
+                type_name,
+                Some(ImageFit::Contain),
+                None,
+                None,
+                sizing,
+                ctx.theme,
+            );
+        }
+    }
+    let subtitle = if is_manifested {
+        "Custom Widget"
+    } else {
+        "Slot"
+    };
+    View::new()
+        .style(
+            Style::new()
+                .min_width(120.0)
+                .min_height(48.0)
+                .padding_vh(Space::Px(8.0), Space::Px(12.0))
+                .background(ctx.theme.colors().surface)
+                .border(1.0, ctx.theme.colors().border)
+                .corner_radius(Radius::Px(6.0))
+                .column()
+                .align(AlignItems::Center)
+                .justify(JustifyContent::Center)
+                .gap(Space::Px(2.0)),
+        )
+        .children(vec![
+            label(type_name)
+                .font_size(12.0)
+                .weight(FontWeight::SemiBold)
+                .color(ctx.theme.colors().text)
+                .build(),
+            label(subtitle)
+                .font_size(10.0)
+                .color(ctx.theme.colors().text_tertiary)
+                .build(),
+        ])
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::description::TableColumnDef;
+    use std::collections::BTreeMap;
+
+    fn all_widget_samples() -> Vec<Widget> {
+        vec![
+            Widget::VStack { gap: Some(8.0) },
+            Widget::HStack { gap: Some(8.0) },
+            Widget::ZStack,
+            Widget::Spacer {
+                min_size: Some(12.0),
+            },
+            Widget::Divider {
+                vertical: false,
+                thickness: None,
+                color: None,
+            },
+            Widget::Divider {
+                vertical: true,
+                thickness: Some(2.0),
+                color: None,
+            },
+            Widget::RouteOutlet,
+            Widget::ScrollView,
+            Widget::SplitView {
+                ratio: 0.4,
+                vertical: false,
+            },
+            Widget::Panel { glass: None },
+            Widget::Button {
+                text: "Save".into(),
+                variant: ButtonVariant::Primary,
+                icon: None,
+            },
+            Widget::Checkbox {
+                label: "Agree".into(),
+                checked: true,
+            },
+            Widget::Toggle {
+                label: "Dark".into(),
+                on: false,
+            },
+            Widget::RadioGroup {
+                options: vec!["A".into(), "B".into()],
+                selected: 0,
+            },
+            Widget::Slider {
+                min: 0.0,
+                max: 100.0,
+                value: 50.0,
+                step: None,
+            },
+            Widget::TextInput {
+                placeholder: "Name".into(),
+                value: String::new(),
+            },
+            Widget::TextArea {
+                placeholder: "Notes".into(),
+                value: String::new(),
+                rows: Some(3),
+            },
+            Widget::NumberInput {
+                value: 1.0,
+                min: None,
+                max: None,
+                step: None,
+                precision: None,
+            },
+            Widget::ColorPicker,
+            Widget::Select {
+                options: vec!["One".into()],
+                selected: None,
+                placeholder: "Pick".into(),
+            },
+            Widget::Label {
+                text: "Hello".into(),
+            },
+            Widget::Image {
+                source: String::new(),
+                fit: None,
+                alt: "Alt".into(),
+                tint: None,
+                corner_radius: None,
+            },
+            Widget::Icon {
+                name: "star".into(),
+                size: None,
+                color: None,
+            },
+            Widget::Tabs {
+                labels: vec!["One".into(), "Two".into()],
+                active: 0,
+            },
+            Widget::ProgressBar {
+                value: 0.5,
+                label: Some("50%".into()),
+            },
+            Widget::Badge {
+                text: "New".into(),
+                variant: BadgeVariant::Default,
+            },
+            Widget::Chip {
+                text: "Tag".into(),
+                selected: false,
+            },
+            Widget::Table {
+                columns: vec![TableColumnDef::new("Col", 100.0)],
+                row_count: 2,
+            },
+            Widget::TreeView {
+                items: vec!["Root".into()],
+                item_icons: Vec::new(),
+            },
+            Widget::ListView {
+                items: vec!["Item".into()],
+            },
+            Widget::Breadcrumb {
+                segments: vec!["Home".into(), "Settings".into()],
+                separator: None,
+            },
+            Widget::MenuBar {
+                labels: vec!["File".into()],
+            },
+            Widget::Spinner {
+                size: None,
+                label: None,
+            },
+            Widget::RichLabel {
+                text: "Rich".into(),
+            },
+            Widget::IconButton {
+                icon: "plus".into(),
+                label: "Add".into(),
+                size: None,
+            },
+            Widget::Menu {
+                items: vec!["Open".into()],
+                item_icons: Vec::new(),
+            },
+            Widget::Toolbar,
+            Widget::StatusBar,
+            Widget::Custom {
+                type_name: "Chart".into(),
+                properties: BTreeMap::new(),
+            },
+        ]
+    }
+
+    fn view_style(view: View) -> Style {
+        let id = view.id();
+        let tree = lumina::ViewTree::new(view).expect("view tree");
+        tree.get_style(id).expect("root style").clone()
+    }
+
+    #[test]
+    fn canvas_and_preview_outer_layout_parity_all_widgets() {
+        let tokens = ResolvedTokens::default();
+        let default_style = NodeStyle::default();
+        let explicit_style = NodeStyle {
+            width: Some(Dimension::Px(220.0)),
+            height: Some(Dimension::Px(48.0)),
+            min_width: Some(Dimension::Px(80.0)),
+            min_height: Some(Dimension::Px(24.0)),
+            max_width: Some(Dimension::Px(400.0)),
+            max_height: Some(Dimension::Px(200.0)),
+            flex_grow: Some(2.0),
+            flex_shrink: Some(0.0),
+            flex_basis: Some(Dimension::Px(120.0)),
+            ..NodeStyle::default()
+        };
+
+        for widget in all_widget_samples() {
+            for is_root in [false, true] {
+                for node_style in [&default_style, &explicit_style] {
+                    let canvas_style = outer_wrapper_style(&widget, node_style, is_root, &tokens);
+                    let preview_view = apply_outer_layout_style(
+                        View::new(),
+                        &widget,
+                        node_style,
+                        is_root,
+                        &tokens,
+                    );
+                    let preview_style = view_style(preview_view);
+
+                    assert_eq!(
+                        preview_style.width,
+                        canvas_style.width,
+                        "width mismatch for {:?} (is_root={is_root})",
+                        widget.type_name()
+                    );
+                    assert_eq!(
+                        preview_style.height,
+                        canvas_style.height,
+                        "height mismatch for {:?} (is_root={is_root})",
+                        widget.type_name()
+                    );
+                    assert_eq!(
+                        preview_style.min_width,
+                        canvas_style.min_width,
+                        "min_width mismatch for {:?} (is_root={is_root})",
+                        widget.type_name()
+                    );
+                    assert_eq!(
+                        preview_style.min_height,
+                        canvas_style.min_height,
+                        "min_height mismatch for {:?} (is_root={is_root})",
+                        widget.type_name()
+                    );
+                    assert_eq!(
+                        preview_style.max_width,
+                        canvas_style.max_width,
+                        "max_width mismatch for {:?} (is_root={is_root})",
+                        widget.type_name()
+                    );
+                    assert_eq!(
+                        preview_style.max_height,
+                        canvas_style.max_height,
+                        "max_height mismatch for {:?} (is_root={is_root})",
+                        widget.type_name()
+                    );
+                    assert_eq!(
+                        preview_style.flex_grow,
+                        canvas_style.flex_grow,
+                        "flex_grow mismatch for {:?} (is_root={is_root})",
+                        widget.type_name()
+                    );
+                    assert_eq!(
+                        preview_style.flex_shrink,
+                        canvas_style.flex_shrink,
+                        "flex_shrink mismatch for {:?} (is_root={is_root})",
+                        widget.type_name()
+                    );
+                    assert_eq!(
+                        preview_style.flex_basis,
+                        canvas_style.flex_basis,
+                        "flex_basis mismatch for {:?} (is_root={is_root})",
+                        widget.type_name()
+                    );
+                    assert_eq!(
+                        preview_style.overflow,
+                        canvas_style.overflow,
+                        "overflow mismatch for {:?} (is_root={is_root})",
+                        widget.type_name()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn preview_outer_layout_fixes_previously_missing_six_widgets() {
+        let tokens = ResolvedTokens::default();
+        let empty = NodeStyle::default();
+
+        let cp = view_style(apply_outer_layout_style(
+            View::new(),
+            &Widget::ColorPicker,
+            &empty,
+            false,
+            &tokens,
+        ));
+        assert_eq!(cp.width, Dimension::Percent(100.0));
+
+        let split = view_style(apply_outer_layout_style(
+            View::new(),
+            &Widget::SplitView {
+                ratio: 0.5,
+                vertical: false,
+            },
+            &empty,
+            false,
+            &tokens,
+        ));
+        assert_eq!(split.width, Dimension::Percent(100.0));
+        assert_eq!(split.height, Dimension::Percent(100.0));
+
+        let tb = view_style(apply_outer_layout_style(
+            View::new(),
+            &Widget::Toolbar,
+            &empty,
+            false,
+            &tokens,
+        ));
+        assert_eq!(tb.width, Dimension::Percent(100.0));
+        assert_eq!(tb.flex_shrink, 0.0);
+
+        let sb = view_style(apply_outer_layout_style(
+            View::new(),
+            &Widget::StatusBar,
+            &empty,
+            false,
+            &tokens,
+        ));
+        assert_eq!(sb.width, Dimension::Percent(100.0));
+        assert_eq!(sb.flex_shrink, 0.0);
+
+        let hdiv = view_style(apply_outer_layout_style(
+            View::new(),
+            &Widget::Divider {
+                vertical: false,
+                thickness: None,
+                color: None,
+            },
+            &empty,
+            false,
+            &tokens,
+        ));
+        assert_eq!(hdiv.width, Dimension::Percent(100.0));
+        assert_eq!(hdiv.flex_shrink, 0.0);
+
+        let vdiv = view_style(apply_outer_layout_style(
+            View::new(),
+            &Widget::Divider {
+                vertical: true,
+                thickness: None,
+                color: None,
+            },
+            &empty,
+            false,
+            &tokens,
+        ));
+        assert_eq!(vdiv.height, Dimension::Percent(100.0));
+        assert_eq!(vdiv.flex_shrink, 0.0);
+
+        let outlet = view_style(apply_outer_layout_style(
+            View::new(),
+            &Widget::RouteOutlet,
+            &empty,
+            false,
+            &tokens,
+        ));
+        assert_eq!(outlet.flex_grow, 1.0);
+        assert_eq!(outlet.min_height, Dimension::Px(120.0));
+    }
+}

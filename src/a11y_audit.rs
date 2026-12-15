@@ -317,27 +317,7 @@ pub fn node_has_pointer_event(node: &WidgetNode) -> bool {
 
 /// Returns `true` when `widget` is naturally focusable by keyboard in `lumina-ui`.
 pub fn widget_is_natively_focusable(widget: &Widget) -> bool {
-    match widget {
-        Widget::Button { .. }
-        | Widget::IconButton { .. }
-        | Widget::Checkbox { .. }
-        | Widget::Toggle { .. }
-        | Widget::Slider { .. }
-        | Widget::TextInput { .. }
-        | Widget::TextArea { .. }
-        | Widget::NumberInput { .. }
-        | Widget::Select { .. }
-        | Widget::Chip { .. }
-        | Widget::ColorPicker
-        | Widget::Table { .. } => true,
-        Widget::Tabs { labels, .. } | Widget::MenuBar { labels } => !labels.is_empty(),
-        Widget::Breadcrumb { segments, .. } => segments.len() > 1,
-        Widget::RadioGroup { options, .. } => !options.is_empty(),
-        Widget::TreeView { items, .. }
-        | Widget::ListView { items }
-        | Widget::Menu { items, .. } => !items.is_empty(),
-        _ => false,
-    }
+    widget.natural_focus_kind().is_some()
 }
 
 /// Returns `true` when `node` is reachable via keyboard Tab traversal (either
@@ -412,22 +392,19 @@ pub fn synthesize_announcement(
         .iter()
         .any(|r| matches!(r.rule, ValidationType::Required));
 
-    let (default_role, inferred_label, needs_label) = match widget {
-        Widget::Button { text, .. } => {
-            let lbl = non_empty(text);
-            ("button", lbl, true)
-        }
-        Widget::IconButton { label, .. } => {
-            let lbl = non_empty(label);
-            ("button", lbl, true)
-        }
+    let default_role = widget.default_a11y_role(style.text_tier);
+    let needs_label = widget.requires_a11y_label()
+        || (matches!(widget, Widget::Custom { .. }) && node_has_pointer_event(node));
+    let inferred_label = match widget {
+        Widget::Button { text, .. } => non_empty(text),
+        Widget::IconButton { label, .. } => non_empty(label),
         Widget::Checkbox { label, checked } => {
             states.push(if *checked { "checked" } else { "unchecked" }.to_string());
-            ("checkbox", non_empty(label), true)
+            non_empty(label)
         }
         Widget::Toggle { label, on } => {
             states.push(if *on { "on" } else { "off" }.to_string());
-            ("switch", non_empty(label), true)
+            non_empty(label)
         }
         Widget::RadioGroup { options, selected } => {
             if let Some(opt) = options.get(*selected) {
@@ -436,7 +413,7 @@ pub fn synthesize_announcement(
             if !options.is_empty() {
                 states.push(format!("{} options", options.len()));
             }
-            ("radio group", adjacent_label.map(str::to_string), false)
+            adjacent_label.map(str::to_string)
         }
         Widget::Slider {
             min, max, value, ..
@@ -447,16 +424,15 @@ pub fn synthesize_announcement(
                 0
             };
             states.push(format!("{pct}% ({value:.0} of {min:.0}..{max:.0})"));
-            ("slider", adjacent_label.map(str::to_string), true)
+            adjacent_label.map(str::to_string)
         }
         Widget::TextInput { placeholder, value } => {
             if !value.trim().is_empty() {
                 states.push(format!("value \"{}\"", value.trim()));
             }
-            let lbl = adjacent_label
+            adjacent_label
                 .map(str::to_string)
-                .or_else(|| non_empty(placeholder));
-            ("text field", lbl, true)
+                .or_else(|| non_empty(placeholder))
         }
         Widget::TextArea {
             placeholder, value, ..
@@ -464,14 +440,13 @@ pub fn synthesize_announcement(
             if !value.trim().is_empty() {
                 states.push("has text".to_string());
             }
-            let lbl = adjacent_label
+            adjacent_label
                 .map(str::to_string)
-                .or_else(|| non_empty(placeholder));
-            ("multiline text field", lbl, true)
+                .or_else(|| non_empty(placeholder))
         }
         Widget::NumberInput { value, .. } => {
             states.push(format!("value {value}"));
-            ("spin button", adjacent_label.map(str::to_string), true)
+            adjacent_label.map(str::to_string)
         }
         Widget::Select {
             options,
@@ -482,23 +457,14 @@ pub fn synthesize_announcement(
                 states.push(format!("selected \"{sel}\""));
             }
             states.push("has popup".to_string());
-            let lbl = adjacent_label
+            adjacent_label
                 .map(str::to_string)
-                .or_else(|| non_empty(placeholder));
-            ("combo box", lbl, true)
+                .or_else(|| non_empty(placeholder))
         }
-        Widget::ColorPicker => ("color well", adjacent_label.map(str::to_string), true),
-        Widget::Label { text } | Widget::RichLabel { text } => {
-            let role = match style.text_tier {
-                Some(crate::description::TextTier::Title) => "heading level 1",
-                Some(crate::description::TextTier::Heading) => "heading level 2",
-                Some(crate::description::TextTier::Subheading) => "heading level 3",
-                _ => "static text",
-            };
-            (role, non_empty(text), false)
-        }
-        Widget::Image { alt, .. } => ("image", non_empty(alt), true),
-        Widget::Icon { name, .. } => ("image", non_empty(name), false),
+        Widget::ColorPicker => adjacent_label.map(str::to_string),
+        Widget::Label { text } | Widget::RichLabel { text } => non_empty(text),
+        Widget::Image { alt, .. } => non_empty(alt),
+        Widget::Icon { name, .. } => non_empty(name),
         Widget::Tabs { labels, active } => {
             if let Some(cur) = labels.get(*active) {
                 states.push(format!("\"{cur}\" selected"));
@@ -506,86 +472,66 @@ pub fn synthesize_announcement(
             if !labels.is_empty() {
                 states.push(format!("{} tabs", labels.len()));
             }
-            ("tab list", None, false)
+            None
         }
         Widget::ProgressBar { value, label } => {
             let pct = (value.clamp(0.0, 1.0) * 100.0).round() as i32;
             states.push(format!("{pct}%"));
-            (
-                "progress bar",
-                label
-                    .as_deref()
-                    .and_then(non_empty)
-                    .or_else(|| adjacent_label.map(str::to_string)),
-                false,
-            )
+            label
+                .as_deref()
+                .and_then(non_empty)
+                .or_else(|| adjacent_label.map(str::to_string))
         }
-        Widget::Badge { text, .. } => ("status", non_empty(text), false),
+        Widget::Badge { text, .. } => non_empty(text),
         Widget::Chip { text, selected } => {
             if *selected {
                 states.push("selected".to_string());
             }
-            ("button", non_empty(text), true)
+            non_empty(text)
         }
         Widget::Table { columns, row_count } => {
             states.push(format!("{} columns, {row_count} rows", columns.len()));
-            ("table", node.name.as_deref().and_then(non_empty), false)
+            node.name.as_deref().and_then(non_empty)
         }
         Widget::TreeView { items, .. } => {
             states.push(format!("{} items", items.len()));
-            ("tree", node.name.as_deref().and_then(non_empty), false)
+            node.name.as_deref().and_then(non_empty)
         }
         Widget::ListView { items } => {
             states.push(format!("{} items", items.len()));
-            ("list", node.name.as_deref().and_then(non_empty), false)
+            node.name.as_deref().and_then(non_empty)
         }
         Widget::Breadcrumb { segments, .. } => {
             if !segments.is_empty() {
                 states.push(segments.join(" / "));
             }
-            ("navigation", Some("Breadcrumb".to_string()), false)
+            Some("Breadcrumb".to_string())
         }
         Widget::MenuBar { labels } => {
             states.push(format!("{} menus", labels.len()));
-            ("menu bar", None, false)
+            None
         }
         Widget::Menu { items, .. } => {
             states.push(format!("{} items", items.len()));
-            ("menu", None, false)
+            None
         }
         Widget::Spinner { label, .. } => {
             states.push("busy".to_string());
-            (
-                "status",
-                label
-                    .as_deref()
-                    .and_then(non_empty)
-                    .or_else(|| Some("Loading".to_string())),
-                false,
-            )
+            label
+                .as_deref()
+                .and_then(non_empty)
+                .or_else(|| Some("Loading".to_string()))
         }
-        Widget::Toolbar => ("toolbar", node.name.as_deref().and_then(non_empty), false),
-        Widget::StatusBar => ("status", node.name.as_deref().and_then(non_empty), false),
-        Widget::ScrollView => (
-            "scroll view",
-            node.name.as_deref().and_then(non_empty),
-            false,
-        ),
-        Widget::Panel { .. } => ("group", node.name.as_deref().and_then(non_empty), false),
-        Widget::VStack { .. }
+        Widget::Toolbar
+        | Widget::StatusBar
+        | Widget::ScrollView
+        | Widget::Panel { .. }
+        | Widget::VStack { .. }
         | Widget::HStack { .. }
         | Widget::ZStack
-        | Widget::SplitView { .. } => {
-            ("container", node.name.as_deref().and_then(non_empty), false)
-        }
-        Widget::Divider { .. } => ("separator", None, false),
-        Widget::Spacer { .. } => ("spacer", None, false),
-        Widget::RouteOutlet => ("route outlet", None, false),
-        Widget::Custom { type_name, .. } => (
-            "custom widget",
-            non_empty(type_name),
-            node_has_pointer_event(node),
-        ),
+        | Widget::SplitView { .. } => node.name.as_deref().and_then(non_empty),
+        Widget::Divider { .. } | Widget::Spacer { .. } | Widget::RouteOutlet => None,
+        Widget::Custom { type_name, .. } => non_empty(type_name),
     };
 
     if required {

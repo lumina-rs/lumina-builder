@@ -15,9 +15,7 @@ use lumina::{
     Role, Shape, Signal, StrokePattern, Style, StyleOverride, View,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
-use lumina_ui::overlay::{
-    Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration,
-};
+use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     self, ButtonVariant, ControlSize, MenuEntry, SelectOption, menu, menu_item, menu_separator,
@@ -368,15 +366,11 @@ impl FlowViewState {
             let st = self.clone();
             Rc::new(move || st.build_context_menu_content(&actions))
         };
-        OverlayRegistration::ContextMenu(ContextMenuRegistration {
-            visible: self.ctx_visible.clone(),
-            position: self.ctx_position.clone(),
+        OverlayRegistration::ContextMenu(ContextMenuRegistration::new(
+            self.ctx_visible.clone(),
+            self.ctx_position.clone(),
             content,
-            placement: OverlayAlignment::BottomStart,
-            offset: 0.0,
-            flip: true,
-            dismiss_on_outside: true,
-        })
+        ))
     }
 
     fn build_context_menu_content(&self, actions: &FlowActions) -> View {

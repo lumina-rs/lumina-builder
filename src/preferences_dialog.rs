@@ -1430,7 +1430,7 @@ mod tests {
 
         ctx.update_animations(0.1);
         let anim = ctx.get_animation(&key).expect("the trigger has springs");
-        assert!(anim.hover.position() > 0.0, "hover spring did not move");
+        assert!(anim.hover().position() > 0.0, "hover spring did not move");
     }
 
     /// The content pane is a filled scroller inside the body row; the row

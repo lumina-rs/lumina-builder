@@ -11,7 +11,7 @@ use lumina::{
 };
 use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label};
-use lumina_ui::overlay::{Alignment, ContextMenuRegistration, OverlayRegistration};
+use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::{Space, StyledText, TextTier, Theme, ThemeContext};
 use lumina_ui::widgets::{self, MenuEntry, menu, menu_item, menu_separator};
 
@@ -816,15 +816,11 @@ impl CanvasState {
             })
         };
 
-        OverlayRegistration::ContextMenu(ContextMenuRegistration {
-            visible: self.ctx_visible.clone(),
-            position: self.ctx_position.clone(),
-            content: ctx_content,
-            placement: Alignment::BottomStart,
-            offset: 0.0,
-            flip: true,
-            dismiss_on_outside: true,
-        })
+        OverlayRegistration::ContextMenu(ContextMenuRegistration::new(
+            self.ctx_visible.clone(),
+            self.ctx_position.clone(),
+            ctx_content,
+        ))
     }
 
     #[inline(never)]
