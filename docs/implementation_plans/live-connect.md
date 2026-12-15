@@ -62,10 +62,56 @@ Lumina Builder acts as a **runtime inspector** for any running Lumina applicatio
 | `src/live_connect/tests.rs` | Unit, loopback WebSocket round-trip, closed-port error, and headless 3-pane / deep-tree horizontal-overflow layout tests |
 | `src/workspace.rs` & `src/workspace/chrome.rs` | Toolbar **Connect** / `Live :<port>` pill, status bar indicator, and non-destructive switching between Live Connect and the five design workspaces |
 
-## Deferred Work: §5.3 Live Editing
+## Planned Work: §5.3 Live Editing
 
-Runtime property mutation from Builder back into a running app remains intentionally deferred:
+**Design model:** Chrome DevTools Styles pane — live-patch a curated, typed subset of `View::style` (and leaf text properties) on a running app, with immediate visual feedback, rebuild persistence, diff/reset controls, and "Copy Rust" snippet export.
 
-- Editing layout/style properties in the Live Inspector and emitting `InspectorCommand::SetProperty`
-- Runtime style-override patching in `lumina::ViewTree` (keyed overrides that survive view rebuilds without restarting the target app)
-- Explicit reset / revert controls and diff indicator for live-patched properties
+### Non-Goals (Out of Scope for §5.3)
+
+- **No source-file or `.lumina` write-back:** an arbitrary connected Rust app has no runtime view-to-source map. Use **"Copy Rust"** (emitting `.with_style(|s| ...)`) instead.
+- **No composite widget / `Signal` mutation:** `lumina` sees the lowered `View` tree, not Rust widget builder arguments (`ButtonVariant`, `Slider` value, `ScrollAxis`, app signals).
+- **No complex nested style editors in v1:** `MaterialConfig`, `GradientDefinition`, `FilterChain`, `BoxShadow` lists, CSS Grid tracks, and 3D transforms are deferred to a follow-up (§5.3b).
+- **No interactive state-override editing (`:hover` / `:pressed`) in v1:** live edits target base `Style` only.
+
+### Architecture & Key Mechanics
+
+1. **Selected-node style readback (keep `WidgetSnapshot` lean):**
+   - `WidgetSnapshot` is rebuilt and broadcast in full on every rendered frame and intentionally carries only layout bounds, padding/margin, text, and accessibility metadata.
+   - Add an on-demand `InspectorCommand::RequestNodeStyle { id }` → `ProtocolMessage::NodeStyle(LiveStyleSnapshot)` query for the *selected* node only (refreshed on selection change, after applied edits, and when a rebuild changes the selected node).
+   - `LiveStyleSnapshot` returns the node's authored values for the editable property set, whether it has a text leaf, its key stability (`explicit` vs positional auto-key), and the set of currently overridden `LivePropertyField`s.
+
+2. **Rebuild persistence on `ViewTree` (`lumina`):**
+   - Because `ViewTree::set_root` (and `patch_subtree`) allocates fresh `ViewId`s on every rebuild, mutating `View.style` in place alone is lost on the next reactive update.
+   - Store `live_overrides: HashMap<Cow<'static, str>, LiveOverrideSet>` on `ViewTree`, keyed by the same stable `key_to_id` table (explicit `.key(...)` or positional auto-key `__...`) already used for `scroll_offsets` and `node_transforms`.
+   - **Immediate path:** when a patch arrives on an idle app, resolve `ViewId` → stable key, record the override, mutate the live `View`'s style/text in place, mark Taffy layout dirty (when layout-affecting), invalidate `SceneCache` / damage, and request a redraw — no app-side `Signal` rebuild required.
+   - **Rebuild path:** inside `set_root` and `patch_subtree`, re-apply `live_overrides` after `resolve_design_tokens` and before `build_layout_tree` / `record_visual_hashes`. Guard with `if !self.live_overrides.is_empty()` so normal frames pay zero overhead.
+   - **Disconnect cleanup:** clear all live overrides automatically when `connected_clients() == 0` (matching `__devtools_highlight`) so disconnecting never leaves the target app mutated.
+
+3. **Typed, SemVer-safe wire protocol (`lumina` + `lumina-devtools`):**
+   - Replace stringly-typed `SetProperty { id, key: String, value: String }` with a closed, typed `LiveProperty` enum and `LivePropertyField` discriminant:
+     - `InspectorCommand::RequestNodeStyle { id: u64 }`
+     - `InspectorCommand::SetProperty { id: u64, property: LiveProperty }`
+     - `InspectorCommand::ClearProperty { id: u64, field: LivePropertyField }`
+     - `InspectorCommand::ClearAllProperties`
+     - `ProtocolMessage::NodeStyle { id: u64, style: LiveStyleSnapshot }` (or `NodeStyleNotFound { id: u64 }` when `id` went stale)
+   - Mark `InspectorCommand`, `ProtocolMessage`, `LiveProperty`, `LivePropertyField`, and `LiveStyleSnapshot` `#[non_exhaustive]` before `0.1.0` so future §5.3b properties (`BoxShadow`, `MaterialConfig`, etc.) remain SemVer-compatible patch/minor additions rather than forcing a `0.2` bump.
+
+### Editable Property Surface (v1)
+
+| Group | Properties |
+|---|---|
+| **Box & Spacing** | `padding` (`[f32; 4]`), `margin` (`[f32; 4]`), `gap` (`f32`) |
+| **Layout & Sizing** | `width`, `height`, `min_width`, `min_height`, `max_width`, `max_height` (`Auto` / `Px` / `Percent`), `flex_direction`, `justify_content`, `align_items`, `flex_grow`, `flex_shrink` |
+| **Appearance** | `background` (`Color`), `border_width` (`f32`), `border_color` (`Color`), `corner_radius` (`[f32; 4]`), `opacity` (`f32`) |
+| **Leaf Text** *(only when `text_content().is_some()`)* | `text` (`String`), `font_size` (`f32`), `text_color` (`Color`) |
+
+### Builder UI (`lumina-builder`)
+
+- Upgrade the right-hand **Live Inspector** pane from read-only rows to inline editors (numeric scrub/input, `Auto`/`Px`/`%` unit picker, color swatch + hex input, enum dropdowns, text field) driven by `NodeStyle`.
+- Show key-stability indicator (`keyed` vs `positional`) so sibling-insertion shifts on unkeyed views are transparent.
+- Show an accent dot on overridden fields, a per-field **Reset** button, a node-level **Reset Node** action, a header badge with total active overrides + **Reset All**, and **Copy Rust** (formats active overrides as a `.with_style(|s| ...)` snippet).
+
+### Delivery Slices (0.1 SemVer Split)
+
+- **Slice A — Protocol + Runtime (`lumina`, `lumina-devtools`, `lumina-ui`) [0.1 candidate]:** `#[non_exhaustive]` audit on inspector wire types, typed `SetProperty` / `ClearProperty` / `ClearAllProperties` / `RequestNodeStyle` / `NodeStyle`, `ViewTree` `live_overrides` persistence + immediate invalidation, `lumina-ui` command handling + disconnect cleanup, and unit/rebuild-persistence tests. Eliminates immediate `0.1 → 0.2` wire/API churn.
+- **Slice B — Live Inspector Editing UI (`lumina-builder`) [0.1 optional or immediate `0.1.x`]:** inline property editors, override diff/reset controls, "Copy Rust" snippet generator, and loopback WebSocket round-trip tests. Since Builder is a binary app crate, Slice B can land either right after Slice A or in `0.1.x` without any crate SemVer break.
