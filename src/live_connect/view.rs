@@ -232,9 +232,8 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
                                 } else {
                                     FontWeight::Normal
                                 })
-                                .truncate()
                                 .build()
-                                .with_style(|s| s.min_width(0.0).flex_grow(1.0)),
+                                .with_style(|s| s.flex_shrink(0.0)),
                         ];
 
                         if data.is_focused {
@@ -266,7 +265,6 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
                             .gap(Space::Xs)
                             .align(AlignItems::Center)
                             .build()
-                            .with_style(|s| s.width_percent(100.0).min_width(0.0))
                             .on_mouse_enter(move |_| {
                                 hover_state.hover_node(Some(vid));
                                 EventResult::Propagate
@@ -274,7 +272,7 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
                     },
                 )
                 .indent_width(12.0)
-                .horizontal_overflow(false)
+                .horizontal_overflow(true)
                 .expanded_signal(state.expanded_paths.clone())
                 .on_select({
                     let state = state.clone();
@@ -298,6 +296,7 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
                 let scroller = scroll_view(tree_body)
                     .axis(ScrollAxis::Both)
                     .controller(&state.tree_scroll)
+                    .fill()
                     .build();
 
                 View::new()

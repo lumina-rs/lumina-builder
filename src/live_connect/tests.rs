@@ -367,3 +367,98 @@ fn live_connect_three_pane_layout_has_non_overlapping_panes_and_usable_viewports
     assert!(artboard.x >= center.bounds[0] - 0.5);
     assert!(artboard.x + artboard.width <= center.bounds[0] + center.bounds[2] + 0.5);
 }
+
+#[test]
+fn live_tree_overflows_horizontally_for_deeply_nested_widgets() {
+    use lumina::layout::TextMeasurer;
+
+    struct FixedCharMeasurer;
+    impl TextMeasurer for FixedCharMeasurer {
+        fn measure_text(
+            &mut self,
+            text: &str,
+            _font_size: f32,
+            line_height: f32,
+            _max_width: Option<f32>,
+            _font_weight: Option<u16>,
+            _font_family: Option<&str>,
+        ) -> (f32, f32) {
+            (text.chars().count() as f32 * 8.0, line_height)
+        }
+    }
+
+    ensure_test_theme();
+    lumina_ui::viewport().set(lumina_ui::layout::Viewport {
+        width: 1280.0,
+        height: 720.0,
+    });
+
+    // Build a 14-level deep snapshot mimicking `widgets_demo` leaf controls.
+    let mut node = WidgetSnapshot {
+        id: 500,
+        type_name: "Button".into(),
+        display_label: "Deeply Nested Primary Action Button".into(),
+        bounds: [200.0, 200.0, 180.0, 36.0],
+        padding: [4.0; 4],
+        margin: [0.0; 4],
+        children: vec![],
+        role: Some("Button".into()),
+        label: Some("Deeply Nested Primary Action Button".into()),
+        text: Some("Submit".into()),
+        value: None,
+        disabled: Some(false),
+        expanded: None,
+        selected: None,
+        checked: None,
+        focused: None,
+    };
+    for depth in (0..14).rev() {
+        node = WidgetSnapshot {
+            id: 400 + depth as u64,
+            type_name: "View".into(),
+            display_label: format!("Container level {depth}"),
+            bounds: [0.0, 0.0, 1024.0, 720.0],
+            padding: [0.0; 4],
+            margin: [0.0; 4],
+            children: vec![node],
+            role: None,
+            label: None,
+            text: None,
+            value: None,
+            disabled: None,
+            expanded: None,
+            selected: None,
+            checked: None,
+            focused: None,
+        };
+    }
+
+    let state = LiveConnectState::new();
+    state.status.set(ConnectionStatus::Connected {
+        address: "ws://127.0.0.1:9230".into(),
+    });
+    state.apply_snapshot(node);
+    // Select the deepest leaf so all 14 ancestors auto-expand.
+    state.select_node(Some(500));
+
+    let root = View::new()
+        .style(Style::new().width(1280.0).height(720.0).column())
+        .child(state.build_workspace_view());
+
+    let mut tree = ViewTree::new(root).expect("deep live tree");
+    tree.compute_layout_with_text(1280.0, 720.0, &mut FixedCharMeasurer)
+        .expect("layout");
+
+    let (content_w, _) = tree
+        .content_size_by_key("live-tree-scroll-viewport")
+        .expect("live-tree-scroll-viewport content size");
+    let (_, viewport) = tree
+        .view_by_key("live-tree-scroll-viewport")
+        .expect("live-tree-scroll-viewport bounds");
+
+    assert!(
+        content_w > viewport.width + 120.0,
+        "deeply nested live tree ({content_w}px) must overflow viewport ({}px) so horizontal scrolling works",
+        viewport.width
+    );
+}

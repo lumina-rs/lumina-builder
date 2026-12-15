@@ -205,7 +205,7 @@ impl LiveConnectState {
             hovered_id: Signal::new(None),
             search_query: TextFieldState::new(""),
             expanded_paths: Signal::new(HashSet::new()),
-            tree_scroll: ScrollController::new(0.0, 0.0).key_prefix("live-tree"),
+            tree_scroll: ScrollController::both(0.0, 0.0, 0.0, 0.0).key_prefix("live-tree"),
             inspector_scroll: ScrollController::new(0.0, 0.0).key_prefix("live-inspector"),
             left_width: Signal::new(280.0),
             right_width: Signal::new(300.0),
@@ -339,16 +339,31 @@ impl LiveConnectState {
     /// `Select` / `ClearSelection` to the running app.
     pub fn select_node(&self, id: Option<u64>) {
         self.selected_id.set(id);
-        let fingerprint = id.and_then(|target| {
-            self.snapshot
-                .with_untracked(|snap| snap.as_ref().and_then(|root| fingerprint_of(root, target)))
-        });
+        let (fingerprint, ancestor_hashes) = match id {
+            Some(target) => self.snapshot.with_untracked(|snap| {
+                let Some(root) = snap.as_ref() else {
+                    return (None, Vec::new());
+                };
+                (
+                    fingerprint_of(root, target),
+                    ancestor_path_hashes(root, target),
+                )
+            }),
+            None => (None, Vec::new()),
+        };
         {
             let mut rt = self.runtime.borrow_mut();
             rt.selected_fingerprint = fingerprint;
             if id.is_none() {
                 rt.last_sent_hover = None;
             }
+        }
+        if !ancestor_hashes.is_empty() {
+            self.expanded_paths.update(|set| {
+                for hash in ancestor_hashes {
+                    set.insert(hash);
+                }
+            });
         }
         match id {
             Some(node_id) => self.send_command(InspectorCommand::Select { id: node_id }),
