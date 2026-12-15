@@ -24,11 +24,13 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
+#[cfg(test)]
+use lumina::Role;
 use lumina::{
     AlignItems, BackdropConfig, BlurAlgorithm, BlurRamp, Color, CursorStyle, DisplacementShape,
     EventResult, FontWeight, JustifyContent, Key, KeyEvent, LightingMode, Material, MaterialBorder,
-    MaterialConfig, MaterialGradient, MaterialGradientKind, Overflow, PointerEvent, Radius, Role,
-    Shadow, ShadowMode, Signal, Space, Style, StyleOverride, SurfaceEffect, View,
+    MaterialConfig, MaterialGradient, MaterialGradientKind, Overflow, PointerEvent, Radius, Shadow,
+    ShadowMode, Signal, Space, Style, SurfaceEffect, View,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
@@ -36,8 +38,8 @@ use lumina_ui::theme::{StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     self, ButtonVariant, ColorSwatchState, ControlSize, HandleVisibility, MenuEntry,
     NumberInputState, ScrollController, SelectState, TextFieldState, ToastHost, color_swatch,
-    disclosure_group, menu, menu_item, menu_separator, number_input, rotatable, scroll_view,
-    select_with_state, slider, split_view, with_control_size, xy_pad,
+    disclosure_group, interactive_surface, menu, menu_item, menu_separator, number_input,
+    rotatable, scroll_view, select_with_state, slider, split_view, with_control_size, xy_pad,
 };
 
 use crate::description::{
@@ -1026,13 +1028,13 @@ impl MaterialsViewState {
         // Header row with "+ New" button — starts from a clean blank Material::new()
         let new_btn = widgets::button("+ New")
             .variant(ButtonVariant::Secondary)
-            .build()
             .on_click({
                 let st = self.clone();
                 move || {
                     let _ = st.create_material("New Material", MaterialDef::default());
                 }
-            });
+            })
+            .build();
 
         let header = hstack([
             label("Materials")
@@ -1108,12 +1110,6 @@ impl MaterialsViewState {
                     continue;
                 }
 
-                let row_bg = if is_selected {
-                    crate::theme::accent_pill(tc.primary, tc.surface, 0.14).0
-                } else {
-                    Color::TRANSPARENT
-                };
-
                 let swatch = material_mini_swatch(&def.config, tc.border);
 
                 let name_lbl = label(name)
@@ -1133,76 +1129,55 @@ impl MaterialsViewState {
                 // Usage count badge — click jumps straight to the first using widget
                 if let Some(first_usage) = usages.first().cloned() {
                     let count_text = format!("{}×", usages.len());
-                    let badge = View::new()
-                        .style(
-                            Style::new()
-                                .padding_edges(
-                                    Space::Px(1.0),
-                                    Space::Px(5.0),
-                                    Space::Px(1.0),
-                                    Space::Px(5.0),
-                                )
-                                .corner_radius(Radius::Full)
-                                .background(tc.surface_elevated)
-                                .cursor(CursorStyle::Pointer),
-                        )
-                        .child(
-                            label(&count_text)
-                                .typography(caption)
-                                .color(tc.text_secondary)
-                                .build(),
-                        )
-                        .role(Role::Button)
-                        .label(format!(
-                            "Jump to {} on {}",
-                            first_usage.node_name, first_usage.screen_name
-                        ))
-                        .on_click({
-                            let st = self.clone();
-                            move || {
-                                st.jump_to_widget(
-                                    first_usage.screen_idx,
-                                    first_usage.node_id.0.clone(),
-                                );
-                            }
-                        });
+                    let badge = interactive_surface(
+                        label(&count_text)
+                            .typography(caption)
+                            .color(tc.text_secondary)
+                            .build(),
+                    )
+                    .padding_vh(Space::Px(1.0), Space::Px(5.0))
+                    .corner_radius(Radius::Full)
+                    .background(tc.surface_elevated)
+                    .label(format!(
+                        "Jump to {} on {}",
+                        first_usage.node_name, first_usage.screen_name
+                    ))
+                    .on_click({
+                        let st = self.clone();
+                        move || {
+                            st.jump_to_widget(
+                                first_usage.screen_idx,
+                                first_usage.node_id.0.clone(),
+                            );
+                        }
+                    })
+                    .build();
                     row_children.push(badge);
                 }
 
-                let row = hstack(row_children)
-                    .gap(Space::Sm)
-                    .align(AlignItems::Center)
-                    .padding_edges(Space::Xs, Space::Sm, Space::Xs, Space::Sm)
-                    .build()
-                    .with_style(move |s| {
-                        s.width_percent(100.0)
-                            .background(row_bg)
-                            .corner_radius(Radius::Sm)
-                            .cursor(CursorStyle::Pointer)
-                    })
-                    .hover_style(StyleOverride::new().background(if is_selected {
-                        row_bg
-                    } else {
-                        tc.hover_overlay
-                    }))
-                    .role(Role::Button)
-                    .label(format!("Material {name}"))
-                    .on_click({
-                        let st = self.clone();
-                        let name = name.clone();
-                        move || st.selected.set(MaterialSelection::Named(name.clone()))
-                    })
-                    .on_context_menu({
-                        let st = self.clone();
-                        let name = name.clone();
-                        move |e: &PointerEvent| {
-                            st.ctx_target
-                                .set(Some(MaterialCtxTarget::Named(name.clone())));
-                            st.ctx_position.set((e.x, e.y));
-                            st.ctx_visible.set(true);
-                            EventResult::Consume
-                        }
-                    });
+                let row =
+                    interactive_surface(hstack(row_children).gap(Space::Sm).build().fill_width())
+                        .selected(is_selected)
+                        .padding_vh(Space::Xs, Space::Sm)
+                        .label(format!("Material {name}"))
+                        .on_click({
+                            let st = self.clone();
+                            let name = name.clone();
+                            move || st.selected.set(MaterialSelection::Named(name.clone()))
+                        })
+                        .build()
+                        .fill_width()
+                        .on_context_menu({
+                            let st = self.clone();
+                            let name = name.clone();
+                            move |e: &PointerEvent| {
+                                st.ctx_target
+                                    .set(Some(MaterialCtxTarget::Named(name.clone())));
+                                st.ctx_position.set((e.x, e.y));
+                                st.ctx_visible.set(true);
+                                EventResult::Consume
+                            }
+                        });
 
                 list_items.push(
                     View::new()
@@ -1261,48 +1236,36 @@ impl MaterialsViewState {
                     continue;
                 }
                 let is_selected = matches!(active_sel, MaterialSelection::Preset(p) if p == preset);
-                let row_bg = if is_selected {
-                    crate::theme::accent_pill(tc.primary, tc.surface, 0.14).0
-                } else {
-                    Color::TRANSPARENT
-                };
                 let swatch = material_mini_swatch(&preset.to_config(scheme), tc.border);
 
-                let row = hstack([
-                    swatch,
-                    label(preset.label())
-                        .typography(body)
-                        .color(tc.text)
-                        .weight(if is_selected {
-                            FontWeight::SemiBold
-                        } else {
-                            FontWeight::Normal
-                        })
-                        .truncate()
-                        .build()
-                        .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-                ])
-                .gap(Space::Sm)
-                .align(AlignItems::Center)
-                .padding_edges(Space::Xs, Space::Sm, Space::Xs, Space::Sm)
-                .build()
-                .with_style(move |s| {
-                    s.width_percent(100.0)
-                        .background(row_bg)
-                        .corner_radius(Radius::Sm)
-                        .cursor(CursorStyle::Pointer)
-                })
-                .hover_style(StyleOverride::new().background(if is_selected {
-                    row_bg
-                } else {
-                    tc.hover_overlay
-                }))
-                .role(Role::Button)
+                let row = interactive_surface(
+                    hstack([
+                        swatch,
+                        label(preset.label())
+                            .typography(body)
+                            .color(tc.text)
+                            .weight(if is_selected {
+                                FontWeight::SemiBold
+                            } else {
+                                FontWeight::Normal
+                            })
+                            .truncate()
+                            .build()
+                            .flex_fill(),
+                    ])
+                    .gap(Space::Sm)
+                    .build()
+                    .fill_width(),
+                )
+                .selected(is_selected)
+                .padding_vh(Space::Xs, Space::Sm)
                 .label(format!("Preset {}", preset.label()))
                 .on_click({
                     let st = self.clone();
                     move || st.selected.set(MaterialSelection::Preset(preset))
                 })
+                .build()
+                .fill_width()
                 .on_context_menu({
                     let st = self.clone();
                     move |e: &PointerEvent| {
@@ -1373,7 +1336,6 @@ impl MaterialsViewState {
         })
         .key("materials-card-shape")
         .variant(ButtonVariant::Secondary)
-        .build()
         .on_click({
             let shape = self.card_shape.clone();
             move || {
@@ -1382,15 +1344,16 @@ impl MaterialsViewState {
                     CardShape::Ellipse => CardShape::RoundedRect,
                 });
             }
-        });
+        })
+        .build();
 
         let reset_btn = widgets::button("Reset Card")
             .variant(ButtonVariant::Ghost)
-            .build()
             .on_click({
                 let st = self.clone();
                 move || st.reset_stage_card()
-            });
+            })
+            .build();
 
         let mut bar_items = vec![
             label("Backdrop")
@@ -1404,11 +1367,11 @@ impl MaterialsViewState {
         {
             let img_btn = widgets::button("Image\u{2026}")
                 .variant(ButtonVariant::Secondary)
-                .build()
                 .on_click({
                     let st = self.clone();
                     move || st.pick_backdrop_image()
-                });
+                })
+                .build();
             bar_items.push(img_btn);
         }
 
@@ -1583,13 +1546,13 @@ impl MaterialsViewState {
         // Header: material title + "Copy Rust" button (+ "Save to Project" for presets)
         let copy_btn = widgets::button("Copy Rust")
             .variant(ButtonVariant::Primary)
-            .build()
             .on_click({
                 let st = self.clone();
                 move || {
                     let _ = st.copy_rust();
                 }
-            });
+            })
+            .build();
 
         let header = hstack([
             label(title)
@@ -1611,11 +1574,11 @@ impl MaterialsViewState {
         if let Some(preset) = preset_opt {
             let fork_btn = widgets::button("Save to Project")
                 .variant(ButtonVariant::Secondary)
-                .build()
                 .on_click({
                     let st = self.clone();
                     move || st.fork_preset(preset)
-                });
+                })
+                .build();
             let banner = hstack([
                 label("Built-in preset \u{2014} editing any control copies it into your project.")
                     .typography(caption)
@@ -3053,24 +3016,11 @@ fn material_mini_swatch(cfg: &MaterialConfig, fallback_border: Color) -> View {
 fn compact_text_action(text: &str, color: Color, on_click: impl Fn() + 'static) -> View {
     let theme = ThemeContext::current_theme();
     let caption = theme.text_style(TextTier::Caption);
-    let hover_bg = theme.colors().hover_overlay;
-    View::new()
-        .style(
-            Style::new()
-                .padding_edges(
-                    Space::Px(2.0),
-                    Space::Px(5.0),
-                    Space::Px(2.0),
-                    Space::Px(5.0),
-                )
-                .corner_radius(Radius::Sm)
-                .cursor(CursorStyle::Pointer),
-        )
-        .hover_style(StyleOverride::new().background(hover_bg))
-        .child(label(text).typography(caption).color(color).build())
-        .role(Role::Button)
+    interactive_surface(label(text).typography(caption).color(color).build())
+        .padding_vh(Space::Px(2.0), Space::Px(5.0))
         .label(text)
         .on_click(on_click)
+        .build()
 }
 
 fn slider_num_row(

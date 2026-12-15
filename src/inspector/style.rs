@@ -1212,8 +1212,8 @@ pub(super) fn material_picker_row(
             actions.push(
                 widgets::button("Edit in Materials")
                     .variant(widgets::ButtonVariant::Secondary)
-                    .build()
-                    .on_click(move || cb(&mat_clone, screen_idx, &id)),
+                    .on_click(move || cb(&mat_clone, screen_idx, &id))
+                    .build(),
             );
         }
 
@@ -1233,7 +1233,6 @@ pub(super) fn material_picker_row(
                     actions.push(
                         widgets::button("Detach")
                             .variant(widgets::ButtonVariant::Ghost)
-                            .build()
                             .on_click(move || {
                                 let def = MaterialDef {
                                     config: cfg.clone(),
@@ -1242,7 +1241,8 @@ pub(super) fn material_picker_row(
                                 handle.update_style(move |s| {
                                     s.material = Some(MaterialRef::Inline(Box::new(def)));
                                 });
-                            }),
+                            })
+                            .build(),
                     );
                 }
             }
@@ -1255,7 +1255,6 @@ pub(super) fn material_picker_row(
                 actions.push(
                     widgets::button("Save as Named")
                         .variant(widgets::ButtonVariant::Ghost)
-                        .build()
                         .on_click(move || {
                             let id = id.clone();
                             let def = def.clone();
@@ -1271,7 +1270,8 @@ pub(super) fn material_picker_row(
                                     node.style.material = Some(MaterialRef::Named(name));
                                 }
                             });
-                        }),
+                        })
+                        .build(),
                 );
             }
         }
@@ -1488,11 +1488,8 @@ pub(super) fn build_style_editors(
                 || eff_radius.is_some_and(|r| (r - full_radius).abs() < 0.01);
             let full_radius_btn = widgets::button("Full")
                 .key("style-corner-radius-full")
-                .variant(if is_full_radius {
-                    widgets::ButtonVariant::Secondary
-                } else {
-                    widgets::ButtonVariant::Ghost
-                })
+                .variant(widgets::ButtonVariant::Ghost)
+                .active(is_full_radius)
                 .build()
                 .on_click_event({
                     let handle = ctx.handle();

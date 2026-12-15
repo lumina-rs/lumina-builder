@@ -460,12 +460,8 @@ impl TokenInspectorState {
         .trigger(
             button("Batch")
                 .key("token-inspector-batch-toggle")
-                .variant(if batch_open {
-                    ButtonVariant::Primary
-                } else {
-                    ButtonVariant::Secondary
-                })
-                .build()
+                .variant(ButtonVariant::Secondary)
+                .active(batch_open)
                 .on_click({
                     let sig = self.show_batch.clone();
                     let add_sig = self.show_add_token.clone();
@@ -476,7 +472,8 @@ impl TokenInspectorState {
                             add_sig.set(false);
                         }
                     }
-                }),
+                })
+                .build(),
         )
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
@@ -490,11 +487,8 @@ impl TokenInspectorState {
         .trigger(
             button("+ Token")
                 .key("token-inspector-add-toggle")
-                .variant(if add_open {
-                    ButtonVariant::Primary
-                } else {
-                    ButtonVariant::Secondary
-                })
+                .variant(ButtonVariant::Secondary)
+                .active(add_open)
                 .build()
                 .label("Add custom design token")
                 .on_click({
@@ -524,8 +518,8 @@ impl TokenInspectorState {
                         button("Theme")
                             .key("token-inspector-open-theme")
                             .variant(ButtonVariant::Ghost)
-                            .build()
-                            .on_click(move || cb()),
+                            .on_click(move || cb())
+                            .build(),
                     )
                     .build(),
             );
@@ -684,8 +678,8 @@ impl TokenInspectorState {
                         button(lbl)
                             .key(key)
                             .variant(ButtonVariant::Secondary)
-                            .build()
-                            .on_click(move || st.run_batch(op)),
+                            .on_click(move || st.run_batch(op))
+                            .build(),
                     )
                     .build()
                     .with_style(|s| s.flex_grow(1.0).min_width(0.0))
@@ -722,8 +716,8 @@ impl TokenInspectorState {
                 button(format!("Tokenize Raw Values ({tokenize_count})"))
                     .key("batch-tokenize-raw")
                     .variant(ButtonVariant::Secondary)
-                    .build()
                     .on_click(move || st.run_batch(BatchEditOp::TokenizeRawValues))
+                    .build()
                     .with_style(|s| s.width_percent(100.0)),
             )
             .build()
@@ -899,8 +893,8 @@ impl TokenInspectorState {
         let add_confirm = button("Add")
             .key("token-add-confirm-btn")
             .variant(ButtonVariant::Primary)
-            .build()
-            .on_click(move || st_add.commit_add_custom_token());
+            .on_click(move || st_add.commit_add_custom_token())
+            .build();
 
         let body = vstack([
             label("NEW CUSTOM TOKEN")
@@ -1542,8 +1536,8 @@ impl TokenInspectorState {
             )
             .size(12.0)
             .color(tc.text_secondary)
-            .build()
-            .on_click(move || st_close.select_token(None)),
+            .on_click(move || st_close.select_token(None))
+            .build(),
         ])
         .gap(Space::Xs)
         .align(AlignItems::Center)
@@ -1601,7 +1595,6 @@ impl TokenInspectorState {
                     edit_row.push(
                         button("Delete")
                             .variant(ButtonVariant::Ghost)
-                            .build()
                             .on_click(move || {
                                 let pole = st_del.active_pole.get_untracked();
                                 let k = pal_key.clone();
@@ -1618,7 +1611,8 @@ impl TokenInspectorState {
                                     st_del.sync_store_after_edit();
                                     st_del.select_token(None);
                                 }
-                            }),
+                            })
+                            .build(),
                     );
                 }
                 rows.push(
@@ -1639,10 +1633,10 @@ impl TokenInspectorState {
                             .trigger(
                                 button(lbl)
                                     .variant(ButtonVariant::Secondary)
-                                    .build()
                                     .on_click(move || {
                                         st.apply_selected_token_to_selection(&t, target)
-                                    }),
+                                    })
+                                    .build(),
                             )
                             .build()
                             .with_style(|s| s.flex_grow(1.0).min_width(0.0))
@@ -1726,7 +1720,6 @@ impl TokenInspectorState {
                     edit_row.push(
                         button("Delete")
                             .variant(ButtonVariant::Ghost)
-                            .build()
                             .on_click(move || {
                                 let k = k.clone();
                                 if edit::commit(
@@ -1740,7 +1733,8 @@ impl TokenInspectorState {
                                     st_del.sync_store_after_edit();
                                     st_del.select_token(None);
                                 }
-                            }),
+                            })
+                            .build(),
                     );
                 }
                 rows.push(
@@ -1771,10 +1765,10 @@ impl TokenInspectorState {
                             .trigger(
                                 button("Set Padding")
                                     .variant(ButtonVariant::Secondary)
-                                    .build()
                                     .on_click(move || {
                                         st_p.apply_selected_token_to_selection(&t_p, "padding")
-                                    }),
+                                    })
+                                    .build(),
                             )
                             .build()
                             .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
@@ -1788,10 +1782,10 @@ impl TokenInspectorState {
                             .trigger(
                                 button("Set Gap")
                                     .variant(ButtonVariant::Secondary)
-                                    .build()
                                     .on_click(move || {
                                         st_g.apply_selected_token_to_selection(&t_g, "gap")
-                                    }),
+                                    })
+                                    .build(),
                             )
                             .build()
                             .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
@@ -1851,7 +1845,6 @@ impl TokenInspectorState {
                     edit_row.push(
                         button("Delete")
                             .variant(ButtonVariant::Ghost)
-                            .build()
                             .on_click(move || {
                                 let k = k.clone();
                                 if edit::commit(
@@ -1865,7 +1858,8 @@ impl TokenInspectorState {
                                     st_del.sync_store_after_edit();
                                     st_del.select_token(None);
                                 }
-                            }),
+                            })
+                            .build(),
                     );
                 }
                 rows.push(
@@ -1893,10 +1887,10 @@ impl TokenInspectorState {
                         .trigger(
                             button("Apply Radius to Selection")
                                 .variant(ButtonVariant::Secondary)
-                                .build()
                                 .on_click(move || {
                                     st_b.apply_selected_token_to_selection(&t_b, "radius")
                                 })
+                                .build()
                                 .with_style(|s| s.width_percent(100.0)),
                         )
                         .build()
@@ -2071,10 +2065,10 @@ impl TokenInspectorState {
                             .trigger(
                                 button("Apply Shadow to Selection")
                                     .variant(ButtonVariant::Secondary)
-                                    .build()
                                     .on_click(move || {
                                         st_b.apply_selected_token_to_selection(&t_b, "shadow")
                                     })
+                                    .build()
                                     .with_style(|s| s.width_percent(100.0)),
                             )
                             .build()
@@ -2121,7 +2115,6 @@ impl TokenInspectorState {
                     edit_row.push(
                         button("Delete")
                             .variant(ButtonVariant::Ghost)
-                            .build()
                             .on_click(move || {
                                 let k = k.clone();
                                 if edit::commit(
@@ -2135,7 +2128,8 @@ impl TokenInspectorState {
                                     st_del.sync_store_after_edit();
                                     st_del.select_token(None);
                                 }
-                            }),
+                            })
+                            .build(),
                     );
                 }
                 rows.push(
@@ -2163,10 +2157,10 @@ impl TokenInspectorState {
                         .trigger(
                             button("Apply Opacity to Selection")
                                 .variant(ButtonVariant::Secondary)
-                                .build()
                                 .on_click(move || {
                                     st_b.apply_selected_token_to_selection(&t_b, "opacity")
                                 })
+                                .build()
                                 .with_style(|s| s.width_percent(100.0)),
                         )
                         .build()
@@ -2191,8 +2185,8 @@ impl TokenInspectorState {
                         .trigger(
                             button("Edit in Materials")
                                 .variant(ButtonVariant::Secondary)
-                                .build()
-                                .on_click(move || cb(&name_c)),
+                                .on_click(move || cb(&name_c))
+                                .build(),
                         )
                         .build()
                         .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
@@ -2212,10 +2206,10 @@ impl TokenInspectorState {
                         .trigger(
                             button("Apply Material")
                                 .variant(ButtonVariant::Primary)
-                                .build()
                                 .on_click(move || {
                                     st_b.apply_selected_token_to_selection(&t_b, "material")
-                                }),
+                                })
+                                .build(),
                         )
                         .build()
                         .with_style(|s| s.flex_grow(1.0).min_width(0.0)),

@@ -247,7 +247,6 @@ impl AssetSidebarState {
             action_row_children.push(
                 button("+ Image")
                     .variant(ButtonVariant::Secondary)
-                    .build()
                     .on_click(move || {
                         let mut cfg = lumina::FileDialogConfig::new()
                             .title("Import Image")
@@ -258,7 +257,8 @@ impl AssetSidebarState {
                         if let Some(picked) = lumina::FileDialog::open_file(cfg) {
                             cb(vec![picked]);
                         }
-                    }),
+                    })
+                    .build(),
             );
         }
 
@@ -707,7 +707,6 @@ impl AssetSidebarState {
             input_row_children.push(
                 button("Browse\u{2026}")
                     .variant(ButtonVariant::Secondary)
-                    .build()
                     .on_click(move || {
                         let dir = st_browse.project_dir();
                         let mut cfg = lumina::FileDialogConfig::new()
@@ -728,7 +727,8 @@ impl AssetSidebarState {
                                 }
                             }
                         }
-                    }),
+                    })
+                    .build(),
             );
         }
 

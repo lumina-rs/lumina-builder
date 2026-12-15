@@ -1,13 +1,11 @@
 //! Left pane of the Theme Editor: active theme header, appearance mode, and built-in theme bases.
 
-use lumina::{
-    AlignItems, Color, CursorStyle, EventResult, FontWeight, PointerEvent, Radius, Role, Space,
-    Style, StyleOverride, View,
-};
+use lumina::{AlignItems, EventResult, FontWeight, PointerEvent, Radius, Space, Style, View};
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    self, ButtonVariant, ControlSize, color_swatch, scroll_view, text_input, with_control_size,
+    self, ButtonVariant, ControlSize, color_swatch, interactive_surface, scroll_view, text_input,
+    with_control_size,
 };
 use lumina_ui::{BUILTIN_THEME_NAMES, best_ink};
 
@@ -60,8 +58,8 @@ impl ThemeViewState {
                 spacer().into(),
                 widgets::button("Import\u{2026}")
                     .variant(ButtonVariant::Secondary)
-                    .build()
-                    .on_click(move || st.import_file()),
+                    .on_click(move || st.import_file())
+                    .build(),
             ]
         };
         #[cfg(target_arch = "wasm32")]
@@ -84,35 +82,29 @@ impl ThemeViewState {
         let mode_pill = |lbl: &str, mode: AppearanceMode| -> View {
             let on = project.appearance_mode == mode;
             let st = self.clone();
-            View::new()
-                .style(
-                    Style::new()
-                        .flex_grow(1.0)
-                        .padding_edges(Space::Xs, Space::Sm, Space::Xs, Space::Sm)
-                        .center()
-                        .corner_radius(Radius::Sm)
-                        .background(if on { tc.primary } else { tc.surface })
-                        .border(1.0, if on { tc.primary } else { tc.border })
-                        .cursor(CursorStyle::Pointer),
-                )
-                .child(
-                    label(lbl)
-                        .typography(caption)
-                        .weight(if on {
-                            FontWeight::SemiBold
-                        } else {
-                            FontWeight::Normal
-                        })
-                        .color(if on {
-                            best_ink(tc.primary)
-                        } else {
-                            tc.text_secondary
-                        })
-                        .build(),
-                )
-                .role(Role::Button)
-                .label(format!("App appearance: {lbl}"))
-                .on_click(move || st.set_appearance_mode(mode))
+            interactive_surface(
+                label(lbl)
+                    .typography(caption)
+                    .weight(if on {
+                        FontWeight::SemiBold
+                    } else {
+                        FontWeight::Normal
+                    })
+                    .color(if on {
+                        best_ink(tc.primary)
+                    } else {
+                        tc.text_secondary
+                    })
+                    .build(),
+            )
+            .active(on)
+            .padding_vh(Space::Xs, Space::Sm)
+            .background(if on { tc.primary } else { tc.surface })
+            .border(1.0, if on { tc.primary } else { tc.border })
+            .label(format!("App appearance: {lbl}"))
+            .on_click(move || st.set_appearance_mode(mode))
+            .build()
+            .with_style(|s| s.flex_grow(1.0).center())
         };
 
         let mode_caption = if is_paired {
@@ -146,34 +138,28 @@ impl ThemeViewState {
             let pole_pill = |lbl: &str, pole: ThemePole| -> View {
                 let on = active_pole == pole;
                 let st = self.clone();
-                View::new()
-                    .style(
-                        Style::new()
-                            .flex_grow(1.0)
-                            .padding_edges(Space::Xs, Space::Sm, Space::Xs, Space::Sm)
-                            .center()
-                            .corner_radius(Radius::Sm)
-                            .background(if on { tc.selection } else { tc.surface })
-                            .border(1.0, if on { tc.primary } else { tc.border })
-                            .cursor(CursorStyle::Pointer),
-                    )
-                    .child(
-                        label(lbl)
-                            .typography(caption)
-                            .weight(if on {
-                                FontWeight::SemiBold
-                            } else {
-                                FontWeight::Normal
-                            })
-                            .color(if on { tc.text } else { tc.text_secondary })
-                            .build(),
-                    )
-                    .role(Role::Button)
-                    .label(format!("Edit {lbl} pole"))
-                    .on_click(move || {
-                        st.active_pole.set(pole);
-                        st.refresh_chrome_preview();
-                    })
+                interactive_surface(
+                    label(lbl)
+                        .typography(caption)
+                        .weight(if on {
+                            FontWeight::SemiBold
+                        } else {
+                            FontWeight::Normal
+                        })
+                        .color(if on { tc.text } else { tc.text_secondary })
+                        .build(),
+                )
+                .active(on)
+                .padding_vh(Space::Xs, Space::Sm)
+                .background(if on { tc.selection } else { tc.surface })
+                .border(1.0, if on { tc.primary } else { tc.border })
+                .label(format!("Edit {lbl} pole"))
+                .on_click(move || {
+                    st.active_pole.set(pole);
+                    st.refresh_chrome_preview();
+                })
+                .build()
+                .with_style(|s| s.flex_grow(1.0).center())
             };
             let light_lbl = if is_custom {
                 "Light".to_string()
@@ -252,7 +238,6 @@ impl ThemeViewState {
             let fmt_btn = widgets::button(fmt_label)
                 .key("theme-format-toggle")
                 .variant(ButtonVariant::Ghost)
-                .build()
                 .on_click(move || {
                     st_fmt.edit_doc(|d, _| {
                         d.format = match d.format {
@@ -260,7 +245,8 @@ impl ThemeViewState {
                             ThemeFileFormat::Json => ThemeFileFormat::Toml,
                         };
                     });
-                });
+                })
+                .build();
 
             let meta_row = hstack([label(format!(
                 "Base: {} \u{00B7} {} override{}",
@@ -283,8 +269,8 @@ impl ThemeViewState {
                 action_btns.push(
                     widgets::button("Reset")
                         .variant(ButtonVariant::Secondary)
-                        .build()
-                        .on_click(move || st_reset.reset_overrides()),
+                        .on_click(move || st_reset.reset_overrides())
+                        .build(),
                 );
             }
             active_rows.push(
@@ -317,8 +303,8 @@ impl ThemeViewState {
                 widgets::button(fork_label)
                     .key("theme-fork-custom")
                     .variant(ButtonVariant::Secondary)
-                    .build()
-                    .on_click(move || st_fork.fork_active_to_custom()),
+                    .on_click(move || st_fork.fork_active_to_custom())
+                    .build(),
             );
         }
 
@@ -381,11 +367,6 @@ impl ThemeViewState {
                 })
                 .collect();
 
-            let row_bg = if is_active {
-                tc.selection
-            } else {
-                Color::TRANSPARENT
-            };
             let title_color = if is_active {
                 tc.text
             } else {
@@ -396,40 +377,27 @@ impl ThemeViewState {
             let st_ctx = self.clone();
             let slug_owned = slug.to_string();
             let slug_ctx = slug.to_string();
-            let row = hstack([
-                hstack(dots)
-                    .gap(Space::Px(2.0))
-                    .align(AlignItems::Center)
-                    .build()
-                    .with_style(|s| s.flex_shrink(0.0)),
-                label(builtin_display_name(slug))
-                    .typography(body)
-                    .weight(if is_active {
-                        FontWeight::SemiBold
-                    } else {
-                        FontWeight::Normal
-                    })
-                    .color(title_color)
-                    .truncate()
-                    .build()
-                    .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-            ])
-            .gap(Space::Sm)
-            .align(AlignItems::Center)
-            .padding_edges(Space::Xs, Space::Sm, Space::Xs, Space::Sm)
-            .build()
-            .with_style(move |s| {
-                s.width_percent(100.0)
-                    .background(row_bg)
-                    .corner_radius(Radius::Sm)
-                    .cursor(CursorStyle::Pointer)
-            })
-            .hover_style(StyleOverride::new().background(if is_active {
-                tc.selection
-            } else {
-                tc.hover_overlay
-            }))
-            .role(Role::Button)
+            let row = interactive_surface(
+                hstack([
+                    hstack(dots).gap(Space::Px(2.0)).build().no_shrink(),
+                    label(builtin_display_name(slug))
+                        .typography(body)
+                        .weight(if is_active {
+                            FontWeight::SemiBold
+                        } else {
+                            FontWeight::Normal
+                        })
+                        .color(title_color)
+                        .truncate()
+                        .build()
+                        .flex_fill(),
+                ])
+                .gap(Space::Sm)
+                .build()
+                .fill_width(),
+            )
+            .selected(is_active)
+            .padding_vh(Space::Xs, Space::Sm)
             .label(format!("Select {} theme", builtin_display_name(slug)))
             .on_click(move || {
                 if is_custom {
@@ -438,6 +406,8 @@ impl ThemeViewState {
                     st_pick.select_builtin(&slug_owned);
                 }
             })
+            .build()
+            .fill_width()
             .on_context_menu(move |e: &PointerEvent| {
                 st_ctx
                     .ctx_target
@@ -511,11 +481,11 @@ impl ThemeViewState {
                 )
                 .size(12.0)
                 .color(tc.text_secondary)
-                .build()
                 .on_click(move || {
                     let k = name_del.clone();
                     st_del.edit_doc(|d, _| d.remove_palette_entry(&k));
-                }),
+                })
+                .build(),
             ])
             .gap(Space::Xs)
             .align(AlignItems::Center)
@@ -560,8 +530,8 @@ impl ThemeViewState {
                 .build(),
             widgets::button("+")
                 .variant(ButtonVariant::Secondary)
-                .build()
-                .on_click(add_palette_entry),
+                .on_click(add_palette_entry)
+                .build(),
         ])
         .gap(Space::Xs)
         .align(AlignItems::Center)
@@ -599,12 +569,12 @@ impl ThemeViewState {
                         .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
                     widgets::button("\u{2197}")
                         .variant(ButtonVariant::Ghost)
-                        .build()
                         .on_click(move || {
                             if let Some(ref cb) = on_edit {
                                 cb(&mat_click);
                             }
-                        }),
+                        })
+                        .build(),
                 ])
                 .gap(Space::Xs)
                 .align(AlignItems::Center)

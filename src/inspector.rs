@@ -892,8 +892,8 @@ impl InspectorState {
                     button("Default")
                         .variant(UiButtonVariant::Ghost)
                         .theme(&*theme)
-                        .build()
-                        .on_click(move || insp.select_node_state(&enc_owner_id, None)),
+                        .on_click(move || insp.select_node_state(&enc_owner_id, None))
+                        .build(),
                 ])
                 .gap(Space::Xs)
                 .build()

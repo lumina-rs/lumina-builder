@@ -13,8 +13,8 @@ use lumina_ui::layout::{divider, label, vstack};
 use lumina_ui::overlay::{Alignment as OverlayAlignment, Popover, Tooltip};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    self, IconSource, MenuEntry, ToolbarItem, icon, menu_bar, menu_bar_item, menu_item,
-    menu_separator, split_view, status_bar, toolbar,
+    self, IconSource, MenuEntry, ToolbarItem, icon, interactive_surface, menu_bar, menu_bar_item,
+    menu_item, menu_separator, split_view, status_bar, toolbar,
 };
 
 use crate::canvas::{AlignAction, ToolMode};
@@ -869,7 +869,6 @@ impl Workspace {
 
         // Active tool highlight color.
         let (active_bg, active_accent_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.15);
-        let focus = theme.focus_ring();
         let icon_size = theme.toolbar().icon_size;
         let btn_size = theme.toolbar().height - 8.0;
         let btn_radius = theme.toolbar().item_radius;
@@ -890,33 +889,17 @@ impl Workspace {
                 lumina::Color::TRANSPARENT
             };
 
-            let btn = View::new()
-                .style(
-                    Style::new()
-                        .width(btn_size)
-                        .height(btn_size)
-                        .center()
-                        .corner_radius(Radius::Px(btn_radius))
-                        .background(bg)
-                        .cursor(CursorStyle::Pointer),
-                )
-                .hover_style(StyleOverride::new().background(if is_active {
-                    active_bg
-                } else {
-                    tc.hover_overlay
-                }))
-                .focused_style(
-                    StyleOverride::new()
-                        .outline(focus.width, tc.focus_ring)
-                        .outline_offset(focus.offset),
-                )
-                .child(icon_view)
-                .role(Role::Button)
+            let btn = interactive_surface(icon_view)
+                .active(is_active)
+                .corner_radius(Radius::Px(btn_radius))
+                .background(bg)
                 .label(lbl)
                 .on_click({
                     let tool_mode = self.canvas.tool_mode.clone();
                     move || tool_mode.set(mode)
-                });
+                })
+                .build()
+                .with_style(|s| s.width(btn_size).height(btn_size).center());
 
             let wrapped = Tooltip::new(tip)
                 .key(format!("tb-{lbl}"))
@@ -971,41 +954,26 @@ impl Workspace {
             let fg = if is_on { tc.text } else { tc.text_secondary };
             let ws_switch = self.clone();
             let slug = target.label().to_lowercase();
-            let pill = View::new()
-                .key(format!("tb-mode-{slug}"))
-                .style(
-                    Style::new()
-                        .height(btn_size)
-                        .padding_edges(Space::Px(0.0), Space::Sm, Space::Px(0.0), Space::Sm)
-                        .center()
-                        .corner_radius(Radius::Px(btn_radius))
-                        .background(bg)
-                        .cursor(CursorStyle::Pointer),
-                )
-                .hover_style(StyleOverride::new().background(if is_on {
-                    active_bg
-                } else {
-                    tc.hover_overlay
-                }))
-                .focused_style(
-                    StyleOverride::new()
-                        .outline(focus.width, tc.focus_ring)
-                        .outline_offset(focus.offset),
-                )
-                .child(
-                    label(lbl)
-                        .typography(theme.text_style(TextTier::Caption))
-                        .color(fg)
-                        .weight(if is_on {
-                            lumina::FontWeight::SemiBold
-                        } else {
-                            lumina::FontWeight::Normal
-                        })
-                        .build(),
-                )
-                .role(Role::Button)
-                .label(format!("{lbl} workspace"))
-                .on_click(move || ws_switch.switch_mode(target));
+            let pill = interactive_surface(
+                label(lbl)
+                    .typography(theme.text_style(TextTier::Caption))
+                    .color(fg)
+                    .weight(if is_on {
+                        lumina::FontWeight::SemiBold
+                    } else {
+                        lumina::FontWeight::Normal
+                    })
+                    .build(),
+            )
+            .key(format!("tb-mode-{slug}"))
+            .active(is_on)
+            .padding_vh(Space::Px(0.0), Space::Sm)
+            .corner_radius(Radius::Px(btn_radius))
+            .background(bg)
+            .label(format!("{lbl} workspace"))
+            .on_click(move || ws_switch.switch_mode(target))
+            .build()
+            .with_style(|s| s.height(btn_size).center());
             Tooltip::new(tip)
                 .key(format!("tb-mode-tip-{slug}"))
                 .trigger(pill)
@@ -1082,11 +1050,11 @@ impl Workspace {
                     widgets::button("\u{25B6} Preview")
                         .variant(widgets::ButtonVariant::Secondary)
                         .size(widgets::ControlSize::Small)
-                        .build()
                         .on_click({
                             let ws = self.clone();
                             move || ws.toggle_preview()
-                        }),
+                        })
+                        .build(),
                 )
                 .placement(OverlayAlignment::Bottom)
                 .build(),
@@ -1284,32 +1252,15 @@ impl Workspace {
                 .color(color)
                 .build();
             let canvas = self.canvas.clone();
-            let btn = View::new()
+            let btn = interactive_surface(icon_view)
                 .key("tb-focus-overlay-btn")
-                .style(
-                    Style::new()
-                        .width(btn_size)
-                        .height(btn_size)
-                        .center()
-                        .corner_radius(Radius::Px(btn_radius))
-                        .background(bg)
-                        .cursor(CursorStyle::Pointer),
-                )
-                .hover_style(StyleOverride::new().background(if focus_on {
-                    active_bg
-                } else {
-                    tc.hover_overlay
-                }))
-                .focused_style(
-                    StyleOverride::new()
-                        .outline(focus.width, tc.focus_ring)
-                        .outline_offset(focus.offset),
-                )
-                .child(icon_view)
-                .role(Role::Button)
+                .active(focus_on)
+                .corner_radius(Radius::Px(btn_radius))
+                .background(bg)
                 .label("Keyboard navigation overlay")
-                .a11y_checked(focus_on)
-                .on_click(move || canvas.toggle_focus_overlay());
+                .on_click(move || canvas.toggle_focus_overlay())
+                .build()
+                .with_style(|s| s.width(btn_size).height(btn_size).center());
             ToolbarItem::custom(
                 Tooltip::new(&focus_tip)
                     .key("tb-focus-overlay")
@@ -1351,7 +1302,6 @@ impl Workspace {
         use crate::live_connect::ConnectionStatus;
 
         let tc = theme.colors();
-        let focus = theme.focus_ring();
         let caption = theme.text_style(TextTier::Caption);
         let status = self.live_connect.status.get();
         let live_active = self.live_connect.view_active.get();
@@ -1363,11 +1313,6 @@ impl Workspace {
                     active_bg
                 } else {
                     tc.success.with_alpha(0.14)
-                };
-                let hover_bg = if live_active {
-                    active_bg
-                } else {
-                    tc.success.with_alpha(0.22)
                 };
                 let dot = View::new().style(
                     Style::new()
@@ -1383,39 +1328,30 @@ impl Workspace {
                     .weight(lumina::FontWeight::SemiBold)
                     .build();
                 let lc = self.live_connect.clone();
-                let pill = View::new()
-                    .key("tb-live-connect-pill")
-                    .style(
-                        Style::new()
-                            .height(btn_size)
-                            .padding_edges(Space::Px(0.0), Space::Sm, Space::Px(0.0), Space::Sm)
-                            .row()
-                            .align(AlignItems::Center)
-                            .gap(Space::Xs)
-                            .corner_radius(Radius::Px(btn_radius))
-                            .background(bg)
-                            .cursor(CursorStyle::Pointer),
-                    )
-                    .hover_style(StyleOverride::new().background(hover_bg))
-                    .focused_style(
-                        StyleOverride::new()
-                            .outline(focus.width, tc.focus_ring)
-                            .outline_offset(focus.offset),
-                    )
-                    .children(vec![dot, text])
-                    .role(Role::Button)
-                    .label(if live_active {
-                        "Live Connect settings"
+                let pill = interactive_surface(
+                    lumina_ui::layout::hstack([dot, text])
+                        .gap(Space::Xs)
+                        .build(),
+                )
+                .key("tb-live-connect-pill")
+                .active(live_active)
+                .padding_vh(Space::Px(0.0), Space::Sm)
+                .corner_radius(Radius::Px(btn_radius))
+                .background(bg)
+                .label(if live_active {
+                    "Live Connect settings"
+                } else {
+                    "Open Live Connect view"
+                })
+                .on_click(move || {
+                    if live_active {
+                        lc.open_dialog();
                     } else {
-                        "Open Live Connect view"
-                    })
-                    .on_click(move || {
-                        if live_active {
-                            lc.open_dialog();
-                        } else {
-                            lc.view_active.set(true);
-                        }
-                    });
+                        lc.view_active.set(true);
+                    }
+                })
+                .build()
+                .with_style(|s| s.height(btn_size).center());
                 let tip = if live_active {
                     "Connected — click to reconnect or disconnect"
                 } else {
@@ -1473,7 +1409,6 @@ impl Workspace {
         use crate::a11y_audit::{AccessibilitySimulation, ColorVisionMode};
 
         let tc = theme.colors();
-        let focus = theme.focus_ring();
         let small = theme.text_style(TextTier::Caption);
         let sim = self.canvas.a11y_simulation.get();
         let popover_open = self.a11y_sim_popover_open.get();
@@ -1503,45 +1438,36 @@ impl Workspace {
             );
         }
 
-        let trigger = View::new()
+        let trigger_inner = if sim_active {
+            lumina_ui::layout::hstack(trigger_children)
+                .gap(Space::Xs)
+                .build()
+        } else {
+            trigger_children
+                .into_iter()
+                .next()
+                .unwrap_or_else(View::new)
+        };
+        let trigger = interactive_surface(trigger_inner)
             .key("tb-a11y-sim-btn")
-            .style(if sim_active {
-                Style::new()
-                    .row()
-                    .height(btn_size)
-                    .padding_edges(Space::Px(0.0), Space::Sm, Space::Px(0.0), Space::Sm)
-                    .align(AlignItems::Center)
-                    .gap(Space::Xs)
-                    .corner_radius(Radius::Px(btn_radius))
-                    .background(bg)
-                    .cursor(CursorStyle::Pointer)
-            } else {
-                Style::new()
-                    .width(btn_size)
-                    .height(btn_size)
-                    .center()
-                    .corner_radius(Radius::Px(btn_radius))
-                    .background(bg)
-                    .cursor(CursorStyle::Pointer)
-            })
-            .hover_style(StyleOverride::new().background(if highlighted {
-                active_bg
-            } else {
-                tc.hover_overlay
-            }))
-            .focused_style(
-                StyleOverride::new()
-                    .outline(focus.width, tc.focus_ring)
-                    .outline_offset(focus.offset),
-            )
-            .children(trigger_children)
-            .role(Role::Button)
+            .active(sim_active)
+            .corner_radius(Radius::Px(btn_radius))
+            .background(bg)
             .label(if sim_active {
                 format!("Accessibility simulation: {}", sim.active_summary())
             } else {
                 "Accessibility & color vision simulation".to_string()
             })
-            .a11y_checked(sim_active);
+            .build()
+            .with_style(move |s| {
+                if sim_active {
+                    s.height(btn_size)
+                        .padding_vh(Space::Px(0.0), Space::Sm)
+                        .center()
+                } else {
+                    s.width(btn_size).height(btn_size).center()
+                }
+            });
 
         let sim_sig = self.canvas.a11y_simulation.clone();
         let actions_for_pop = actions.clone();
@@ -1752,22 +1678,20 @@ impl Workspace {
         let zoom_readout = Tooltip::new(&zoom_tip)
             .key("sb-zoom-tip")
             .trigger(
-                label(format!("{zoom_pct}%"))
-                    .typography(small)
-                    .color(tc.text_secondary)
-                    .build()
-                    .with_style(|s| {
-                        s.padding_vh(Space::Px(1.0), Space::Px(4.0))
-                            .corner_radius(Radius::Px(3.0))
-                            .cursor(CursorStyle::Pointer)
-                    })
-                    .hover_style(StyleOverride::new().background(tc.hover_overlay))
-                    .role(Role::Button)
-                    .label(format!("Zoom {zoom_pct}% — click to fit"))
-                    .on_click({
-                        let canvas = self.canvas.clone();
-                        move || canvas.zoom_to_fit()
-                    }),
+                interactive_surface(
+                    label(format!("{zoom_pct}%"))
+                        .typography(small)
+                        .color(tc.text_secondary)
+                        .build(),
+                )
+                .padding_vh(Space::Px(1.0), Space::Px(4.0))
+                .corner_radius(Radius::Px(3.0))
+                .label(format!("Zoom {zoom_pct}% — click to fit"))
+                .on_click({
+                    let canvas = self.canvas.clone();
+                    move || canvas.zoom_to_fit()
+                })
+                .build(),
             )
             .placement(OverlayAlignment::Top)
             .build();
@@ -1790,39 +1714,30 @@ impl Workspace {
                     let ws_open = self.clone();
                     let (build_bg, build_fg) =
                         crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
-                    let (build_hover_bg, _) =
-                        crate::theme::accent_pill(tc.primary, tc.surface, 0.20);
-                    let status_pill = label(format!("Building: {stage}\u{2026}"))
-                        .typography(small)
-                        .color(build_fg)
-                        .weight(lumina::FontWeight::SemiBold)
-                        .build()
-                        .with_style(move |s| {
-                            s.padding_vh(Space::Px(1.0), Space::Px(6.0))
-                                .background(build_bg)
-                                .corner_radius(Radius::Px(4.0))
-                                .cursor(CursorStyle::Pointer)
-                        })
-                        .hover_style(StyleOverride::new().background(build_hover_bg))
-                        .role(Role::Button)
-                        .label("Open Distribute build progress")
-                        .on_click(move || ws_open.switch_mode(WorkspaceMode::Distribute));
+                    let status_pill = interactive_surface(
+                        label(format!("Building: {stage}\u{2026}"))
+                            .typography(small)
+                            .color(build_fg)
+                            .weight(lumina::FontWeight::SemiBold)
+                            .build(),
+                    )
+                    .padding_vh(Space::Px(1.0), Space::Px(6.0))
+                    .background(build_bg)
+                    .corner_radius(Radius::Px(4.0))
+                    .label("Open Distribute build progress")
+                    .on_click(move || ws_open.switch_mode(WorkspaceMode::Distribute))
+                    .build();
 
                     let runner_cancel = self.build_runner.clone();
-                    let cancel_pill = label("Cancel")
-                        .typography(small)
-                        .color(tc.error)
-                        .build()
-                        .with_style(|s| {
-                            s.padding_vh(Space::Px(1.0), Space::Px(5.0))
-                                .background(tc.error.with_alpha(0.12))
-                                .corner_radius(Radius::Px(4.0))
-                                .cursor(CursorStyle::Pointer)
-                        })
-                        .hover_style(StyleOverride::new().background(tc.error.with_alpha(0.20)))
-                        .role(Role::Button)
-                        .label("Cancel active build")
-                        .on_click(move || runner_cancel.cancel());
+                    let cancel_pill = interactive_surface(
+                        label("Cancel").typography(small).color(tc.error).build(),
+                    )
+                    .padding_vh(Space::Px(1.0), Space::Px(5.0))
+                    .background(tc.error.with_alpha(0.12))
+                    .corner_radius(Radius::Px(4.0))
+                    .label("Cancel active build")
+                    .on_click(move || runner_cancel.cancel())
+                    .build();
 
                     center_items.push(
                         lumina_ui::layout::hstack([status_pill, cancel_pill])
@@ -1848,21 +1763,19 @@ impl Workspace {
                 crate::live_connect::ConnectionStatus::Connected { .. }
             ) {
                 let lc = self.live_connect.clone();
-                let live_pill = label(format!("\u{25CF} Live \u{00B7} {}", lc_status.pill_label()))
-                    .typography(small)
-                    .color(tc.success)
-                    .weight(lumina::FontWeight::SemiBold)
-                    .build()
-                    .with_style(|s| {
-                        s.padding_vh(Space::Px(1.0), Space::Px(6.0))
-                            .background(tc.success.with_alpha(0.14))
-                            .corner_radius(Radius::Px(4.0))
-                            .cursor(CursorStyle::Pointer)
-                    })
-                    .hover_style(StyleOverride::new().background(tc.success.with_alpha(0.22)))
-                    .role(Role::Button)
-                    .label("Return to Live Connect")
-                    .on_click(move || lc.view_active.set(true));
+                let live_pill = interactive_surface(
+                    label(format!("\u{25CF} Live \u{00B7} {}", lc_status.pill_label()))
+                        .typography(small)
+                        .color(tc.success)
+                        .weight(lumina::FontWeight::SemiBold)
+                        .build(),
+                )
+                .padding_vh(Space::Px(1.0), Space::Px(6.0))
+                .background(tc.success.with_alpha(0.14))
+                .corner_radius(Radius::Px(4.0))
+                .label("Return to Live Connect")
+                .on_click(move || lc.view_active.set(true))
+                .build();
                 center_items.push(live_pill);
             }
         }
@@ -1874,28 +1787,26 @@ impl Workspace {
                 let sim_sig = self.canvas.a11y_simulation.clone();
                 let summary = sim.active_summary();
                 let (sim_bg, sim_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.16);
-                let (sim_hover_bg, _) = crate::theme::accent_pill(tc.primary, tc.surface, 0.24);
                 right_items.push(
                     Tooltip::new("Canvas accessibility simulation active — click to reset")
                         .key("sb-a11y-sim-tip")
                         .trigger(
-                            label(format!("A11y Sim: {summary} \u{00D7}"))
-                                .typography(small)
-                                .color(sim_fg)
-                                .weight(lumina::FontWeight::SemiBold)
-                                .build()
-                                .key("sb-a11y-sim-pill")
-                                .with_style(move |s| {
-                                    s.padding_vh(Space::Px(1.0), Space::Px(6.0))
-                                        .background(sim_bg)
-                                        .corner_radius(Radius::Px(4.0))
-                                        .cursor(CursorStyle::Pointer)
-                                })
-                                .hover_style(StyleOverride::new().background(sim_hover_bg))
-                                .on_click(move || {
-                                    sim_sig
-                                        .set(crate::a11y_audit::AccessibilitySimulation::default());
-                                }),
+                            interactive_surface(
+                                label(format!("A11y Sim: {summary} \u{00D7}"))
+                                    .typography(small)
+                                    .color(sim_fg)
+                                    .weight(lumina::FontWeight::SemiBold)
+                                    .build(),
+                            )
+                            .key("sb-a11y-sim-pill")
+                            .padding_vh(Space::Px(1.0), Space::Px(6.0))
+                            .background(sim_bg)
+                            .corner_radius(Radius::Px(4.0))
+                            .label("Reset canvas accessibility simulation")
+                            .on_click(move || {
+                                sim_sig.set(crate::a11y_audit::AccessibilitySimulation::default());
+                            })
+                            .build(),
                         )
                         .build(),
                 );
@@ -1954,32 +1865,24 @@ impl Workspace {
                 Tooltip::new(&lint_tip)
                     .key("sb-lint-tip")
                     .trigger(
-                        label(&pill_text)
-                            .typography(small)
-                            .color(pill_color)
-                            .weight(if errs > 0 || warns > 0 {
-                                lumina::FontWeight::SemiBold
-                            } else {
-                                lumina::FontWeight::Normal
-                            })
-                            .build()
-                            .key("sb-lint-pill")
-                            .with_style(|s| {
-                                s.padding_vh(Space::Px(1.0), Space::Px(6.0))
-                                    .background(pill_bg)
-                                    .corner_radius(Radius::Px(4.0))
-                                    .cursor(CursorStyle::Pointer)
-                            })
-                            .hover_style(StyleOverride::new().background(if errs > 0 {
-                                tc.error.with_alpha(0.24)
-                            } else if warns > 0 {
-                                tc.warning.with_alpha(0.24)
-                            } else {
-                                tc.hover_overlay
-                            }))
-                            .role(Role::Button)
-                            .label("Toggle Design Lint panel")
-                            .on_click(move || lp_toggle.toggle()),
+                        interactive_surface(
+                            label(&pill_text)
+                                .typography(small)
+                                .color(pill_color)
+                                .weight(if errs > 0 || warns > 0 {
+                                    lumina::FontWeight::SemiBold
+                                } else {
+                                    lumina::FontWeight::Normal
+                                })
+                                .build(),
+                        )
+                        .key("sb-lint-pill")
+                        .padding_vh(Space::Px(1.0), Space::Px(6.0))
+                        .background(pill_bg)
+                        .corner_radius(Radius::Px(4.0))
+                        .label("Toggle Design Lint panel")
+                        .on_click(move || lp_toggle.toggle())
+                        .build(),
                     )
                     .placement(OverlayAlignment::Top)
                     .build(),
@@ -2006,25 +1909,22 @@ impl Workspace {
             };
             let pole_sig = self.theme_view.active_pole.clone();
             let (app_bg, app_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
-            let (app_hover_bg, _) = crate::theme::accent_pill(tc.primary, tc.surface, 0.20);
             Tooltip::new(tip_text)
                 .key("sb-appearance-tip")
                 .trigger(
-                    label(pill_text)
-                        .typography(small)
-                        .color(app_fg)
-                        .weight(lumina::FontWeight::Medium)
-                        .build()
-                        .with_style(move |s| {
-                            s.padding_vh(Space::Px(1.0), Space::Px(6.0))
-                                .background(app_bg)
-                                .corner_radius(Radius::Px(4.0))
-                                .cursor(CursorStyle::Pointer)
-                        })
-                        .hover_style(StyleOverride::new().background(app_hover_bg))
-                        .role(Role::Button)
-                        .label(tip_text)
-                        .on_click(move || pole_sig.set(next_pole)),
+                    interactive_surface(
+                        label(pill_text)
+                            .typography(small)
+                            .color(app_fg)
+                            .weight(lumina::FontWeight::Medium)
+                            .build(),
+                    )
+                    .padding_vh(Space::Px(1.0), Space::Px(6.0))
+                    .background(app_bg)
+                    .corner_radius(Radius::Px(4.0))
+                    .label(tip_text)
+                    .on_click(move || pole_sig.set(next_pole))
+                    .build(),
                 )
                 .placement(OverlayAlignment::Top)
                 .build()
@@ -2037,23 +1937,19 @@ impl Workspace {
             Tooltip::new("Open Theme workspace to configure app appearance")
                 .key("sb-appearance-tip")
                 .trigger(
-                    label(pill_text)
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build()
-                        .with_style(|s| {
-                            s.padding_vh(Space::Px(1.0), Space::Px(6.0))
-                                .background(tc.surface_elevated)
-                                .border(0.75, tc.border)
-                                .corner_radius(Radius::Px(4.0))
-                                .cursor(CursorStyle::Pointer)
-                        })
-                        .hover_style(
-                            StyleOverride::new().background(tc.hover_on(tc.surface_elevated)),
-                        )
-                        .role(Role::Button)
-                        .label("Open Theme workspace to configure app appearance")
-                        .on_click(move || ws_theme.switch_mode(WorkspaceMode::Theme)),
+                    interactive_surface(
+                        label(pill_text)
+                            .typography(small)
+                            .color(tc.text_secondary)
+                            .build(),
+                    )
+                    .padding_vh(Space::Px(1.0), Space::Px(6.0))
+                    .background(tc.surface_elevated)
+                    .border(0.75, tc.border)
+                    .corner_radius(Radius::Px(4.0))
+                    .label("Open Theme workspace to configure app appearance")
+                    .on_click(move || ws_theme.switch_mode(WorkspaceMode::Theme))
+                    .build(),
                 )
                 .placement(OverlayAlignment::Top)
                 .build()
@@ -2093,22 +1989,20 @@ impl Workspace {
             let ab_readout = Tooltip::new(&ab_tip)
                 .key("sb-artboard-tip")
                 .trigger(
-                    label(ab_text)
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build()
-                        .with_style(|s| {
-                            s.padding_vh(Space::Px(1.0), Space::Px(5.0))
-                                .corner_radius(Radius::Px(3.0))
-                                .cursor(CursorStyle::Pointer)
-                        })
-                        .hover_style(StyleOverride::new().background(tc.hover_overlay))
-                        .role(Role::Button)
-                        .label("Artboard dimensions and size class — click to cycle size preset")
-                        .on_click({
-                            let canvas = self.canvas.clone();
-                            move || canvas.cycle_preset()
-                        }),
+                    interactive_surface(
+                        label(ab_text)
+                            .typography(small)
+                            .color(tc.text_secondary)
+                            .build(),
+                    )
+                    .padding_vh(Space::Px(1.0), Space::Px(5.0))
+                    .corner_radius(Radius::Px(3.0))
+                    .label("Artboard dimensions and size class — click to cycle size preset")
+                    .on_click({
+                        let canvas = self.canvas.clone();
+                        move || canvas.cycle_preset()
+                    })
+                    .build(),
                 )
                 .placement(OverlayAlignment::Top)
                 .build();
@@ -2205,21 +2099,19 @@ impl Workspace {
         }
         let lc_disconnect = self.live_connect.clone();
         right_items.push(
-            label("Disconnect")
-                .typography(small)
-                .color(tc.error)
-                .weight(lumina::FontWeight::SemiBold)
-                .build()
-                .with_style(|s| {
-                    s.padding_vh(Space::Px(1.0), Space::Px(6.0))
-                        .background(tc.error.with_alpha(0.12))
-                        .corner_radius(Radius::Px(4.0))
-                        .cursor(CursorStyle::Pointer)
-                })
-                .hover_style(StyleOverride::new().background(tc.error.with_alpha(0.20)))
-                .role(Role::Button)
-                .label("Disconnect Live Connect")
-                .on_click(move || lc_disconnect.disconnect()),
+            interactive_surface(
+                label("Disconnect")
+                    .typography(small)
+                    .color(tc.error)
+                    .weight(lumina::FontWeight::SemiBold)
+                    .build(),
+            )
+            .padding_vh(Space::Px(1.0), Space::Px(6.0))
+            .background(tc.error.with_alpha(0.12))
+            .corner_radius(Radius::Px(4.0))
+            .label("Disconnect Live Connect")
+            .on_click(move || lc_disconnect.disconnect())
+            .build(),
         );
 
         status_bar()

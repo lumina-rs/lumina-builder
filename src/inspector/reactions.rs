@@ -971,8 +971,8 @@ pub(super) fn build_project_toast_list(
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
             button("+ Add")
                 .variant(UiButtonVariant::Secondary)
-                .build()
-                .on_click(commit_add_toast),
+                .on_click(commit_add_toast)
+                .build(),
         ])
         .gap(Space::Xs)
         .build()
@@ -1084,7 +1084,6 @@ pub(super) fn build_project_guard_list(
                         .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
                     button("Add Guard")
                         .variant(UiButtonVariant::Ghost)
-                        .build()
                         .on_click({
                             let doc = doc.clone();
                             move || {
@@ -1098,7 +1097,8 @@ pub(super) fn build_project_guard_list(
                                     p.confirmation_guards.insert(ev, g);
                                 });
                             }
-                        }),
+                        })
+                        .build(),
                 ])
                 .gap(Space::Xs)
                 .build()
@@ -1145,8 +1145,8 @@ pub(super) fn build_project_guard_list(
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
             button("+ Add")
                 .variant(UiButtonVariant::Secondary)
-                .build()
-                .on_click(commit_add_guard),
+                .on_click(commit_add_guard)
+                .build(),
         ])
         .gap(Space::Xs)
         .build()
@@ -1212,12 +1212,8 @@ pub(super) fn build_project_shortcut_list(
                 combo_str
             })
             .key(format!("inspector-project-shortcut-record-{i}"))
-            .variant(if is_recording {
-                UiButtonVariant::Primary
-            } else {
-                UiButtonVariant::Secondary
-            })
-            .build()
+            .variant(UiButtonVariant::Secondary)
+            .active(is_recording)
             .on_click({
                 let rec_sig = inspector.recording_shortcut.clone();
                 move || {
@@ -1227,7 +1223,8 @@ pub(super) fn build_project_shortcut_list(
                         rec_sig.set(Some(ShortcutRecordTarget::ReplaceIndex(i)));
                     }
                 }
-            });
+            })
+            .build();
 
             let mut card_rows = vec![
                 hstack(vec![
@@ -1326,8 +1323,8 @@ pub(super) fn build_project_shortcut_list(
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
                 button("Cancel")
                     .variant(UiButtonVariant::Ghost)
-                    .build()
-                    .on_click(move || rec_sig.set(None)),
+                    .on_click(move || rec_sig.set(None))
+                    .build(),
             ])
             .gap(Space::Xs)
             .align(lumina::AlignItems::Center)
@@ -1373,8 +1370,8 @@ pub(super) fn build_project_shortcut_list(
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
             button("Record")
                 .variant(UiButtonVariant::Secondary)
-                .build()
-                .on_click(start_recording_new),
+                .on_click(start_recording_new)
+                .build(),
         ])
         .gap(Space::Xs)
         .build()

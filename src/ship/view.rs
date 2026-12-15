@@ -453,8 +453,8 @@ impl DistributeViewState {
             .build(),
             widgets::button("Preview Exported Crate")
                 .variant(ButtonVariant::Primary)
-                .build()
-                .on_click(move || open_export()),
+                .on_click(move || open_export())
+                .build(),
         ])
         .gap(Space::Md)
         .align(AlignItems::Start)
@@ -710,7 +710,6 @@ impl DistributeViewState {
 
         let browse_btn = widgets::button("Browse\u{2026}")
             .variant(ButtonVariant::Secondary)
-            .build()
             .on_click({
                 let export_dir = self.export_dir.clone();
                 let remember = Rc::clone(&actions.remember_export_dir);
@@ -726,7 +725,8 @@ impl DistributeViewState {
                         remember(&text);
                     }
                 }
-            });
+            })
+            .build();
 
         sections.push(section_card(
             "Export Crate",
@@ -750,11 +750,11 @@ impl DistributeViewState {
         // ── Target Platform ─────────────────────────────────────────────
         let recheck_btn = widgets::button("Re-check")
             .variant(ButtonVariant::Ghost)
-            .build()
             .on_click({
                 let state = self.clone();
                 move || state.refresh_preflight()
-            });
+            })
+            .build();
 
         let target_header = hstack(vec![
             label("Target Platform")
@@ -1531,10 +1531,10 @@ impl DistributeViewState {
                 .key("dist-app-icon-choose")
                 .variant(ButtonVariant::Secondary)
                 .size(ControlSize::Small)
-                .build()
                 .on_click(move || {
                     browse_state.browse_app_icon(browse_dir.as_deref());
-                }),
+                })
+                .build(),
         ];
         if stored_path.is_some() {
             let clear_state = self.clone();
@@ -1543,8 +1543,8 @@ impl DistributeViewState {
                     .key("dist-app-icon-clear")
                     .variant(ButtonVariant::Ghost)
                     .size(ControlSize::Small)
-                    .build()
-                    .on_click(move || clear_state.clear_app_icon()),
+                    .on_click(move || clear_state.clear_app_icon())
+                    .build(),
             );
         }
 
@@ -1647,11 +1647,11 @@ impl DistributeViewState {
         let action_btn = match build_state {
             BuildState::Running { .. } => widgets::button("Cancel Build")
                 .variant(ButtonVariant::Danger)
-                .build()
                 .on_click({
                     let runner = self.runner.clone();
                     move || runner.cancel()
-                }),
+                })
+                .build(),
             BuildState::Cancelling { .. } => widgets::button("Cancelling\u{2026}")
                 .variant(ButtonVariant::Danger)
                 .disabled(true)
@@ -1892,24 +1892,24 @@ impl DistributeViewState {
                     let copy_btn = widgets::button("Copy Path")
                         .variant(ButtonVariant::Secondary)
                         .size(ControlSize::Small)
-                        .build()
                         .on_click(move || {
                             crate::editor_ui::copy_to_clipboard(
                                 copy_path.as_str(),
                                 &copy_toasts,
                                 "Copied artifact path",
                             );
-                        });
+                        })
+                        .build();
 
                     let reveal_btn = widgets::button("Reveal")
                         .variant(ButtonVariant::Secondary)
                         .size(ControlSize::Small)
-                        .build()
                         .on_click(move || {
                             if let Err(e) = lumina::reveal_in_file_manager(&reveal_path) {
                                 reveal_toasts.error(format!("Could not reveal artifact: {e}"));
                             }
-                        });
+                        })
+                        .build();
 
                     let ctx_path = artifact.path.clone();
                     let st_ctx = self.clone();
@@ -2007,15 +2007,14 @@ impl DistributeViewState {
             let toggle_btn = widgets::button(if expanded { "Hide" } else { "Show" })
                 .key("ship-log-toggle")
                 .variant(ButtonVariant::Ghost)
-                .build()
                 .on_click({
                     let sig = self.log_expanded.clone();
                     move || sig.update(|v| *v = !*v)
-                });
+                })
+                .build();
 
             let copy_log_btn = widgets::button("Copy Log")
                 .variant(ButtonVariant::Ghost)
-                .build()
                 .on_click({
                     let runner = self.runner.clone();
                     let toasts = self.toasts.clone();
@@ -2023,7 +2022,8 @@ impl DistributeViewState {
                         let text = runner.log_as_text();
                         crate::editor_ui::copy_to_clipboard(text, &toasts, "Copied build log");
                     }
-                });
+                })
+                .build();
 
             let first_err = self.runner.first_error_line();
             let mut log_header_items = vec![
@@ -2042,11 +2042,11 @@ impl DistributeViewState {
                     widgets::button("Jump to Error")
                         .variant(ButtonVariant::Secondary)
                         .size(ControlSize::Small)
-                        .build()
                         .on_click(move || {
                             exp_sig.set(true);
                             log_scroll_sig.update(|s| s.set_offset(target_y));
-                        }),
+                        })
+                        .build(),
                 );
             }
             log_header_items.push(copy_log_btn);

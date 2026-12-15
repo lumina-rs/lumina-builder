@@ -154,11 +154,11 @@ pub(super) fn build_connect_dialog_content(state: &LiveConnectState) -> View {
         let disconnect_btn = widgets::button("Disconnect")
             .variant(ButtonVariant::Danger)
             .size(ControlSize::Small)
-            .build()
             .on_click(move || {
                 disconnect_state.disconnect();
                 disconnect_state.close_dialog();
-            });
+            })
+            .build();
         shell = shell.footer_leading(disconnect_btn);
     }
 

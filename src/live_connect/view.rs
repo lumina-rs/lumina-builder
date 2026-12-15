@@ -132,11 +132,11 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
 
     let disconnect_btn = widgets::button("Disconnect")
         .variant(ButtonVariant::Ghost)
-        .build()
         .on_click({
             let state = state.clone();
             move || state.disconnect()
-        });
+        })
+        .build();
 
     let header = hstack([dot, addr_text, disconnect_btn])
         .gap(Space::Xs)
@@ -437,11 +437,11 @@ fn build_live_wireframe_pane(state: &LiveConnectState) -> View {
 
     let refresh_btn = widgets::button("Refresh")
         .variant(ButtonVariant::Ghost)
-        .build()
         .on_click({
             let state = state.clone();
             move || state.request_snapshot()
-        });
+        })
+        .build();
 
     let mut header_items = vec![
         label("Live Layout")
@@ -471,11 +471,11 @@ fn build_live_wireframe_pane(state: &LiveConnectState) -> View {
         header_items.push(
             widgets::button("Clear")
                 .variant(ButtonVariant::Ghost)
-                .build()
                 .on_click({
                     let state = state.clone();
                     move || state.select_node(None)
-                }),
+                })
+                .build(),
         );
     }
 

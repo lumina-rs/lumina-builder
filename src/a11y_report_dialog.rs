@@ -9,16 +9,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use lumina::{
-    AlignItems, Color, CursorStyle, FontWeight, JustifyContent, Overflow, Rect, Role, Signal,
-    Style, StyleOverride, View,
-};
+use lumina::{AlignItems, Color, FontWeight, JustifyContent, Overflow, Rect, Signal, Style, View};
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     AlertVariant, ButtonVariant, ControlSize, ScrollController, ToastHost, alert, button,
-    dialog_shell, scroll_view, segmented_control_controlled,
+    dialog_shell, interactive_surface, scroll_view, segmented_control_controlled,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -220,45 +217,39 @@ fn build_dialog_content(
 
     let make_filter_pill =
         |key: String, text: String, active: bool, tone: Color, on_click: Box<dyn Fn()>| -> View {
-            View::new()
-                .key(key)
-                .role(Role::Button)
-                .label(text.clone())
-                .style(
-                    Style::new()
-                        .height(22.0)
-                        .padding_vh(Space::Px(0.0), Space::Px(8.0))
-                        .background(if active {
-                            tone.with_alpha(0.18)
-                        } else {
-                            tc.surface_elevated
-                        })
-                        .border(
-                            1.0,
-                            if active {
-                                tone.with_alpha(0.65)
-                            } else {
-                                tc.border.with_alpha(0.6)
-                            },
-                        )
-                        .corner_radius(Radius::Full)
-                        .center()
-                        .cursor(CursorStyle::Pointer)
-                        .flex_shrink(0.0),
-                )
-                .child(
-                    label(text)
-                        .typography(caption)
-                        .color(if active { tone } else { tc.text_secondary })
-                        .weight(if active {
-                            FontWeight::SemiBold
-                        } else {
-                            FontWeight::Medium
-                        })
-                        .build()
-                        .with_style(|s| s.pointer_events_none()),
-                )
-                .on_click(on_click)
+            interactive_surface(
+                label(&text)
+                    .typography(caption)
+                    .color(if active { tone } else { tc.text_secondary })
+                    .weight(if active {
+                        FontWeight::SemiBold
+                    } else {
+                        FontWeight::Medium
+                    })
+                    .build()
+                    .with_style(|s| s.pointer_events_none()),
+            )
+            .key(key)
+            .label(text)
+            .active(active)
+            .padding_vh(Space::Px(0.0), Space::Px(8.0))
+            .background(if active {
+                tone.with_alpha(0.18)
+            } else {
+                tc.surface_elevated
+            })
+            .border(
+                1.0,
+                if active {
+                    tone.with_alpha(0.65)
+                } else {
+                    tc.border.with_alpha(0.6)
+                },
+            )
+            .corner_radius(Radius::Full)
+            .on_click(on_click)
+            .build()
+            .with_style(|s| s.height(22.0).center().flex_shrink(0.0))
         };
 
     let mut filter_items: Vec<View> = Vec::new();
@@ -470,7 +461,6 @@ fn build_dialog_content(
                 .variant(ButtonVariant::Secondary)
                 .size(ControlSize::Small)
                 .theme(&*theme)
-                .build()
                 .on_click(move || {
                     let default_name = format!(
                         "{}-a11y-report.html",
@@ -494,7 +484,8 @@ fn build_dialog_content(
                             }
                         }
                     }
-                }),
+                })
+                .build(),
         );
         footer_items.push(
             button("Export PDF\u{2026}")
@@ -502,7 +493,6 @@ fn build_dialog_content(
                 .variant(ButtonVariant::Secondary)
                 .size(ControlSize::Small)
                 .theme(&*theme)
-                .build()
                 .on_click(move || {
                     let default_name = format!(
                         "{}-a11y-report.pdf",
@@ -526,7 +516,8 @@ fn build_dialog_content(
                             }
                         }
                     }
-                }),
+                })
+                .build(),
         );
     }
     #[cfg(target_arch = "wasm32")]
@@ -538,11 +529,11 @@ fn build_dialog_content(
                 .variant(ButtonVariant::Secondary)
                 .size(ControlSize::Small)
                 .theme(&*theme)
-                .build()
                 .on_click(move || {
                     let html = render_html_report(&report_html);
                     copy_report_text(&html, &toasts_html, "HTML audit report");
-                }),
+                })
+                .build(),
         );
     }
 
@@ -677,33 +668,24 @@ fn build_widget_audit_row(
         let screen_idx = w.screen_idx;
         let node_id = w.node_id.clone();
         top_row_items.push(
-            View::new()
-                .role(Role::Button)
-                .label(format!("Show {} on canvas", w.node_name))
-                .style(
-                    Style::new()
-                        .height(22.0)
-                        .padding_vh(Space::Px(0.0), Space::Px(8.0))
-                        .background(tc.surface)
-                        .border(1.0, tc.border)
-                        .corner_radius(Radius::Sm)
-                        .center()
-                        .cursor(CursorStyle::Pointer)
-                        .flex_shrink(0.0),
-                )
-                .hover_style(StyleOverride::new().background(tc.hover_on(tc.surface)))
-                .child(
-                    label("Show me")
-                        .typography(caption)
-                        .color(crate::theme::accent_ink(tc.primary, tc.surface))
-                        .weight(FontWeight::Medium)
-                        .build()
-                        .with_style(|s| s.pointer_events_none()),
-                )
-                .on_click(move || {
-                    visible.set(false);
-                    cb(screen_idx, &node_id);
-                }),
+            interactive_surface(
+                label("Show me")
+                    .typography(caption)
+                    .color(crate::theme::accent_ink(tc.primary, tc.surface))
+                    .weight(FontWeight::Medium)
+                    .build()
+                    .with_style(|s| s.pointer_events_none()),
+            )
+            .label(format!("Show {} on canvas", w.node_name))
+            .padding_vh(Space::Px(0.0), Space::Px(8.0))
+            .background(tc.surface)
+            .border(1.0, tc.border)
+            .on_click(move || {
+                visible.set(false);
+                cb(screen_idx, &node_id);
+            })
+            .build()
+            .with_style(|s| s.height(22.0).center().flex_shrink(0.0)),
         );
     }
 

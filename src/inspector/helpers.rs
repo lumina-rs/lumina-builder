@@ -84,8 +84,8 @@ pub(super) fn icon_preview_row(ctx: NodeEditorCtx<'_>, icon_name: &str) -> View 
             button("Icons")
                 .variant(UiButtonVariant::Secondary)
                 .theme(ctx.theme)
-                .build()
-                .on_click(move || cb()),
+                .on_click(move || cb())
+                .build(),
         );
     }
 
@@ -146,8 +146,8 @@ pub(super) fn item_icons_editor(
             button("Browse")
                 .variant(UiButtonVariant::Ghost)
                 .theme(ctx.theme)
-                .build()
-                .on_click(move || cb()),
+                .on_click(move || cb())
+                .build(),
         );
     }
     rows.push(

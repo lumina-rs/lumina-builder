@@ -707,43 +707,43 @@ impl FlowViewState {
             spacer().into(),
             widgets::button("-")
                 .variant(ButtonVariant::Ghost)
-                .build()
                 .on_click({
                     let st = self.clone();
                     move || st.zoom_out()
-                }),
+                })
+                .build(),
             label(format!("{}%", (zoom * 100.0).round() as i32))
                 .typography(small)
                 .color(tc.text_secondary)
                 .build(),
             widgets::button("+")
                 .variant(ButtonVariant::Ghost)
-                .build()
                 .on_click({
                     let st = self.clone();
                     move || st.zoom_in()
-                }),
+                })
+                .build(),
             widgets::button("Fit")
                 .variant(ButtonVariant::Ghost)
-                .build()
                 .on_click({
                     let st = self.clone();
                     move || st.fit_view()
-                }),
+                })
+                .build(),
             widgets::button("Reset Layout")
                 .variant(ButtonVariant::Ghost)
-                .build()
                 .on_click({
                     let st = self.clone();
                     move || st.reset_layout()
-                }),
+                })
+                .build(),
             widgets::button("+ Screen")
                 .variant(ButtonVariant::Secondary)
-                .build()
                 .on_click({
                     let add = Rc::clone(&actions.add_screen);
                     move || add()
-                }),
+                })
+                .build(),
         ];
 
         View::new()
@@ -1697,18 +1697,18 @@ impl FlowViewState {
             hstack(vec![
                 widgets::button("Edit Screen")
                     .variant(ButtonVariant::Secondary)
-                    .build()
                     .on_click({
                         let edit = Rc::clone(&actions.edit_screen);
                         move || edit(screen_idx)
-                    }),
+                    })
+                    .build(),
                 widgets::button("\u{25B6} Preview Here")
                     .variant(ButtonVariant::Primary)
-                    .build()
                     .on_click({
                         let preview = Rc::clone(&actions.preview_screen);
                         move || preview(screen_idx)
-                    }),
+                    })
+                    .build(),
             ])
             .gap(Space::Xs)
             .build(),
@@ -1821,12 +1821,12 @@ impl FlowViewState {
         let mut action_btns: Vec<View> = vec![
             widgets::button("Jump to Widget")
                 .variant(ButtonVariant::Secondary)
-                .build()
                 .on_click({
                     let jump = Rc::clone(&actions.jump_to_widget);
                     let id = node_id.clone();
                     move || jump(src_idx, id.clone())
-                }),
+                })
+                .build(),
         ];
         if let Some(target_idx) = edge.target_screen_idx {
             let preview_edge = Rc::clone(&actions.preview_edge);
@@ -1835,8 +1835,8 @@ impl FlowViewState {
             action_btns.push(
                 widgets::button("\u{25B6} Preview")
                     .variant(ButtonVariant::Primary)
-                    .build()
-                    .on_click(move || preview_edge(src_idx, target_idx, mode, eff_tr)),
+                    .on_click(move || preview_edge(src_idx, target_idx, mode, eff_tr))
+                    .build(),
             );
         }
         items.push(hstack(action_btns).gap(Space::Xs).build());
@@ -2015,7 +2015,6 @@ impl FlowViewState {
         items.push(
             widgets::button("Remove Binding")
                 .variant(ButtonVariant::Danger)
-                .build()
                 .on_click({
                     let st = self.clone();
                     move || {
@@ -2030,7 +2029,8 @@ impl FlowViewState {
                         });
                         st.selection.set(FlowSelection::None);
                     }
-                }),
+                })
+                .build(),
         );
 
         items

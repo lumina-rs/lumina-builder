@@ -86,22 +86,22 @@ impl ThemeViewState {
         let copy_btn = widgets::button(copy_label)
             .key("theme-copy-source")
             .variant(ButtonVariant::Primary)
-            .build()
             .on_click({
                 let st = self.clone();
                 move || st.copy_source()
             })
+            .build()
             .with_style(|s| s.flex_grow(1.0));
         #[cfg(not(target_arch = "wasm32"))]
         let footer_btns = vec![
             copy_btn,
             widgets::button("Export\u{2026}")
                 .variant(ButtonVariant::Secondary)
-                .build()
                 .on_click({
                     let st = self.clone();
                     move || st.export_file()
-                }),
+                })
+                .build(),
         ];
         #[cfg(target_arch = "wasm32")]
         let footer_btns = vec![copy_btn];
@@ -175,29 +175,29 @@ impl ThemeViewState {
                     )
                     .size(12.0)
                     .color(tc.text_secondary)
-                    .build()
                     .on_click(move || {
                         dismiss.set(None);
                         hl_clear.set(None);
-                    }),
+                    })
+                    .build(),
                 ])
                 .align(AlignItems::Center)
                 .build(),
                 hstack([
                     widgets::button("Edit Token")
                         .variant(ButtonVariant::Secondary)
-                        .build()
                         .on_click(move || {
                             tab_tok.set(1);
                             hl_tok.set(Some(role));
-                        }),
+                        })
+                        .build(),
                     widgets::button(format!("Override {}", widget.label()))
                         .variant(ButtonVariant::Secondary)
-                        .build()
                         .on_click(move || {
                             sel_w.set(widget);
                             tab_w.set(2);
-                        }),
+                        })
+                        .build(),
                 ])
                 .gap(Space::Sm)
                 .build(),
@@ -460,7 +460,6 @@ impl ThemeViewState {
             let st = self.clone();
             widgets::button(lbl)
                 .variant(ButtonVariant::Secondary)
-                .build()
                 .on_click(move || {
                     st.edit_doc(|doc, res| {
                         let seed = doc.ensure_seed(res);
@@ -468,6 +467,7 @@ impl ThemeViewState {
                         seed.neutral_chroma = chroma;
                     });
                 })
+                .build()
         };
 
         let presets = vstack([
@@ -902,7 +902,6 @@ impl ThemeViewState {
             let st = self.clone();
             widgets::button(lbl)
                 .variant(ButtonVariant::Secondary)
-                .build()
                 .on_click(move || {
                     st.edit_doc(|doc, _| {
                         doc.set_nested_field(
@@ -917,6 +916,7 @@ impl ThemeViewState {
                         );
                     });
                 })
+                .build()
         };
 
         let motion_presets = hstack([
@@ -1182,7 +1182,6 @@ impl ThemeViewState {
                 widgets::button(if cur_ref.is_some() { "$*" } else { "$" })
                     .key(format!("theme-palette-ref-{role_idx}"))
                     .variant(ButtonVariant::Ghost)
-                    .build()
                     .on_click(move || {
                         let next_key = match cur_ref.as_deref() {
                             None => pal_keys.first().cloned(),
@@ -1198,7 +1197,8 @@ impl ThemeViewState {
                             Some(k) => d.set_color_palette_ref(role, k),
                             None => d.clear_color_override(role),
                         });
-                    }),
+                    })
+                    .build(),
             );
         }
         items.push(swatch);
@@ -1207,10 +1207,10 @@ impl ThemeViewState {
             items.push(
                 widgets::button("\u{21BA}")
                     .variant(ButtonVariant::Ghost)
-                    .build()
                     .on_click(move || {
                         st_rst.edit_doc(|d, _| d.clear_color_override(role));
-                    }),
+                    })
+                    .build(),
             );
         }
 
@@ -1428,10 +1428,10 @@ impl ThemeViewState {
             header_items.push(
                 widgets::button("Reset Section")
                     .variant(ButtonVariant::Ghost)
-                    .build()
                     .on_click(move || {
                         st_rst.edit_doc(|d, _| d.clear_section_overrides(section));
-                    }),
+                    })
+                    .build(),
             );
         }
         let section_header = hstack(header_items)
@@ -1481,12 +1481,12 @@ impl ThemeViewState {
                         "Edit \u{201C}{bound}\u{201D} in Materials \u{2197}"
                     ))
                     .variant(ButtonVariant::Secondary)
-                    .build()
                     .on_click(move || {
                         if let Some(ref cb) = on_edit {
                             cb(&bound);
                         }
-                    }),
+                    })
+                    .build(),
                 );
             } else if mat_names.is_empty() {
                 rows.push(
@@ -1571,10 +1571,10 @@ impl ThemeViewState {
                         row_items.push(
                             widgets::button("\u{21BA}")
                                 .variant(ButtonVariant::Ghost)
-                                .build()
                                 .on_click(move || {
                                     st_rst.edit_doc(|d, _| d.clear_widget_field(section, field));
-                                }),
+                                })
+                                .build(),
                         );
                     }
                     rows.push(
@@ -1622,11 +1622,11 @@ impl ThemeViewState {
                                 control.with_style(|s| s.flex_grow(1.0).min_width(0.0)),
                                 widgets::button("\u{21BA}")
                                     .variant(ButtonVariant::Ghost)
-                                    .build()
                                     .on_click(move || {
                                         st_rst
                                             .edit_doc(|d, _| d.clear_widget_field(section, field));
-                                    }),
+                                    })
+                                    .build(),
                             ])
                             .gap(Space::Xs)
                             .align(AlignItems::Center)

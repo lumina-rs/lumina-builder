@@ -9,14 +9,14 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use lumina::{
-    AlignItems, CursorStyle, EventResult, JustifyContent, Overflow, Rect, Role, Signal, Style,
-    StyleOverride, View,
+    AlignItems, EventResult, JustifyContent, Overflow, Rect, Signal, Style, StyleOverride, View,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::{Space, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    ButtonVariant, ControlSize, ScrollController, ToastHost, button, scroll_view, with_control_size,
+    ButtonVariant, ControlSize, ScrollController, ToastHost, button, interactive_surface,
+    scroll_view, with_control_size,
 };
 use lumina_ui::{ActionRegistry, Radius, StyledText};
 
@@ -216,45 +216,40 @@ impl LintPanelState {
             let sev_sig = self.severity_filter.clone();
             let sup_sig = self.show_suppressed.clone();
             let text = format!("{} {count}", sev.icon_glyph());
-            View::new()
-                .key(format!("lint-sev-{}", sev.label().to_ascii_lowercase()))
-                .role(Role::Button)
-                .label(format!("Filter {} ({count})", sev.label()))
-                .style(
-                    Style::new()
-                        .padding_vh(Space::Px(2.0), Space::Px(7.0))
-                        .background(bg)
-                        .border(
-                            1.0,
-                            if active {
-                                tone.with_alpha(0.65)
-                            } else {
-                                tc.border.with_alpha(0.45)
-                            },
-                        )
-                        .corner_radius(Radius::Full)
-                        .cursor(CursorStyle::Pointer)
-                        .flex_shrink(0.0),
-                )
-                .child(
-                    label(&text)
-                        .typography(caption)
-                        .color(fg)
-                        .build()
-                        .with_style(|s| s.pointer_events(false)),
-                )
-                .on_click(move || {
-                    sup_sig.set(false);
-                    if sev_sig.get_untracked() == Some(sev) {
-                        sev_sig.set(None);
-                    } else {
-                        sev_sig.set(Some(sev));
-                    }
-                })
+            interactive_surface(
+                label(&text)
+                    .typography(caption)
+                    .color(fg)
+                    .build()
+                    .with_style(|s| s.pointer_events(false)),
+            )
+            .key(format!("lint-sev-{}", sev.label().to_ascii_lowercase()))
+            .label(format!("Filter {} ({count})", sev.label()))
+            .active(active)
+            .padding_vh(Space::Px(2.0), Space::Px(7.0))
+            .background(bg)
+            .border(
+                1.0,
+                if active {
+                    tone.with_alpha(0.65)
+                } else {
+                    tc.border.with_alpha(0.45)
+                },
+            )
+            .corner_radius(Radius::Full)
+            .on_click(move || {
+                sup_sig.set(false);
+                if sev_sig.get_untracked() == Some(sev) {
+                    sev_sig.set(None);
+                } else {
+                    sev_sig.set(Some(sev));
+                }
+            })
+            .build()
+            .no_shrink()
         };
 
         let (pill_bg, pill_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.16);
-        let (pill_hover_bg, _) = crate::theme::accent_pill(tc.primary, tc.surface, 0.22);
         let pill_border = pill_fg.with_alpha(0.55);
 
         let make_cat_chip = |cat: Option<LintCategory>, text: &str| -> View {
@@ -267,34 +262,24 @@ impl LintPanelState {
             let fg = if active { pill_fg } else { tc.text_secondary };
             let cat_sig = self.category_filter.clone();
             let sup_sig = self.show_suppressed.clone();
-            View::new()
-                .key(format!("lint-cat-{}", text.to_ascii_lowercase()))
-                .role(Role::Button)
-                .label(format!("Filter category {text}"))
-                .style(
-                    Style::new()
-                        .padding_vh(Space::Px(2.0), Space::Px(7.0))
-                        .background(bg)
-                        .corner_radius(Radius::Sm)
-                        .cursor(CursorStyle::Pointer)
-                        .flex_shrink(0.0),
-                )
-                .hover_style(StyleOverride::new().background(if active {
-                    bg
-                } else {
-                    tc.hover_overlay
-                }))
-                .child(
-                    label(text)
-                        .typography(caption)
-                        .color(fg)
-                        .build()
-                        .with_style(|s| s.pointer_events(false)),
-                )
-                .on_click(move || {
-                    sup_sig.set(false);
-                    cat_sig.set(cat);
-                })
+            interactive_surface(
+                label(text)
+                    .typography(caption)
+                    .color(fg)
+                    .build()
+                    .with_style(|s| s.pointer_events(false)),
+            )
+            .key(format!("lint-cat-{}", text.to_ascii_lowercase()))
+            .label(format!("Filter category {text}"))
+            .active(active)
+            .padding_vh(Space::Px(2.0), Space::Px(7.0))
+            .background(bg)
+            .on_click(move || {
+                sup_sig.set(false);
+                cat_sig.set(cat);
+            })
+            .build()
+            .no_shrink()
         };
 
         let mut header_items = vec![
@@ -322,27 +307,22 @@ impl LintPanelState {
         if node_filter.is_some() {
             let nf_sig = self.node_filter.clone();
             header_items.push(
-                View::new()
-                    .key("lint-node-filter-chip")
-                    .role(Role::Button)
-                    .label("Clear widget filter")
-                    .style(
-                        Style::new()
-                            .padding_vh(Space::Px(2.0), Space::Px(7.0))
-                            .background(pill_bg)
-                            .border(1.0, pill_border)
-                            .corner_radius(Radius::Full)
-                            .cursor(CursorStyle::Pointer)
-                            .flex_shrink(0.0),
-                    )
-                    .child(
-                        label("Widget filter \u{00D7}")
-                            .typography(caption)
-                            .color(pill_fg)
-                            .build()
-                            .with_style(|s| s.pointer_events(false)),
-                    )
-                    .on_click(move || nf_sig.set(None)),
+                interactive_surface(
+                    label("Widget filter \u{00D7}")
+                        .typography(caption)
+                        .color(pill_fg)
+                        .build()
+                        .with_style(|s| s.pointer_events(false)),
+                )
+                .key("lint-node-filter-chip")
+                .label("Clear widget filter")
+                .padding_vh(Space::Px(2.0), Space::Px(7.0))
+                .background(pill_bg)
+                .border(1.0, pill_border)
+                .corner_radius(Radius::Full)
+                .on_click(move || nf_sig.set(None))
+                .build()
+                .no_shrink(),
             );
         }
 
@@ -382,53 +362,42 @@ impl LintPanelState {
                 .flex_shrink(0.0)
                 .pointer_events(false),
         );
-        let badges_pill = View::new()
-            .key("lint-badges-toggle")
-            .role(Role::Button)
-            .label(&badges_tip)
-            .style(
-                Style::new()
-                    .padding_vh(Space::Px(2.0), Space::Px(8.0))
-                    .background(badges_bg)
-                    .border(1.0, badges_border)
-                    .corner_radius(Radius::Sm)
-                    .cursor(CursorStyle::Pointer)
-                    .flex_shrink(0.0),
-            )
-            .hover_style(StyleOverride::new().background(if badges_on {
-                pill_hover_bg
-            } else {
-                tc.hover_overlay
-            }))
-            .child(
-                hstack([
-                    badges_dot,
-                    label(if badges_on {
-                        "Canvas Badges"
-                    } else {
-                        "Badges Off"
-                    })
-                    .typography(caption)
-                    .color(badges_fg)
-                    .build()
-                    .with_style(|s| s.pointer_events(false)),
-                ])
-                .gap(Space::Px(5.0))
-                .align(AlignItems::Center)
+        let badges_pill = interactive_surface(
+            hstack([
+                badges_dot,
+                label(if badges_on {
+                    "Canvas Badges"
+                } else {
+                    "Badges Off"
+                })
+                .typography(caption)
+                .color(badges_fg)
                 .build()
                 .with_style(|s| s.pointer_events(false)),
-            )
-            .on_click({
-                let vis = self.badges_visible.clone();
-                let on_toggle = self.on_toggle_badges.clone();
-                move || {
-                    if let Some(ref cb) = on_toggle {
-                        cb();
-                    } else {
-                        vis.update(|v| *v = !*v);
-                    }
+            ])
+            .gap(Space::Px(5.0))
+            .build()
+            .with_style(|s| s.pointer_events(false)),
+        )
+        .key("lint-badges-toggle")
+        .label(&badges_tip)
+        .active(badges_on)
+        .padding_vh(Space::Px(2.0), Space::Px(8.0))
+        .background(badges_bg)
+        .border(1.0, badges_border)
+        .on_click({
+            let vis = self.badges_visible.clone();
+            let on_toggle = self.on_toggle_badges.clone();
+            move || {
+                if let Some(ref cb) = on_toggle {
+                    cb();
+                } else {
+                    vis.update(|v| *v = !*v);
                 }
-            });
+            }
+        })
+        .build()
+        .no_shrink();
         header_items.push(
             Tooltip::new(badges_tip)
                 .trigger(badges_pill)
@@ -439,28 +408,21 @@ impl LintPanelState {
 
         if let Some(ref on_report) = self.on_open_audit_report {
             let cb = Rc::clone(on_report);
-            let report_pill = View::new()
-                .key("lint-a11y-report-btn")
-                .role(Role::Button)
-                .label("Open Accessibility Audit Report")
-                .style(
-                    Style::new()
-                        .padding_vh(Space::Px(2.0), Space::Px(8.0))
-                        .background(tc.surface_elevated)
-                        .border(1.0, tc.border.with_alpha(0.6))
-                        .corner_radius(Radius::Sm)
-                        .cursor(CursorStyle::Pointer)
-                        .flex_shrink(0.0),
-                )
-                .hover_style(StyleOverride::new().background(tc.hover_on(tc.surface_elevated)))
-                .child(
-                    label("A11y Report")
-                        .typography(caption)
-                        .color(tc.text)
-                        .build()
-                        .with_style(|s| s.pointer_events(false)),
-                )
-                .on_click(move || cb());
+            let report_pill = interactive_surface(
+                label("A11y Report")
+                    .typography(caption)
+                    .color(tc.text)
+                    .build()
+                    .with_style(|s| s.pointer_events(false)),
+            )
+            .key("lint-a11y-report-btn")
+            .label("Open Accessibility Audit Report")
+            .padding_vh(Space::Px(2.0), Space::Px(8.0))
+            .background(tc.surface_elevated)
+            .border(1.0, tc.border.with_alpha(0.6))
+            .on_click(move || cb())
+            .build()
+            .no_shrink();
             header_items.push(
                 Tooltip::new("Open Accessibility Audit Report (HTML / PDF / JSON)")
                     .trigger(report_pill)
@@ -483,27 +445,22 @@ impl LintPanelState {
                 tc.text_secondary
             };
             header_items.push(
-                View::new()
-                    .key("lint-suppressed-toggle")
-                    .role(Role::Button)
-                    .label(format!("Toggle suppressed issues ({suppressed_count})"))
-                    .style(
-                        Style::new()
-                            .padding_vh(Space::Px(2.0), Space::Px(8.0))
-                            .background(sup_bg)
-                            .border(1.0, tc.border.with_alpha(0.5))
-                            .corner_radius(Radius::Sm)
-                            .cursor(CursorStyle::Pointer)
-                            .flex_shrink(0.0),
-                    )
-                    .child(
-                        label(format!("Suppressed ({suppressed_count})"))
-                            .typography(caption)
-                            .color(sup_fg)
-                            .build()
-                            .with_style(|s| s.pointer_events(false)),
-                    )
-                    .on_click(move || sup_sig.update(|v| *v = !*v)),
+                interactive_surface(
+                    label(format!("Suppressed ({suppressed_count})"))
+                        .typography(caption)
+                        .color(sup_fg)
+                        .build()
+                        .with_style(|s| s.pointer_events(false)),
+                )
+                .key("lint-suppressed-toggle")
+                .label(format!("Toggle suppressed issues ({suppressed_count})"))
+                .active(show_suppressed)
+                .padding_vh(Space::Px(2.0), Space::Px(8.0))
+                .background(sup_bg)
+                .border(1.0, tc.border.with_alpha(0.5))
+                .on_click(move || sup_sig.update(|v| *v = !*v))
+                .build()
+                .no_shrink(),
             );
         }
 

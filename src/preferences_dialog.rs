@@ -437,14 +437,14 @@ impl PreferencesState {
         // ── Footer leading action ───────────────────────────────────────
         let reset_btn = widgets::button("Reset All to Defaults")
             .variant(widgets::ButtonVariant::Ghost)
-            .build()
             .on_click({
                 let state = self.clone();
                 move || {
                     let defaults = Settings::default();
                     state.apply_settings(&defaults);
                 }
-            });
+            })
+            .build();
 
         let density = theme.density().scale;
         let dlg_w = 600.0_f32.min(820.0 / density);
@@ -516,7 +516,6 @@ impl PreferencesState {
             let file_row = {
                 let browse_btn = widgets::button("Browse\u{2026}")
                     .variant(widgets::ButtonVariant::Secondary)
-                    .build()
                     .on_click({
                         let path_field = self.theme_file_path.clone();
                         let live = self.live.clone();
@@ -530,10 +529,10 @@ impl PreferencesState {
                                 live.set_builder_theme(BuilderTheme::File(path_str));
                             }
                         }
-                    });
+                    })
+                    .build();
                 let reload_btn = widgets::button("Reload")
                     .variant(widgets::ButtonVariant::Secondary)
-                    .build()
                     .on_click({
                         let path_field = self.theme_file_path.clone();
                         let live = self.live.clone();
@@ -541,7 +540,8 @@ impl PreferencesState {
                             let p = path_field.get_untracked();
                             let _ = live.load_chrome_theme_file(&p);
                         }
-                    });
+                    })
+                    .build();
                 hstack(vec![path_input, browse_btn, reload_btn])
                     .gap(Space::Sm)
                     .align(AlignItems::Center)
@@ -569,7 +569,6 @@ impl PreferencesState {
         {
             let export_btn = widgets::button("Export Current Theme\u{2026}")
                 .variant(widgets::ButtonVariant::Secondary)
-                .build()
                 .on_click({
                     let live = self.live.clone();
                     move || {
@@ -605,7 +604,8 @@ impl PreferencesState {
                             }
                         }
                     }
-                });
+                })
+                .build();
             items.push(pref_row(
                 "Starter File",
                 export_btn,
@@ -819,7 +819,6 @@ impl PreferencesState {
             let save_dir = self.save_dir.clone();
             let browse_btn = widgets::button("Browse\u{2026}")
                 .variant(widgets::ButtonVariant::Secondary)
-                .build()
                 .on_click(move || {
                     let mut config = FileDialogConfig::new().title("Choose Default Save Directory");
                     let current = save_dir.get_untracked();
@@ -832,7 +831,8 @@ impl PreferencesState {
                     if let Some(chosen) = FileDialog::open_directory(config) {
                         save_dir.set(&chosen.to_string_lossy());
                     }
-                });
+                })
+                .build();
             let mut row = vec![dir_input, browse_btn];
             if let Some(btn) = save_dir_reset {
                 row.push(btn);
@@ -1041,7 +1041,6 @@ impl PreferencesState {
             let clear_btn = widgets::button("Clear Recent")
                 .variant(widgets::ButtonVariant::Secondary)
                 .disabled(recent_count == 0)
-                .build()
                 .on_click({
                     let shared = self.shared_settings.clone();
                     let rev = self.settings_revision.clone();
@@ -1055,7 +1054,8 @@ impl PreferencesState {
                         }
                         rev.update(|r| *r += 1);
                     }
-                });
+                })
+                .build();
 
             items.push(section_heading("Recent Projects", tc.text, body));
             items.push(
@@ -1090,7 +1090,6 @@ impl PreferencesState {
         let reset_indicators_btn = widgets::button("Reset Indicators")
             .variant(widgets::ButtonVariant::Secondary)
             .disabled(seen_guides == 0)
-            .build()
             .on_click({
                 let shared = self.shared_settings.clone();
                 let rev = self.settings_revision.clone();
@@ -1105,7 +1104,8 @@ impl PreferencesState {
                     }
                     rev.update(|r| *r = r.wrapping_add(1));
                 }
-            });
+            })
+            .build();
 
         let guides_row = hstack(vec![
             label(&guide_summary)

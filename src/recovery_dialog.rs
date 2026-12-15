@@ -215,11 +215,11 @@ fn build_dialog(
     let discard_all_btn = widgets::button("Discard All")
         .variant(widgets::ButtonVariant::Ghost)
         .disabled(entries.is_empty())
-        .build()
         .on_click({
             let discard_all = actions.discard_all.clone();
             move || discard_all()
-        });
+        })
+        .build();
 
     let visible_cancel = state.visible.clone();
     let on_dismiss = actions.on_dismiss.clone();
@@ -426,12 +426,12 @@ fn build_details(
         let discard_one = widgets::button("Discard Draft")
             .variant(widgets::ButtonVariant::Danger)
             .size(widgets::ControlSize::Small)
-            .build()
             .on_click({
                 let discard = actions.discard_entry.clone();
                 let entry_clone = entry.clone();
                 move || discard(entry_clone.clone())
-            });
+            })
+            .build();
         children.push(discard_one);
     } else {
         children.push(

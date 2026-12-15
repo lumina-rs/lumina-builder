@@ -11,13 +11,14 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use lumina::{
-    AlignItems, Color, CursorStyle, FontWeight, Role, Signal, Style, StyleOverride, View,
-};
+#[cfg(test)]
+use lumina::Role;
+use lumina::{AlignItems, Color, FontWeight, Signal, Style, View};
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier, ThemeColors, ThemeContext};
 use lumina_ui::widgets::{
-    self, ButtonVariant, ControlSize, icon, icon_button, tabs, with_control_size,
+    self, ButtonVariant, ControlSize, icon, icon_button, interactive_surface, tabs,
+    with_control_size,
 };
 use lumina_ui::{Alignment as OverlayAlignment, Popover, Radius, Tooltip, WidgetIcons};
 
@@ -396,7 +397,6 @@ pub fn build_guide_toolbar_button(
 ) -> View {
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
-    let focus = theme.focus_ring();
     let active_mode = mode_signal.get();
     let guide_open = state.is_open();
     let has_unseen = state.has_unseen(active_mode);
@@ -447,31 +447,14 @@ pub fn build_guide_toolbar_button(
         );
     }
 
-    let trigger = View::new()
-        .style(
-            Style::new()
-                .row()
-                .height(style.height)
-                .padding_edges(Space::Px(0.0), Space::Sm, Space::Px(0.0), Space::Sm)
-                .align(AlignItems::Center)
-                .gap(Space::Xs)
-                .corner_radius(Radius::Px(style.radius))
-                .background(guide_bg)
-                .cursor(CursorStyle::Pointer),
-        )
-        .hover_style(StyleOverride::new().background(if guide_open {
-            style.active_bg
-        } else {
-            tc.hover_overlay
-        }))
-        .focused_style(
-            StyleOverride::new()
-                .outline(focus.width, tc.focus_ring)
-                .outline_offset(focus.offset),
-        )
-        .children(trigger_children)
-        .role(Role::Button)
-        .label(format!("Toggle {} guide", active_mode.label()));
+    let trigger = interactive_surface(hstack(trigger_children).gap(Space::Xs).build())
+        .active(guide_open)
+        .padding_vh(Space::Px(0.0), Space::Sm)
+        .corner_radius(Radius::Px(style.radius))
+        .background(guide_bg)
+        .label(format!("Toggle {} guide", active_mode.label()))
+        .build()
+        .with_style(|s| s.height(style.height).align(AlignItems::Center));
 
     let popover_state = state.clone();
     let popover_mode = mode_signal.clone();
@@ -775,11 +758,11 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
     ))
     .key("view-guide-shortcuts")
     .variant(ButtonVariant::Ghost)
-    .build()
     .on_click(move || {
         shortcuts_state.close();
         open_shortcuts();
-    });
+    })
+    .build();
 
     let docs_state = state.clone();
     let open_docs = actions.open_docs.clone();
@@ -790,11 +773,11 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
         .trigger(
             widgets::button("Manual \u{2197}")
                 .variant(ButtonVariant::Ghost)
-                .build()
                 .on_click(move || {
                     docs_state.close();
                     open_docs(docs_mode);
-                }),
+                })
+                .build(),
         )
         .build();
 
@@ -814,18 +797,18 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
         widgets::button(format!("Next: {} \u{2192}", next.label()))
             .key("view-guide-next")
             .variant(ButtonVariant::Secondary)
-            .build()
             .on_click(move || {
                 next_state.advance_to(next);
                 switch_mode(next);
             })
+            .build()
     } else {
         let done_state = state.clone();
         widgets::button("Done")
             .key("view-guide-next")
             .variant(ButtonVariant::Primary)
-            .build()
             .on_click(move || done_state.close())
+            .build()
     };
 
     let mut footer_items = vec![shortcuts_btn, docs_btn, spacer];

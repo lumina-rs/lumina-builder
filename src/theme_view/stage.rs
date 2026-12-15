@@ -7,11 +7,11 @@ use lumina::{
     PointerEvent, Position, Radius, Role, Shadow, Space, Style, StyleOverride, View,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
-use lumina_ui::theme::{StyledText, TextTier, Theme, ThemeContext};
+use lumina_ui::theme::{StyledText, TextTier, Theme, ThemeContext, with_theme};
 use lumina_ui::widgets::{
     self, BadgeVariant, ButtonVariant, ControlSize, IconSource, ScrollController, ScrollbarGutter,
-    badge, checkbox, chip, icon, panel, progress_bar, scroll_view, select_with_state, slider,
-    split_view, tabs, text_input, toggle,
+    badge, checkbox, chip, icon, interactive_surface, panel, progress_bar, scroll_view,
+    select_with_state, slider, split_view, tabs, text_input, toggle,
 };
 use lumina_ui::{ThemeColorRole, ThemeConfig, ThemePolarity, best_ink};
 
@@ -256,10 +256,10 @@ impl ThemeViewState {
             .key("theme-stage-top-bar")
             .with_style(move |s| s.flex_shrink(0.0).background(tc.surface));
 
-        let preview_theme = resolved.to_theme();
+        let preview_theme: Rc<dyn Theme> = Rc::new(resolved.to_theme());
         let stage_body = match active_stage {
             ThemeStageMode::Specimen => {
-                self.build_specimen_view(&preview_theme, &self.stage_scroll, true)
+                self.build_specimen_view(preview_theme, &self.stage_scroll, true)
             }
             ThemeStageMode::CurrentScreen => {
                 let idx = self.active_screen.get();
@@ -272,7 +272,7 @@ impl ThemeViewState {
                 let backdrop = crate::canvas::render_screen_with_theme(
                     project,
                     idx,
-                    &preview_theme,
+                    &*preview_theme,
                     active_scheme,
                 );
                 View::new()
@@ -320,13 +320,13 @@ impl ThemeViewState {
                 widgets::button("Apply to Builder")
                     .variant(ButtonVariant::Primary)
                     .size(ControlSize::Small)
-                    .build()
-                    .on_click(move || st_apply.apply_to_builder_chrome()),
+                    .on_click(move || st_apply.apply_to_builder_chrome())
+                    .build(),
                 widgets::button("Revert")
                     .variant(ButtonVariant::Secondary)
                     .size(ControlSize::Small)
-                    .build()
-                    .on_click(move || st_revert.stop_chrome_preview()),
+                    .on_click(move || st_revert.stop_chrome_preview())
+                    .build(),
             ])
             .gap(Space::Md)
             .align(AlignItems::Center)
@@ -357,11 +357,11 @@ impl ThemeViewState {
                 widgets::button("Copy")
                     .variant(ButtonVariant::Ghost)
                     .size(ControlSize::Small)
-                    .build()
                     .on_click({
                         let st = self.clone();
                         move || st.copy_source()
-                    }),
+                    })
+                    .build(),
                 widgets::icon_button(
                     if source_maximized {
                         icons.fullscreen_exit
@@ -466,43 +466,30 @@ impl ThemeViewState {
         let diff_layout = self.diff_layout.get();
         let (ref_label, ref_cfg) =
             doc.resolve_diff_reference(&target, resolved, companion_cfg, active_pole);
-        let ref_theme = ref_cfg.to_theme();
-        let active_theme = resolved.to_theme();
+        let ref_theme: Rc<dyn Theme> = Rc::new(ref_cfg.to_theme());
+        let active_theme: Rc<dyn Theme> = Rc::new(resolved.to_theme());
 
         let diff_mode_pill = |key: &'static str, title: &str, layout: SplitDiffLayout| -> View {
             let on = diff_layout == layout;
             let sig = self.diff_layout.clone();
-            View::new()
-                .key(key)
-                .style(
-                    Style::new()
-                        .height(22.0)
-                        .center()
-                        .padding_edges(Space::Px(0.0), Space::Sm, Space::Px(0.0), Space::Sm)
-                        .corner_radius(Radius::Sm)
-                        .background(if on { tc.selection } else { Color::TRANSPARENT })
-                        .cursor(CursorStyle::Pointer)
-                        .flex_shrink(0.0),
-                )
-                .hover_style(StyleOverride::new().background(if on {
-                    tc.selection
-                } else {
-                    tc.hover_overlay
-                }))
-                .child(
-                    label(title)
-                        .typography(caption)
-                        .weight(if on {
-                            FontWeight::SemiBold
-                        } else {
-                            FontWeight::Normal
-                        })
-                        .color(if on { tc.text } else { tc.text_secondary })
-                        .build(),
-                )
-                .role(Role::Button)
-                .label(format!("{title} diff layout"))
-                .on_click(move || sig.set(layout))
+            interactive_surface(
+                label(title)
+                    .typography(caption)
+                    .weight(if on {
+                        FontWeight::SemiBold
+                    } else {
+                        FontWeight::Normal
+                    })
+                    .color(if on { tc.text } else { tc.text_secondary })
+                    .build(),
+            )
+            .key(key)
+            .active(on)
+            .padding_vh(Space::Px(0.0), Space::Sm)
+            .label(format!("{title} diff layout"))
+            .on_click(move || sig.set(layout))
+            .build()
+            .with_style(|s| s.height(22.0).center().flex_shrink(0.0))
         };
 
         let diff_mode_switch = hstack([
@@ -578,11 +565,11 @@ impl ThemeViewState {
                 let ratio = self.curtain_ratio.get().clamp(0.05, 0.95);
 
                 let active_layer = self
-                    .build_specimen_content(&active_theme, true, false)
+                    .build_specimen_content(Rc::clone(&active_theme), true, false)
                     .key("theme-diff-active");
 
                 let ref_inner = self
-                    .build_specimen_content(&ref_theme, false, false)
+                    .build_specimen_content(Rc::clone(&ref_theme), false, false)
                     .key("theme-diff-ref-content")
                     .with_style(move |s| s.width_percent(100.0 / ratio).flex_shrink(0.0));
 
@@ -708,7 +695,7 @@ impl ThemeViewState {
             SplitDiffLayout::SideBySide => {
                 let left_pane = self
                     .build_specimen_view_with_sync(
-                        &ref_theme,
+                        Rc::clone(&ref_theme),
                         &self.diff_left_scroll,
                         Some(&self.diff_right_scroll),
                         false,
@@ -718,7 +705,7 @@ impl ThemeViewState {
 
                 let right_pane = self
                     .build_specimen_view_with_sync(
-                        &active_theme,
+                        Rc::clone(&active_theme),
                         &self.diff_right_scroll,
                         Some(&self.diff_left_scroll),
                         true,
@@ -781,7 +768,7 @@ impl ThemeViewState {
     /// `preview` (never the builder's ambient chrome theme) inside a scroll view.
     fn build_specimen_view(
         &self,
-        preview: &dyn Theme,
+        preview: Rc<dyn Theme>,
         scroll_ctrl: &ScrollController,
         enable_inspect: bool,
     ) -> View {
@@ -793,7 +780,7 @@ impl ThemeViewState {
     /// responsive stacking for narrower panes.
     fn build_specimen_view_with_sync(
         &self,
-        preview: &dyn Theme,
+        preview: Rc<dyn Theme>,
         scroll_ctrl: &ScrollController,
         sync_peer: Option<&ScrollController>,
         enable_inspect: bool,
@@ -832,6 +819,17 @@ impl ThemeViewState {
     /// When `compact` is true (Side-by-Side Split Diff), multi-column horizontal
     /// strips stack into narrower-friendly rows so cards and buttons never crush.
     fn build_specimen_content(
+        &self,
+        preview: Rc<dyn Theme>,
+        enable_inspect: bool,
+        compact: bool,
+    ) -> View {
+        with_theme(Rc::clone(&preview), || {
+            self.build_specimen_content_scoped(&*preview, enable_inspect, compact)
+        })
+    }
+
+    fn build_specimen_content_scoped(
         &self,
         preview: &dyn Theme,
         enable_inspect: bool,
@@ -1013,10 +1011,7 @@ impl ThemeViewState {
                     .color(pc.text)
                     .build(),
                 spacer().into(),
-                badge("Healthy")
-                    .variant(BadgeVariant::Success)
-                    .theme(preview)
-                    .build(),
+                badge("Healthy").variant(BadgeVariant::Success).build(),
             ])
             .align(AlignItems::Center)
             .build(),
@@ -1033,15 +1028,12 @@ impl ThemeViewState {
             hstack([
                 widgets::button("Deploy")
                     .variant(ButtonVariant::Primary)
-                    .theme(preview)
                     .build(),
                 widgets::button("Preview")
                     .variant(ButtonVariant::Secondary)
-                    .theme(preview)
                     .build(),
                 widgets::button("Delete")
                     .variant(ButtonVariant::Danger)
-                    .theme(preview)
                     .build(),
             ])
             .gap(Space::Sm)
@@ -1052,7 +1044,6 @@ impl ThemeViewState {
         .build();
 
         let main_card = panel()
-            .theme(preview)
             .build(vec![card_content])
             .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
@@ -1216,7 +1207,6 @@ impl ThemeViewState {
             "PINNED STATES \u{00B7} IDLE / HOVER / PRESSED / FOCUSED / DISABLED",
             self.inspect_wrap(
                 panel()
-                    .theme(preview)
                     .build(vec![state_strip])
                     .with_style(|s| s.width_percent(100.0)),
                 ThemeColorRole::Primary,
@@ -1237,23 +1227,17 @@ impl ThemeViewState {
             vstack([
                 text_input(&self.controls.spec_input)
                     .placeholder("Search or filter\u{2026}")
-                    .theme(preview)
                     .build()
                     .with_style(|s| s.width_percent(100.0).min_width(0.0)),
                 hstack([
                     checkbox(self.controls.spec_checked.get(), "Auto-sync")
-                        .theme(preview)
                         .build()
                         .on_click({
                             let sig = self.controls.spec_checked.clone();
                             move || sig.set(!sig.get_untracked())
                         }),
-                    toggle(&self.controls.spec_toggle_on, "Live")
-                        .theme(preview)
-                        .build(),
-                    toggle(&self.controls.spec_toggle_off, "Muted")
-                        .theme(preview)
-                        .build(),
+                    toggle(&self.controls.spec_toggle_on, "Live").build(),
+                    toggle(&self.controls.spec_toggle_off, "Muted").build(),
                 ])
                 .gap(Space::Sm)
                 .align(AlignItems::Center)
@@ -1265,22 +1249,16 @@ impl ThemeViewState {
             hstack([
                 text_input(&self.controls.spec_input)
                     .placeholder("Search or filter\u{2026}")
-                    .theme(preview)
                     .build()
                     .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
                 checkbox(self.controls.spec_checked.get(), "Auto-sync")
-                    .theme(preview)
                     .build()
                     .on_click({
                         let sig = self.controls.spec_checked.clone();
                         move || sig.set(!sig.get_untracked())
                     }),
-                toggle(&self.controls.spec_toggle_on, "Live")
-                    .theme(preview)
-                    .build(),
-                toggle(&self.controls.spec_toggle_off, "Muted")
-                    .theme(preview)
-                    .build(),
+                toggle(&self.controls.spec_toggle_on, "Live").build(),
+                toggle(&self.controls.spec_toggle_off, "Muted").build(),
             ])
             .gap(Space::Md)
             .align(AlignItems::Center)
@@ -1290,33 +1268,18 @@ impl ThemeViewState {
         let badges_and_chips = if compact {
             vstack([
                 hstack([
-                    badge("Default")
-                        .variant(BadgeVariant::Default)
-                        .theme(preview)
-                        .build(),
-                    badge("Info")
-                        .variant(BadgeVariant::Info)
-                        .theme(preview)
-                        .build(),
-                    badge("Success")
-                        .variant(BadgeVariant::Success)
-                        .theme(preview)
-                        .build(),
-                    badge("Warning")
-                        .variant(BadgeVariant::Warning)
-                        .theme(preview)
-                        .build(),
-                    badge("Error")
-                        .variant(BadgeVariant::Error)
-                        .theme(preview)
-                        .build(),
+                    badge("Default").variant(BadgeVariant::Default).build(),
+                    badge("Info").variant(BadgeVariant::Info).build(),
+                    badge("Success").variant(BadgeVariant::Success).build(),
+                    badge("Warning").variant(BadgeVariant::Warning).build(),
+                    badge("Error").variant(BadgeVariant::Error).build(),
                 ])
                 .gap(Space::Xs)
                 .align(AlignItems::Center)
                 .build(),
                 hstack([
-                    chip("Selected").selected(true).theme(preview).build(),
-                    chip("Filter").selected(false).theme(preview).build(),
+                    chip("Selected").selected(true).build(),
+                    chip("Filter").selected(false).build(),
                 ])
                 .gap(Space::Xs)
                 .align(AlignItems::Center)
@@ -1326,29 +1289,14 @@ impl ThemeViewState {
             .build()
         } else {
             hstack([
-                badge("Default")
-                    .variant(BadgeVariant::Default)
-                    .theme(preview)
-                    .build(),
-                badge("Info")
-                    .variant(BadgeVariant::Info)
-                    .theme(preview)
-                    .build(),
-                badge("Success")
-                    .variant(BadgeVariant::Success)
-                    .theme(preview)
-                    .build(),
-                badge("Warning")
-                    .variant(BadgeVariant::Warning)
-                    .theme(preview)
-                    .build(),
-                badge("Error")
-                    .variant(BadgeVariant::Error)
-                    .theme(preview)
-                    .build(),
+                badge("Default").variant(BadgeVariant::Default).build(),
+                badge("Info").variant(BadgeVariant::Info).build(),
+                badge("Success").variant(BadgeVariant::Success).build(),
+                badge("Warning").variant(BadgeVariant::Warning).build(),
+                badge("Error").variant(BadgeVariant::Error).build(),
                 spacer().into(),
-                chip("Selected").selected(true).theme(preview).build(),
-                chip("Filter").selected(false).theme(preview).build(),
+                chip("Selected").selected(true).build(),
+                chip("Filter").selected(false).build(),
             ])
             .gap(Space::Xs)
             .align(AlignItems::Center)
@@ -1356,18 +1304,14 @@ impl ThemeViewState {
         };
 
         let form_controls = vstack([
-            tabs(&["General", "Access", "Tokens"], &self.controls.spec_tab)
-                .theme(preview)
-                .build(),
+            tabs(&["General", "Access", "Tokens"], &self.controls.spec_tab).build(),
             input_and_toggles,
             hstack([
                 slider(&self.controls.spec_slider)
                     .range(0.0, 1.0)
-                    .theme(preview)
                     .build()
                     .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
                 progress_bar(self.controls.spec_slider.get())
-                    .theme(preview)
                     .build()
                     .with_style(move |s| s.width(if compact { 88.0 } else { 120.0 })),
             ])
@@ -1534,7 +1478,6 @@ impl ThemeViewState {
             preview,
             "FORM CONTROLS, DATA TABLE & SEMANTIC FEEDBACK",
             panel()
-                .theme(preview)
                 .build(vec![
                     vstack([form_controls, mini_table, toast_strip])
                         .gap(Space::Md)
@@ -1651,7 +1594,6 @@ impl ThemeViewState {
             preview,
             "TYPOGRAPHY RAMP & GEOMETRY RULER",
             panel()
-                .theme(preview)
                 .build(vec![
                     vstack([
                         vstack(type_rows).gap(Space::Xs).build(),

@@ -264,7 +264,6 @@ fn build_dialog(
 
         let browse_btn = widgets::button("Browse\u{2026}")
             .variant(ButtonVariant::Secondary)
-            .build()
             .on_click({
                 let output_dir = state.output_dir.clone();
                 let report = state.last_report.clone();
@@ -283,7 +282,8 @@ fn build_dialog(
                         saved.set(None);
                     }
                 }
-            });
+            })
+            .build();
 
         let dir_row = hstack(vec![dir_input, browse_btn])
             .gap(Space::Sm)
@@ -1061,10 +1061,10 @@ fn build_code_preview(
     let copy_btn = widgets::button("Copy")
         .variant(widgets::ButtonVariant::Ghost)
         .size(widgets::ControlSize::Small)
-        .build()
         .on_click(move || {
             crate::editor_ui::copy_to_clipboard_quiet(source_for_copy.as_str());
-        });
+        })
+        .build();
 
     let tabs_rows: View = if tab_buttons.len() <= 5 {
         hstack(tab_buttons)

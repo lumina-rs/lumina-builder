@@ -253,8 +253,8 @@ impl IconBrowserState {
             top_row_children.push(
                 button("+ Folder")
                     .variant(ButtonVariant::Secondary)
-                    .build()
-                    .on_click(move || st.add_svg_folder()),
+                    .on_click(move || st.add_svg_folder())
+                    .build(),
             );
         }
         let top_row = hstack(top_row_children)

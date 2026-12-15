@@ -173,11 +173,11 @@ pub(super) fn build_live_inspector_pane(state: &LiveConnectState) -> View {
             widgets::button("Reset All")
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Small)
-                .build()
                 .on_click({
                     let state = state.clone();
                     move || state.clear_all_properties()
-                }),
+                })
+                .build(),
         );
     }
     if selected_node.is_some() {
@@ -186,11 +186,11 @@ pub(super) fn build_live_inspector_pane(state: &LiveConnectState) -> View {
                 .size(12.0)
                 .color(tc.text_secondary)
                 .theme(&*theme)
-                .build()
                 .on_click({
                     let state = state.clone();
                     move || state.select_node(None)
-                }),
+                })
+                .build(),
         );
     }
 

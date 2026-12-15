@@ -698,7 +698,6 @@ pub(super) fn build_property_editors(
                         .key("inspector-image-browse")
                         .variant(UiButtonVariant::Secondary)
                         .theme(theme)
-                        .build()
                         .on_click(move || {
                             let dir = doc_browse.project_dir();
                             let mut cfg = lumina::FileDialogConfig::new()
@@ -764,7 +763,8 @@ pub(super) fn build_property_editors(
                                     }
                                 }
                             }
-                        }),
+                        })
+                        .build(),
                 );
             }
             if !source.is_empty() {
@@ -773,14 +773,14 @@ pub(super) fn build_property_editors(
                     button("Clear")
                         .variant(UiButtonVariant::Ghost)
                         .theme(theme)
-                        .build()
                         .on_click(move || {
                             handle.update_node(|n| {
                                 if let Widget::Image { source, .. } = &mut n.widget {
                                     source.clear();
                                 }
                             });
-                        }),
+                        })
+                        .build(),
                 );
             }
             let preview_block = vstack(vec![

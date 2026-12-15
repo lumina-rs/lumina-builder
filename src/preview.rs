@@ -965,13 +965,13 @@ impl PreviewState {
                 widgets::button("\u{2190} Back")
                     .variant(UiButtonVariant::Secondary)
                     .disabled(!can_pop)
-                    .build()
                     .on_click({
                         let nav = self.nav.clone();
                         move || {
                             nav.back();
                         }
-                    }),
+                    })
+                    .build(),
                 label(if trail.is_empty() {
                     "Preview".to_string()
                 } else {
@@ -1024,13 +1024,10 @@ impl PreviewState {
                         let vp_sig = self.viewport_size.clone();
                         widgets::button(preset.name)
                             .key(format!("preview-vp-{}", preset.name.to_ascii_lowercase()))
-                            .variant(if active {
-                                UiButtonVariant::Secondary
-                            } else {
-                                UiButtonVariant::Ghost
-                            })
-                            .build()
+                            .variant(UiButtonVariant::Ghost)
+                            .active(active)
                             .on_click(move || vp_sig.set((pw, ph)))
+                            .build()
                     })
                     .collect();
                 let vp_flip = self.viewport_size.clone();
@@ -1090,7 +1087,6 @@ impl PreviewState {
                 hud_items.push(
                     widgets::button("Validate Form")
                         .variant(UiButtonVariant::Secondary)
-                        .build()
                         .on_click({
                             let st = self.clone();
                             move || {
@@ -1104,7 +1100,8 @@ impl PreviewState {
                                     ));
                                 }
                             }
-                        }),
+                        })
+                        .build(),
                 );
             }
 
@@ -1128,11 +1125,11 @@ impl PreviewState {
                 hud_items.push(
                     widgets::button("\u{21BB} Replay Transition")
                         .variant(UiButtonVariant::Secondary)
-                        .build()
                         .on_click({
                             let st = self.clone();
                             move || st.replay_edge()
-                        }),
+                        })
+                        .build(),
                 );
             }
 
@@ -1149,35 +1146,32 @@ impl PreviewState {
                 hud_items.push(
                     widgets::button(btn_label)
                         .key("preview-a11y-sim-btn")
-                        .variant(if sim_any || sim_bar_open {
-                            UiButtonVariant::Primary
-                        } else {
-                            UiButtonVariant::Secondary
-                        })
-                        .build()
+                        .variant(UiButtonVariant::Secondary)
+                        .active(sim_any || sim_bar_open)
                         .on_click(move || {
                             open_sig.set(!open_sig.get_untracked());
-                        }),
+                        })
+                        .build(),
                 );
             }
 
             hud_items.push(
                 widgets::button("Restart")
                     .variant(UiButtonVariant::Ghost)
-                    .build()
                     .on_click({
                         let st = self.clone();
                         move || st.restart()
-                    }),
+                    })
+                    .build(),
             );
             hud_items.push(
                 widgets::button("Exit Preview")
                     .variant(UiButtonVariant::Secondary)
-                    .build()
                     .on_click({
                         let st = self.clone();
                         move || st.close()
-                    }),
+                    })
+                    .build(),
             );
             hud_items
         });
@@ -1701,10 +1695,10 @@ impl PreviewState {
                 widgets::button("Reset")
                     .key("preview-sim-reset")
                     .variant(UiButtonVariant::Ghost)
-                    .build()
                     .on_click(move || {
                         st_reset.set_simulation(AccessibilitySimulation::default());
-                    }),
+                    })
+                    .build(),
             );
         }
 

@@ -196,7 +196,6 @@ pub(super) fn build_repeater_editors(
             button("Apply JSON")
                 .variant(UiButtonVariant::Secondary)
                 .theme(theme)
-                .build()
                 .on_click({
                     let handle = ctx.handle();
                     let state = sample_state.clone();
@@ -233,14 +232,14 @@ pub(super) fn build_repeater_editors(
                             }
                         }
                     }
-                }),
+                })
+                .build(),
         ];
         if binding.sample_data.is_some() {
             btn_row.push(
                 button("Clear")
                     .variant(UiButtonVariant::Ghost)
                     .theme(theme)
-                    .build()
                     .on_click({
                         let handle = ctx.handle();
                         let state = sample_state.clone();
@@ -254,7 +253,8 @@ pub(super) fn build_repeater_editors(
                                 }
                             });
                         }
-                    }),
+                    })
+                    .build(),
             );
         }
         sample_body.push(
@@ -357,7 +357,6 @@ pub(super) fn build_tooltip_editors(
         sc_header_items.push(
             button(format!("Use {hint_sc}"))
                 .variant(UiButtonVariant::Ghost)
-                .build()
                 .on_click({
                     let handle = ctx.handle();
                     move || {
@@ -367,7 +366,8 @@ pub(super) fn build_tooltip_editors(
                             cfg.shortcut = Some(sc);
                         });
                     }
-                }),
+                })
+                .build(),
         );
     }
     items.push(
@@ -464,7 +464,6 @@ pub(super) fn build_tooltip_editors(
                     spacer().into(),
                     button("Clear")
                         .variant(UiButtonVariant::Ghost)
-                        .build()
                         .on_click({
                             let handle = ctx.handle();
                             move || {
@@ -472,7 +471,8 @@ pub(super) fn build_tooltip_editors(
                                     node.tooltip = None;
                                 });
                             }
-                        }),
+                        })
+                        .build(),
                 ])
                 .build()
                 .with_style(|s| s.width_percent(100.0)),
@@ -1262,7 +1262,6 @@ pub(super) fn build_states_editors(
                     button("Save")
                         .variant(UiButtonVariant::Primary)
                         .theme(theme)
-                        .build()
                         .on_click(move || {
                             let next = rename_buf_save.get();
                             match insp_save.rename_node_state(&oid_save, &old_save, &next) {
@@ -1272,15 +1271,16 @@ pub(super) fn build_states_editors(
                                 }
                                 Err(err) => insp_save.rename_state_error.set(Some(err)),
                             }
-                        }),
+                        })
+                        .build(),
                     button("Cancel")
                         .variant(UiButtonVariant::Ghost)
                         .theme(theme)
-                        .build()
                         .on_click(move || {
                             insp_cancel.renaming_state.set(None);
                             insp_cancel.rename_state_error.set(None);
-                        }),
+                        })
+                        .build(),
                 ])
                 .gap(Space::Xs)
                 .build(),
@@ -1485,11 +1485,11 @@ pub(super) fn build_states_editors(
                 button("Cancel")
                     .variant(UiButtonVariant::Ghost)
                     .theme(theme)
-                    .build()
                     .on_click(move || {
                         insp_cancel.adding_state.set(false);
                         insp_cancel.new_state_error.set(None);
-                    }),
+                    })
+                    .build(),
             ])
             .gap(Space::Xs)
             .build(),

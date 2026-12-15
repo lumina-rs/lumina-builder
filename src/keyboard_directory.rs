@@ -470,11 +470,11 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
         .size(ControlSize::Small)
         .disabled(!has_overrides)
         .theme(&*theme)
-        .build()
         .on_click({
             let st = state.clone();
             move || st.reset_all()
-        });
+        })
+        .build();
 
     let st_close = state.clone();
     let st_key = state.clone();
