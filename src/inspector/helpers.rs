@@ -5,8 +5,8 @@ use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{
-    self, ButtonVariant as UiButtonVariant, SelectOption, button, select_items, select_option,
-    text_input,
+    self, ButtonVariant as UiButtonVariant, SelectOption, button, select_items_with_state,
+    select_option, text_input,
 };
 
 use crate::description::{ColorValue, TableColumnDef, Widget};
@@ -437,8 +437,7 @@ pub(super) fn option_index_editor(
             .unwrap_or(0)
     };
 
-    let sig = ctx.enum_signal(&format!("__opt_idx_{label_text}__"), selected_slot);
-    let open = ctx.open_signal(&format!("__opt_idx_open_{label_text}__"));
+    let sel_state = ctx.select_state(&format!("__opt_idx_{label_text}__"), selected_slot);
 
     let mut select_opts: Vec<SelectOption> = Vec::new();
     if allow_none {
@@ -463,7 +462,7 @@ pub(super) fn option_index_editor(
         .typography(body)
         .color(tc.text_secondary)
         .build();
-    let sel = select_items(&select_opts, &sig, &open)
+    let sel = select_items_with_state(&select_opts, &sel_state)
         .theme(ctx.theme)
         .build()
         .with_style(|s| s.width_percent(100.0));
@@ -779,14 +778,13 @@ pub(super) fn enum_editor(
 ) -> View {
     let small = ctx.theme.text_style(TextTier::Caption);
     let tc = ctx.theme.colors();
-    let sig = ctx.enum_signal(label_text, current);
-    let open = ctx.open_signal(&format!("{label_text}_open"));
+    let sel_state = ctx.select_state(label_text, current);
 
     let lbl = label(label_text)
         .typography(small)
         .color(tc.text_secondary)
         .build();
-    let sel = widgets::select(options, &sig, &open)
+    let sel = widgets::select_with_state(options, &sel_state)
         .on_change({
             let handle = ctx.handle();
             move |idx: usize, _label: &str| {

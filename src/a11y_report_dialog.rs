@@ -8,18 +8,17 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Duration;
 
 use lumina::{
     AlignItems, Color, CursorStyle, FontWeight, JustifyContent, Overflow, Rect, Role, Signal,
     Style, StyleOverride, View,
 };
 use lumina_ui::Radius;
-use lumina_ui::layout::{hstack, label, spacer, vstack};
+use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    ButtonVariant, ControlSize, ScrollController, ToastHost, ToastVariant, button, scroll_view,
-    segmented_control_controlled, toast,
+    AlertVariant, ButtonVariant, ControlSize, ScrollController, ToastHost, alert, button,
+    dialog_shell, scroll_view, segmented_control_controlled,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -119,7 +118,6 @@ fn build_dialog_content(
 ) -> View {
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
-    let heading = theme.text_style(TextTier::Heading);
     let subheading = theme.text_style(TextTier::Subheading);
     let body = theme.text_style(TextTier::Body);
     let caption = theme.text_style(TextTier::Caption);
@@ -128,67 +126,37 @@ fn build_dialog_content(
     let status_filter = state.status_filter.get();
     let screen_filter = state.screen_filter.get();
 
-    // ── Header (sticky, flex_shrink = 0) ────────────────────────────────
+    // ── Header trailing controls ────────────────────────────────────────
     let level_sig = state.wcag_level.clone();
     let close_top = state.visible.clone();
-    let header = View::new()
-        .key("a11y-report-header")
-        .style(
-            Style::new()
-                .row()
-                .width_percent(100.0)
-                .align(AlignItems::Center)
-                .gap(Space::Md)
-                .padding_vh(Space::Px(14.0), Space::Px(18.0))
-                .background(tc.surface)
-                .flex_shrink(0.0),
+    let header_trailing = hstack(vec![
+        segmented_control_controlled(
+            &["WCAG AA", "WCAG AAA"],
+            Some(usize::from(level == WcagLevel::Aaa)),
+            move |idx| {
+                level_sig.set(if idx == 1 {
+                    WcagLevel::Aaa
+                } else {
+                    WcagLevel::Aa
+                });
+            },
         )
-        .children(vec![
-            vstack(vec![
-                label("Accessibility Audit Report")
-                    .typography(heading)
-                    .color(tc.text)
-                    .weight(FontWeight::SemiBold)
-                    .build(),
-                label(format!(
-                    "{} \u{00B7} {} \u{00B7} {} screens \u{00B7} {} widgets",
-                    report.project_name,
-                    report.theme_name,
-                    report.screens.len(),
-                    report.total_widgets
-                ))
-                .typography(caption)
-                .color(tc.text_secondary)
-                .build(),
-            ])
-            .gap(Space::Px(2.0))
-            .build(),
-            spacer().into(),
-            segmented_control_controlled(
-                &["WCAG AA", "WCAG AAA"],
-                Some(usize::from(level == WcagLevel::Aaa)),
-                move |idx| {
-                    level_sig.set(if idx == 1 {
-                        WcagLevel::Aaa
-                    } else {
-                        WcagLevel::Aa
-                    });
-                },
-            )
-            .key("a11y-report-wcag-level")
-            .label("WCAG conformance level")
+        .key("a11y-report-wcag-level")
+        .label("WCAG conformance level")
+        .size(ControlSize::Small)
+        .theme(&*theme)
+        .build(),
+        button("\u{00D7}")
+            .key("a11y-report-close-x")
+            .variant(ButtonVariant::Ghost)
             .size(ControlSize::Small)
             .theme(&*theme)
-            .build(),
-            button("\u{00D7}")
-                .key("a11y-report-close-x")
-                .variant(ButtonVariant::Ghost)
-                .size(ControlSize::Small)
-                .theme(&*theme)
-                .build()
-                .label("Close accessibility report")
-                .on_click(move || close_top.set(false)),
-        ]);
+            .on_click(move || close_top.set(false))
+            .build()
+            .label("Close accessibility report"),
+    ])
+    .gap(Space::Sm)
+    .build();
 
     // ── Scorecard + Filter Bar (sticky, flex_shrink = 0) ────────────────
     let score_color = if report.fail_widgets > 0 {
@@ -396,39 +364,22 @@ fn build_dialog_content(
                 .build(),
         ];
         for f in &report.global_findings {
-            let tone = if f.status == AuditStatus::Fail {
-                tc.error
+            let variant = if f.status == AuditStatus::Fail {
+                AlertVariant::Error
             } else {
-                tc.warning
+                AlertVariant::Warning
             };
             gf_cards.push(
-                View::new()
-                    .style(
-                        Style::new()
-                            .column()
-                            .width_percent(100.0)
-                            .gap(Space::Px(2.0))
-                            .padding(Space::Sm)
-                            .background(tone.with_alpha(0.08))
-                            .border(1.0, tone.with_alpha(0.45))
-                            .corner_radius(Radius::Sm),
-                    )
-                    .children(vec![
-                        label(format!(
-                            "[{}] {} ({})",
-                            f.status.label().to_uppercase(),
-                            f.summary,
-                            f.wcag_criterion
-                        ))
-                        .typography(caption)
-                        .color(tone)
-                        .weight(FontWeight::SemiBold)
-                        .build(),
-                        label(format!("Fix: {}", f.remediation))
-                            .typography(caption)
-                            .color(tc.text)
-                            .build(),
-                    ]),
+                alert(format!(
+                    "[{}] {} ({})",
+                    f.status.label().to_uppercase(),
+                    f.summary,
+                    f.wcag_criterion
+                ))
+                .variant(variant)
+                .detail(format!("Fix: {}", f.remediation))
+                .compact()
+                .build(),
             );
         }
         rows.push(
@@ -533,18 +484,13 @@ fn build_dialog_content(
                         let html = render_html_report(&report_html);
                         match std::fs::write(&path, html) {
                             Ok(()) => {
-                                toasts_html.show(
-                                    toast(format!("Saved HTML audit report to {}", path.display()))
-                                        .variant(ToastVariant::Success),
-                                    Duration::from_secs(3),
-                                );
+                                toasts_html.success(format!(
+                                    "Saved HTML audit report to {}",
+                                    path.display()
+                                ));
                             }
                             Err(e) => {
-                                toasts_html.show(
-                                    toast(format!("Failed to write HTML report: {e}"))
-                                        .variant(ToastVariant::Error),
-                                    Duration::from_secs(4),
-                                );
+                                toasts_html.error(format!("Failed to write HTML report: {e}"));
                             }
                         }
                     }
@@ -570,18 +516,13 @@ fn build_dialog_content(
                         let pdf_bytes = render_pdf_report(&report_pdf);
                         match std::fs::write(&path, pdf_bytes) {
                             Ok(()) => {
-                                toasts_pdf.show(
-                                    toast(format!("Saved PDF audit report to {}", path.display()))
-                                        .variant(ToastVariant::Success),
-                                    Duration::from_secs(3),
-                                );
+                                toasts_pdf.success(format!(
+                                    "Saved PDF audit report to {}",
+                                    path.display()
+                                ));
                             }
                             Err(e) => {
-                                toasts_pdf.show(
-                                    toast(format!("Failed to write PDF report: {e}"))
-                                        .variant(ToastVariant::Error),
-                                    Duration::from_secs(4),
-                                );
+                                toasts_pdf.error(format!("Failed to write PDF report: {e}"));
                             }
                         }
                     }
@@ -611,78 +552,53 @@ fn build_dialog_content(
             .variant(ButtonVariant::Ghost)
             .size(ControlSize::Small)
             .theme(&*theme)
-            .build()
             .on_click(move || match render_json_report(&report_json) {
                 Ok(json) => {
                     copy_report_text(&json, &toasts_json, "JSON audit report");
                 }
                 Err(e) => {
-                    toasts_json.show(
-                        toast(format!("Failed to serialize JSON report: {e}"))
-                            .variant(ToastVariant::Error),
-                        Duration::from_secs(3),
-                    );
+                    toasts_json.error(format!("Failed to serialize JSON report: {e}"));
                 }
-            }),
-    );
-    footer_items.push(spacer().into());
-    footer_items.push(
-        button("Close")
-            .key("a11y-report-close")
-            .variant(ButtonVariant::Primary)
-            .size(ControlSize::Small)
-            .theme(&*theme)
-            .build()
-            .on_click(move || close_bottom.set(false)),
+            })
+            .build(),
     );
 
-    let footer = View::new()
-        .key("a11y-report-footer")
-        .style(
-            Style::new()
-                .row()
-                .width_percent(100.0)
-                .align(AlignItems::Center)
-                .gap(Space::Sm)
-                .padding_vh(Space::Px(12.0), Space::Px(18.0))
-                .background(tc.surface)
-                .flex_shrink(0.0),
-        )
-        .children(footer_items);
+    let footer_leading = hstack(footer_items).gap(Space::Sm).build();
 
-    let sep = |key: &'static str| -> View {
-        View::new().key(key).style(
-            Style::new()
-                .width_percent(100.0)
-                .height(1.0)
-                .flex_shrink(0.0)
-                .background(tc.border),
-        )
-    };
+    let sep_mid = divider()
+        .color(tc.border)
+        .build()
+        .key("a11y-report-sep-mid");
 
-    View::new()
+    let dialog_body = vstack(vec![summary_band, sep_mid, body_viewport])
+        .gap(Space::None)
+        .build()
+        .with_style(|s| {
+            s.width_percent(100.0)
+                .flex_grow(1.0)
+                .min_height(0.0)
+                .overflow(Overflow::Hidden)
+        });
+
+    let density = theme.density().scale;
+    let dlg_w = 820.0_f32.min(900.0 / density);
+    let dlg_h = 620.0_f32.min(700.0 / density);
+
+    dialog_shell("Accessibility Audit Report", dialog_body)
+        .subtitle(format!(
+            "{} \u{00B7} {} \u{00B7} {} screens \u{00B7} {} widgets",
+            report.project_name,
+            report.theme_name,
+            report.screens.len(),
+            report.total_widgets
+        ))
+        .header_trailing(header_trailing)
+        .footer_leading(footer_leading)
+        .confirm_label("Close")
+        .on_confirm(move || close_bottom.set(false))
+        .size(dlg_w, dlg_h)
+        .build()
         .key("a11y-report-dialog")
-        .role(Role::Dialog)
-        .label("Accessibility Audit Report")
-        .style(
-            Style::new()
-                .column()
-                .width(820.0)
-                .height(620.0)
-                .background(tc.surface)
-                .border(1.0, tc.border)
-                .corner_radius(Radius::Lg)
-                .overflow(Overflow::Hidden),
-        )
-        .children(vec![
-            header,
-            sep("a11y-report-sep-top"),
-            summary_band,
-            sep("a11y-report-sep-mid"),
-            body_viewport,
-            sep("a11y-report-sep-bot"),
-            footer,
-        ])
 }
 
 fn build_widget_audit_row(
@@ -826,34 +742,17 @@ fn build_widget_audit_row(
     }
 
     for f in &w.findings {
-        let f_tone = if f.status == AuditStatus::Fail {
-            tc.error
+        let variant = if f.status == AuditStatus::Fail {
+            AlertVariant::Error
         } else {
-            tc.warning
+            AlertVariant::Warning
         };
         card_children.push(
-            View::new()
-                .style(
-                    Style::new()
-                        .column()
-                        .width_percent(100.0)
-                        .gap(Space::Px(2.0))
-                        .padding_vh(Space::Px(5.0), Space::Px(8.0))
-                        .background(f_tone.with_alpha(0.08))
-                        .border_left(3.0, f_tone)
-                        .corner_radius(Radius::Px(3.0)),
-                )
-                .children(vec![
-                    label(format!("{} ({})", f.summary, f.wcag_criterion))
-                        .typography(caption)
-                        .color(f_tone)
-                        .weight(FontWeight::SemiBold)
-                        .build(),
-                    label(format!("Remediation: {}", f.remediation))
-                        .typography(caption)
-                        .color(tc.text)
-                        .build(),
-                ]),
+            alert(format!("{} ({})", f.summary, f.wcag_criterion))
+                .variant(variant)
+                .detail(format!("Remediation: {}", f.remediation))
+                .compact()
+                .build(),
         );
     }
 
@@ -979,13 +878,14 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing bounds {k}"))
         };
 
-        let header = bounds("a11y-report-header");
-        let sep_top = bounds("a11y-report-sep-top");
+        let header = bounds("dialog-shell-header");
+        let sep_top = bounds("dialog-shell-top-sep");
         let summary = bounds("a11y-report-summary");
         let sep_mid = bounds("a11y-report-sep-mid");
         let viewport = bounds("a11y-report-viewport");
-        let sep_bot = bounds("a11y-report-sep-bot");
-        let footer = bounds("a11y-report-footer");
+        let sep_bot = bounds("dialog-shell-bottom-sep");
+        let footer = bounds("dialog-shell-footer");
+        let wcag_toggle = bounds("a11y-report-wcag-level");
 
         // All 1px separators must remain non-collapsed.
         assert!(sep_top.height >= 1.0, "sep_top collapsed: {sep_top:?}");
@@ -999,6 +899,16 @@ mod tests {
         assert!((viewport.y - (sep_mid.y + sep_mid.height)).abs() < 0.5);
         assert!((sep_bot.y - (viewport.y + viewport.height)).abs() < 0.5);
         assert!((footer.y - (sep_bot.y + sep_bot.height)).abs() < 0.5);
+
+        // Header trailing WCAG toggle must have non-zero width and stay inside header.
+        assert!(
+            wcag_toggle.width >= 40.0 && wcag_toggle.height >= 20.0,
+            "wcag toggle collapsed unexpectedly: {wcag_toggle:?}"
+        );
+        assert!(
+            wcag_toggle.x + wcag_toggle.width <= header.x + header.width + 0.5,
+            "wcag toggle overflowed header: {wcag_toggle:?} vs {header:?}"
+        );
 
         // Primary scrollable viewport must retain generous usable height.
         assert!(

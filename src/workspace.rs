@@ -185,11 +185,8 @@ pub struct Workspace {
     /// inside the lower portion of the left sidebar.
     pub left_layers_ratio: Signal<f32>,
 
-    /// App theme selection index (persistent signal for the select widget).
-    app_theme_idx: Signal<Option<usize>>,
-
-    /// App theme dropdown open state.
-    app_theme_open: Signal<bool>,
+    /// App theme dropdown state in the status bar.
+    app_theme: widgets::SelectState,
 
     /// On-disk path of the most recently imported custom app theme file, if any,
     /// so saving edits to that file hot-reloads the canvas automatically.
@@ -507,7 +504,8 @@ impl Workspace {
             let inspector = inspector.clone();
             move |class| inspector.inspect_responsive_class(class)
         });
-        let app_theme_idx = Signal::new(Some(project.get_untracked().app_theme.index()));
+        let app_theme = widgets::SelectState::new(Some(project.get_untracked().app_theme.index()));
+        let app_theme_idx = app_theme.selected_signal();
         let theme_view = ThemeViewState::new(
             project.clone(),
             active_screen.clone(),
@@ -701,8 +699,7 @@ impl Workspace {
             inner_ratio: Signal::new(0.75),
             left_screens_height: Signal::new(168.0),
             left_layers_ratio: Signal::new(0.42),
-            app_theme_idx,
-            app_theme_open: Signal::new(false),
+            app_theme,
             #[cfg(not(target_arch = "wasm32"))]
             app_theme_file: Rc::new(RefCell::new(None)),
             prefs,
@@ -843,7 +840,7 @@ impl Workspace {
             let now_dirty = self.file.borrow().is_dirty(&restored);
             let theme_idx = restored.app_theme.index();
             self.project.set(restored);
-            self.app_theme_idx.set(Some(theme_idx));
+            self.app_theme.set(Some(theme_idx));
             self.validate_selection();
             let new_dims = self
                 .project
@@ -876,7 +873,7 @@ impl Workspace {
             let now_dirty = self.file.borrow().is_dirty(&restored);
             let theme_idx = restored.app_theme.index();
             self.project.set(restored);
-            self.app_theme_idx.set(Some(theme_idx));
+            self.app_theme.set(Some(theme_idx));
             self.validate_selection();
             let new_dims = self
                 .project
@@ -1242,18 +1239,12 @@ impl Workspace {
 
     /// Shows an informational toast notification.
     pub fn show_info_toast(&self, msg: &str) {
-        self.toasts.show(
-            widgets::toast(msg).variant(widgets::ToastVariant::Info),
-            std::time::Duration::from_secs(3),
-        );
+        self.toasts.info(msg);
     }
 
     /// Shows an error toast notification.
     pub fn show_error_toast(&self, msg: &str) {
-        self.toasts.show(
-            widgets::toast(msg).variant(widgets::ToastVariant::Error),
-            std::time::Duration::from_secs(5),
-        );
+        self.toasts.error(msg);
     }
 
     /// Switch the top-level workspace mode, syncing Distribute fields and host
@@ -1779,10 +1770,7 @@ fn import_images_into_screen(
                 imported.push((rel_source, alt, initial_size));
             }
             Err(err) => {
-                toasts.show(
-                    lumina_ui::widgets::toast(err).variant(lumina_ui::widgets::ToastVariant::Error),
-                    std::time::Duration::from_secs(4),
-                );
+                toasts.error(err);
             }
         }
     }
@@ -1849,10 +1837,7 @@ fn import_images_into_screen(
         } else {
             format!("Added {count} images")
         };
-        toasts.show(
-            lumina_ui::widgets::toast(msg).variant(lumina_ui::widgets::ToastVariant::Success),
-            std::time::Duration::from_secs(3),
-        );
+        toasts.success(msg);
     }
 }
 

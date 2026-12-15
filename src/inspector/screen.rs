@@ -8,7 +8,7 @@ use lumina::{AlignItems as LuminaAlignItems, EventResult, FontWeight, Role, Sign
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier};
-use lumina_ui::widgets::{self, SelectOption, select_items, select_option, text_input};
+use lumina_ui::widgets::{self, SelectOption, select_items_with_state, select_option, text_input};
 
 use crate::canvas::resolve_project_theme;
 use crate::description::{
@@ -158,11 +158,7 @@ pub(super) fn build_screen_inspector(
             let Some(old_name) = old_name else { return };
             if trimmed.is_empty() {
                 state.set(&old_name);
-                doc.toasts.show(
-                    widgets::toast("Screen name cannot be empty.")
-                        .variant(widgets::ToastVariant::Warning),
-                    std::time::Duration::from_secs(3),
-                );
+                doc.toasts.warning("Screen name cannot be empty.");
                 return;
             }
             if old_name == trimmed {
@@ -170,11 +166,8 @@ pub(super) fn build_screen_inspector(
             }
             if taken {
                 state.set(&old_name);
-                doc.toasts.show(
-                    widgets::toast(format!("A screen named \"{trimmed}\" already exists."))
-                        .variant(widgets::ToastVariant::Warning),
-                    std::time::Duration::from_secs(3),
-                );
+                doc.toasts
+                    .warning(format!("A screen named \"{trimmed}\" already exists."));
                 return;
             }
             doc.update_project(move |proj| {
@@ -478,16 +471,15 @@ pub(super) fn build_screen_inspector(
             }
         }));
     }
-    let dev_sig = cache
+    let dev_state = cache
         .borrow_mut()
-        .enum_signal("__device_preset_select__", matched_idx);
-    let dev_open = cache.borrow_mut().open_signal("__device_preset_open__");
+        .select_state("__device_preset_select__", matched_idx);
     let device_picker = vstack(vec![
         label("Device Preset")
             .typography(small)
             .color(tc.text_secondary)
             .build(),
-        select_items(&device_opts, &dev_sig, &dev_open)
+        select_items_with_state(&device_opts, &dev_state)
             .theme(theme)
             .build()
             .with_style(|s| s.width_percent(100.0)),
@@ -859,13 +851,10 @@ pub(super) fn build_screen_inspector(
         .with_style(|s| s.width_percent(100.0));
 
     // Project-wide default screen transition + connection counts
-    let def_tr_sig = cache.borrow_mut().enum_signal(
+    let def_tr_state = cache.borrow_mut().select_state(
         "__project_default_transition__",
         proj.default_transition.index(),
     );
-    let def_tr_open = cache
-        .borrow_mut()
-        .open_signal("__project_default_transition_open__");
     let def_tr_options: Vec<SelectOption> = NavTransitionKind::ALL
         .iter()
         .copied()
@@ -883,7 +872,7 @@ pub(super) fn build_screen_inspector(
             .typography(small)
             .color(tc.text_secondary)
             .build(),
-        select_items(&def_tr_options, &def_tr_sig, &def_tr_open)
+        select_items_with_state(&def_tr_options, &def_tr_state)
             .theme(theme)
             .build()
             .with_style(|s| s.width_percent(100.0)),

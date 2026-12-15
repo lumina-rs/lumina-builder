@@ -13,7 +13,7 @@ use lumina::{Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, Styl
 use lumina_ui::layout::{columns, hstack, label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
-use lumina_ui::widgets::{self, dialog_shell, scroll_view};
+use lumina_ui::widgets::{self, AlertVariant, alert, dialog_shell, scroll_view};
 use lumina_ui::{Radius, ScrollState};
 
 use crate::autosave::{RecoveryEntry, format_utc_timestamp};
@@ -397,20 +397,13 @@ fn build_details(
         ));
 
         if entry.original_modified_after_draft {
-            let warn =
-                label("The saved .lumina file on disk was modified more recently than this draft.")
-                    .typography(small)
-                    .color(tc.warning)
-                    .wrap()
+            children.push(
+                alert("The saved .lumina file on disk was modified more recently than this draft.")
+                    .variant(AlertVariant::Warning)
+                    .compact()
                     .build()
-                    .with_style(|s| {
-                        s.width_percent(100.0)
-                            .padding(Space::Sm)
-                            .background(tc.warning.with_alpha(0.12))
-                            .border(1.0, tc.warning.with_alpha(0.35))
-                            .corner_radius(Radius::Px(6.0))
-                    });
-            children.push(warn);
+                    .no_shrink(),
+            );
         }
 
         let note_text = {

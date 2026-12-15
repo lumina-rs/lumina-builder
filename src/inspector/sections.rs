@@ -9,8 +9,8 @@ use lumina::{
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{
-    self, ButtonVariant as UiButtonVariant, SelectOption, button, select_items, select_option,
-    text_input,
+    self, ButtonVariant as UiButtonVariant, SelectOption, button, select_items_with_state,
+    select_option, text_input,
 };
 use lumina_ui::{Radius, Tooltip};
 
@@ -408,8 +408,7 @@ pub(super) fn build_tooltip_editors(
         .iter()
         .position(|p| *p == current_placement)
         .unwrap_or(0);
-    let placement_sig = ctx.enum_signal("__tooltip_placement__", placement_idx);
-    let placement_open = ctx.open_signal("__tooltip_placement_open__");
+    let placement_state = ctx.select_state("__tooltip_placement__", placement_idx);
     let placement_opts: Vec<SelectOption> = TooltipPlacement::ALL
         .iter()
         .map(|&placement| {
@@ -428,7 +427,7 @@ pub(super) fn build_tooltip_editors(
                 .typography(body)
                 .color(tc.text_secondary)
                 .build(),
-            select_items(&placement_opts, &placement_sig, &placement_open)
+            select_items_with_state(&placement_opts, &placement_state)
                 .theme(theme)
                 .build()
                 .with_style(|s| s.width_percent(100.0)),
@@ -594,8 +593,7 @@ pub(super) fn build_accessibility_editors(
         .and_then(|r| AccessibleRole::ALL.iter().position(|cand| *cand == r))
         .map(|i| i + 1)
         .unwrap_or(0);
-    let role_sig = ctx.enum_signal("__a11y_role__", current_role_idx);
-    let role_open = ctx.open_signal("__a11y_role_open__");
+    let role_state = ctx.select_state("__a11y_role__", current_role_idx);
     let mut role_options = vec![select_option("Auto (from widget)").on_select({
         let handle = ctx.handle();
         move || {
@@ -618,7 +616,7 @@ pub(super) fn build_accessibility_editors(
                 .typography(body)
                 .color(tc.text_secondary)
                 .build(),
-            select_items(&role_options, &role_sig, &role_open).build(),
+            select_items_with_state(&role_options, &role_state).build(),
         ])
         .gap(Space::Xs)
         .build(),
@@ -737,8 +735,7 @@ pub(super) fn build_validation_editors(
 
         // Header row: rule type picker + remove button
         let type_idx = rule.rule.picker_index();
-        let type_sig = ctx.enum_signal(&format!("__val_type_{idx}__"), type_idx);
-        let type_open = ctx.open_signal(&format!("__val_type_open_{idx}__"));
+        let type_state = ctx.select_state(&format!("__val_type_{idx}__"), type_idx);
         let type_opts: Vec<SelectOption> = ValidationType::PICKER_LABELS
             .iter()
             .enumerate()
@@ -760,7 +757,7 @@ pub(super) fn build_validation_editors(
             })
             .collect();
 
-        let type_select = select_items(&type_opts, &type_sig, &type_open)
+        let type_select = select_items_with_state(&type_opts, &type_state)
             .theme(theme)
             .build()
             .with_style(|s| s.flex_grow(1.0).min_width(0.0));
@@ -1072,8 +1069,7 @@ pub(super) fn build_validation_editors(
             .iter()
             .position(|t| *t == trigger)
             .unwrap_or(1);
-        let trig_sig = ctx.enum_signal("__val_trigger__", trig_idx);
-        let trig_open = ctx.open_signal("__val_trigger_open__");
+        let trig_state = ctx.select_state("__val_trigger__", trig_idx);
         let trig_opts: Vec<SelectOption> = ValidationTrigger::ALL
             .iter()
             .map(|&t| {
@@ -1091,7 +1087,7 @@ pub(super) fn build_validation_editors(
                     .typography(body)
                     .color(tc.text_secondary)
                     .build(),
-                select_items(&trig_opts, &trig_sig, &trig_open)
+                select_items_with_state(&trig_opts, &trig_state)
                     .theme(theme)
                     .build()
                     .with_style(|s| s.width_percent(100.0)),

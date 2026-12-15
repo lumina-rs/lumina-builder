@@ -51,15 +51,11 @@ pub struct PreferencesState {
     category: Signal<usize>,
 
     // ── Appearance signals ───────────────────────────────────────────────
-    builder_theme_idx: Signal<Option<usize>>,
-    builder_theme_open: Signal<bool>,
+    builder_theme: widgets::SelectState,
     theme_file_path: TextFieldState,
-    scheme_idx: Signal<Option<usize>>,
-    scheme_open: Signal<bool>,
-    size_idx: Signal<Option<usize>>,
-    size_open: Signal<bool>,
-    canvas_bg_idx: Signal<Option<usize>>,
-    canvas_bg_open: Signal<bool>,
+    scheme: widgets::SelectState,
+    size: widgets::SelectState,
+    canvas_bg: widgets::SelectState,
     canvas_bg_swatch: ColorSwatchState,
     accent_swatch: ColorSwatchState,
     accent_enabled: Signal<bool>,
@@ -133,15 +129,15 @@ impl PreferencesState {
         Self {
             visible: Signal::new(false),
             category: Signal::new(0),
-            builder_theme_idx: Signal::new(Some(settings.appearance.builder_theme.to_index())),
-            builder_theme_open: Signal::new(false),
+            builder_theme: widgets::SelectState::new(Some(
+                settings.appearance.builder_theme.to_index(),
+            )),
             theme_file_path: TextFieldState::new(&initial_theme_file),
-            scheme_idx: Signal::new(Some(settings.appearance.scheme.to_index())),
-            scheme_open: Signal::new(false),
-            size_idx: Signal::new(Some(settings.appearance.size_preset.to_index())),
-            size_open: Signal::new(false),
-            canvas_bg_idx: Signal::new(Some(settings.appearance.canvas_background.index())),
-            canvas_bg_open: Signal::new(false),
+            scheme: widgets::SelectState::new(Some(settings.appearance.scheme.to_index())),
+            size: widgets::SelectState::new(Some(settings.appearance.size_preset.to_index())),
+            canvas_bg: widgets::SelectState::new(Some(
+                settings.appearance.canvas_background.index(),
+            )),
             canvas_bg_swatch: ColorSwatchState::new(initial_canvas_bg),
             accent_swatch: ColorSwatchState::new(initial_accent),
             accent_enabled: Signal::new(settings.appearance.accent_color.is_some()),
@@ -196,12 +192,12 @@ impl PreferencesState {
     /// untouched.
     pub fn apply_to(&self, target: &mut Settings) {
         let builder_theme = BuilderTheme::from_index(
-            self.builder_theme_idx.get_untracked().unwrap_or(0),
+            self.builder_theme.get_untracked().unwrap_or(0),
             &self.theme_file_path.get_untracked(),
         );
-        let scheme = SchemePreference::from_index(self.scheme_idx.get_untracked().unwrap_or(0));
-        let size_preset = SizePreset::from_index(self.size_idx.get_untracked().unwrap_or(0));
-        let canvas_background = match self.canvas_bg_idx.get_untracked().unwrap_or(0) {
+        let scheme = SchemePreference::from_index(self.scheme.get_untracked().unwrap_or(0));
+        let size_preset = SizePreset::from_index(self.size.get_untracked().unwrap_or(0));
+        let canvas_background = match self.canvas_bg.get_untracked().unwrap_or(0) {
             1 => CanvasBackground::SystemWindow,
             2 => CanvasBackground::Custom(format_hex_color(self.canvas_bg_swatch.color())),
             _ => CanvasBackground::ThemeDefault,
@@ -240,10 +236,10 @@ impl PreferencesState {
 
     /// Closes any open select dropdowns inside the dialog.
     fn close_dropdowns(&self) {
-        self.builder_theme_open.set(false);
-        self.scheme_open.set(false);
-        self.size_open.set(false);
-        self.canvas_bg_open.set(false);
+        self.builder_theme.close();
+        self.scheme.close();
+        self.size.close();
+        self.canvas_bg.close();
     }
 
     /// Switches active category, closing dropdowns and resetting scroll.
@@ -475,33 +471,29 @@ impl PreferencesState {
         let mut items = Vec::new();
 
         // Builder Chrome Theme (Studio, any built-in lumina-ui theme, or TOML/JSON file)
-        let active_theme_idx = self.builder_theme_idx.get().unwrap_or(0);
+        let active_theme_idx = self.builder_theme.get().unwrap_or(0);
         let theme_labels = BuilderTheme::selector_labels();
         let theme_modified = active_theme_idx != defaults.appearance.builder_theme.to_index();
         items.push(pref_row_resettable(
             "Builder Theme",
-            widgets::select(
-                &theme_labels,
-                &self.builder_theme_idx,
-                &self.builder_theme_open,
-            )
-            .on_change({
-                let live = self.live.clone();
-                let path_field = self.theme_file_path.clone();
-                move |idx, _| {
-                    let next = BuilderTheme::from_index(idx, &path_field.get_untracked());
-                    live.set_builder_theme(next);
-                }
-            })
-            .build(),
+            widgets::select_with_state(&theme_labels, &self.builder_theme)
+                .on_change({
+                    let live = self.live.clone();
+                    let path_field = self.theme_file_path.clone();
+                    move |idx, _| {
+                        let next = BuilderTheme::from_index(idx, &path_field.get_untracked());
+                        live.set_builder_theme(next);
+                    }
+                })
+                .build(),
             tc.text_secondary,
             small,
             field_reset_btn("builder-theme", "Builder Theme", theme_modified, {
-                let idx_sig = self.builder_theme_idx.clone();
+                let state = self.builder_theme.clone();
                 let path_field = self.theme_file_path.clone();
                 let live = self.live.clone();
                 move || {
-                    idx_sig.set(Some(BuilderTheme::Studio.to_index()));
+                    state.set(Some(BuilderTheme::Studio.to_index()));
                     path_field.set("");
                     live.set_builder_theme(BuilderTheme::Studio);
                 }
@@ -625,10 +617,10 @@ impl PreferencesState {
         // UI Size applies to every builder theme (Studio, built-ins, and custom files).
         let size_labels = ["Compact", "Default", "Large", "Extra Large"];
         let default_size_idx = defaults.appearance.size_preset.to_index();
-        let size_modified = self.size_idx.get().unwrap_or(default_size_idx) != default_size_idx;
+        let size_modified = self.size.get().unwrap_or(default_size_idx) != default_size_idx;
         items.push(pref_row_resettable(
             "UI Size",
-            widgets::select(&size_labels, &self.size_idx, &self.size_open)
+            widgets::select_with_state(&size_labels, &self.size)
                 .on_change({
                     let live = self.live.clone();
                     move |idx, _| live.set_size(SizePreset::from_index(idx))
@@ -637,11 +629,11 @@ impl PreferencesState {
             tc.text_secondary,
             small,
             field_reset_btn("ui-size", "UI Size", size_modified, {
-                let idx_sig = self.size_idx.clone();
+                let state = self.size.clone();
                 let live = self.live.clone();
                 move || {
                     let def = SizePreset::default();
-                    idx_sig.set(Some(def.to_index()));
+                    state.set(Some(def.to_index()));
                     live.set_size(def);
                 }
             }),
@@ -652,10 +644,10 @@ impl PreferencesState {
             let scheme_labels = ["System", "Light", "Dark", "True Black", "High Contrast"];
             let default_scheme_idx = defaults.appearance.scheme.to_index();
             let scheme_modified =
-                self.scheme_idx.get().unwrap_or(default_scheme_idx) != default_scheme_idx;
+                self.scheme.get().unwrap_or(default_scheme_idx) != default_scheme_idx;
             items.push(pref_row_resettable(
                 "Color Scheme",
-                widgets::select(&scheme_labels, &self.scheme_idx, &self.scheme_open)
+                widgets::select_with_state(&scheme_labels, &self.scheme)
                     .on_change({
                         let live = self.live.clone();
                         move |idx, _| live.set_scheme(&SchemePreference::from_index(idx))
@@ -664,11 +656,11 @@ impl PreferencesState {
                 tc.text_secondary,
                 small,
                 field_reset_btn("color-scheme", "Color Scheme", scheme_modified, {
-                    let idx_sig = self.scheme_idx.clone();
+                    let state = self.scheme.clone();
                     let live = self.live.clone();
                     move || {
                         let def = SchemePreference::default();
-                        idx_sig.set(Some(def.to_index()));
+                        state.set(Some(def.to_index()));
                         live.set_scheme(&def);
                     }
                 }),
@@ -733,10 +725,10 @@ impl PreferencesState {
         // Canvas Background (live-previewed on the canvas pasteboard)
         let bg_labels = ["Theme Default", "System Window", "Custom"];
         let default_bg_idx = defaults.appearance.canvas_background.index();
-        let bg_modified = self.canvas_bg_idx.get().unwrap_or(default_bg_idx) != default_bg_idx;
+        let bg_modified = self.canvas_bg.get().unwrap_or(default_bg_idx) != default_bg_idx;
         items.push(pref_row_resettable(
             "Canvas Background",
-            widgets::select(&bg_labels, &self.canvas_bg_idx, &self.canvas_bg_open)
+            widgets::select_with_state(&bg_labels, &self.canvas_bg)
                 .on_change({
                     let live = self.live.clone();
                     let swatch = self.canvas_bg_swatch.clone();
@@ -753,17 +745,17 @@ impl PreferencesState {
             tc.text_secondary,
             small,
             field_reset_btn("canvas-bg", "Canvas Background", bg_modified, {
-                let idx_sig = self.canvas_bg_idx.clone();
+                let state = self.canvas_bg.clone();
                 let swatch = self.canvas_bg_swatch.clone();
                 let live = self.live.clone();
                 move || {
-                    idx_sig.set(Some(CanvasBackground::ThemeDefault.index()));
+                    state.set(Some(CanvasBackground::ThemeDefault.index()));
                     swatch.seed(DEFAULT_CUSTOM_CANVAS_BG);
                     live.set_canvas_background(CanvasBackground::ThemeDefault);
                 }
             }),
         ));
-        if self.canvas_bg_idx.get() == Some(2) {
+        if self.canvas_bg.get() == Some(2) {
             let current_hex = format_hex_color(self.canvas_bg_swatch.color());
             let picker = widgets::color_swatch(&self.canvas_bg_swatch)
                 .label("Canvas Background Color")
@@ -1212,23 +1204,23 @@ impl PreferencesState {
     /// Cancel, and open-time re-seeding). Also live-applies the appearance so
     /// the visible theme and canvas match the snapshot.
     pub fn apply_settings(&self, s: &Settings) {
-        self.builder_theme_idx
-            .set(Some(s.appearance.builder_theme.to_index()));
+        self.builder_theme
+            .sync(Some(s.appearance.builder_theme.to_index()));
         if let BuilderTheme::File(path) = &s.appearance.builder_theme {
-            self.theme_file_path.set(path);
+            self.theme_file_path.sync(path);
         } else {
-            self.theme_file_path.set("");
+            self.theme_file_path.sync("");
         }
         self.live
             .set_builder_theme(s.appearance.builder_theme.clone());
 
-        self.scheme_idx.set(Some(s.appearance.scheme.to_index()));
-        self.size_idx.set(Some(s.appearance.size_preset.to_index()));
+        self.scheme.sync(Some(s.appearance.scheme.to_index()));
+        self.size.sync(Some(s.appearance.size_preset.to_index()));
         self.live.set_scheme(&s.appearance.scheme);
         self.live.set_size(s.appearance.size_preset);
 
-        self.canvas_bg_idx
-            .set(Some(s.appearance.canvas_background.index()));
+        self.canvas_bg
+            .sync(Some(s.appearance.canvas_background.index()));
         if let CanvasBackground::Custom(hex) = &s.appearance.canvas_background
             && let Some(c) = parse_hex_color(hex)
         {
@@ -1596,7 +1588,7 @@ mod tests {
             SizePreset::default()
         );
         assert_eq!(
-            state.size_idx.get_untracked(),
+            state.size.get_untracked(),
             Some(SizePreset::default().to_index())
         );
         assert!(

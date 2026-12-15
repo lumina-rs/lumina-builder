@@ -1,12 +1,10 @@
 //! Widget event binding editors: named handlers, navigation actions, overlay triggers, and inline reactions.
 
-use lumina::{
-    AlignItems, CursorStyle, EventResult, FontWeight, Overflow, Role, Signal, Style, View,
-};
+use lumina::{AlignItems, CursorStyle, EventResult, FontWeight, Overflow, Role, Style, View};
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier};
-use lumina_ui::widgets::{self, SelectOption, select_items, select_option, text_input};
+use lumina_ui::widgets::{self, SelectOption, select_items_with_state, select_option, text_input};
 
 use crate::description::{
     DEFAULT_DRAWER_SIZE, DrawerEdgeKind, EventAction, NavMode, NavTransitionKind, Project,
@@ -129,8 +127,7 @@ pub(super) fn build_event_editors(
             EventAction::DismissOverlay => 4,
             EventAction::ToggleColorScheme => 5,
         };
-        let kind_sig = ctx.enum_signal(&format!("__ev_kind_{event_name}__"), kind_idx);
-        let kind_open = ctx.open_signal(&format!("__ev_kind_open_{event_name}__"));
+        let kind_state = ctx.select_state(&format!("__ev_kind_{event_name}__"), kind_idx);
         let mut kind_options = vec![
             select_option("Handler").on_select({
                 let handle = ctx.handle();
@@ -216,7 +213,7 @@ pub(super) fn build_event_editors(
             }));
         }
         card_children.push(
-            select_items(&kind_options, &kind_sig, &kind_open)
+            select_items_with_state(&kind_options, &kind_state)
                 .theme(theme)
                 .build()
                 .with_style(|s| s.width_percent(100.0)),
@@ -396,18 +393,8 @@ pub(super) fn build_event_editors(
                 let current_mode = *mode;
                 let current_transition = *transition;
                 let screen_idx = screen_names.iter().position(|s| s == screen);
-                let screen_sig = {
-                    let mut c = ctx.cache.borrow_mut();
-                    let sig = c
-                        .enums
-                        .entry(format!("__ev_screen_{event_name}__"))
-                        .or_insert_with(|| Signal::new(screen_idx));
-                    if sig.get_untracked() != screen_idx {
-                        sig.set(screen_idx);
-                    }
-                    sig.clone()
-                };
-                let screen_open = ctx.open_signal(&format!("__ev_screen_open_{event_name}__"));
+                let screen_state =
+                    ctx.opt_select_state(&format!("__ev_screen_{event_name}__"), screen_idx);
                 let screen_options: Vec<SelectOption> = screen_names
                     .iter()
                     .map(|name| {
@@ -442,7 +429,7 @@ pub(super) fn build_event_editors(
                             .typography(small)
                             .color(tc.text_secondary)
                             .build(),
-                        select_items(&screen_options, &screen_sig, &screen_open)
+                        select_items_with_state(&screen_options, &screen_state)
                             .placeholder(target_placeholder)
                             .theme(theme)
                             .build()
@@ -458,8 +445,7 @@ pub(super) fn build_event_editors(
                     NavMode::Replace => 1,
                     NavMode::Reset => 2,
                 };
-                let mode_sig = ctx.enum_signal(&format!("__ev_mode_{event_name}__"), mode_idx);
-                let mode_open = ctx.open_signal(&format!("__ev_mode_open_{event_name}__"));
+                let mode_state = ctx.select_state(&format!("__ev_mode_{event_name}__"), mode_idx);
                 let make_mode_opt = |opt_label: &str, nav_mode: NavMode| -> SelectOption {
                     let handle = ctx.handle();
                     let ev = event_name.clone();
@@ -490,7 +476,7 @@ pub(super) fn build_event_editors(
                             .typography(small)
                             .color(tc.text_secondary)
                             .build(),
-                        select_items(&mode_options, &mode_sig, &mode_open)
+                        select_items_with_state(&mode_options, &mode_state)
                             .theme(theme)
                             .build()
                             .with_style(|s| s.width_percent(100.0)),
@@ -506,8 +492,7 @@ pub(super) fn build_event_editors(
                     Some(NavTransitionKind::Fade) => 2,
                     Some(NavTransitionKind::None) => 3,
                 };
-                let tr_sig = ctx.enum_signal(&format!("__ev_transition_{event_name}__"), tr_idx);
-                let tr_open = ctx.open_signal(&format!("__ev_transition_open_{event_name}__"));
+                let tr_state = ctx.select_state(&format!("__ev_transition_{event_name}__"), tr_idx);
                 let make_tr_opt =
                     |opt_label: String, tr_override: Option<NavTransitionKind>| -> SelectOption {
                         let handle = ctx.handle();
@@ -552,7 +537,7 @@ pub(super) fn build_event_editors(
                             .typography(small)
                             .color(tc.text_secondary)
                             .build(),
-                        select_items(&tr_options, &tr_sig, &tr_open)
+                        select_items_with_state(&tr_options, &tr_state)
                             .theme(theme)
                             .build()
                             .with_style(|s| s.width_percent(100.0)),
@@ -598,18 +583,8 @@ pub(super) fn build_event_editors(
                 ordered_screens.extend(proj.screens.iter().filter(|s| !s.is_overlay()));
 
                 let target_idx = ordered_screens.iter().position(|s| s.name == *screen);
-                let target_sig = {
-                    let mut c = ctx.cache.borrow_mut();
-                    let sig = c
-                        .enums
-                        .entry(format!("__ev_ov_screen_{event_name}__"))
-                        .or_insert_with(|| Signal::new(target_idx));
-                    if sig.get_untracked() != target_idx {
-                        sig.set(target_idx);
-                    }
-                    sig.clone()
-                };
-                let target_open = ctx.open_signal(&format!("__ev_ov_screen_open_{event_name}__"));
+                let target_state =
+                    ctx.opt_select_state(&format!("__ev_ov_screen_{event_name}__"), target_idx);
                 let target_options: Vec<SelectOption> = ordered_screens
                     .iter()
                     .map(|s| {
@@ -644,7 +619,7 @@ pub(super) fn build_event_editors(
                             .typography(small)
                             .color(tc.text_secondary)
                             .build(),
-                        select_items(&target_options, &target_sig, &target_open)
+                        select_items_with_state(&target_options, &target_state)
                             .placeholder(target_placeholder)
                             .theme(theme)
                             .build()
@@ -672,8 +647,8 @@ pub(super) fn build_event_editors(
                     Some(ScreenPresentation::Drawer { .. }) => 3,
                     Some(ScreenPresentation::Fullscreen) => 4,
                 };
-                let pres_sig = ctx.enum_signal(&format!("__ev_ov_pres_{event_name}__"), pres_idx);
-                let pres_open = ctx.open_signal(&format!("__ev_ov_pres_open_{event_name}__"));
+                let pres_state =
+                    ctx.select_state(&format!("__ev_ov_pres_{event_name}__"), pres_idx);
                 let make_pres_opt =
                     |opt_label: String, pres: Option<ScreenPresentation>| -> SelectOption {
                         let handle = ctx.handle();
@@ -711,7 +686,7 @@ pub(super) fn build_event_editors(
                             .typography(small)
                             .color(tc.text_secondary)
                             .build(),
-                        select_items(&pres_options, &pres_sig, &pres_open)
+                        select_items_with_state(&pres_options, &pres_state)
                             .theme(theme)
                             .build()
                             .with_style(|s| s.width_percent(100.0)),

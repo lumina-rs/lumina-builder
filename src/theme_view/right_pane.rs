@@ -668,8 +668,7 @@ impl ThemeViewState {
         let shape_row = select_row(
             "Control Shape",
             &["Rounded", "Pill", "Sharp", "Squircle"],
-            &self.controls.control_shape_idx,
-            &self.controls.control_shape_open,
+            &self.controls.control_shape,
             {
                 let st = self.clone();
                 move |idx| {
@@ -735,8 +734,7 @@ impl ThemeViewState {
         let density_row = select_row(
             "Density",
             &["Compact", "Standard", "Comfortable"],
-            &self.controls.density_idx,
-            &self.controls.density_open,
+            &self.controls.density,
             {
                 let st = self.clone();
                 move |idx| {
@@ -791,8 +789,7 @@ impl ThemeViewState {
         let elev_row = select_row(
             "Elevation",
             &["Shadow", "Tonal", "Blur", "Flat"],
-            &self.controls.elevation_idx,
-            &self.controls.elevation_open,
+            &self.controls.elevation,
             {
                 let st = self.clone();
                 move |idx| {
@@ -806,8 +803,7 @@ impl ThemeViewState {
         let feedback_row = select_row(
             "Interaction Feedback",
             &["Tint", "Scale", "None"],
-            &self.controls.feedback_idx,
-            &self.controls.feedback_open,
+            &self.controls.feedback,
             {
                 let st = self.clone();
                 move |idx| {
@@ -821,8 +817,7 @@ impl ThemeViewState {
         let sep_row = select_row(
             "Separator Style",
             &["Full", "Inset", "None"],
-            &self.controls.separator_idx,
-            &self.controls.separator_open,
+            &self.controls.separator,
             {
                 let st = self.clone();
                 move |idx| {
@@ -836,8 +831,7 @@ impl ThemeViewState {
         let field_row = select_row(
             "Text Field",
             &["Outlined", "Filled", "Underlined"],
-            &self.controls.text_field_idx,
-            &self.controls.text_field_open,
+            &self.controls.text_field,
             {
                 let st = self.clone();
                 move |idx| {
@@ -851,8 +845,7 @@ impl ThemeViewState {
         let order_row = select_row(
             "Dialog Button Order",
             &["Primary Trailing", "Primary Leading"],
-            &self.controls.button_order_idx,
-            &self.controls.button_order_open,
+            &self.controls.button_order,
             {
                 let st = self.clone();
                 move |idx| {
@@ -1409,8 +1402,7 @@ impl ThemeViewState {
         let picker = select_row(
             "Widget Sub-Theme",
             &section_labels,
-            &self.controls.widget_section_idx,
-            &self.controls.widget_section_open,
+            &self.controls.widget_section,
             {
                 let sig = self.selected_widget.clone();
                 move |idx| sig.set(WidgetSection::from_index(idx))
@@ -1465,8 +1457,7 @@ impl ThemeViewState {
             let mat_picker = select_row(
                 "Optical Material ($materials)",
                 &mat_opt_refs,
-                &self.controls.widget_material_idx,
-                &self.controls.widget_material_open,
+                &self.controls.widget_material,
                 {
                     let st = self.clone();
                     let names = mat_names.clone();

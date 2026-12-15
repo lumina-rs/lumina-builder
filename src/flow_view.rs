@@ -18,8 +18,8 @@ use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    self, ButtonVariant, ControlSize, MenuEntry, SelectOption, menu, menu_item, menu_separator,
-    scroll_view, select_items, select_option, with_control_size,
+    self, ButtonVariant, ControlSize, MenuEntry, SelectOption, SelectState, menu, menu_item,
+    menu_separator, scroll_view, select_items_with_state, select_option, with_control_size,
 };
 use lumina_ui::{Radius, ScrollController, ScrollState};
 
@@ -122,35 +122,24 @@ struct PanDrag {
 #[derive(Default)]
 struct FlowEditorCache {
     selection_key: Option<String>,
-    enums: HashMap<String, Signal<Option<usize>>>,
-    bools: HashMap<String, Signal<bool>>,
+    selects: HashMap<String, SelectState>,
 }
 
 impl FlowEditorCache {
     fn ensure_for(&mut self, key: &str) {
         if self.selection_key.as_deref() != Some(key) {
             self.selection_key = Some(key.to_string());
-            self.enums.clear();
-            self.bools.clear();
+            self.selects.clear();
         }
     }
 
-    fn enum_signal(&mut self, key: &str, value: Option<usize>) -> Signal<Option<usize>> {
-        let sig = self
-            .enums
+    fn select_state(&mut self, key: &str, value: Option<usize>) -> SelectState {
+        let state = self
+            .selects
             .entry(key.to_string())
-            .or_insert_with(|| Signal::new(value));
-        if sig.get_untracked() != value {
-            sig.set(value);
-        }
-        sig.clone()
-    }
-
-    fn bool_signal(&mut self, key: &str, default: bool) -> Signal<bool> {
-        self.bools
-            .entry(key.to_string())
-            .or_insert_with(|| Signal::new(default))
-            .clone()
+            .or_insert_with(|| SelectState::new(value));
+        state.sync(value);
+        state.clone()
     }
 }
 
@@ -1598,14 +1587,10 @@ impl FlowViewState {
         let tc = theme.colors();
         let small = theme.text_style(TextTier::Caption);
 
-        let sig = self
+        let sel_state = self
             .cache
             .borrow_mut()
-            .enum_signal("proj_default_tr", Some(proj.default_transition.index()));
-        let open = self
-            .cache
-            .borrow_mut()
-            .bool_signal("proj_default_tr_open", false);
+            .select_state("proj_default_tr", Some(proj.default_transition.index()));
         let options: Vec<SelectOption> = NavTransitionKind::ALL
             .iter()
             .copied()
@@ -1622,7 +1607,7 @@ impl FlowViewState {
                 .typography(small)
                 .color(tc.text_secondary)
                 .build(),
-            select_items(&options, &sig, &open)
+            select_items_with_state(&options, &sel_state)
                 .theme(theme)
                 .build()
                 .with_style(|s| s.width_percent(100.0)),
@@ -1858,14 +1843,10 @@ impl FlowViewState {
         items.push(divider().build());
 
         // Target Screen picker
-        let target_sig = self
+        let target_state = self
             .cache
             .borrow_mut()
-            .enum_signal("edge_target", edge.target_screen_idx);
-        let target_open = self
-            .cache
-            .borrow_mut()
-            .bool_signal("edge_target_open", false);
+            .select_state("edge_target", edge.target_screen_idx);
         let target_options: Vec<SelectOption> = proj
             .screens
             .iter()
@@ -1901,7 +1882,7 @@ impl FlowViewState {
                     .typography(small)
                     .color(tc.text_secondary)
                     .build(),
-                select_items(&target_options, &target_sig, &target_open)
+                select_items_with_state(&target_options, &target_state)
                     .placeholder(format!("Missing: {}", edge.target_screen_name))
                     .theme(theme)
                     .build()
@@ -1917,11 +1898,10 @@ impl FlowViewState {
             NavMode::Replace => 1,
             NavMode::Reset => 2,
         };
-        let mode_sig = self
+        let mode_state = self
             .cache
             .borrow_mut()
-            .enum_signal("edge_mode", Some(mode_idx));
-        let mode_open = self.cache.borrow_mut().bool_signal("edge_mode_open", false);
+            .select_state("edge_mode", Some(mode_idx));
         let make_mode = |lbl: &str, nav_mode: NavMode| -> SelectOption {
             let st = self.clone();
             let target = current_target.clone();
@@ -1954,7 +1934,7 @@ impl FlowViewState {
                     .typography(small)
                     .color(tc.text_secondary)
                     .build(),
-                select_items(&mode_options, &mode_sig, &mode_open)
+                select_items_with_state(&mode_options, &mode_state)
                     .theme(theme)
                     .build()
                     .with_style(|s| s.width_percent(100.0)),
@@ -1970,8 +1950,10 @@ impl FlowViewState {
             Some(NavTransitionKind::Fade) => 2,
             Some(NavTransitionKind::None) => 3,
         };
-        let tr_sig = self.cache.borrow_mut().enum_signal("edge_tr", Some(tr_idx));
-        let tr_open = self.cache.borrow_mut().bool_signal("edge_tr_open", false);
+        let tr_state = self
+            .cache
+            .borrow_mut()
+            .select_state("edge_tr", Some(tr_idx));
         let make_tr = |lbl: String, tr_ov: Option<NavTransitionKind>| -> SelectOption {
             let st = self.clone();
             let target = current_target.clone();
@@ -2020,7 +2002,7 @@ impl FlowViewState {
                     .typography(small)
                     .color(tc.text_secondary)
                     .build(),
-                select_items(&tr_options, &tr_sig, &tr_open)
+                select_items_with_state(&tr_options, &tr_state)
                     .theme(theme)
                     .build()
                     .with_style(|s| s.width_percent(100.0)),

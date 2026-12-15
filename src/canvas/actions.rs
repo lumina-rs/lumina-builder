@@ -3,8 +3,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use lumina_ui::widgets;
-
 use crate::description::{Project, RepeaterBinding, Widget, WidgetNode};
 use crate::edit;
 
@@ -260,11 +258,8 @@ impl CanvasState {
                 .iter()
                 .any(|id| screen.root.find_state_root_owner(id).is_some())
         {
-            self.toasts.show(
-                widgets::toast("Remove a state variant from the Inspector's States section")
-                    .variant(widgets::ToastVariant::Info),
-                std::time::Duration::from_secs(3),
-            );
+            self.toasts
+                .info("Remove a state variant from the Inspector's States section");
             return;
         }
 

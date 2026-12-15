@@ -1726,16 +1726,16 @@ impl Workspace {
         if let Some(ref lbl) = custom_label {
             theme_names.push(lbl.as_str());
         }
-        let theme_select = widgets::select(&theme_names, &self.app_theme_idx, &self.app_theme_open)
+        let theme_select = widgets::select_with_state(&theme_names, &self.app_theme)
             .in_status_bar()
             .on_change({
                 let project = self.project.clone();
-                let idx_sig = self.app_theme_idx.clone();
+                let theme_state = self.app_theme.clone();
                 let undo = self.undo.clone();
                 let toasts = self.toasts.clone();
                 let ws_tpl = self.clone();
                 move |idx: usize, _label: &str| {
-                    idx_sig.set(Some(idx));
+                    theme_state.set(Some(idx));
                     edit::commit(&project, &undo, &toasts, |p| {
                         p.app_theme = AppTheme::from_picker_index(idx, has_custom);
                     });

@@ -23,7 +23,6 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use lumina::{
     AlignItems, BackdropConfig, BlurAlgorithm, BlurRamp, Color, CursorStyle, DisplacementShape,
@@ -36,9 +35,9 @@ use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::{StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     self, ButtonVariant, ColorSwatchState, ControlSize, HandleVisibility, MenuEntry,
-    NumberInputState, ScrollController, TextFieldState, ToastHost, ToastVariant, color_swatch,
+    NumberInputState, ScrollController, SelectState, TextFieldState, ToastHost, color_swatch,
     disclosure_group, menu, menu_item, menu_separator, number_input, rotatable, scroll_view,
-    select, slider, split_view, toast, with_control_size, xy_pad,
+    select_with_state, slider, split_view, with_control_size, xy_pad,
 };
 
 use crate::description::{
@@ -286,20 +285,13 @@ struct MaterialControlSignals {
     swatch_shadow: ColorSwatchState,
     swatch_inset_shadow: ColorSwatchState,
     // Dropdowns
-    fill_kind_idx: Signal<Option<usize>>,
-    fill_kind_open: Signal<bool>,
-    alg_idx: Signal<Option<usize>>,
-    alg_open: Signal<bool>,
-    ramp_idx: Signal<Option<usize>>,
-    ramp_open: Signal<bool>,
-    disp_idx: Signal<Option<usize>>,
-    disp_open: Signal<bool>,
-    light_mode_idx: Signal<Option<usize>>,
-    light_mode_open: Signal<bool>,
-    effect_idx: Signal<Option<usize>>,
-    effect_open: Signal<bool>,
-    shadow_mode_idx: Signal<Option<usize>>,
-    shadow_mode_open: Signal<bool>,
+    fill_kind: SelectState,
+    alg: SelectState,
+    ramp: SelectState,
+    disp: SelectState,
+    light_mode: SelectState,
+    effect: SelectState,
+    shadow_mode: SelectState,
     // Toggles
     fill_enabled: Signal<bool>,
     backdrop_enabled: Signal<bool>,
@@ -351,20 +343,13 @@ impl MaterialControlSignals {
             }),
             swatch_shadow: ColorSwatchState::new(Color::BLACK.with_alpha(0.25)),
             swatch_inset_shadow: ColorSwatchState::new(Color::BLACK.with_alpha(0.65)),
-            fill_kind_idx: Signal::new(Some(0)),
-            fill_kind_open: Signal::new(false),
-            alg_idx: Signal::new(Some(0)),
-            alg_open: Signal::new(false),
-            ramp_idx: Signal::new(Some(0)),
-            ramp_open: Signal::new(false),
-            disp_idx: Signal::new(Some(0)),
-            disp_open: Signal::new(false),
-            light_mode_idx: Signal::new(Some(0)),
-            light_mode_open: Signal::new(false),
-            effect_idx: Signal::new(Some(0)),
-            effect_open: Signal::new(false),
-            shadow_mode_idx: Signal::new(Some(0)),
-            shadow_mode_open: Signal::new(false),
+            fill_kind: SelectState::new(Some(0)),
+            alg: SelectState::new(Some(0)),
+            ramp: SelectState::new(Some(0)),
+            disp: SelectState::new(Some(0)),
+            light_mode: SelectState::new(Some(0)),
+            effect: SelectState::new(Some(0)),
+            shadow_mode: SelectState::new(Some(0)),
             fill_enabled: Signal::new(false),
             backdrop_enabled: Signal::new(false),
             blue_noise: Signal::new(false),
@@ -376,19 +361,13 @@ impl MaterialControlSignals {
     /// Synchronizes all persistent control signals from `cfg` without fighting
     /// values that already match.
     fn sync_from(&self, cfg: &MaterialConfig) {
-        let sync_num = |state: &NumberInputState, v: f32| {
-            if (state.get_untracked() - v).abs() > 1e-4 {
-                state.set(v);
-            }
-        };
-
         let active_fill = cfg.fill_gradient.filter(|g| !g.is_empty());
         self.fill_enabled.set(active_fill.is_some());
         if let Some(grad) = active_fill {
             self.swatch_fill_start.seed(grad.start);
             self.swatch_fill_end.seed(grad.end);
-            sync_num(&self.fill_angle, grad.angle_degrees);
-            self.fill_kind_idx.set(Some(match grad.kind {
+            self.fill_angle.sync(grad.angle_degrees);
+            self.fill_kind.sync(Some(match grad.kind {
                 MaterialGradientKind::Linear => 0,
                 MaterialGradientKind::Conic => 1,
             }));
@@ -396,49 +375,51 @@ impl MaterialControlSignals {
 
         self.backdrop_enabled.set(cfg.backdrop.is_some());
         if let Some(bc) = &cfg.backdrop {
-            sync_num(&self.blur_radius, bc.blur_radius);
-            sync_num(&self.vibrancy, bc.vibrancy);
-            sync_num(&self.brightness, bc.brightness);
-            sync_num(&self.effect_strength, bc.effect_strength);
-            sync_num(&self.noise_intensity, bc.noise_intensity);
+            self.blur_radius.sync(bc.blur_radius);
+            self.vibrancy.sync(bc.vibrancy);
+            self.brightness.sync(bc.brightness);
+            self.effect_strength.sync(bc.effect_strength);
+            self.noise_intensity.sync(bc.noise_intensity);
             self.blue_noise.set(bc.blue_noise);
-            self.alg_idx.set(Some(algorithm_to_index(bc.algorithm)));
-            self.ramp_idx.set(Some(blur_ramp_to_index(bc.ramp)));
+            self.alg.sync(Some(algorithm_to_index(bc.algorithm)));
+            self.ramp.sync(Some(blur_ramp_to_index(bc.ramp)));
             let disp = DisplacementShape::from_u32(bc.displacement_shape);
-            self.disp_idx.set(Some(displacement_to_index(disp)));
-            sync_num(&self.disp_strength, bc.displacement_strength);
-            sync_num(&self.disp_edge_strength, bc.displacement_edge_strength);
-            sync_num(&self.disp_ior, bc.displacement_ior);
-            sync_num(&self.disp_edge_pull, bc.displacement_edge_pull);
-            sync_num(&self.disp_edge_width, bc.displacement_edge_width);
+            self.disp.sync(Some(displacement_to_index(disp)));
+            self.disp_strength.sync(bc.displacement_strength);
+            self.disp_edge_strength.sync(bc.displacement_edge_strength);
+            self.disp_ior.sync(bc.displacement_ior);
+            self.disp_edge_pull.sync(bc.displacement_edge_pull);
+            self.disp_edge_width.sync(bc.displacement_edge_width);
             self.swatch_tint.seed(bc.tint);
             self.swatch_glass_fill.seed(bc.glass_fill_color);
         } else {
-            self.ramp_idx.set(Some(0));
-            self.disp_idx.set(Some(0));
+            self.ramp.sync(Some(0));
+            self.disp.sync(Some(0));
         }
 
-        sync_num(&self.specular_intensity, cfg.specular_intensity);
-        sync_num(&self.specular_power, cfg.specular_power);
-        sync_num(&self.fresnel_intensity, cfg.fresnel_intensity);
+        self.specular_intensity.sync(cfg.specular_intensity);
+        self.specular_power.sync(cfg.specular_power);
+        self.fresnel_intensity.sync(cfg.fresnel_intensity);
         if (self.light_x.get_untracked() - cfg.light_position[0]).abs() > 1e-4 {
             self.light_x.set(cfg.light_position[0]);
         }
         if (self.light_y.get_untracked() - cfg.light_position[1]).abs() > 1e-4 {
             self.light_y.set(cfg.light_position[1]);
         }
-        self.light_mode_idx
-            .set(Some(lighting_mode_to_index(cfg.lighting_mode)));
-        sync_num(&self.lighting_strength, cfg.lighting_strength);
+        self.light_mode
+            .sync(Some(lighting_mode_to_index(cfg.lighting_mode)));
+        self.lighting_strength.sync(cfg.lighting_strength);
 
-        self.effect_idx
-            .set(Some(surface_effect_to_index(cfg.surface_effect)));
-        sync_num(&self.surface_effect_intensity, cfg.surface_effect_intensity);
-        sync_num(&self.surface_effect_chromatic, cfg.surface_effect_chromatic);
-        sync_num(&self.surface_effect_speed, cfg.surface_effect_speed);
+        self.effect
+            .sync(Some(surface_effect_to_index(cfg.surface_effect)));
+        self.surface_effect_intensity
+            .sync(cfg.surface_effect_intensity);
+        self.surface_effect_chromatic
+            .sync(cfg.surface_effect_chromatic);
+        self.surface_effect_speed.sync(cfg.surface_effect_speed);
 
-        sync_num(&self.bevel_intensity, cfg.bevel_intensity);
-        sync_num(&self.bevel_spread, cfg.bevel_spread);
+        self.bevel_intensity.sync(cfg.bevel_intensity);
+        self.bevel_spread.sync(cfg.bevel_spread);
         self.swatch_bevel.seed(cfg.bevel_color);
 
         let default_border_color = Color::WHITE.with_alpha(0.2);
@@ -449,7 +430,7 @@ impl MaterialControlSignals {
                     let idx = prominent_border_edge(&b);
                     (b.widths[idx], b.colors[idx])
                 });
-        sync_num(&self.border_width, bw);
+        self.border_width.sync(bw);
         self.swatch_border.seed(bc);
         for i in 0..4 {
             let edge_w = cfg.border.map_or(0.0, |b| b.widths[i]);
@@ -460,27 +441,27 @@ impl MaterialControlSignals {
                     bc
                 }
             });
-            sync_num(&self.border_widths[i], edge_w);
+            self.border_widths[i].sync(edge_w);
             self.swatch_border_edges[i].seed(edge_c);
         }
 
-        sync_num(&self.corner_smoothing, cfg.corner_smoothing);
+        self.corner_smoothing.sync(cfg.corner_smoothing);
 
         let outer_shadow = cfg.shadows.iter().find(|s| !s.inset);
         self.shadow_enabled.set(outer_shadow.is_some());
         if let Some(s) = outer_shadow {
-            sync_num(&self.shadow_blur, s.blur);
-            sync_num(&self.shadow_offset_y, s.offset[1]);
+            self.shadow_blur.sync(s.blur);
+            self.shadow_offset_y.sync(s.offset[1]);
             self.swatch_shadow.seed(s.color);
         }
         let inset_shadow = cfg.shadows.iter().find(|s| s.inset);
         self.inset_shadow_enabled.set(inset_shadow.is_some());
         if let Some(s) = inset_shadow {
-            sync_num(&self.inset_shadow_blur, s.blur);
-            sync_num(&self.inset_shadow_offset_y, s.offset[1]);
+            self.inset_shadow_blur.sync(s.blur);
+            self.inset_shadow_offset_y.sync(s.offset[1]);
             self.swatch_inset_shadow.seed(s.color);
         }
-        self.shadow_mode_idx.set(Some(match cfg.shadow_mode {
+        self.shadow_mode.sync(Some(match cfg.shadow_mode {
             ShadowMode::Solid => 0,
             ShadowMode::Caustic { .. } => 1,
         }));
@@ -521,8 +502,7 @@ pub struct MaterialsViewState {
 
     // Stage state
     pub backdrop: Signal<StageBackdrop>,
-    backdrop_idx: Signal<Option<usize>>,
-    backdrop_open: Signal<bool>,
+    backdrop_select: SelectState,
     pub card_shape: Signal<CardShape>,
     pub card_x: Signal<f32>,
     pub card_y: Signal<f32>,
@@ -582,8 +562,7 @@ impl MaterialsViewState {
             ctx_position: Signal::new((0.0, 0.0)),
             ctx_target: Signal::new(None),
             backdrop: Signal::new(StageBackdrop::ColorShapes),
-            backdrop_idx: Signal::new(Some(1)),
-            backdrop_open: Signal::new(false),
+            backdrop_select: SelectState::new(Some(1)),
             card_shape: Signal::new(CardShape::RoundedRect),
             card_x: Signal::new(DEFAULT_CARD_X),
             card_y: Signal::new(DEFAULT_CARD_Y),
@@ -713,14 +692,10 @@ impl MaterialsViewState {
                 });
                 if committed && let Some(name) = created_name {
                     self.selected.set(MaterialSelection::Named(name.clone()));
-                    self.toasts.show(
-                        toast(format!(
-                            "Created \u{201C}{name}\u{201D} from {}",
-                            preset.label()
-                        ))
-                        .variant(ToastVariant::Info),
-                        Duration::from_secs(3),
-                    );
+                    self.toasts.info(format!(
+                        "Created \u{201C}{name}\u{201D} from {}",
+                        preset.label()
+                    ));
                 }
             }
             MaterialSelection::Inline {
@@ -769,11 +744,8 @@ impl MaterialsViewState {
         let scheme = self.project.get_untracked().active_color_scheme();
         let def = preset.to_def(scheme);
         if let Some(name) = self.create_material(preset.label(), def) {
-            self.toasts.show(
-                toast(format!("Saved \u{201C}{name}\u{201D} to project"))
-                    .variant(ToastVariant::Success),
-                Duration::from_secs(3),
-            );
+            self.toasts
+                .success(format!("Saved \u{201C}{name}\u{201D} to project"));
         }
     }
 
@@ -803,10 +775,7 @@ impl MaterialsViewState {
             } else {
                 format!("Deleted \u{201C}{name}\u{201D}")
             };
-            self.toasts.show(
-                toast(msg).variant(ToastVariant::Info),
-                Duration::from_secs(3),
-            );
+            self.toasts.info(msg);
         }
     }
 
@@ -836,13 +805,9 @@ impl MaterialsViewState {
                 self.selected.set(MaterialSelection::Named(new_name));
             }
         } else if !renamed {
-            self.toasts.show(
-                toast(format!(
-                    "A material named \u{201C}{new_name}\u{201D} already exists"
-                ))
-                .variant(ToastVariant::Warning),
-                Duration::from_secs(4),
-            );
+            self.toasts.warning(format!(
+                "A material named \u{201C}{new_name}\u{201D} already exists"
+            ));
         }
     }
 
@@ -1391,19 +1356,15 @@ impl MaterialsViewState {
         let caption = theme.text_style(TextTier::Caption);
 
         // ── Stage top bar: backdrop picker, shape toggle, image button, reset
-        let backdrop_picker = select(
-            StageBackdrop::LABELS,
-            &self.backdrop_idx,
-            &self.backdrop_open,
-        )
-        .on_change({
-            let st = self.clone();
-            move |idx, _| {
-                st.backdrop.set(StageBackdrop::from_index(idx));
-            }
-        })
-        .build()
-        .with_style(|s| s.width(140.0));
+        let backdrop_picker = select_with_state(StageBackdrop::LABELS, &self.backdrop_select)
+            .on_change({
+                let st = self.clone();
+                move |idx, _| {
+                    st.backdrop.set(StageBackdrop::from_index(idx));
+                }
+            })
+            .build()
+            .with_style(|s| s.width(140.0));
 
         let current_shape = self.card_shape.get();
         let shape_btn = widgets::button(match current_shape {
@@ -1470,7 +1431,7 @@ impl MaterialsViewState {
 
         // ── Stage canvas: backdrop + draggable/rotatable preview card ───────
         let backdrop_mode = self.backdrop.get();
-        self.backdrop_idx.set(backdrop_mode.index());
+        self.backdrop_select.sync(backdrop_mode.index());
         let backdrop_layer =
             build_stage_backdrop(&backdrop_mode, project, self.active_screen.get());
 
@@ -1598,13 +1559,10 @@ impl MaterialsViewState {
             Ok(bytes) => {
                 self.backdrop
                     .set(StageBackdrop::Image(StageImage::new(bytes)));
-                self.backdrop_idx.set(None);
+                self.backdrop_select.set(None);
             }
             Err(e) => {
-                self.toasts.show(
-                    toast(format!("Could not load image: {e}")).variant(ToastVariant::Error),
-                    Duration::from_secs(5),
-                );
+                self.toasts.error(format!("Could not load image: {e}"));
             }
         }
     }
@@ -1797,8 +1755,7 @@ impl MaterialsViewState {
                 "Type",
                 "mat-fill-kind",
                 &["Linear", "Conic"],
-                &self.controls.fill_kind_idx,
-                &self.controls.fill_kind_open,
+                &self.controls.fill_kind,
                 {
                     let st = self.clone();
                     move |idx| {
@@ -1910,8 +1867,7 @@ impl MaterialsViewState {
                 "Algorithm",
                 "mat-blur-alg",
                 &["Kawase", "Gaussian", "DualFilter"],
-                &self.controls.alg_idx,
-                &self.controls.alg_open,
+                &self.controls.alg,
                 {
                     let st = self.clone();
                     move |idx| {
@@ -1928,8 +1884,7 @@ impl MaterialsViewState {
                 "Blur Ramp",
                 "mat-blur-ramp",
                 &["Uniform", "Top to Bottom", "Bottom to Top", "Radial Focus"],
-                &self.controls.ramp_idx,
-                &self.controls.ramp_open,
+                &self.controls.ramp,
                 {
                     let st = self.clone();
                     move |idx| {
@@ -2063,8 +2018,7 @@ impl MaterialsViewState {
                 "Swirl",
                 "Edge Band",
             ],
-            &self.controls.disp_idx,
-            &self.controls.disp_open,
+            &self.controls.disp,
             {
                 let st = self.clone();
                 move |idx| {
@@ -2283,8 +2237,7 @@ impl MaterialsViewState {
                 "Dynamic Light",
                 "mat-light-mode",
                 &["Static", "Cursor", "Animated"],
-                &self.controls.light_mode_idx,
-                &self.controls.light_mode_open,
+                &self.controls.light_mode,
                 {
                     let st = self.clone();
                     move |idx| {
@@ -2314,8 +2267,7 @@ impl MaterialsViewState {
                 "Surface Effect",
                 "mat-surface-effect",
                 &["Static", "Shimmer", "Pulse", "Ripple"],
-                &self.controls.effect_idx,
-                &self.controls.effect_open,
+                &self.controls.effect,
                 {
                     let st = self.clone();
                     move |idx| {
@@ -2659,8 +2611,7 @@ impl MaterialsViewState {
                 "Shadow Mode",
                 "mat-shadow-mode",
                 &["Solid", "Caustic (Glass)"],
-                &self.controls.shadow_mode_idx,
-                &self.controls.shadow_mode_open,
+                &self.controls.shadow_mode,
                 {
                     let st = self.clone();
                     move |idx| {
@@ -3217,11 +3168,10 @@ fn select_row(
     title: &str,
     _key: &str,
     options: &[&str],
-    selected: &Signal<Option<usize>>,
-    open: &Signal<bool>,
+    state: &SelectState,
     on_change: impl Fn(usize) + 'static,
 ) -> View {
-    crate::editor_ui::select_row(title, options, selected, open, on_change)
+    crate::editor_ui::select_row(title, options, state, on_change)
 }
 
 // =============================================================================

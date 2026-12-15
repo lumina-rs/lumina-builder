@@ -9,7 +9,7 @@ use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{
     self, ButtonVariant as UiButtonVariant, SelectOption, alert_dialog, button, confirm_dialog,
-    select_items, select_option, text_input,
+    select_items_with_state, select_option, text_input,
 };
 
 use crate::description::{
@@ -249,12 +249,9 @@ pub(super) fn build_event_toast_section(
         .iter()
         .position(|v| *v == toast_cfg.variant)
         .unwrap_or(0);
-    let var_sig = cache
+    let var_state = cache
         .borrow_mut()
-        .enum_signal(&format!("__toast_var_{slot_key}_{handler_name}__"), var_idx);
-    let var_open = cache
-        .borrow_mut()
-        .open_signal(&format!("__toast_var_open_{slot_key}_{handler_name}__"));
+        .select_state(&format!("__toast_var_{slot_key}_{handler_name}__"), var_idx);
     let var_opts: Vec<SelectOption> = ToastVariant::ALL
         .iter()
         .copied()
@@ -277,7 +274,7 @@ pub(super) fn build_event_toast_section(
                 .typography(small)
                 .color(tc.text_secondary)
                 .build(),
-            select_items(&var_opts, &var_sig, &var_open)
+            select_items_with_state(&var_opts, &var_state)
                 .theme(theme)
                 .build()
                 .with_style(|s| s.width_percent(100.0)),
@@ -537,12 +534,9 @@ pub(super) fn build_event_guard_section(
         .iter()
         .position(|v| *v == guard_cfg.variant)
         .unwrap_or(0);
-    let var_sig = cache
+    let var_state = cache
         .borrow_mut()
-        .enum_signal(&format!("__guard_var_{slot_key}_{handler_name}__"), var_idx);
-    let var_open = cache
-        .borrow_mut()
-        .open_signal(&format!("__guard_var_open_{slot_key}_{handler_name}__"));
+        .select_state(&format!("__guard_var_{slot_key}_{handler_name}__"), var_idx);
     let var_opts: Vec<SelectOption> = GuardVariant::ALL
         .iter()
         .copied()
@@ -565,7 +559,7 @@ pub(super) fn build_event_guard_section(
                 .typography(small)
                 .color(tc.text_secondary)
                 .build(),
-            select_items(&var_opts, &var_sig, &var_open)
+            select_items_with_state(&var_opts, &var_state)
                 .theme(theme)
                 .build()
                 .with_style(|s| s.width_percent(100.0)),

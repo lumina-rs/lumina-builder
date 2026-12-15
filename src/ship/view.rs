@@ -13,8 +13,6 @@ use std::rc::Rc;
 use std::cell::RefCell;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
-#[cfg(not(target_arch = "wasm32"))]
-use std::time::Duration;
 
 use lumina::{AlignItems, FontWeight, Signal, Style, View};
 #[cfg(not(target_arch = "wasm32"))]
@@ -36,8 +34,8 @@ use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{self, ButtonVariant, ToastHost};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::widgets::{
-    ControlSize, IconSource, MenuEntry, ScrollState, TextFieldState, ToastVariant, icon,
-    image_bytes, menu, menu_item, scroll_view, split_view, toast,
+    ControlSize, IconSource, MenuEntry, ScrollState, TextFieldState, icon, image_bytes, menu,
+    menu_item, scroll_view, split_view,
 };
 
 use crate::description::Project;
@@ -165,9 +163,7 @@ pub struct DistributeViewState {
     #[cfg(not(target_arch = "wasm32"))]
     linux_desktop_toggle: Signal<bool>,
     #[cfg(not(target_arch = "wasm32"))]
-    linux_cat_idx: Signal<Option<usize>>,
-    #[cfg(not(target_arch = "wasm32"))]
-    linux_cat_open: Signal<bool>,
+    linux_cat: widgets::SelectState,
     #[cfg(not(target_arch = "wasm32"))]
     web_optimize_toggle: Signal<bool>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -221,8 +217,7 @@ impl DistributeViewState {
             windows_timestamp_url: TextFieldState::new(""),
             universal_toggle: Signal::new(false),
             linux_desktop_toggle: Signal::new(true),
-            linux_cat_idx: Signal::new(Some(0)),
-            linux_cat_open: Signal::new(false),
+            linux_cat: widgets::SelectState::new(Some(0)),
             web_optimize_toggle: Signal::new(true),
             web_sw_toggle: Signal::new(false),
             ctx_visible: Signal::new(false),
@@ -272,30 +267,21 @@ impl DistributeViewState {
         let raw = match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(err) => {
-                self.toasts.show(
-                    toast(format!("Could not read icon file: {err}")).variant(ToastVariant::Error),
-                    Duration::from_secs(5),
-                );
+                self.toasts
+                    .error(format!("Could not read icon file: {err}"));
                 return false;
             }
         };
         if parse_png_dimensions(&raw).is_none() {
-            self.toasts.show(
-                toast(
-                    "App icon must be a valid PNG file (1024\u{00D7}1024 square PNG recommended).",
-                )
-                .variant(ToastVariant::Error),
-                Duration::from_secs(5),
+            self.toasts.error(
+                "App icon must be a valid PNG file (1024\u{00D7}1024 square PNG recommended).",
             );
             return false;
         }
         let stored = match import_image_into_project(path, project_dir) {
             Ok(rel) => rel,
             Err(err) => {
-                self.toasts.show(
-                    toast(err).variant(ToastVariant::Error),
-                    Duration::from_secs(5),
-                );
+                self.toasts.error(err);
                 return false;
             }
         };
@@ -309,10 +295,7 @@ impl DistributeViewState {
         }) {
             self.assets_revision.update(|r| *r = r.wrapping_add(1));
             self.refresh_preflight();
-            self.toasts.show(
-                toast(format!("Set app icon to {filename}")).variant(ToastVariant::Success),
-                Duration::from_secs(3),
-            );
+            self.toasts.success(format!("Set app icon to {filename}"));
             true
         } else {
             false
@@ -409,31 +392,31 @@ impl DistributeViewState {
             self.export_dir.set(stored);
         }
 
-        self.app_name.set(&proj.metadata.name);
-        self.app_version.set(&proj.metadata.app_version);
+        self.app_name.sync(&proj.metadata.name);
+        self.app_version.sync(&proj.metadata.app_version);
         let slug = crate_slug(&proj.metadata.name);
         let id = proj
             .ship
             .identifier
             .clone()
             .unwrap_or_else(|| default_identifier(&slug));
-        self.bundle_id.set(&id);
-        self.app_description.set(&proj.metadata.description);
-        self.app_authors.set(&proj.metadata.authors.join(", "));
+        self.bundle_id.sync(&id);
+        self.app_description.sync(&proj.metadata.description);
+        self.app_authors.sync(&proj.metadata.authors.join(", "));
         self.macos_signing_identity
-            .set(proj.ship.macos_signing_identity.as_deref().unwrap_or(""));
+            .sync(proj.ship.macos_signing_identity.as_deref().unwrap_or(""));
         self.macos_apple_id
-            .set(proj.ship.macos_apple_id.as_deref().unwrap_or(""));
+            .sync(proj.ship.macos_apple_id.as_deref().unwrap_or(""));
         self.macos_team_id
-            .set(proj.ship.macos_team_id.as_deref().unwrap_or(""));
-        self.windows_thumbprint.set(
+            .sync(proj.ship.macos_team_id.as_deref().unwrap_or(""));
+        self.windows_thumbprint.sync(
             proj.ship
                 .windows_certificate_thumbprint
                 .as_deref()
                 .unwrap_or(""),
         );
         self.windows_timestamp_url
-            .set(proj.ship.windows_timestamp_url.as_deref().unwrap_or(""));
+            .sync(proj.ship.windows_timestamp_url.as_deref().unwrap_or(""));
         self.universal_toggle.set(proj.ship.universal_binary);
         self.linux_desktop_toggle.set(proj.ship.linux_desktop_entry);
         self.web_optimize_toggle.set(proj.ship.web_optimize);
@@ -444,7 +427,7 @@ impl DistributeViewState {
             .iter()
             .position(|c| c.eq_ignore_ascii_case(cat_name))
             .unwrap_or(0);
-        self.linux_cat_idx.set(Some(cat_pos));
+        self.linux_cat.sync(Some(cat_pos));
     }
 
     /// Build the full-width Distribute workspace view.
@@ -613,11 +596,7 @@ impl DistributeViewState {
                             if let Some(ref p) = reveal_path
                                 && let Err(e) = lumina::reveal_in_file_manager(p)
                             {
-                                reveal_toasts.show(
-                                    toast(format!("Could not reveal icon: {e}"))
-                                        .variant(ToastVariant::Error),
-                                    Duration::from_secs(5),
-                                );
+                                reveal_toasts.error(format!("Could not reveal icon: {e}"));
                             }
                         })
                         .into(),
@@ -642,11 +621,7 @@ impl DistributeViewState {
                     menu_item("Reveal in File Manager")
                         .action(move || {
                             if let Err(e) = lumina::reveal_in_file_manager(&reveal_path) {
-                                reveal_toasts.show(
-                                    toast(format!("Could not reveal artifact: {e}"))
-                                        .variant(ToastVariant::Error),
-                                    Duration::from_secs(5),
-                                );
+                                reveal_toasts.error(format!("Could not reveal artifact: {e}"));
                             }
                         })
                         .into(),
@@ -997,22 +972,21 @@ impl DistributeViewState {
                         .build(),
                 );
 
-                let cat_select =
-                    widgets::select(LINUX_CATEGORIES, &self.linux_cat_idx, &self.linux_cat_open)
-                        .on_change({
-                            let project_sig = self.project.clone();
-                            let undo = self.undo.clone();
-                            let toasts = self.toasts.clone();
-                            let idx_sig = self.linux_cat_idx.clone();
-                            move |idx, lbl| {
-                                idx_sig.set(Some(idx));
-                                let cat = lbl.to_string();
-                                edit::commit(&project_sig, &undo, &toasts, |p| {
-                                    p.ship.linux_category = Some(cat.clone());
-                                });
-                            }
-                        })
-                        .build();
+                let cat_select = widgets::select_with_state(LINUX_CATEGORIES, &self.linux_cat)
+                    .on_change({
+                        let project_sig = self.project.clone();
+                        let undo = self.undo.clone();
+                        let toasts = self.toasts.clone();
+                        let cat_state = self.linux_cat.clone();
+                        move |idx, lbl| {
+                            cat_state.set(Some(idx));
+                            let cat = lbl.to_string();
+                            edit::commit(&project_sig, &undo, &toasts, |p| {
+                                p.ship.linux_category = Some(cat.clone());
+                            });
+                        }
+                    })
+                    .build();
 
                 fmt_items.push(
                     hstack(vec![
@@ -1933,11 +1907,7 @@ impl DistributeViewState {
                         .build()
                         .on_click(move || {
                             if let Err(e) = lumina::reveal_in_file_manager(&reveal_path) {
-                                reveal_toasts.show(
-                                    toast(format!("Could not reveal artifact: {e}"))
-                                        .variant(ToastVariant::Error),
-                                    Duration::from_secs(5),
-                                );
+                                reveal_toasts.error(format!("Could not reveal artifact: {e}"));
                             }
                         });
 
@@ -2001,26 +1971,13 @@ impl DistributeViewState {
                 let err_ctx = error.clone();
                 let st_ctx = self.clone();
                 items.push(
-                    vstack(vec![
-                        label(format!(
-                            "Build failed during {stage} ({})",
-                            format_elapsed(*elapsed)
-                        ))
-                        .typography(body)
-                        .color(tc.error)
-                        .weight(FontWeight::SemiBold)
-                        .build(),
-                        label(error).typography(small).color(tc.text).build(),
-                    ])
-                    .gap(Space::Xs)
+                    widgets::alert(format!(
+                        "Build failed during {stage} ({})",
+                        format_elapsed(*elapsed)
+                    ))
+                    .variant(widgets::AlertVariant::Error)
+                    .detail(error)
                     .build()
-                    .with_style(|s| {
-                        s.width_percent(100.0)
-                            .padding(Space::Md)
-                            .background(tc.error.with_alpha(0.10))
-                            .border(1.0, tc.error.with_alpha(0.45))
-                            .corner_radius(Radius::Px(8.0))
-                    })
                     .on_context_menu(move |e: &PointerEvent| {
                         st_ctx
                             .ctx_target
@@ -2033,21 +1990,12 @@ impl DistributeViewState {
             }
             BuildState::Cancelled { elapsed, .. } => {
                 items.push(
-                    label(format!(
+                    widgets::alert(format!(
                         "Build cancelled after {}.",
                         format_elapsed(*elapsed)
                     ))
-                    .typography(body)
-                    .color(tc.warning)
-                    .weight(FontWeight::Medium)
-                    .build()
-                    .with_style(|s| {
-                        s.width_percent(100.0)
-                            .padding(Space::Md)
-                            .background(tc.warning.with_alpha(0.10))
-                            .border(1.0, tc.warning.with_alpha(0.40))
-                            .corner_radius(Radius::Px(8.0))
-                    }),
+                    .variant(widgets::AlertVariant::Warning)
+                    .build(),
                 );
             }
         }
@@ -2234,10 +2182,7 @@ impl DistributeViewState {
             None => ImageAssetStatus::Empty,
         };
         if let Some(msg) = inspect_app_icon(&project, platform, &loaded_icon).blocker_message() {
-            self.toasts.show(
-                toast(msg).variant(ToastVariant::Error),
-                Duration::from_secs(5),
-            );
+            self.toasts.error(msg);
             return;
         }
 
@@ -2262,10 +2207,7 @@ impl DistributeViewState {
         let generated = match generate_with_assets(&project, proj_dir.as_deref()) {
             Ok(g) => g,
             Err(err) => {
-                self.toasts.show(
-                    toast(format!("Cannot export design: {err}")).variant(ToastVariant::Error),
-                    Duration::from_secs(5),
-                );
+                self.toasts.error(format!("Cannot export design: {err}"));
                 return;
             }
         };
@@ -2288,10 +2230,7 @@ impl DistributeViewState {
 
         // 4. Write/refresh the crate on disk and remember the folder on the project.
         if let Err(err) = write_to_dir(&dir, &generated) {
-            self.toasts.show(
-                toast(format!("Export failed: {err}")).variant(ToastVariant::Error),
-                Duration::from_secs(5),
-            );
+            self.toasts.error(format!("Export failed: {err}"));
             return;
         }
         // If a prior export wrote relative `../lumina` paths into a folder that
@@ -2302,11 +2241,8 @@ impl DistributeViewState {
         // re-export, enable `lumina-ui`'s `serde` feature in the preserved
         // `Cargo.toml` so `CustomTheme` resolves without clobbering user edits.
         if let Ok(true) = ensure_custom_theme_serde_feature(&dir, &generated) {
-            self.toasts.show(
-                toast("Enabled lumina-ui serde feature in Cargo.toml for custom theme")
-                    .variant(ToastVariant::Info),
-                Duration::from_secs(4),
-            );
+            self.toasts
+                .info("Enabled lumina-ui serde feature in Cargo.toml for custom theme");
         }
         // Append stub functions for any newly added events missing from a
         // preserved `src/app.rs` so incremental re-shipping compiles cleanly
@@ -2315,14 +2251,10 @@ impl DistributeViewState {
             && !added.is_empty()
         {
             let count = added.len();
-            self.toasts.show(
-                toast(format!(
-                    "Added {count} new handler stub{} to src/app.rs",
-                    if count == 1 { "" } else { "s" }
-                ))
-                .variant(ToastVariant::Info),
-                Duration::from_secs(4),
-            );
+            self.toasts.info(format!(
+                "Added {count} new handler stub{} to src/app.rs",
+                if count == 1 { "" } else { "s" }
+            ));
         }
         let dir_str = dir.to_string_lossy().into_owned();
         self.export_dir.set(&dir_str);
@@ -2336,10 +2268,7 @@ impl DistributeViewState {
         self.log_scroll.set(ScrollState::new());
 
         if let Err(msg) = self.runner.start(ship_config, dir, platform) {
-            self.toasts.show(
-                toast(msg).variant(ToastVariant::Warning),
-                Duration::from_secs(4),
-            );
+            self.toasts.warning(msg);
         }
     }
 }

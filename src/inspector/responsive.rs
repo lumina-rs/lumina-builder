@@ -10,7 +10,9 @@ use lumina::{
 use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier};
-use lumina_ui::widgets::{self, SelectOption, select_items, select_option};
+use lumina_ui::widgets::{
+    self, AlertVariant, SelectOption, alert, select_items_with_state, select_option,
+};
 
 use crate::description::{
     Artboard, DEFAULT_ARTBOARD_GAP, DEFAULT_DRAWER_SIZE, DrawerEdgeKind, Project,
@@ -786,13 +788,10 @@ pub(super) fn build_presentation_section(
     let mut items: Vec<View> = Vec::new();
 
     // Style selector: Page (Replace) / Modal / Sheet / Drawer / Fullscreen
-    let style_sig = cache.borrow_mut().enum_signal(
+    let style_state = cache.borrow_mut().select_state(
         "__screen_presentation_style__",
         screen.presentation.style_index(),
     );
-    let style_open = cache
-        .borrow_mut()
-        .open_signal("__screen_presentation_style_open__");
 
     let make_style_opt = |opt_label: &str, next: ScreenPresentation| -> SelectOption {
         let doc = doc.clone();
@@ -823,7 +822,7 @@ pub(super) fn build_presentation_section(
                 .typography(body)
                 .color(tc.text_secondary)
                 .build(),
-            select_items(&style_options, &style_sig, &style_open)
+            select_items_with_state(&style_options, &style_state)
                 .theme(theme)
                 .build()
                 .with_style(|s| s.width_percent(100.0)),
@@ -954,12 +953,9 @@ pub(super) fn build_presentation_section(
                 Some(SheetDetent::Fraction(_)) => 1,
                 Some(SheetDetent::Height(_)) => 2,
             };
-            let mode_sig = cache
+            let mode_state = cache
                 .borrow_mut()
-                .enum_signal("__screen_sheet_detent_mode__", detent_mode);
-            let mode_open = cache
-                .borrow_mut()
-                .open_signal("__screen_sheet_detent_mode_open__");
+                .select_state("__screen_sheet_detent_mode__", detent_mode);
             let mode_opts = vec![
                 select_option("Default (50% / 92%)").on_select({
                     let doc = doc.clone();
@@ -1010,7 +1006,7 @@ pub(super) fn build_presentation_section(
                         .typography(body)
                         .color(tc.text_secondary)
                         .build(),
-                    select_items(&mode_opts, &mode_sig, &mode_open)
+                    select_items_with_state(&mode_opts, &mode_state)
                         .theme(theme)
                         .build()
                         .with_style(|s| s.width_percent(100.0)),
@@ -1113,12 +1109,9 @@ pub(super) fn build_presentation_section(
         ScreenPresentation::Drawer { edge, size } => {
             let cur_edge = *edge;
             let cur_size = *size;
-            let edge_sig = cache
+            let edge_state = cache
                 .borrow_mut()
-                .enum_signal("__screen_drawer_edge__", cur_edge.index());
-            let edge_open = cache
-                .borrow_mut()
-                .open_signal("__screen_drawer_edge_open__");
+                .select_state("__screen_drawer_edge__", cur_edge.index());
             let edge_opts: Vec<SelectOption> = DrawerEdgeKind::ALL
                 .iter()
                 .copied()
@@ -1141,7 +1134,7 @@ pub(super) fn build_presentation_section(
                         .typography(body)
                         .color(tc.text_secondary)
                         .build(),
-                    select_items(&edge_opts, &edge_sig, &edge_open)
+                    select_items_with_state(&edge_opts, &edge_state)
                         .theme(theme)
                         .build()
                         .with_style(|s| s.width_percent(100.0)),
@@ -1239,12 +1232,9 @@ pub(super) fn build_presentation_section(
                 .map(|i| i + 1)
                 .unwrap_or(0),
         };
-        let under_sig = cache
+        let under_state = cache
             .borrow_mut()
-            .enum_signal("__screen_preview_underneath__", under_idx);
-        let under_open = cache
-            .borrow_mut()
-            .open_signal("__screen_preview_underneath_open__");
+            .select_state("__screen_preview_underneath__", under_idx);
 
         let mut under_opts = vec![select_option("Auto (Start screen)").on_select({
             let doc = doc.clone();
@@ -1274,7 +1264,7 @@ pub(super) fn build_presentation_section(
                     .typography(body)
                     .color(tc.text_secondary)
                     .build(),
-                select_items(&under_opts, &under_sig, &under_open)
+                select_items_with_state(&under_opts, &under_state)
                     .theme(theme)
                     .build()
                     .with_style(|s| s.width_percent(100.0)),
@@ -1291,17 +1281,10 @@ pub(super) fn build_presentation_section(
         .any(|n| n == &screen.name)
     {
         items.push(
-            label("No dismiss path: enable backdrop dismiss or wire a Dismiss Overlay event.")
-                .typography(small)
-                .color(tc.warning)
-                .build()
-                .with_style(|s| {
-                    s.width_percent(100.0)
-                        .padding_vh(Space::Px(6.0), Space::Px(8.0))
-                        .background(tc.warning.with_alpha(0.10))
-                        .border(1.0, tc.warning.with_alpha(0.4))
-                        .corner_radius(Radius::Px(6.0))
-                }),
+            alert("No dismiss path: enable backdrop dismiss or wire a Dismiss Overlay event.")
+                .variant(AlertVariant::Warning)
+                .compact()
+                .build(),
         );
     }
 

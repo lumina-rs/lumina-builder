@@ -12,7 +12,7 @@ use lumina::{
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{Rect, ViewTree};
 use lumina_ui::theme::Theme;
-use lumina_ui::widgets::{self, drop_zone};
+use lumina_ui::widgets::drop_zone;
 
 use crate::description::{
     KeyboardShortcut, MaterialDef, NodeStyle, Project, ResponsiveSizeClass, Widget, WidgetNode,
@@ -633,11 +633,7 @@ impl CanvasState {
                             s.clear();
                             s.insert(target_id.clone());
                         });
-                        toasts.show(
-                            widgets::toast(format!("Assigned icon \"{}\"", payload.icon_name))
-                                .variant(widgets::ToastVariant::Success),
-                            std::time::Duration::from_secs(2),
-                        );
+                        toasts.success(format!("Assigned icon \"{}\"", payload.icon_name));
                     }
                     EventResult::Consume
                 }

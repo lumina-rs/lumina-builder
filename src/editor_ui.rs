@@ -12,8 +12,8 @@ use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::overlay::{Modal, ModalBackdrop};
 use lumina_ui::theme::{StyledText, TextMetrics, TextTier, ThemeColors, ThemeContext};
 use lumina_ui::widgets::{
-    ColorSwatchState, NumberInputState, ToastHost, color_swatch, number_input, select, slider,
-    toggle,
+    ColorSwatchState, NumberInputState, SelectState, ToastHost, color_swatch, number_input,
+    select_with_state, slider, toggle,
 };
 
 use crate::validation::Bounds;
@@ -134,8 +134,7 @@ pub(crate) fn swatch_row(
 pub(crate) fn select_row(
     title: &str,
     options: &[&str],
-    selected: &Signal<Option<usize>>,
-    open: &Signal<bool>,
+    state: &SelectState,
     on_change: impl Fn(usize) + 'static,
 ) -> View {
     let theme = ThemeContext::current_theme();
@@ -146,7 +145,7 @@ pub(crate) fn select_row(
             .typography(caption)
             .color(tc.text_secondary)
             .build(),
-        select(options, selected, open)
+        select_with_state(options, state)
             .on_change(move |idx, _| on_change(idx))
             .build()
             .with_style(|s| s.width_percent(100.0)),

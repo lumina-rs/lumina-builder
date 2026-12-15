@@ -18,7 +18,8 @@ use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{
-    ButtonVariant, ControlSize, button, dialog_shell, menu, menu_item, scroll_view,
+    AlertVariant, ButtonVariant, ControlSize, alert, button, dialog_shell, menu, menu_item,
+    scroll_view,
 };
 use lumina_ui::{ActionBinding, ActionId, ActionRegistry, Radius, ScrollState};
 
@@ -428,7 +429,7 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
         .build();
 
     let body_view = if let Some(fb) = feedback {
-        let banner = build_feedback_banner(state, &fb, tc, small, &*theme);
+        let banner = build_feedback_banner(state, &fb, &*theme);
         vstack(vec![banner, body_scroll])
             .gap(Space::None)
             .build()
@@ -508,87 +509,59 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
 fn build_feedback_banner(
     state: &KeyboardDirectoryState,
     feedback: &CaptureFeedback,
-    tc: &ThemeColors,
-    small: TextMetrics,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> View {
-    match feedback {
+    let banner = match feedback {
         CaptureFeedback::Collision {
             proposed,
             colliding_name,
             ..
         } => {
-            let msg = label(format!(
-                "{} is already assigned to {colliding_name}. Reassign?",
-                proposed.display()
-            ))
-            .typography(small)
-            .color(tc.text)
-            .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
             let swap_btn = button("Swap")
                 .variant(ButtonVariant::Primary)
                 .size(ControlSize::Small)
                 .theme(theme)
-                .build()
                 .on_click({
                     let st = state.clone();
                     move || st.confirm_swap()
-                });
+                })
+                .build();
             let cancel_btn = button("Cancel")
                 .variant(ButtonVariant::Secondary)
                 .size(ControlSize::Small)
                 .theme(theme)
-                .build()
                 .on_click({
                     let st = state.clone();
                     move || st.cancel_capture()
-                });
-            hstack(vec![msg, swap_btn, cancel_btn])
-                .gap(Space::Sm)
-                .align(AlignItems::Center)
-                .build()
-                .with_style(|s| {
-                    s.width_percent(100.0)
-                        .flex_shrink(0.0)
-                        .padding_vh(Space::Px(8.0), Space::Px(24.0))
-                        .background(tc.warning.with_alpha(0.14))
-                        .border_bottom(1.0, tc.warning.with_alpha(0.5))
                 })
+                .build();
+            alert(format!(
+                "{} is already assigned to {colliding_name}. Reassign?",
+                proposed.display()
+            ))
+            .variant(AlertVariant::Warning)
+            .compact()
+            .trailing(hstack(vec![swap_btn, cancel_btn]).gap(Space::Xs).build())
+            .build()
         }
-        CaptureFeedback::Error { message, .. } => hstack(vec![
-            label(message)
-                .typography(small)
-                .color(tc.error)
-                .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-        ])
-        .align(AlignItems::Center)
-        .build()
-        .with_style(|s| {
-            s.width_percent(100.0)
+        CaptureFeedback::Error { message, .. } => alert(message)
+            .variant(AlertVariant::Error)
+            .compact()
+            .build(),
+        CaptureFeedback::Notice { message } => alert(message)
+            .variant(AlertVariant::Warning)
+            .compact()
+            .build(),
+    };
+
+    View::new()
+        .style(
+            Style::new()
+                .width_percent(100.0)
                 .flex_shrink(0.0)
-                .padding_vh(Space::Px(8.0), Space::Px(24.0))
-                .background(tc.error.with_alpha(0.12))
-                .border_bottom(1.0, tc.error.with_alpha(0.45))
-        }),
-        CaptureFeedback::Notice { message } => hstack(vec![
-            label(message)
-                .typography(small)
-                .color(tc.warning)
-                .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-        ])
-        .align(AlignItems::Center)
-        .build()
-        .with_style(|s| {
-            s.width_percent(100.0)
-                .flex_shrink(0.0)
-                .padding_vh(Space::Px(8.0), Space::Px(24.0))
-                .background(tc.warning.with_alpha(0.10))
-                .border_bottom(1.0, tc.warning.with_alpha(0.35))
-        }),
-    }
+                .padding_edges(Space::Sm, Space::Px(24.0), Space::None, Space::Px(24.0)),
+        )
+        .child(banner)
 }
 
 // =============================================================================

@@ -22,7 +22,8 @@ use lumina_ui::theme::{
 };
 use lumina_ui::widgets::{
     self, ButtonVariant, ColorSwatchState, ControlSize, NumberInputState, ScrollAxis, SelectOption,
-    TextFieldState, panel, scroll_view, select_items, select_option, text_input,
+    SelectState, TextFieldState, panel, scroll_view, select_items_with_state, select_option,
+    text_input,
 };
 
 use super::snippet::{format_srgba_hex, parse_hex_srgba};
@@ -41,7 +42,7 @@ pub(super) struct LiveEditorCache {
     numbers: HashMap<String, NumberInputState>,
     texts: HashMap<String, TextFieldState>,
     text_synced: HashMap<String, String>,
-    enums: HashMap<String, Signal<Option<usize>>>,
+    selects: HashMap<String, SelectState>,
     bools: HashMap<String, Signal<bool>>,
     swatches: HashMap<String, ColorSwatchState>,
 }
@@ -59,7 +60,7 @@ impl LiveEditorCache {
         self.numbers.clear();
         self.texts.clear();
         self.text_synced.clear();
-        self.enums.clear();
+        self.selects.clear();
         self.bools.clear();
         self.swatches.clear();
     }
@@ -69,11 +70,8 @@ impl LiveEditorCache {
             .numbers
             .entry(key.to_string())
             .or_insert_with(|| NumberInputState::new(value));
-        if !state.is_editing()
-            && !state.is_scrubbing()
-            && (state.get_untracked() - value).abs() > 1e-4
-        {
-            state.set(value);
+        if !state.is_editing() && !state.is_scrubbing() {
+            state.sync(value);
         }
         state.clone()
     }
@@ -92,26 +90,18 @@ impl LiveEditorCache {
             .is_none_or(|prev| prev.as_str() != value);
         if changed_externally {
             self.text_synced.insert(key.to_string(), value.to_string());
-            if state.get_untracked() != value {
-                state.set(value);
-            }
+            state.sync(value);
         }
         state.clone()
     }
 
-    fn enum_signal(&mut self, key: &str, value: usize) -> Signal<Option<usize>> {
-        let sig = self
-            .enums
+    fn select_state(&mut self, key: &str, value: usize) -> SelectState {
+        let state = self
+            .selects
             .entry(key.to_string())
-            .or_insert_with(|| Signal::new(Some(value)));
-        if sig.get_untracked() != Some(value) {
-            sig.set(Some(value));
-        }
-        sig.clone()
-    }
-
-    fn open_signal(&mut self, key: &str) -> Signal<bool> {
-        self.persistent_bool(key, false)
+            .or_insert_with(|| SelectState::new(Some(value)));
+        state.sync(Some(value));
+        state.clone()
     }
 
     fn persistent_bool(&mut self, key: &str, initial: bool) -> Signal<bool> {
@@ -1458,11 +1448,10 @@ fn dimension_editor(
         Dimension::Percent(v) => (2, v),
     };
 
-    let (mode_sig, open_sig, val_num) = {
+    let (mode_state, val_num) = {
         let mut cache = state.editor_cache.borrow_mut();
         (
-            cache.enum_signal(&format!("__dim_mode_{label_text}__"), mode_idx),
-            cache.open_signal(&format!("__dim_open_{label_text}__")),
+            cache.select_state(&format!("__dim_mode_{label_text}__"), mode_idx),
             cache.number_state(&format!("__dim_val_{label_text}__"), num_val),
         )
     };
@@ -1507,7 +1496,7 @@ fn dimension_editor(
         }),
     ];
 
-    let mode_select = select_items(&options, &mode_sig, &open_sig)
+    let mode_select = select_items_with_state(&options, &mode_state)
         .size(ControlSize::Small)
         .theme(theme)
         .build()
@@ -1522,9 +1511,9 @@ fn dimension_editor(
             .on_change({
                 let state = state.clone();
                 let id = style.id;
-                let mode_sig = mode_sig.clone();
+                let mode_state = mode_state.clone();
                 move |val: f32| {
-                    let dim = match mode_sig.get_untracked().unwrap_or(0) {
+                    let dim = match mode_state.get_untracked().unwrap_or(0) {
                         1 => Dimension::Px(val.max(0.0)),
                         2 => Dimension::Percent(val.max(0.0)),
                         _ => return,
@@ -1561,13 +1550,10 @@ fn enum_editor(
     caption: TextMetrics,
 ) -> View {
     let is_overridden = style.overridden_fields.contains(&field);
-    let (sel_sig, open_sig) = {
-        let mut cache = state.editor_cache.borrow_mut();
-        (
-            cache.enum_signal(&format!("__enum_sel_{label_text}__"), selected_idx),
-            cache.open_signal(&format!("__enum_open_{label_text}__")),
-        )
-    };
+    let sel_state = state
+        .editor_cache
+        .borrow_mut()
+        .select_state(&format!("__enum_sel_{label_text}__"), selected_idx);
 
     let header = field_header(
         state,
@@ -1590,7 +1576,7 @@ fn enum_editor(
         })
         .collect();
 
-    let sel = select_items(&options, &sel_sig, &open_sig)
+    let sel = select_items_with_state(&options, &sel_state)
         .size(ControlSize::Small)
         .theme(theme)
         .build()

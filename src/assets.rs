@@ -1936,11 +1936,12 @@ pub fn render_image_view_with_tokens(
             } else {
                 "Missing image".to_string()
             };
+            let tint = lumina_ui::theme::tinted_surface(tc.error, tc.surface, 0.08, 0.6);
             View::new()
                 .style(
                     apply_sizing(Style::new())
-                        .background(tc.error.with_alpha(0.08))
-                        .border(1.0, tc.error.with_alpha(0.6))
+                        .background(tint.background)
+                        .border(1.0, tint.border)
                         .corner_radius(radius)
                         .column()
                         .justify(JustifyContent::Center)
@@ -1952,11 +1953,11 @@ pub fn render_image_view_with_tokens(
                 .children(vec![
                     icon(IconSource::Svg(ui_icons::WARNING_SVG))
                         .size(18.0)
-                        .color(tc.error)
+                        .color(tint.ink)
                         .build(),
                     label(format!("Missing: {caption}"))
                         .typography(theme.text_style(TextTier::Caption))
-                        .color(tc.error)
+                        .color(tint.ink)
                         .build(),
                 ])
         }

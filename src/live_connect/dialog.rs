@@ -1,10 +1,11 @@
 //! Connect / Disconnect modal dialog for Live Connect.
 
-use lumina::{AlignItems, Color, FontWeight, Overflow, Style, View};
-use lumina_ui::Radius;
-use lumina_ui::layout::{hstack, label, vstack};
-use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier, ThemeContext};
-use lumina_ui::widgets::{self, ButtonVariant, ControlSize, dialog_shell, text_input};
+use lumina::{FontWeight, Overflow, View};
+use lumina_ui::layout::{label, vstack};
+use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
+use lumina_ui::widgets::{
+    self, AlertVariant, ButtonVariant, ControlSize, alert, dialog_shell, text_input,
+};
 
 use super::{ConnectionStatus, LiveConnectState};
 
@@ -79,20 +80,22 @@ pub(super) fn build_connect_dialog_content(state: &LiveConnectState) -> View {
 
     match &status {
         ConnectionStatus::Connected { address } => {
-            body_items.push(build_status_banner(
-                "Connected",
-                &format!("Streaming live snapshots from {address}."),
-                tc.success,
-                caption,
-            ));
+            body_items.push(
+                alert("Connected")
+                    .variant(AlertVariant::Success)
+                    .detail(format!("Streaming live snapshots from {address}."))
+                    .build()
+                    .no_shrink(),
+            );
         }
         ConnectionStatus::Connecting { address } => {
-            body_items.push(build_status_banner(
-                "Connecting\u{2026}",
-                &format!("Opening WebSocket connection to {address}."),
-                tc.primary,
-                caption,
-            ));
+            body_items.push(
+                alert("Connecting\u{2026}")
+                    .variant(AlertVariant::Info)
+                    .detail(format!("Opening WebSocket connection to {address}."))
+                    .build()
+                    .no_shrink(),
+            );
         }
         ConnectionStatus::Error { address, message } => {
             let detail = if address.is_empty() {
@@ -100,12 +103,13 @@ pub(super) fn build_connect_dialog_content(state: &LiveConnectState) -> View {
             } else {
                 format!("{message} ({address})")
             };
-            body_items.push(build_status_banner(
-                "Connection failed",
-                &detail,
-                tc.error,
-                caption,
-            ));
+            body_items.push(
+                alert("Connection failed")
+                    .variant(AlertVariant::Error)
+                    .detail(detail)
+                    .build()
+                    .no_shrink(),
+            );
         }
         ConnectionStatus::Disconnected => {}
     }
@@ -159,41 +163,4 @@ pub(super) fn build_connect_dialog_content(state: &LiveConnectState) -> View {
     }
 
     shell.build()
-}
-
-fn build_status_banner(title: &str, detail: &str, accent: Color, caption: TextMetrics) -> View {
-    let dot = View::new().style(
-        Style::new()
-            .width(8.0)
-            .height(8.0)
-            .corner_radius(Radius::Full)
-            .background(accent)
-            .flex_shrink(0.0),
-    );
-    let title_view = label(title)
-        .typography(caption)
-        .color(accent)
-        .weight(FontWeight::SemiBold)
-        .build();
-    let header = hstack([dot, title_view])
-        .gap(Space::Xs)
-        .align(AlignItems::Center)
-        .build();
-    let detail_view = label(detail)
-        .typography(caption)
-        .color(accent)
-        .build()
-        .with_style(|s| s.width_percent(100.0));
-
-    vstack([header, detail_view])
-        .gap(Space::Xs)
-        .build()
-        .with_style(move |s| {
-            s.width_percent(100.0)
-                .padding(Space::Sm)
-                .background(accent.with_alpha(0.10))
-                .border(1.0, accent.with_alpha(0.35))
-                .corner_radius(Radius::Px(6.0))
-                .flex_shrink(0.0)
-        })
 }

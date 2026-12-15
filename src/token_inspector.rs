@@ -13,7 +13,6 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::time::Duration;
 
 use lumina::{
     AlignItems, Color, CursorStyle, EventResult, FontWeight, Overflow, Role, Signal, Style,
@@ -23,8 +22,8 @@ use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     ButtonVariant, ColorSwatchState, ControlSize, NumberInputState, TextFieldState, ToastHost,
-    ToastVariant, TreeNode, button, collapsible, color_swatch, icon_button, number_input,
-    scroll_view, segmented_control_controlled, text_input, toast, tree_view, with_control_size,
+    TreeNode, button, collapsible, color_swatch, icon_button, number_input, scroll_view,
+    segmented_control_controlled, text_input, tree_view, with_control_size,
 };
 use lumina_ui::{
     Alignment as OverlayAlignment, Radius, ScrollController, ThemeColorRole, Tooltip, best_ink,
@@ -214,12 +213,12 @@ impl TokenInspectorState {
             }
             TokenCategory::Spacing => {
                 if let Some(px) = resolved.resolve_spacing(&tok.name) {
-                    self.edit_scalar.set(px);
+                    self.edit_scalar.sync(px);
                 }
             }
             TokenCategory::Radii => {
                 if let Some(px) = resolved.resolve_radius(&tok.name) {
-                    self.edit_scalar.set(px);
+                    self.edit_scalar.sync(px);
                 }
             }
             TokenCategory::Typography => {
@@ -227,19 +226,20 @@ impl TokenInspectorState {
                     .iter()
                     .find(|&&t| typography_token_name(t) == tok.name)
                 {
-                    self.edit_scalar.set(resolved.resolve_typography(tier).size);
+                    self.edit_scalar
+                        .sync(resolved.resolve_typography(tier).size);
                 }
             }
             TokenCategory::Shadows => {
                 if let Some(lvl) = ShadowToken::parse(&tok.name) {
                     let preset = resolved.resolve_shadow(lvl);
-                    self.edit_shadow_blur.set(preset.softness);
-                    self.edit_shadow_y.set(preset.offset[1]);
+                    self.edit_shadow_blur.sync(preset.softness);
+                    self.edit_shadow_y.sync(preset.offset[1]);
                 }
             }
             TokenCategory::Opacity => {
                 if let Some(o) = resolved.resolve_opacity(&tok.name) {
-                    self.edit_scalar.set(o);
+                    self.edit_scalar.sync(o);
                 }
             }
             TokenCategory::Materials => {}
@@ -265,15 +265,11 @@ impl TokenInspectorState {
         if ok {
             self.sync_store_after_edit();
             let summary = *summary_slot.borrow();
-            let variant = if summary.affected_count > 0 {
-                ToastVariant::Success
+            if summary.affected_count > 0 {
+                self.toasts.success(op.toast_message(summary));
             } else {
-                ToastVariant::Info
-            };
-            self.toasts.show(
-                toast(op.toast_message(summary)).variant(variant),
-                Duration::from_secs(3),
-            );
+                self.toasts.info(op.toast_message(summary));
+            }
         }
     }
 
@@ -329,16 +325,10 @@ impl TokenInspectorState {
                     set.insert(tok.category.tree_node_id());
                 });
                 self.select_token(Some(tok.clone()));
-                self.toasts.show(
-                    toast(format!("Added token \"{}\"", tok.name)).variant(ToastVariant::Success),
-                    Duration::from_secs(2),
-                );
+                self.toasts.success(format!("Added token \"{}\"", tok.name));
             } else {
-                self.toasts.show(
-                    toast("Token name is invalid or reserved by a built-in scale")
-                        .variant(ToastVariant::Warning),
-                    Duration::from_secs(3),
-                );
+                self.toasts
+                    .warning("Token name is invalid or reserved by a built-in scale");
             }
         }
     }
@@ -346,11 +336,8 @@ impl TokenInspectorState {
     fn apply_selected_token_to_selection(&self, tok: &TokenRef, target: &'static str) {
         let sel = self.selection.get_untracked();
         if sel.is_empty() {
-            self.toasts.show(
-                toast("Select a widget on the canvas to bind this token")
-                    .variant(ToastVariant::Info),
-                Duration::from_secs(2),
-            );
+            self.toasts
+                .info("Select a widget on the canvas to bind this token");
             return;
         }
         let screen_idx = self.active_screen.get_untracked();
@@ -429,14 +416,10 @@ impl TokenInspectorState {
         if ok {
             let n = *applied_count.borrow();
             if n > 0 {
-                self.toasts.show(
-                    toast(format!(
-                        "Bound \"{tok_display_name}\" to {n} widget{}",
-                        if n == 1 { "" } else { "s" }
-                    ))
-                    .variant(ToastVariant::Success),
-                    Duration::from_secs(2),
-                );
+                self.toasts.success(format!(
+                    "Bound \"{tok_display_name}\" to {n} widget{}",
+                    if n == 1 { "" } else { "s" }
+                ));
             }
         }
     }

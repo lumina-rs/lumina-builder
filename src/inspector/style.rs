@@ -9,7 +9,7 @@ use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{
     self, ButtonVariant as UiButtonVariant, SelectOption, disclosure_group_controlled,
-    select_items, select_option,
+    select_items_with_state, select_option,
 };
 
 use crate::description::{
@@ -151,8 +151,7 @@ pub(super) fn dimension_editor(
         Some(Dimension::Percent(v)) => (3, *v),
     };
 
-    let mode_sig = ctx.enum_signal(&format!("__dim_mode_{label_text}__"), mode_idx);
-    let open_sig = ctx.open_signal(&format!("__dim_open_{label_text}__"));
+    let mode_state = ctx.select_state(&format!("__dim_mode_{label_text}__"), mode_idx);
     let val_num = ctx.number_state(&format!("__dim_val_{label_text}__"), num_val);
     let val_sig = val_num.signal();
 
@@ -203,7 +202,7 @@ pub(super) fn dimension_editor(
 
     let has_numeric_value = matches!(mode_idx, 2 | 3);
 
-    let mode_select = select_items(&options, &mode_sig, &open_sig)
+    let mode_select = select_items_with_state(&options, &mode_state)
         .theme(ctx.theme)
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
@@ -214,9 +213,9 @@ pub(super) fn dimension_editor(
             .step(1.0)
             .on_change({
                 let handle = ctx.handle();
-                let mode_sig = mode_sig.clone();
+                let mode_state = mode_state.clone();
                 move |val: f32| {
-                    let mode = mode_sig.get_untracked().unwrap_or(0);
+                    let mode = mode_state.get_untracked().unwrap_or(0);
                     let dim = match mode {
                         2 => Some(Dimension::Px(val)),
                         3 => Some(Dimension::Percent(val)),
@@ -258,9 +257,8 @@ fn token_select_row(
         options.push(select_option(display.as_str()).on_select(move || cb(Some(name.clone()))));
     }
 
-    let sig = ctx.enum_signal(&format!("__tok_sel_{cache_key}__"), selected_idx);
-    let open = ctx.open_signal(&format!("__tok_open_{cache_key}__"));
-    select_items(&options, &sig, &open)
+    let sel_state = ctx.select_state(&format!("__tok_sel_{cache_key}__"), selected_idx);
+    select_items_with_state(&options, &sel_state)
         .theme(ctx.theme)
         .build()
         .with_style(|s| s.width_percent(100.0))
@@ -948,15 +946,14 @@ pub(super) fn style_select_editor(
     let small = ctx.theme.text_style(TextTier::Caption);
     let tc = ctx.theme.colors();
 
-    let sig = ctx.enum_signal(&format!("__style_{label_text}__"), current);
-    let open = ctx.open_signal(&format!("__style_{label_text}_open__"));
+    let sel_state = ctx.select_state(&format!("__style_{label_text}__"), current);
 
     let lbl = label(label_text)
         .typography(small)
         .color(tc.text_secondary)
         .build();
 
-    let sel = select_items(&options, &sig, &open)
+    let sel = select_items_with_state(&options, &sel_state)
         .theme(ctx.theme)
         .build()
         .with_style(|s| s.width_percent(100.0));
@@ -1192,10 +1189,9 @@ pub(super) fn material_picker_row(
         options.push(select_option("Custom (Inline)"));
     }
 
-    let sel_sig = ctx.enum_signal("__style_material__", selected_idx);
-    let open_sig = ctx.open_signal("__style_material_open__");
+    let sel_state = ctx.select_state("__style_material__", selected_idx);
 
-    let picker = select_items(&options, &sel_sig, &open_sig)
+    let picker = select_items_with_state(&options, &sel_state)
         .build()
         .with_style(|s| s.width_percent(100.0));
 

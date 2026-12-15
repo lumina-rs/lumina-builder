@@ -2,8 +2,6 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{FileDialog, FileDialogConfig};
-#[cfg(not(target_arch = "wasm32"))]
-use lumina_ui::widgets;
 
 use crate::description::Project;
 #[cfg(not(target_arch = "wasm32"))]
@@ -85,18 +83,14 @@ impl Workspace {
                 p.custom_theme = Some(custom);
                 p.app_theme = AppTheme::Custom;
             });
-            self.app_theme_idx.set(Some(AppTheme::Custom.index()));
-            self.toasts.show(
-                widgets::toast(format!("Loaded app theme \"{name}\""))
-                    .variant(widgets::ToastVariant::Success),
-                std::time::Duration::from_secs(3),
-            );
+            self.app_theme.set(Some(AppTheme::Custom.index()));
+            self.toasts.success(format!("Loaded app theme \"{name}\""));
         } else {
             self.project.update(|p| {
                 p.custom_theme = Some(custom);
                 p.app_theme = AppTheme::Custom;
             });
-            self.app_theme_idx.set(Some(AppTheme::Custom.index()));
+            self.app_theme.set(Some(AppTheme::Custom.index()));
             self.show_info_toast(&format!("Reloaded app theme \"{name}\""));
         }
     }
@@ -140,11 +134,8 @@ impl Workspace {
         match serialized {
             Ok(text) => match std::fs::write(&path, text) {
                 Ok(()) => {
-                    self.toasts.show(
-                        widgets::toast(format!("Exported theme to {}", path.display()))
-                            .variant(widgets::ToastVariant::Success),
-                        std::time::Duration::from_secs(3),
-                    );
+                    self.toasts
+                        .success(format!("Exported theme to {}", path.display()));
                 }
                 Err(e) => self.show_error_toast(&format!("Failed to write theme: {e}")),
             },
@@ -163,7 +154,7 @@ impl Workspace {
         // Sync the app theme picker to whatever the new project specifies.
         let theme_idx = new_project.app_theme.index();
         self.project.set(new_project);
-        self.app_theme_idx.set(Some(theme_idx));
+        self.app_theme.set(Some(theme_idx));
         self.active_screen.set(0);
         self.canvas.selection.update(|s| s.clear());
         self.canvas.zoom_to_fit();

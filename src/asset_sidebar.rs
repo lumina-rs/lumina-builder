@@ -17,9 +17,8 @@ use lumina_ui::layout::{divider, hstack, label, vstack};
 use lumina_ui::overlay::Modal;
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    ButtonVariant, ControlSize, TextFieldState, ToastHost, ToastVariant, TreeNode, button,
-    dialog_shell, draggable, icon, panel, scroll_view, text_input, toast, tree_view,
-    with_control_size,
+    AlertVariant, ButtonVariant, ControlSize, TextFieldState, ToastHost, TreeNode, alert, button,
+    dialog_shell, draggable, icon, panel, scroll_view, text_input, tree_view, with_control_size,
 };
 use lumina_ui::{Radius, ScrollController};
 
@@ -185,14 +184,10 @@ impl AssetSidebarState {
             self.assets_revision.update(|r| *r = r.wrapping_add(1));
             self.relink_visible.set(false);
             let n = *updated_count.borrow();
-            self.toasts.show(
-                toast(format!(
-                    "Re-linked {n} widget{} to \"{new_src}\"",
-                    if n == 1 { "" } else { "s" }
-                ))
-                .variant(ToastVariant::Success),
-                std::time::Duration::from_secs(3),
-            );
+            self.toasts.success(format!(
+                "Re-linked {n} widget{} to \"{new_src}\"",
+                if n == 1 { "" } else { "s" }
+            ));
             true
         } else {
             false
@@ -279,40 +274,22 @@ impl AssetSidebarState {
         if broken_images > 0 {
             let first_broken = report.broken_images().into_iter().next().cloned();
             let st_relink = self.clone();
-            let banner = hstack(vec![
-                icon(lumina_ui::WidgetIcons::builtin().warning)
-                    .size(14.0)
-                    .color(tc.error)
-                    .build()
-                    .with_style(|s| s.flex_shrink(0.0)),
-                label(format!(
-                    "{broken_images} broken image{}",
-                    if broken_images == 1 { "" } else { "s" }
-                ))
-                .typography(caption)
-                .color(tc.error)
-                .truncate()
-                .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-                button("Re-link\u{2026}")
-                    .variant(ButtonVariant::Secondary)
-                    .build()
-                    .on_click(move || {
-                        if let Some(ref entry) = first_broken {
-                            st_relink.open_relink(entry.source.clone(), entry.usages.len());
-                        }
-                    }),
-            ])
-            .gap(Space::Xs)
-            .align(AlignItems::Center)
-            .build()
-            .with_style(|s| {
-                s.width_percent(100.0)
-                    .padding_vh(Space::Px(5.0), Space::Px(8.0))
-                    .background(tc.error.with_alpha(0.1))
-                    .border(1.0, tc.error.with_alpha(0.35))
-                    .corner_radius(Radius::Sm)
-            });
+            let relink_btn = button("Re-link\u{2026}")
+                .variant(ButtonVariant::Secondary)
+                .on_click(move || {
+                    if let Some(ref entry) = first_broken {
+                        st_relink.open_relink(entry.source.clone(), entry.usages.len());
+                    }
+                })
+                .build();
+            let banner = alert(format!(
+                "{broken_images} broken image{}",
+                if broken_images == 1 { "" } else { "s" }
+            ))
+            .variant(AlertVariant::Error)
+            .compact()
+            .trailing(relink_btn)
+            .build();
             header_children.push(banner);
         }
 
@@ -747,10 +724,7 @@ impl AssetSidebarState {
                                     st_browse.assets_revision.update(|r| *r = r.wrapping_add(1));
                                 }
                                 Err(err) => {
-                                    st_browse.toasts.show(
-                                        toast(err).variant(ToastVariant::Error),
-                                        std::time::Duration::from_secs(4),
-                                    );
+                                    st_browse.toasts.error(err);
                                 }
                             }
                         }

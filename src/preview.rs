@@ -379,11 +379,8 @@ impl PreviewState {
     pub fn present_overlay(&self, target_name: &str, override_pres: Option<&ScreenPresentation>) {
         let proj = self.project.get_untracked();
         let Some(target_idx) = proj.screens.iter().position(|s| s.name == target_name) else {
-            self.toasts.show(
-                widgets::toast(format!("Missing overlay screen: {target_name}"))
-                    .variant(widgets::ToastVariant::Warning),
-                std::time::Duration::from_secs(3),
-            );
+            self.toasts
+                .warning(format!("Missing overlay screen: {target_name}"));
             return;
         };
         let screen = &proj.screens[target_idx];
@@ -918,11 +915,8 @@ impl PreviewState {
     ) {
         let proj = self.project.get_untracked();
         let Some(target_idx) = proj.screens.iter().position(|s| s.name == target_name) else {
-            self.toasts.show(
-                widgets::toast(format!("Missing target screen: {target_name}"))
-                    .variant(widgets::ToastVariant::Warning),
-                std::time::Duration::from_secs(3),
-            );
+            self.toasts
+                .warning(format!("Missing target screen: {target_name}"));
             return;
         };
         let effective_transition = if self.simulation.get_untracked().reduced_motion {
@@ -1102,20 +1096,12 @@ impl PreviewState {
                             move || {
                                 let (ok, errors) = st.validate_current_screen();
                                 if ok {
-                                    st.toasts.show(
-                                        widgets::toast("All fields are valid")
-                                            .variant(widgets::ToastVariant::Success),
-                                        std::time::Duration::from_secs(3),
-                                    );
+                                    st.toasts.success("All fields are valid");
                                 } else {
-                                    st.toasts.show(
-                                        widgets::toast(format!(
-                                            "{errors} validation error{} found",
-                                            if errors == 1 { "" } else { "s" }
-                                        ))
-                                        .variant(widgets::ToastVariant::Error),
-                                        std::time::Duration::from_secs(3),
-                                    );
+                                    st.toasts.error(format!(
+                                        "{errors} validation error{} found",
+                                        if errors == 1 { "" } else { "s" }
+                                    ));
                                 }
                             }
                         }),
@@ -1348,12 +1334,8 @@ impl PreviewState {
                             .pointer_events(true),
                     )
                     .on_pointer_down(move |_| {
-                        st_shield.toasts.show(
-                            widgets::toast(
-                                "Screen Reader mode is keyboard-only \u{2014} use Tab, Shift+Tab, Enter, or Esc",
-                            )
-                            .variant(widgets::ToastVariant::Info),
-                            std::time::Duration::from_secs(3),
+                        st_shield.toasts.info(
+                            "Screen Reader mode is keyboard-only \u{2014} use Tab, Shift+Tab, Enter, or Esc",
                         );
                         EventResult::Consume
                     }),
@@ -2412,10 +2394,7 @@ impl PreviewState {
                 Some(args) if !args.is_empty() => format!("Event fired: {event_name}({args})"),
                 _ => format!("Event fired: {event_name}"),
             };
-            self.toasts.show(
-                widgets::toast(msg).variant(widgets::ToastVariant::Info),
-                std::time::Duration::from_secs(3),
-            );
+            self.toasts.info(msg);
         }
     }
 
@@ -2955,14 +2934,10 @@ impl PreviewState {
                             if ok {
                                 cb();
                             } else {
-                                st.toasts.show(
-                                    widgets::toast(format!(
-                                        "Fix {errors} validation error{} before submitting",
-                                        if errors == 1 { "" } else { "s" }
-                                    ))
-                                    .variant(widgets::ToastVariant::Error),
-                                    std::time::Duration::from_secs(3),
-                                );
+                                st.toasts.error(format!(
+                                    "Fix {errors} validation error{} before submitting",
+                                    if errors == 1 { "" } else { "s" }
+                                ));
                             }
                         })
                     } else {

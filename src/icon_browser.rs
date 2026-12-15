@@ -21,8 +21,8 @@ use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{ButtonVariant, button};
 use lumina_ui::widgets::{ControlSize, with_control_size};
 use lumina_ui::widgets::{
-    ListItem, ListState, TextFieldState, ToastHost, ToastVariant, draggable, icon_button,
-    list_view, panel, select, text_input, toast,
+    ListItem, ListState, SelectState, TextFieldState, ToastHost, draggable, icon_button, list_view,
+    panel, select_with_state, text_input,
 };
 
 use crate::assets::{
@@ -47,8 +47,7 @@ pub struct IconBrowserState {
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     project_file: Rc<RefCell<ProjectFile>>,
     search: TextFieldState,
-    set_index: Signal<Option<usize>>,
-    set_open: Signal<bool>,
+    set_select: SelectState,
     pub(crate) list_state: ListState,
 }
 
@@ -74,8 +73,7 @@ impl IconBrowserState {
             assets_revision,
             project_file,
             search: TextFieldState::new(""),
-            set_index: Signal::new(Some(0)),
-            set_open: Signal::new(false),
+            set_select: SelectState::new(Some(0)),
             list_state: ListState::new(),
         }
     }
@@ -119,10 +117,7 @@ impl IconBrowserState {
                     assign_icon_to_widget(&mut node.widget, &icon_clone);
                 }
             }) {
-                self.toasts.show(
-                    toast(format!("Assigned icon \"{icon_ref}\"")).variant(ToastVariant::Success),
-                    std::time::Duration::from_secs(2),
-                );
+                self.toasts.success(format!("Assigned icon \"{icon_ref}\""));
             }
             return;
         }
@@ -188,10 +183,8 @@ impl IconBrowserState {
                 .icons
                 .reload_user_dirs(&proj.icon_dirs, dir.as_deref());
             self.assets_revision.update(|r| *r = r.wrapping_add(1));
-            self.toasts.show(
-                toast(format!("Added icon folder \"{stored}\"")).variant(ToastVariant::Success),
-                std::time::Duration::from_secs(3),
-            );
+            self.toasts
+                .success(format!("Added icon folder \"{stored}\""));
         }
     }
 
@@ -207,12 +200,10 @@ impl IconBrowserState {
                 .borrow_mut()
                 .icons
                 .reload_user_dirs(&proj.icon_dirs, dir.as_deref());
-            self.set_index.set(Some(0));
+            self.set_select.set(Some(0));
             self.assets_revision.update(|r| *r = r.wrapping_add(1));
-            self.toasts.show(
-                toast(format!("Removed icon folder \"{removed_label}\"")),
-                std::time::Duration::from_secs(2),
-            );
+            self.toasts
+                .info(format!("Removed icon folder \"{removed_label}\""));
         }
     }
 
@@ -240,7 +231,7 @@ impl IconBrowserState {
         let option_labels: Vec<String> = set_options.iter().map(|(_, lbl)| lbl.clone()).collect();
         let option_refs: Vec<&str> = option_labels.iter().map(String::as_str).collect();
         let active_idx = self
-            .set_index
+            .set_select
             .get()
             .filter(|&i| i < set_options.len())
             .unwrap_or(0);
@@ -250,7 +241,7 @@ impl IconBrowserState {
             .unwrap_or("all");
 
         // ── Set filter dropdown + Folder button on one compact row ──────
-        let set_picker = select(&option_refs, &self.set_index, &self.set_open)
+        let set_picker = select_with_state(&option_refs, &self.set_select)
             .build()
             .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 

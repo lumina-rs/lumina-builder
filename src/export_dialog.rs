@@ -20,8 +20,12 @@ use lumina::{
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{FileDialog, FileDialogConfig};
 use lumina_ui::layout::{hstack, label, vstack};
-use lumina_ui::theme::{Space, StyledText, TextTier, ThemeColors, ThemeContext};
-use lumina_ui::widgets::{self, ButtonVariant, TextFieldState, dialog_shell, scroll_view};
+#[cfg(not(target_arch = "wasm32"))]
+use lumina_ui::theme::ThemeColors;
+use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
+use lumina_ui::widgets::{
+    self, AlertVariant, ButtonVariant, TextFieldState, alert, dialog_shell, scroll_view,
+};
 use lumina_ui::{Radius, ScrollState};
 
 use crate::description::Project;
@@ -188,7 +192,6 @@ fn build_dialog(
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
     let density = theme.density().scale;
-    let body = theme.text_style(TextTier::Body);
     let small = theme.text_style(TextTier::Caption);
 
     let generation = generate_with_assets(
@@ -320,27 +323,13 @@ fn build_dialog(
 
     match &generation {
         Err(err) => {
-            let err_title = label("Cannot export this project yet")
-                .typography(body)
-                .color(tc.error)
-                .weight(FontWeight::SemiBold)
-                .build();
-            let err_msg = label(err.to_string())
-                .typography(small)
-                .color(tc.text)
-                .build();
             body_items.push(
-                vstack(vec![err_title, err_msg])
-                    .gap(Space::Xs)
+                alert("Cannot export this project yet")
+                    .variant(AlertVariant::Error)
+                    .detail(err.to_string())
                     .build()
-                    .with_style(|s| {
-                        s.width_percent(100.0)
-                            .padding(Space::Px(12.0))
-                            .background(tc.error.with_alpha(0.10))
-                            .border(1.0, tc.error.with_alpha(0.45))
-                            .corner_radius(Radius::Px(6.0))
-                    })
-                    .key("export-error-banner"),
+                    .key("export-error-banner")
+                    .no_shrink(),
             );
         }
         Ok(generated) => {
@@ -369,8 +358,6 @@ fn build_dialog(
                 &lint_report,
                 &state.visible,
                 Rc::clone(&on_open_lint),
-                tc,
-                small,
             ));
 
             // File plan pills + preflight re-export diff (desktop)
@@ -515,18 +502,11 @@ fn build_dialog(
                 // Show either the post-export report banner or preflight diff
                 if let Some(io_err) = state.last_io_error.get() {
                     body_items.push(
-                        label(format!("Export failed: {io_err}"))
-                            .typography(small)
-                            .color(tc.error)
+                        alert(format!("Export failed: {io_err}"))
+                            .variant(AlertVariant::Error)
+                            .compact()
                             .build()
-                            .with_style(|s| {
-                                s.width_percent(100.0)
-                                    .padding_vh(Space::Px(8.0), Space::Px(10.0))
-                                    .background(tc.error.with_alpha(0.10))
-                                    .border(1.0, tc.error.with_alpha(0.45))
-                                    .corner_radius(Radius::Px(6.0))
-                                    .flex_shrink(0.0)
-                            }),
+                            .no_shrink(),
                     );
                 } else if let Some(report) = state.last_report.get() {
                     body_items.push(build_report_banner(
@@ -707,8 +687,6 @@ fn build_lint_gate_card(
     report: &crate::design_lint::LintReport,
     modal_visible: &Signal<bool>,
     on_open_lint: Rc<dyn Fn(bool)>,
-    tc: &ThemeColors,
-    small: lumina_ui::theme::TextMetrics,
 ) -> View {
     let errors = report.error_count();
     let warnings = report.warning_count();
@@ -716,32 +694,19 @@ fn build_lint_gate_card(
     let suppressed = report.suppressed_count();
 
     if errors == 0 && warnings == 0 {
-        let mut msg = format!("\u{2713} {}", report.summary_line());
+        let mut msg = report.summary_line();
         if infos > 0 && !msg.contains("hint") {
             msg.push_str(&format!(" ({infos} hints)"));
         }
-        return View::new()
+        return alert(msg)
+            .variant(AlertVariant::Success)
+            .compact()
+            .build()
             .key("export-lint-gate")
-            .style(
-                Style::new()
-                    .width_percent(100.0)
-                    .padding_vh(Space::Px(6.0), Space::Px(10.0))
-                    .background(tc.success.with_alpha(0.08))
-                    .border(1.0, tc.success.with_alpha(0.35))
-                    .corner_radius(Radius::Px(6.0))
-                    .flex_shrink(0.0),
-            )
-            .child(
-                label(&msg)
-                    .typography(small)
-                    .color(tc.success)
-                    .weight(FontWeight::Medium)
-                    .build(),
-            );
+            .no_shrink();
     }
 
     let is_blocking = errors > 0;
-    let tone = if is_blocking { tc.error } else { tc.warning };
     let headline = if is_blocking {
         format!(
             "Export blocked \u{2014} {errors} design lint error{}{}",
@@ -776,85 +741,52 @@ fn build_lint_gate_card(
     .key("export-lint-review-btn")
     .variant(ButtonVariant::Ghost)
     .size(lumina_ui::widgets::ControlSize::Small)
-    .build()
     .on_click(move || {
         vis.set(false);
         on_open_lint(is_blocking);
-    });
-
-    let header = hstack(vec![
-        label(&headline)
-            .typography(small)
-            .color(tone)
-            .weight(FontWeight::SemiBold)
-            .truncate()
-            .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-        open_btn,
-    ])
-    .gap(Space::Sm)
-    .align(AlignItems::Center)
-    .build()
-    .with_style(|s| s.width_percent(100.0));
+    })
+    .build();
 
     // Keep non-blocking warnings to a single compact bar so the code preview
     // keeps plenty of room; show up to 2 blocking error lines when export is
     // gated so the user can see why without opening the lint drawer first.
     if !is_blocking {
-        return View::new()
+        return alert(headline)
+            .variant(AlertVariant::Warning)
+            .compact()
+            .trailing(open_btn)
+            .build()
             .key("export-lint-gate")
-            .style(
-                Style::new()
-                    .width_percent(100.0)
-                    .padding_vh(Space::Px(4.0), Space::Px(10.0))
-                    .background(tone.with_alpha(0.10))
-                    .border(1.0, tone.with_alpha(0.45))
-                    .corner_radius(Radius::Px(6.0))
-                    .flex_shrink(0.0),
-            )
-            .child(header);
+            .no_shrink();
     }
 
-    let mut rows = vec![header];
     let listed: Vec<_> = report
         .active_issues()
         .filter(|i| i.severity == crate::design_lint::LintSeverity::Error)
         .collect();
-    for issue in listed.iter().take(2) {
-        rows.push(
-            label(format!(
+    let mut detail_lines: Vec<String> = listed
+        .iter()
+        .take(2)
+        .map(|issue| {
+            format!(
                 "\u{2022} {} \u{2014} {}",
                 issue.target.display_location(),
                 issue.summary
-            ))
-            .typography(small)
-            .color(tc.text_secondary)
-            .truncate()
-            .build()
-            .with_style(|s| s.width_percent(100.0).min_width(0.0)),
-        );
-    }
+            )
+        })
+        .collect();
     if listed.len() > 2 {
-        rows.push(
-            label(format!("\u{2026} and {} more", listed.len() - 2))
-                .typography(small)
-                .color(tc.text_tertiary)
-                .build(),
-        );
+        detail_lines.push(format!("\u{2026} and {} more", listed.len() - 2));
     }
 
-    vstack(rows)
-        .gap(Space::Xs)
+    alert(headline)
+        .variant(AlertVariant::Error)
+        .compact()
+        .detail(detail_lines.join("\n"))
+        .trailing(open_btn)
         .build()
         .key("export-lint-gate")
-        .with_style(|s| {
-            s.width_percent(100.0)
-                .padding_vh(Space::Px(6.0), Space::Px(10.0))
-                .background(tone.with_alpha(0.10))
-                .border(1.0, tone.with_alpha(0.45))
-                .corner_radius(Radius::Px(6.0))
-                .flex_shrink(0.0)
-        })
+        .no_shrink()
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -760,11 +760,7 @@ pub(super) fn build_property_editors(
                                             .update(|r| *r = r.wrapping_add(1));
                                     }
                                     Err(err) => {
-                                        doc_browse.toasts.show(
-                                            lumina_ui::widgets::toast(err)
-                                                .variant(lumina_ui::widgets::ToastVariant::Error),
-                                            std::time::Duration::from_secs(4),
-                                        );
+                                        doc_browse.toasts.error(err);
                                     }
                                 }
                             }
@@ -1030,8 +1026,8 @@ pub(super) fn build_property_editors(
                         crate::custom_widgets::CustomPropDef::Enum { options, .. } => {
                             let cur_str = prop_def.string_value(stored);
                             let cur_idx = options.iter().position(|o| o == &cur_str).unwrap_or(0);
-                            let sig = ctx.enum_signal(&format!("__custom_{prop_key}__"), cur_idx);
-                            let open = ctx.open_signal(&format!("__custom_{prop_key}_open__"));
+                            let sel_state =
+                                ctx.select_state(&format!("__custom_{prop_key}__"), cur_idx);
                             let opt_refs: Vec<&str> = options.iter().map(String::as_str).collect();
                             let opts_cloned = options.clone();
                             let handle = ctx.handle();
@@ -1041,7 +1037,7 @@ pub(super) fn build_property_editors(
                                     .typography(body)
                                     .color(tc.text_secondary)
                                     .build(),
-                                widgets::select(&opt_refs, &sig, &open)
+                                widgets::select_with_state(&opt_refs, &sel_state)
                                     .on_change(move |idx: usize, _lbl: &str| {
                                         if let Some(opt) = opts_cloned.get(idx).cloned() {
                                             let k = k.clone();

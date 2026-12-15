@@ -17,8 +17,8 @@ use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{
     self, ButtonVariant as UiButtonVariant, ColorSwatchState, ControlSize, NumberInputState,
-    TextFieldState, ToastHost, button, confirm_dialog, disclosure_group, panel, scroll_view,
-    with_control_size,
+    SelectState, TextFieldState, ToastHost, button, confirm_dialog, disclosure_group, panel,
+    scroll_view, with_control_size,
 };
 use lumina_ui::{PresentExt, Radius, ScrollController, ScrollState};
 
@@ -66,11 +66,11 @@ struct EditorCache {
     text: HashMap<String, TextFieldState>,
     /// Cached NumberInputState keyed by property name.
     numbers: HashMap<String, NumberInputState>,
-    /// Cached enum selection signals keyed by property name.
-    enums: HashMap<String, Signal<Option<usize>>>,
+    /// Cached select dropdown states keyed by property name.
+    selects: HashMap<String, SelectState>,
     /// Document-synced boolean signals (e.g. screen toggles) keyed by property name.
     synced_bools: HashMap<String, Signal<bool>>,
-    /// Ephemeral UI booleans (dropdown open flags, disclosures) preserved across rebuilds.
+    /// Ephemeral UI booleans (disclosures, etc.) preserved across rebuilds.
     persistent_bools: HashMap<String, Signal<bool>>,
     /// Persistent error/status string signals (e.g. Sample Data JSON parse error).
     errors: HashMap<String, Signal<Option<String>>>,
@@ -86,7 +86,7 @@ impl EditorCache {
             self.node_id = Some(node_id.to_string());
             self.text.clear();
             self.numbers.clear();
-            self.enums.clear();
+            self.selects.clear();
             self.synced_bools.clear();
             self.persistent_bools.clear();
             self.errors.clear();
@@ -99,9 +99,7 @@ impl EditorCache {
             .text
             .entry(key.to_string())
             .or_insert_with(|| TextFieldState::new(value));
-        if state.get_untracked() != value {
-            state.set(value);
-        }
+        state.sync(value);
         state.clone()
     }
 
@@ -133,27 +131,21 @@ impl EditorCache {
             .numbers
             .entry(key.to_string())
             .or_insert_with(|| NumberInputState::new(value));
-        if state.get_untracked() != value {
-            state.set(value);
-        }
+        state.sync(value);
         state.clone()
     }
 
-    fn enum_signal(&mut self, key: &str, value: usize) -> Signal<Option<usize>> {
-        let sig = self
-            .enums
-            .entry(key.to_string())
-            .or_insert_with(|| Signal::new(Some(value)));
-        if sig.get_untracked() != Some(value) {
-            sig.set(Some(value));
-        }
-        sig.clone()
+    fn select_state(&mut self, key: &str, value: usize) -> SelectState {
+        self.opt_select_state(key, Some(value))
     }
 
-    /// Ephemeral open/closed signal for dropdowns, seeded to `false` once per
-    /// inspected node and never clobbered on reactive rebuilds.
-    fn open_signal(&mut self, key: &str) -> Signal<bool> {
-        self.persistent_bool(key, false)
+    fn opt_select_state(&mut self, key: &str, value: Option<usize>) -> SelectState {
+        let state = self
+            .selects
+            .entry(key.to_string())
+            .or_insert_with(|| SelectState::new(value));
+        state.sync(value);
+        state.clone()
     }
 
     /// Document-backed boolean signal that stays synced to `value` on rebuild
@@ -1381,12 +1373,12 @@ impl<'a> NodeEditorCtx<'a> {
         self.cache.borrow_mut().number_state(key, value)
     }
 
-    fn enum_signal(self, key: &str, value: usize) -> Signal<Option<usize>> {
-        self.cache.borrow_mut().enum_signal(key, value)
+    fn select_state(self, key: &str, value: usize) -> SelectState {
+        self.cache.borrow_mut().select_state(key, value)
     }
 
-    fn open_signal(self, key: &str) -> Signal<bool> {
-        self.cache.borrow_mut().open_signal(key)
+    fn opt_select_state(self, key: &str, value: Option<usize>) -> SelectState {
+        self.cache.borrow_mut().opt_select_state(key, value)
     }
 
     fn persistent_bool(self, key: &str, initial: bool) -> Signal<bool> {

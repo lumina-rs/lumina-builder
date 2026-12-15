@@ -7,7 +7,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Duration;
 
 use lumina::{
     AlignItems, CursorStyle, EventResult, JustifyContent, Overflow, Rect, Role, Signal, Style,
@@ -17,8 +16,7 @@ use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::{Space, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    ButtonVariant, ControlSize, ScrollController, ToastHost, ToastVariant, button, scroll_view,
-    toast, with_control_size,
+    ButtonVariant, ControlSize, ScrollController, ToastHost, button, scroll_view, with_control_size,
 };
 use lumina_ui::{ActionRegistry, Radius, StyledText};
 
@@ -763,11 +761,7 @@ impl LintPanelState {
                             *applied.borrow_mut() = fix_clone.apply(p);
                         });
                         if committed && *applied.borrow() {
-                            toasts.show(
-                                toast(format!("Applied: {fix_label}"))
-                                    .variant(ToastVariant::Success),
-                                Duration::from_secs(3),
-                            );
+                            toasts.success(format!("Applied: {fix_label}"));
                         }
                         EventResult::Consume
                     }),

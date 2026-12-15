@@ -1065,10 +1065,10 @@ fn undo_resyncs_app_theme_dropdown_index() {
     ws.do_action(|p| {
         p.app_theme = AppTheme::from_index(next);
     });
-    ws.app_theme_idx.set(Some(next));
+    ws.app_theme.set(Some(next));
 
     ws.undo();
-    assert_eq!(ws.app_theme_idx.get_untracked(), Some(original));
+    assert_eq!(ws.app_theme.get_untracked(), Some(original));
 }
 
 #[cfg(not(target_arch = "wasm32"))]

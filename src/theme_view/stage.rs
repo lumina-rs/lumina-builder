@@ -10,8 +10,8 @@ use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{StyledText, TextTier, Theme, ThemeContext};
 use lumina_ui::widgets::{
     self, BadgeVariant, ButtonVariant, ControlSize, IconSource, ScrollController, ScrollbarGutter,
-    badge, checkbox, chip, icon, panel, progress_bar, scroll_view, select, slider, split_view,
-    tabs, text_input, toggle,
+    badge, checkbox, chip, icon, panel, progress_bar, scroll_view, select_with_state, slider,
+    split_view, tabs, text_input, toggle,
 };
 use lumina_ui::{ThemeColorRole, ThemeConfig, ThemePolarity, best_ink};
 
@@ -529,17 +529,13 @@ impl ThemeViewState {
         });
 
         let diff_sig = self.diff_target.clone();
-        let diff_target_select = select(
-            DiffTarget::LABELS,
-            &self.controls.diff_target_idx,
-            &self.controls.diff_target_open,
-        )
-        .size(ControlSize::Small)
-        .on_change(move |idx, _| {
-            diff_sig.set(DiffTarget::from_index(idx));
-        })
-        .build()
-        .with_style(|s| s.width(150.0).flex_shrink(0.0));
+        let diff_target_select = select_with_state(DiffTarget::LABELS, &self.controls.diff_target)
+            .size(ControlSize::Small)
+            .on_change(move |idx, _| {
+                diff_sig.set(DiffTarget::from_index(idx));
+            })
+            .build()
+            .with_style(|s| s.width(150.0).flex_shrink(0.0));
 
         let header_accent = crate::theme::accent_ink(tc.primary, tc.surface);
         let diff_header = hstack([

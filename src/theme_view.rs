@@ -10,13 +10,12 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use lumina::{Color, Signal, Style, View};
 use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::widgets::{
-    ColorSwatchState, MenuEntry, NumberInputState, ScrollController, TextFieldState, ToastHost,
-    ToastVariant, menu, menu_item, menu_separator, split_view, toast,
+    ColorSwatchState, MenuEntry, NumberInputState, ScrollController, SelectState, TextFieldState,
+    ToastHost, menu, menu_item, menu_separator, split_view,
 };
 use lumina_ui::{ThemeColorRole, ThemeConfig, ThemeSeed};
 
@@ -100,20 +99,13 @@ struct ThemeControlSignals {
     swatch_error: ColorSwatchState,
 
     // DNA platform dropdowns
-    control_shape_idx: Signal<Option<usize>>,
-    control_shape_open: Signal<bool>,
-    elevation_idx: Signal<Option<usize>>,
-    elevation_open: Signal<bool>,
-    feedback_idx: Signal<Option<usize>>,
-    feedback_open: Signal<bool>,
-    density_idx: Signal<Option<usize>>,
-    density_open: Signal<bool>,
-    separator_idx: Signal<Option<usize>>,
-    separator_open: Signal<bool>,
-    text_field_idx: Signal<Option<usize>>,
-    text_field_open: Signal<bool>,
-    button_order_idx: Signal<Option<usize>>,
-    button_order_open: Signal<bool>,
+    control_shape: SelectState,
+    elevation: SelectState,
+    feedback: SelectState,
+    density: SelectState,
+    separator: SelectState,
+    text_field: SelectState,
+    button_order: SelectState,
 
     // Semantic token swatches (indexed in ThemeColorRole::ALL order)
     role_swatches: [ColorSwatchState; 19],
@@ -147,12 +139,9 @@ struct ThemeControlSignals {
     new_palette_name: TextFieldState,
     new_palette_swatch: ColorSwatchState,
     palette_swatches: [ColorSwatchState; 32],
-    diff_target_idx: Signal<Option<usize>>,
-    diff_target_open: Signal<bool>,
-    widget_section_idx: Signal<Option<usize>>,
-    widget_section_open: Signal<bool>,
-    widget_material_idx: Signal<Option<usize>>,
-    widget_material_open: Signal<bool>,
+    diff_target: SelectState,
+    widget_section: SelectState,
+    widget_material: SelectState,
     widget_swatches: [ColorSwatchState; 12],
     widget_nums: [NumberInputState; 8],
 }
@@ -176,20 +165,13 @@ impl ThemeControlSignals {
             swatch_success: ColorSwatchState::new(Color::hex(0x30D158)),
             swatch_warning: ColorSwatchState::new(Color::hex(0xFF9F0A)),
             swatch_error: ColorSwatchState::new(Color::hex(0xFF453A)),
-            control_shape_idx: Signal::new(Some(0)),
-            control_shape_open: Signal::new(false),
-            elevation_idx: Signal::new(Some(0)),
-            elevation_open: Signal::new(false),
-            feedback_idx: Signal::new(Some(0)),
-            feedback_open: Signal::new(false),
-            density_idx: Signal::new(Some(1)),
-            density_open: Signal::new(false),
-            separator_idx: Signal::new(Some(0)),
-            separator_open: Signal::new(false),
-            text_field_idx: Signal::new(Some(0)),
-            text_field_open: Signal::new(false),
-            button_order_idx: Signal::new(Some(0)),
-            button_order_open: Signal::new(false),
+            control_shape: SelectState::new(Some(0)),
+            elevation: SelectState::new(Some(0)),
+            feedback: SelectState::new(Some(0)),
+            density: SelectState::new(Some(1)),
+            separator: SelectState::new(Some(0)),
+            text_field: SelectState::new(Some(0)),
+            button_order: SelectState::new(Some(0)),
             role_swatches: std::array::from_fn(|_| ColorSwatchState::new(Color::WHITE)),
             radius_sm: NumberInputState::new(4.0),
             radius_md: NumberInputState::new(6.0),
@@ -215,12 +197,9 @@ impl ThemeControlSignals {
             new_palette_name: TextFieldState::new(""),
             new_palette_swatch: ColorSwatchState::new(Color::hex(0xF1CF88)),
             palette_swatches: std::array::from_fn(|_| ColorSwatchState::new(Color::WHITE)),
-            diff_target_idx: Signal::new(Some(0)),
-            diff_target_open: Signal::new(false),
-            widget_section_idx: Signal::new(Some(0)),
-            widget_section_open: Signal::new(false),
-            widget_material_idx: Signal::new(Some(0)),
-            widget_material_open: Signal::new(false),
+            diff_target: SelectState::new(Some(0)),
+            widget_section: SelectState::new(Some(0)),
+            widget_material: SelectState::new(Some(0)),
             widget_swatches: std::array::from_fn(|_| ColorSwatchState::new(Color::WHITE)),
             widget_nums: std::array::from_fn(|_| NumberInputState::new(0.0)),
         }
@@ -233,22 +212,9 @@ impl ThemeControlSignals {
         selected_widget: WidgetSection,
         project_material_names: &[String],
     ) {
-        let sync_num = |state: &NumberInputState, v: f32| {
-            if (state.get_untracked() - v).abs() > 1e-4 {
-                state.set(v);
-            }
-        };
-        let sync_swatch = |state: &ColorSwatchState, c: Color| {
-            state.seed(c);
-        };
-
-        if self.theme_name.get_untracked() != doc.name {
-            self.theme_name.set(&doc.name);
-        }
+        self.theme_name.sync(&doc.name);
         let family_str = doc.font_family.as_deref().unwrap_or("");
-        if self.font_family.get_untracked() != family_str {
-            self.font_family.set(family_str);
-        }
+        self.font_family.sync(family_str);
 
         let effective_seed = doc
             .seed
@@ -265,62 +231,59 @@ impl ThemeControlSignals {
         if self.auto_harmonize.get_untracked() != new_harm {
             self.auto_harmonize.set(new_harm);
         }
-        sync_num(&self.neutral_hue, effective_seed.neutral_hue);
-        sync_num(&self.neutral_chroma, effective_seed.neutral_chroma);
-        sync_num(&self.surface_contrast, effective_seed.surface_contrast);
-        sync_num(&self.radius_scale, effective_seed.radius_scale);
-        sync_num(&self.spacing_scale, effective_seed.spacing_scale);
-        sync_num(&self.type_scale_factor, effective_seed.type_scale_factor);
-        sync_num(
-            &self.spring_duration,
-            resolved.motion_profile.spring_duration.as_millis() as f32,
-        );
-        sync_num(&self.spring_bounce, resolved.motion_profile.spring_bounce);
+        self.neutral_hue.sync(effective_seed.neutral_hue);
+        self.neutral_chroma.sync(effective_seed.neutral_chroma);
+        self.surface_contrast.sync(effective_seed.surface_contrast);
+        self.radius_scale.sync(effective_seed.radius_scale);
+        self.spacing_scale.sync(effective_seed.spacing_scale);
+        self.type_scale_factor
+            .sync(effective_seed.type_scale_factor);
+        self.spring_duration
+            .sync(resolved.motion_profile.spring_duration.as_millis() as f32);
+        self.spring_bounce
+            .sync(resolved.motion_profile.spring_bounce);
 
-        sync_swatch(&self.swatch_accent, resolved.colors.primary);
-        sync_swatch(&self.swatch_success, resolved.colors.success);
-        sync_swatch(&self.swatch_warning, resolved.colors.warning);
-        sync_swatch(&self.swatch_error, resolved.colors.error);
+        self.swatch_accent.seed(resolved.colors.primary);
+        self.swatch_success.seed(resolved.colors.success);
+        self.swatch_warning.seed(resolved.colors.warning);
+        self.swatch_error.seed(resolved.colors.error);
 
-        self.control_shape_idx
-            .set(Some(control_shape_to_idx(resolved.control_shape)));
-        self.elevation_idx
-            .set(Some(elevation_to_idx(resolved.elevation_style)));
-        self.feedback_idx
-            .set(Some(feedback_to_idx(resolved.interaction_feedback)));
-        self.density_idx.set(Some(density_to_idx(resolved.density)));
-        self.separator_idx
-            .set(Some(separator_to_idx(resolved.separator_style)));
-        self.text_field_idx
-            .set(Some(text_field_to_idx(resolved.text_field_variant)));
-        self.button_order_idx
-            .set(Some(button_order_to_idx(resolved.button_order)));
+        self.control_shape
+            .sync(Some(control_shape_to_idx(resolved.control_shape)));
+        self.elevation
+            .sync(Some(elevation_to_idx(resolved.elevation_style)));
+        self.feedback
+            .sync(Some(feedback_to_idx(resolved.interaction_feedback)));
+        self.density.sync(Some(density_to_idx(resolved.density)));
+        self.separator
+            .sync(Some(separator_to_idx(resolved.separator_style)));
+        self.text_field
+            .sync(Some(text_field_to_idx(resolved.text_field_variant)));
+        self.button_order
+            .sync(Some(button_order_to_idx(resolved.button_order)));
 
         for (i, &role) in ThemeColorRole::ALL.iter().enumerate() {
-            sync_swatch(&self.role_swatches[i], role.get(&resolved.colors));
+            self.role_swatches[i].seed(role.get(&resolved.colors));
         }
 
-        sync_num(&self.radius_sm, resolved.radii.sm);
-        sync_num(&self.radius_md, resolved.radii.md);
-        sync_num(&self.radius_lg, resolved.radii.lg);
-        sync_num(&self.radius_xl, resolved.radii.xl);
-        sync_num(&self.space_xs, resolved.spacing.xs);
-        sync_num(&self.space_sm, resolved.spacing.sm);
-        sync_num(&self.space_md, resolved.spacing.md);
-        sync_num(&self.space_lg, resolved.spacing.lg);
-        sync_num(&self.space_xl, resolved.spacing.xl);
-        sync_num(&self.space_xxl, resolved.spacing.xxl);
-        sync_num(&self.focus_width, resolved.focus_ring.width);
-        sync_num(&self.focus_offset, resolved.focus_ring.offset);
-        sync_num(&self.timing_fast, resolved.timing.fast.as_millis() as f32);
-        sync_num(
-            &self.timing_normal,
-            resolved.timing.normal.as_millis() as f32,
-        );
-        sync_num(
-            &self.timing_tooltip,
-            resolved.timing.tooltip_delay.as_millis() as f32,
-        );
+        self.radius_sm.sync(resolved.radii.sm);
+        self.radius_md.sync(resolved.radii.md);
+        self.radius_lg.sync(resolved.radii.lg);
+        self.radius_xl.sync(resolved.radii.xl);
+        self.space_xs.sync(resolved.spacing.xs);
+        self.space_sm.sync(resolved.spacing.sm);
+        self.space_md.sync(resolved.spacing.md);
+        self.space_lg.sync(resolved.spacing.lg);
+        self.space_xl.sync(resolved.spacing.xl);
+        self.space_xxl.sync(resolved.spacing.xxl);
+        self.focus_width.sync(resolved.focus_ring.width);
+        self.focus_offset.sync(resolved.focus_ring.offset);
+        self.timing_fast
+            .sync(resolved.timing.fast.as_millis() as f32);
+        self.timing_normal
+            .sync(resolved.timing.normal.as_millis() as f32);
+        self.timing_tooltip
+            .sync(resolved.timing.tooltip_delay.as_millis() as f32);
 
         // Sync named $palette swatches
         for (i, (_, &col)) in doc
@@ -329,16 +292,16 @@ impl ThemeControlSignals {
             .take(self.palette_swatches.len())
             .enumerate()
         {
-            sync_swatch(&self.palette_swatches[i], col);
+            self.palette_swatches[i].seed(col);
         }
 
         // Sync Widgets tab section selector, material binding, and control pool
-        self.widget_section_idx.set(Some(selected_widget.index()));
+        self.widget_section.sync(Some(selected_widget.index()));
         let mat_idx = doc
             .bound_widget_material(selected_widget)
             .and_then(|bound| project_material_names.iter().position(|n| n == bound))
             .map_or(0, |i| i + 1);
-        self.widget_material_idx.set(Some(mat_idx));
+        self.widget_material.sync(Some(mat_idx));
 
         let specs = widget_section_specs(selected_widget, resolved);
         let mut color_slot = 0usize;
@@ -347,13 +310,13 @@ impl ThemeControlSignals {
             match spec.kind {
                 WidgetFieldKind::Color(c) => {
                     if let Some(sw) = self.widget_swatches.get(color_slot) {
-                        sync_swatch(sw, c);
+                        sw.seed(c);
                     }
                     color_slot += 1;
                 }
                 WidgetFieldKind::Number { value, .. } => {
                     if let Some(ni) = self.widget_nums.get(num_slot) {
-                        sync_num(ni, value);
+                        ni.sync(value);
                     }
                     num_slot += 1;
                 }
@@ -658,11 +621,7 @@ impl ThemeViewState {
                         self.app_theme_idx.set(Some(AppTheme::Custom.index()));
                         self.active_pole.set(next_pole);
                         self.refresh_chrome_preview();
-                        self.toasts.show(
-                            toast("Enabled Follow OS (Light + Dark)")
-                                .variant(ToastVariant::Success),
-                            Duration::from_secs(3),
-                        );
+                        self.toasts.success("Enabled Follow OS (Light + Dark)");
                     }
                 } else {
                     // Built-in theme: place light theme in `app_theme`, dark in `dark_app_theme`.
@@ -690,11 +649,7 @@ impl ThemeViewState {
                         self.app_theme_idx.set(Some(light_idx));
                         self.active_pole.set(next_pole);
                         self.refresh_chrome_preview();
-                        self.toasts.show(
-                            toast("Enabled Follow OS (Light + Dark)")
-                                .variant(ToastVariant::Success),
-                            Duration::from_secs(3),
-                        );
+                        self.toasts.success("Enabled Follow OS (Light + Dark)");
                     }
                 }
             }
@@ -727,10 +682,7 @@ impl ThemeViewState {
                                 "Locked app to Light only (ignores OS appearance)"
                             }
                         };
-                        self.toasts.show(
-                            toast(msg).variant(ToastVariant::Info),
-                            Duration::from_secs(3),
-                        );
+                        self.toasts.info(msg);
                     }
                 } else {
                     let chosen = if current_pole == ThemePole::Dark {
@@ -755,10 +707,7 @@ impl ThemeViewState {
                         self.app_theme_idx.set(Some(chosen_idx));
                         self.active_pole.set(ThemePole::Light);
                         self.refresh_chrome_preview();
-                        self.toasts.show(
-                            toast(msg).variant(ToastVariant::Info),
-                            Duration::from_secs(3),
-                        );
+                        self.toasts.info(msg);
                     }
                 }
             }
@@ -797,10 +746,7 @@ impl ThemeViewState {
         let (mut doc, _, _) = ThemeDocument::from_project_pole(&project, pole);
         doc.sync_project_materials(&project.materials);
         let Ok(src) = doc.to_source() else {
-            self.toasts.show(
-                toast("Could not serialize theme").variant(ToastVariant::Error),
-                Duration::from_secs(4),
-            );
+            self.toasts.error("Could not serialize theme");
             return;
         };
 
@@ -819,20 +765,14 @@ impl ThemeViewState {
                 .join("lumina-builder")
                 .join("themes");
             if let Err(e) = std::fs::create_dir_all(&dir) {
-                self.toasts.show(
-                    toast(format!("Failed to create themes directory: {e}"))
-                        .variant(ToastVariant::Error),
-                    Duration::from_secs(5),
-                );
+                self.toasts
+                    .error(format!("Failed to create themes directory: {e}"));
                 return;
             }
             let path = dir.join(format!("{slug}.theme.{}", doc.format.ext()));
             if let Err(e) = std::fs::write(&path, &src) {
-                self.toasts.show(
-                    toast(format!("Failed to write builder theme: {e}"))
-                        .variant(ToastVariant::Error),
-                    Duration::from_secs(5),
-                );
+                self.toasts
+                    .error(format!("Failed to write builder theme: {e}"));
                 return;
             }
             let path_str = path.to_string_lossy().to_string();
@@ -846,14 +786,10 @@ impl ThemeViewState {
             }
             self.settings_revision
                 .set(self.settings_revision.get_untracked().wrapping_add(1));
-            self.toasts.show(
-                toast(format!(
-                    "Applied \u{201C}{}\u{201D} to Builder Chrome",
-                    doc.name
-                ))
-                .variant(ToastVariant::Success),
-                Duration::from_secs(3),
-            );
+            self.toasts.success(format!(
+                "Applied \u{201C}{}\u{201D} to Builder Chrome",
+                doc.name
+            ));
         }
 
         #[cfg(target_arch = "wasm32")]
@@ -872,14 +808,10 @@ impl ThemeViewState {
                 }
                 self.settings_revision
                     .set(self.settings_revision.get_untracked().wrapping_add(1));
-                self.toasts.show(
-                    toast(format!(
-                        "Applied \u{201C}{}\u{201D} to Builder Chrome",
-                        doc.name
-                    ))
-                    .variant(ToastVariant::Success),
-                    Duration::from_secs(3),
-                );
+                self.toasts.success(format!(
+                    "Applied \u{201C}{}\u{201D} to Builder Chrome",
+                    doc.name
+                ));
             }
         }
     }
@@ -938,10 +870,7 @@ impl ThemeViewState {
                 }
             }
             Err(err) => {
-                self.toasts.show(
-                    toast(format!("Theme update error: {err}")).variant(ToastVariant::Error),
-                    Duration::from_secs(5),
-                );
+                self.toasts.error(format!("Theme update error: {err}"));
             }
         }
     }
@@ -1009,7 +938,7 @@ impl ThemeViewState {
     /// Switches to Split Diff comparing the active theme against `slug`.
     fn compare_in_split_diff(&self, slug: &str) {
         let target = DiffTarget::Builtin(slug.to_string());
-        self.controls.diff_target_idx.set(target.to_index());
+        self.controls.diff_target.sync(target.to_index());
         self.diff_target.set(target);
         self.set_stage_mode(ThemeStageMode::SplitDiff);
     }
@@ -1056,21 +985,14 @@ impl ThemeViewState {
                 if committed {
                     self.app_theme_idx.set(Some(AppTheme::Custom.index()));
                     self.refresh_chrome_preview();
-                    self.toasts.show(
-                        toast(format!(
-                            "Forked {} into project",
-                            builtin_display_name(slug)
-                        ))
-                        .variant(ToastVariant::Success),
-                        Duration::from_secs(2),
-                    );
+                    self.toasts.success(format!(
+                        "Forked {} into project",
+                        builtin_display_name(slug)
+                    ));
                 }
             }
             Err(err) => {
-                self.toasts.show(
-                    toast(format!("Theme fork error: {err}")).variant(ToastVariant::Error),
-                    Duration::from_secs(5),
-                );
+                self.toasts.error(format!("Theme fork error: {err}"));
             }
         }
     }
@@ -1089,10 +1011,7 @@ impl ThemeViewState {
             return;
         }
         self.edit_doc(|_, _| {});
-        self.toasts.show(
-            toast("Forked theme into project").variant(ToastVariant::Success),
-            Duration::from_secs(2),
-        );
+        self.toasts.success("Forked theme into project");
     }
 
     /// Resets all sparse overrides on the active custom theme back to its base.
@@ -1100,10 +1019,7 @@ impl ThemeViewState {
         self.edit_doc(|doc, _| {
             doc.reset_all_overrides();
         });
-        self.toasts.show(
-            toast("Reset theme overrides to base").variant(ToastVariant::Info),
-            Duration::from_secs(2),
-        );
+        self.toasts.info("Reset theme overrides to base");
     }
 
     /// Copies the sparse TOML or JSON source of the active theme to the clipboard.
@@ -1118,10 +1034,8 @@ impl ThemeViewState {
                 &format!("{} ({})", doc.name, doc.format.ext().to_uppercase()),
             ),
             Err(err) => {
-                self.toasts.show(
-                    toast(format!("Failed to serialize theme: {err}")).variant(ToastVariant::Error),
-                    Duration::from_secs(4),
-                );
+                self.toasts
+                    .error(format!("Failed to serialize theme: {err}"));
             }
         }
     }
@@ -1139,10 +1053,7 @@ impl ThemeViewState {
             return;
         };
         let Ok(content) = std::fs::read_to_string(&path) else {
-            self.toasts.show(
-                toast("Could not read theme file").variant(ToastVariant::Error),
-                Duration::from_secs(4),
-            );
+            self.toasts.error("Could not read theme file");
             return;
         };
         let format = ThemeFileFormat::detect(&content, path.to_str());
@@ -1160,19 +1071,13 @@ impl ThemeViewState {
                     });
                     if committed {
                         self.app_theme_idx.set(Some(AppTheme::Custom.index()));
-                        self.toasts.show(
-                            toast(format!("Imported theme \u{201C}{display_name}\u{201D}"))
-                                .variant(ToastVariant::Success),
-                            Duration::from_secs(3),
-                        );
+                        self.toasts
+                            .success(format!("Imported theme \u{201C}{display_name}\u{201D}"));
                     }
                 }
             }
             Err(err) => {
-                self.toasts.show(
-                    toast(format!("Invalid theme file: {err}")).variant(ToastVariant::Error),
-                    Duration::from_secs(5),
-                );
+                self.toasts.error(format!("Invalid theme file: {err}"));
             }
         }
     }
@@ -1210,17 +1115,11 @@ impl ThemeViewState {
             .and_then(|src| std::fs::write(&path, src).map_err(|e| format!("Write error: {e}")))
         {
             Ok(()) => {
-                self.toasts.show(
-                    toast(format!("Exported theme to {}", path.display()))
-                        .variant(ToastVariant::Success),
-                    Duration::from_secs(3),
-                );
+                self.toasts
+                    .success(format!("Exported theme to {}", path.display()));
             }
             Err(err) => {
-                self.toasts.show(
-                    toast(err).variant(ToastVariant::Error),
-                    Duration::from_secs(5),
-                );
+                self.toasts.error(err);
             }
         }
     }
