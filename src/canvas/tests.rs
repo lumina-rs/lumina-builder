@@ -3172,3 +3172,58 @@ fn canvas_scroll_view_reserves_gutter_and_preserves_overflow_height() {
         "both ScrollView previews must build distinct Role::ScrollView viewports (got {scroll_roles})"
     );
 }
+
+#[test]
+fn canvas_control_size_cascades_from_container_and_allows_child_override() {
+    use crate::description::ControlSize;
+    use lumina::ViewTree;
+    use lumina_ui::theme::FrostedTheme;
+
+    let inherited_btn = WidgetNode::new(Widget::Button {
+        text: "Small".into(),
+        variant: ButtonVariant::Primary,
+        icon: None,
+    });
+    let inherited_id = inherited_btn.id.0.clone();
+
+    let mut large_btn = WidgetNode::new(Widget::Button {
+        text: "Large".into(),
+        variant: ButtonVariant::Primary,
+        icon: None,
+    });
+    large_btn.style.control_size = Some(ControlSize::Large);
+    let large_id = large_btn.id.0.clone();
+
+    let mut regular_btn = WidgetNode::new(Widget::Button {
+        text: "Regular".into(),
+        variant: ButtonVariant::Primary,
+        icon: None,
+    });
+    regular_btn.style.control_size = Some(ControlSize::Regular);
+    let regular_id = regular_btn.id.0.clone();
+
+    let mut root = WidgetNode::new(Widget::VStack { gap: Some(8.0) })
+        .with_child(inherited_btn)
+        .with_child(regular_btn)
+        .with_child(large_btn);
+    root.style.control_size = Some(ControlSize::Small);
+
+    let canvas = test_canvas();
+    let theme = FrostedTheme::new();
+    let view = canvas.build(&root, 400.0, 400.0, &theme);
+    let mut tree = ViewTree::new(view).expect("tree");
+    tree.compute_layout(500.0, 500.0).expect("layout");
+
+    let height_of = |id: &str| {
+        tree.get_bounds(tree.find_view_by_key(&canvas_node_key(id)).expect("node"))
+            .expect("bounds")
+            .height
+    };
+    let small_h = height_of(&inherited_id);
+    let reg_h = height_of(&regular_id);
+    let large_h = height_of(&large_id);
+    assert!(
+        small_h < reg_h && reg_h < large_h,
+        "expected small ({small_h}) < regular ({reg_h}) < large ({large_h})"
+    );
+}

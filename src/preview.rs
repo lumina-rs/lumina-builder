@@ -2574,6 +2574,37 @@ impl PreviewState {
             return View::new();
         }
 
+        let scoped_size = node
+            .effective_style(size_class)
+            .control_size
+            .map_or_else(lumina_ui::current_control_size, |c| c.to_ui());
+        with_control_size(scoped_size, || {
+            self.render_interactive_node_body(
+                node,
+                is_root,
+                size_class,
+                proj,
+                theme,
+                scheme,
+                item_ctx,
+                outlet_slot,
+            )
+        })
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn render_interactive_node_body(
+        &self,
+        node: &WidgetNode,
+        is_root: bool,
+        size_class: crate::description::ResponsiveSizeClass,
+        proj: &Project,
+        theme: &dyn Theme,
+        scheme: ColorScheme,
+        item_ctx: Option<&PreviewRepeaterCtx>,
+        outlet_slot: Option<&std::cell::RefCell<Option<View>>>,
+    ) -> View {
         let children: Vec<View> = if let Some(rep) = &node.repeater {
             let count = rep.preview_len().clamp(1, 50);
             let mut out = Vec::with_capacity(node.children.len() * count);

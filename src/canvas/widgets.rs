@@ -47,13 +47,19 @@ pub(super) fn render_preview_subtree(
         next_child: usize,
         child_views: Vec<View>,
         repeater_ctx: Option<RepeaterSampleCtx<'a>>,
+        control_size: lumina_ui::ControlSize,
     }
 
+    let root_control_size = root
+        .effective_style(ctx.size_class)
+        .control_size
+        .map_or_else(lumina_ui::current_control_size, |c| c.to_ui());
     let mut current = Frame {
         node: root,
         next_child: 0,
         child_views: Vec::with_capacity(root.children.len()),
         repeater_ctx,
+        control_size: root_control_size,
     };
     let mut parents: Vec<Frame<'_>> = Vec::new();
 
@@ -80,17 +86,25 @@ pub(super) fn render_preview_subtree(
             } else {
                 current.repeater_ctx
             };
+            let child_control_size = child
+                .effective_style(ctx.size_class)
+                .control_size
+                .map_or(current.control_size, |c| c.to_ui());
             let next = Frame {
                 node: child,
                 next_child: 0,
                 child_views: Vec::with_capacity(child.children.len()),
                 repeater_ctx: child_rctx,
+                control_size: child_control_size,
             };
             parents.push(std::mem::replace(&mut current, next));
             continue;
         }
 
-        let view = build_preview_node(current.node, current.child_views, ctx, current.repeater_ctx);
+        let control_size = current.control_size;
+        let view = lumina_ui::with_control_size(control_size, || {
+            build_preview_node(current.node, current.child_views, ctx, current.repeater_ctx)
+        });
         if let Some(mut parent) = parents.pop() {
             parent.child_views.push(view);
             current = parent;
@@ -300,43 +314,48 @@ fn render_shell_frame_node(
     }
     let eff_widget = node.effective_widget(ctx.size_class);
     let eff_style = node.effective_style(ctx.size_class);
+    let scoped_size = eff_style
+        .control_size
+        .map_or_else(lumina_ui::current_control_size, |c| c.to_ui());
 
-    if matches!(eff_widget.as_ref(), Widget::RouteOutlet) {
-        let mut slot_style = wrapper_layout_style(&eff_widget, &eff_style, is_root, ctx.tokens);
-        slot_style.flex_grow = eff_style.flex_grow.unwrap_or(1.0);
-        slot_style.min_width = Dimension::Px(0.0);
-        slot_style.min_height = Dimension::Px(0.0);
-        slot_style.overflow = Overflow::Hidden;
-        let child = outlet_slot.take().unwrap_or_default();
-        return View::new()
-            .key("shell-frame-outlet")
-            .style(slot_style)
-            .child(child);
-    }
+    lumina_ui::with_control_size(scoped_size, || {
+        if matches!(eff_widget.as_ref(), Widget::RouteOutlet) {
+            let mut slot_style = wrapper_layout_style(&eff_widget, &eff_style, is_root, ctx.tokens);
+            slot_style.flex_grow = eff_style.flex_grow.unwrap_or(1.0);
+            slot_style.min_width = Dimension::Px(0.0);
+            slot_style.min_height = Dimension::Px(0.0);
+            slot_style.overflow = Overflow::Hidden;
+            let child = outlet_slot.take().unwrap_or_default();
+            return View::new()
+                .key("shell-frame-outlet")
+                .style(slot_style)
+                .child(child);
+        }
 
-    if !node.contains_route_outlet() {
-        let mut chrome_style = Style::new().subtree_opacity(0.75);
-        chrome_style.inert = true;
-        // Preserve intrinsic flex/size participation inside the shell parent.
-        let inner = render_preview_subtree(node, ctx, None);
-        return inner.with_style(|mut s| {
-            s.subtree_opacity = 0.75;
-            s.inert = true;
-            s
-        });
-    }
+        if !node.contains_route_outlet() {
+            let mut chrome_style = Style::new().subtree_opacity(0.75);
+            chrome_style.inert = true;
+            // Preserve intrinsic flex/size participation inside the shell parent.
+            let inner = render_preview_subtree(node, ctx, None);
+            return inner.with_style(|mut s| {
+                s.subtree_opacity = 0.75;
+                s.inert = true;
+                s
+            });
+        }
 
-    let child_views: Vec<View> = node
-        .children
-        .iter()
-        .map(|c| render_shell_frame_node(c, false, outlet_slot, ctx))
-        .collect();
-    let container_view = build_node_widget(node, child_views, ctx, is_root, None);
-    let wrapper_style = wrapper_layout_style(&eff_widget, &eff_style, is_root, ctx.tokens);
-    View::new()
-        .key(format!("shell-frame-{}", node.id.0))
-        .style(wrapper_style)
-        .child(container_view)
+        let child_views: Vec<View> = node
+            .children
+            .iter()
+            .map(|c| render_shell_frame_node(c, false, outlet_slot, ctx))
+            .collect();
+        let container_view = build_node_widget(node, child_views, ctx, is_root, None);
+        let wrapper_style = wrapper_layout_style(&eff_widget, &eff_style, is_root, ctx.tokens);
+        View::new()
+            .key(format!("shell-frame-{}", node.id.0))
+            .style(wrapper_style)
+            .child(container_view)
+    })
 }
 
 #[inline(never)]
@@ -352,6 +371,44 @@ pub(super) fn render_widget(
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_widget_with_validation(
+    widget: &Widget,
+    style: &NodeStyle,
+    children: Vec<View>,
+    ctx: &RenderContext<'_>,
+    validation: Option<lumina_ui::ValidationResult>,
+    shortcut_hint: Option<lumina::Shortcut>,
+    is_active_route: bool,
+    scroll_key_prefix: Option<&str>,
+) -> View {
+    if let Some(cs) = style.control_size {
+        return lumina_ui::with_control_size(cs.to_ui(), || {
+            render_widget_with_validation_inner(
+                widget,
+                style,
+                children,
+                ctx,
+                validation,
+                shortcut_hint,
+                is_active_route,
+                scroll_key_prefix,
+            )
+        });
+    }
+    render_widget_with_validation_inner(
+        widget,
+        style,
+        children,
+        ctx,
+        validation,
+        shortcut_hint,
+        is_active_route,
+        scroll_key_prefix,
+    )
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn render_widget_with_validation_inner(
     widget: &Widget,
     style: &NodeStyle,
     children: Vec<View>,

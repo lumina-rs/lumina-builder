@@ -4140,4 +4140,51 @@ mod tests {
             let _ = std::fs::remove_dir_all(&out_dir);
         }
     }
+
+    #[test]
+    fn control_size_export_emits_with_control_size_static_and_responsive_rustfmt_clean() {
+        use crate::description::{
+            ButtonVariant, ControlSize, ResponsiveSizeClass, Widget, WidgetNode,
+        };
+
+        let mut container = WidgetNode::new(Widget::VStack { gap: Some(8.0) });
+        container.style.control_size = Some(ControlSize::Small);
+        container.edit_responsive_override(ResponsiveSizeClass::Compact, |ov| {
+            ov.style.control_size = Some(ControlSize::Large);
+        });
+
+        let mut cta = WidgetNode::new(Widget::Button {
+            text: "Continue".into(),
+            variant: ButtonVariant::Primary,
+            icon: None,
+        });
+        cta.style.control_size = Some(ControlSize::Large);
+
+        let root = container.with_child(cta);
+        let mut proj = Project::new("Size Export");
+        proj.screens[0].root = root;
+
+        let generated = generate(&proj).expect("control_size export succeeds");
+        assert!(
+            generated.ui_rs.contains("with_control_size("),
+            "ui.rs:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains("ControlSize::Small"),
+            "ui.rs:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains("ControlSize::Large"),
+            "ui.rs:\n{}",
+            generated.ui_rs
+        );
+        if let Some(formatted) = rustfmt(&generated.ui_rs) {
+            assert_eq!(
+                generated.ui_rs, formatted,
+                "control_size export ui.rs must be rustfmt-clean"
+            );
+        }
+    }
 }

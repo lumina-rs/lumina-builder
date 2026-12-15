@@ -226,6 +226,47 @@ impl ToastVariant {
     }
 }
 
+/// Interactive control size tier (`Small` / `Regular` / `Large`), mirroring
+/// `lumina_ui::ControlSize`. Applies to both individual controls and container
+/// subtrees (via `with_control_size`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlSize {
+    Small,
+    #[default]
+    Regular,
+    Large,
+}
+
+impl ControlSize {
+    pub const ALL: &'static [ControlSize] =
+        &[ControlSize::Small, ControlSize::Regular, ControlSize::Large];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ControlSize::Small => "Small",
+            ControlSize::Regular => "Regular",
+            ControlSize::Large => "Large",
+        }
+    }
+
+    pub fn to_ui(self) -> lumina_ui::ControlSize {
+        match self {
+            ControlSize::Small => lumina_ui::ControlSize::Small,
+            ControlSize::Regular => lumina_ui::ControlSize::Regular,
+            ControlSize::Large => lumina_ui::ControlSize::Large,
+        }
+    }
+
+    pub fn rust_expr(self) -> &'static str {
+        match self {
+            ControlSize::Small => "ControlSize::Small",
+            ControlSize::Regular => "ControlSize::Regular",
+            ControlSize::Large => "ControlSize::Large",
+        }
+    }
+}
+
 /// Image object-fit mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ImageFit {
@@ -553,6 +594,10 @@ pub struct NodeStyle {
     // ── Interaction ─────────────────────────────────────────────────────
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled: Option<bool>,
+    /// Control size tier override (`Small` / `Regular` / `Large`). On a
+    /// container, cascades to descendant controls via `with_control_size`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_size: Option<ControlSize>,
 }
 
 impl NodeStyle {
@@ -612,6 +657,7 @@ impl NodeStyle {
             align_items: override_style.align_items.or(self.align_items),
             justify_content: override_style.justify_content.or(self.justify_content),
             disabled: override_style.disabled.or(self.disabled),
+            control_size: override_style.control_size.or(self.control_size),
         }
     }
 

@@ -1759,3 +1759,25 @@ fn node_style_borders_preserve_legacy_uniform_json_and_roundtrip_per_edge() {
     let decoded: NodeStyle = serde_json::from_str(&encoded).unwrap();
     assert_eq!(decoded, per_edge);
 }
+
+#[test]
+fn node_style_control_size_roundtrips_and_merges() {
+    let base = NodeStyle {
+        control_size: Some(ControlSize::Small),
+        ..NodeStyle::default()
+    };
+    let json = serde_json::to_string(&base).unwrap();
+    assert_eq!(json, r#"{"control_size":"small"}"#);
+    let back: NodeStyle = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, base);
+
+    let ov = NodeStyle {
+        control_size: Some(ControlSize::Large),
+        ..NodeStyle::default()
+    };
+    assert_eq!(base.merged_with(&ov).control_size, Some(ControlSize::Large));
+    assert_eq!(
+        base.merged_with(&NodeStyle::default()).control_size,
+        Some(ControlSize::Small)
+    );
+}

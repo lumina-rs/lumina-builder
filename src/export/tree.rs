@@ -663,7 +663,10 @@ impl<'a> Lowerer<'a> {
                 None => expr,
             };
 
-            return Ok(wrap_tooltip(node, apply_accessibility(node, expr)));
+            return Ok(wrap_control_size(
+                node,
+                wrap_tooltip(node, apply_accessibility(node, expr)),
+            ));
         }
 
         // Responsive path (§1.10): hoist children into local bindings when needed so
@@ -773,7 +776,10 @@ impl<'a> Lowerer<'a> {
             }
         };
 
-        Ok(wrap_tooltip(node, apply_accessibility(node, expr)))
+        Ok(wrap_control_size(
+            node,
+            wrap_tooltip(node, apply_accessibility(node, expr)),
+        ))
     }
 
     /// Lowers a container whose children were already built into `let mut children`.
@@ -2724,6 +2730,33 @@ fn responsive_touches_widget_builder(node: &WidgetNode) -> bool {
             || (takes_disabled(&node.widget) && s.disabled.is_some())
             || (matches!(node.widget, Widget::Panel { .. }) && s.material.is_some())
     })
+}
+
+/// Wraps `expr` in `with_control_size(...)` when `node` sets `style.control_size`
+/// (either on its base style or on any responsive override).
+fn wrap_control_size(node: &WidgetNode, expr: Expr) -> Expr {
+    let any_set = node.style.control_size.is_some()
+        || node
+            .responsive
+            .values()
+            .any(|ov| ov.style.control_size.is_some());
+    if !any_set {
+        return expr;
+    }
+    let size_expr = responsive_match_expr(|class| match node.effective_style(class).control_size {
+        Some(cs) => Expr::atom(cs.rust_expr()),
+        None => Expr::call0("current_control_size"),
+    });
+    Expr::call(
+        "with_control_size",
+        vec![
+            size_expr,
+            Expr::Closure {
+                params: "||".to_string(),
+                body: Box::new(expr),
+            },
+        ],
+    )
 }
 
 /// Evaluates `build_arm` for all three size classes and folds identical arms into

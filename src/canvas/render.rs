@@ -119,18 +119,24 @@ impl CanvasState {
             next_child: usize,
             child_views: Vec<View>,
             repeater_ctx: Option<RepeaterSampleCtx<'a>>,
+            control_size: lumina_ui::ControlSize,
         }
 
         if root.is_hidden_at(size_class) {
             return hidden_node_view();
         }
         let effective_root = root.resolve_active(&active_states);
+        let root_control_size = effective_root
+            .effective_style(size_class)
+            .control_size
+            .map_or_else(lumina_ui::current_control_size, |c| c.to_ui());
         let mut current = Frame {
             node: effective_root,
             is_root: root_is_root,
             next_child: 0,
             child_views: Vec::with_capacity(effective_root.children.len()),
             repeater_ctx: None,
+            control_size: root_control_size,
         };
         let mut parents: Vec<Frame<'_>> = Vec::new();
 
@@ -167,38 +173,48 @@ impl CanvasState {
                 } else {
                     current.repeater_ctx
                 };
+                let child_control_size = child
+                    .effective_style(size_class)
+                    .control_size
+                    .map_or(current.control_size, |c| c.to_ui());
                 let next = Frame {
                     node: child,
                     is_root: false,
                     next_child: 0,
                     child_views: Vec::with_capacity(child.children.len()),
                     repeater_ctx: child_repeater_ctx,
+                    control_size: child_control_size,
                 };
                 parents.push(std::mem::replace(&mut current, next));
                 continue;
             }
 
+            let control_size = current.control_size;
             if current.node.repeater.is_some() {
-                append_repeater_previews(
-                    current.node,
-                    &mut current.child_views,
-                    &ctx,
-                    Some(&self.selection),
-                );
+                lumina_ui::with_control_size(control_size, || {
+                    append_repeater_previews(
+                        current.node,
+                        &mut current.child_views,
+                        &ctx,
+                        Some(&self.selection),
+                    );
+                });
             }
             let is_token_highlighted = highlighted_nodes
                 .as_ref()
                 .is_some_and(|set| set.contains(&current.node.id.0));
-            let view = self.node_view_for_artboard(
-                current.node,
-                current.child_views,
-                &ctx,
-                current.is_root,
-                artboard_idx,
-                is_active_artboard,
-                is_token_highlighted,
-                current.repeater_ctx,
-            );
+            let view = lumina_ui::with_control_size(control_size, || {
+                self.node_view_for_artboard(
+                    current.node,
+                    current.child_views,
+                    &ctx,
+                    current.is_root,
+                    artboard_idx,
+                    is_active_artboard,
+                    is_token_highlighted,
+                    current.repeater_ctx,
+                )
+            });
             if let Some(mut parent) = parents.pop() {
                 parent.child_views.push(view);
                 current = parent;
