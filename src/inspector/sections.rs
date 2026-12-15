@@ -1,8 +1,6 @@
 //! Cross-cutting widget node sections: repeaters, tooltips, accessibility, form validation, and node states.
 
-use std::cell::RefCell;
 use std::collections::HashSet;
-use std::rc::Rc;
 
 use lumina::{
     AlignItems as LuminaAlignItems, Color, CursorStyle, EventResult, FontWeight, Key, KeyEvent,
@@ -23,19 +21,17 @@ use crate::description::{
 use crate::validation::{NON_NEGATIVE, NUMBER, PREVIEW_COUNT};
 
 use super::helpers::close_icon_btn;
-use super::{DocRef, EditorCache, InspectorState, section_disclosure};
+use super::{InspectorState, NodeEditorCtx, section_disclosure};
 
 // =============================================================================
 // Repeater Editors
 // =============================================================================
 
 pub(super) fn build_repeater_editors(
-    doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
-    node_id: &str,
+    ctx: NodeEditorCtx<'_>,
     repeater: Option<&RepeaterBinding>,
-    theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
+    let theme = ctx.theme;
     let body = theme.text_style(TextTier::Body);
     let tc = theme.colors();
     let mut items = Vec::new();
@@ -47,11 +43,10 @@ pub(super) fn build_repeater_editors(
         widgets::checkbox(enabled, "Repeats over collection")
             .build()
             .on_click_event({
-                let doc = doc.clone();
-                let id = node_id.to_string();
+                let handle = ctx.handle();
                 move |_| {
                     let new_val = !enabled;
-                    doc.update_node(&id, move |node| {
+                    handle.update_node(move |node| {
                         node.repeater = if new_val {
                             Some(RepeaterBinding::default())
                         } else {
@@ -66,9 +61,7 @@ pub(super) fn build_repeater_editors(
     // When enabled, show the binding fields
     if let Some(binding) = repeater {
         // Collection path
-        let coll_state = cache
-            .borrow_mut()
-            .text_state("__repeater_collection__", &binding.collection);
+        let coll_state = ctx.text_state("__repeater_collection__", &binding.collection);
         items.push(
             vstack(vec![
                 label("Collection")
@@ -77,11 +70,10 @@ pub(super) fn build_repeater_editors(
                     .build(),
                 text_input(&coll_state)
                     .on_change({
-                        let doc = doc.clone();
-                        let id = node_id.to_string();
+                        let handle = ctx.handle();
                         move |new_text: &str| {
                             let text = new_text.to_string();
-                            doc.update_node(&id, move |node| {
+                            handle.update_node(move |node| {
                                 if let Some(r) = &mut node.repeater {
                                     r.collection = text.clone();
                                 }
@@ -95,9 +87,7 @@ pub(super) fn build_repeater_editors(
         );
 
         // Item variable name
-        let var_state = cache
-            .borrow_mut()
-            .text_state("__repeater_item_var__", &binding.item_var);
+        let var_state = ctx.text_state("__repeater_item_var__", &binding.item_var);
         items.push(
             vstack(vec![
                 label("Item Variable")
@@ -106,11 +96,10 @@ pub(super) fn build_repeater_editors(
                     .build(),
                 text_input(&var_state)
                     .on_change({
-                        let doc = doc.clone();
-                        let id = node_id.to_string();
+                        let handle = ctx.handle();
                         move |new_text: &str| {
                             let text = new_text.to_string();
-                            doc.update_node(&id, move |node| {
+                            handle.update_node(move |node| {
                                 if let Some(r) = &mut node.repeater {
                                     r.item_var = text.clone();
                                 }
@@ -124,9 +113,7 @@ pub(super) fn build_repeater_editors(
         );
 
         // Preview count
-        let count_num = cache
-            .borrow_mut()
-            .number_state("__repeater_sample_count__", binding.sample_count as f32);
+        let count_num = ctx.number_state("__repeater_sample_count__", binding.sample_count as f32);
         items.push(
             vstack(vec![
                 label("Preview Count")
@@ -137,11 +124,10 @@ pub(super) fn build_repeater_editors(
                     .range(1.0, PREVIEW_COUNT.max)
                     .step(1.0)
                     .on_change({
-                        let doc = doc.clone();
-                        let id = node_id.to_string();
+                        let handle = ctx.handle();
                         move |val: f32| {
                             let count = val as usize;
-                            doc.update_node(&id, move |node| {
+                            handle.update_node(move |node| {
                                 if let Some(r) = &mut node.repeater {
                                     r.sample_count = count;
                                 }
@@ -155,9 +141,7 @@ pub(super) fn build_repeater_editors(
         );
 
         // Key field (optional)
-        let key_state = cache
-            .borrow_mut()
-            .text_state("__repeater_key__", binding.key.as_deref().unwrap_or(""));
+        let key_state = ctx.text_state("__repeater_key__", binding.key.as_deref().unwrap_or(""));
         items.push(
             vstack(vec![
                 label("Key Field (optional)")
@@ -166,11 +150,10 @@ pub(super) fn build_repeater_editors(
                     .build(),
                 text_input(&key_state)
                     .on_change({
-                        let doc = doc.clone();
-                        let id = node_id.to_string();
+                        let handle = ctx.handle();
                         move |new_text: &str| {
                             let text = new_text.to_string();
-                            doc.update_node(&id, move |node| {
+                            handle.update_node(move |node| {
                                 if let Some(r) = &mut node.repeater {
                                     r.key = if text.is_empty() {
                                         None
@@ -188,23 +171,20 @@ pub(super) fn build_repeater_editors(
         );
 
         // Collapsible JSON Sample Data editor (§1.13)
-        let sample_open = cache
-            .borrow_mut()
-            .persistent_bool("__repeater_sample_open__", binding.sample_data.is_some());
+        let sample_open =
+            ctx.persistent_bool("__repeater_sample_open__", binding.sample_data.is_some());
         let initial_json = binding
             .sample_data
             .as_ref()
             .and_then(|d| serde_json::to_string_pretty(d).ok())
             .unwrap_or_default();
-        let sample_state = cache
-            .borrow_mut()
-            .draft_text_state("__repeater_sample_data__", &initial_json);
-        let sample_err = cache.borrow_mut().error_signal("__repeater_sample_err__");
+        let sample_state = ctx.draft_text_state("__repeater_sample_data__", &initial_json);
+        let sample_err = ctx.error_signal("__repeater_sample_err__");
         let caption = theme.text_style(TextTier::Caption);
 
         let mut sample_body: Vec<View> = vec![
             widgets::text_area(&sample_state)
-                .key(format!("repeater-sample-json-{node_id}"))
+                .key(format!("repeater-sample-json-{}", ctx.node_id))
                 .placeholder("[{\"id\": \"1\", \"name\": \"Item 1\"}]")
                 .rows(8)
                 .build(),
@@ -218,8 +198,7 @@ pub(super) fn build_repeater_editors(
                 .theme(theme)
                 .build()
                 .on_click({
-                    let doc = doc.clone();
-                    let id = node_id.to_string();
+                    let handle = ctx.handle();
                     let state = sample_state.clone();
                     let err_sig = sample_err.clone();
                     move || {
@@ -227,7 +206,7 @@ pub(super) fn build_repeater_editors(
                         let trimmed = raw.trim();
                         if trimmed.is_empty() {
                             err_sig.set(None);
-                            doc.update_node(&id, |node| {
+                            handle.update_node(|node| {
                                 if let Some(r) = &mut node.repeater {
                                     r.sample_data = None;
                                 }
@@ -237,7 +216,7 @@ pub(super) fn build_repeater_editors(
                         match serde_json::from_str::<Vec<serde_json::Value>>(trimmed) {
                             Ok(arr) => {
                                 err_sig.set(None);
-                                doc.update_node(&id, move |node| {
+                                handle.update_node(move |node| {
                                     if let Some(r) = &mut node.repeater {
                                         if arr.is_empty() {
                                             r.sample_data = None;
@@ -263,14 +242,13 @@ pub(super) fn build_repeater_editors(
                     .theme(theme)
                     .build()
                     .on_click({
-                        let doc = doc.clone();
-                        let id = node_id.to_string();
+                        let handle = ctx.handle();
                         let state = sample_state.clone();
                         let err_sig = sample_err.clone();
                         move || {
                             state.set("");
                             err_sig.set(None);
-                            doc.update_node(&id, |node| {
+                            handle.update_node(|node| {
                                 if let Some(r) = &mut node.repeater {
                                     r.sample_data = None;
                                 }
@@ -304,16 +282,13 @@ pub(super) fn build_repeater_editors(
 // Tooltip Editors (§1.20)
 // =============================================================================
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn build_tooltip_editors(
-    doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
-    node_id: &str,
+    ctx: NodeEditorCtx<'_>,
     tooltip: Option<&TooltipConfig>,
     auto_shortcut: Option<String>,
-    theme: &dyn lumina_ui::theme::Theme,
     app_theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
+    let theme = ctx.theme;
     let body = theme.text_style(TextTier::Body);
     let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
@@ -324,9 +299,7 @@ pub(super) fn build_tooltip_editors(
     let current_placement = tooltip.map(|t| t.placement).unwrap_or_default();
 
     // Tooltip text
-    let text_state = cache
-        .borrow_mut()
-        .text_state("__tooltip_text__", current_text);
+    let text_state = ctx.text_state("__tooltip_text__", current_text);
     items.push(
         vstack(vec![
             label("Message")
@@ -336,13 +309,12 @@ pub(super) fn build_tooltip_editors(
             text_input(&text_state)
                 .placeholder("Hover tooltip text\u{2026}")
                 .on_change({
-                    let doc = doc.clone();
-                    let id = node_id.to_string();
+                    let handle = ctx.handle();
                     let auto_sc = auto_shortcut.clone();
                     move |new_text: &str| {
                         let text = new_text.to_string();
                         let auto_sc = auto_sc.clone();
-                        doc.update_node(&id, move |node| {
+                        handle.update_node(move |node| {
                             if text.is_empty()
                                 && node
                                     .tooltip
@@ -370,9 +342,7 @@ pub(super) fn build_tooltip_editors(
     );
 
     // Shortcut hint
-    let sc_state = cache
-        .borrow_mut()
-        .text_state("__tooltip_shortcut__", current_shortcut);
+    let sc_state = ctx.text_state("__tooltip_shortcut__", current_shortcut);
     let mut sc_header_items = vec![
         label("Shortcut Hint")
             .typography(body)
@@ -389,11 +359,10 @@ pub(super) fn build_tooltip_editors(
                 .variant(UiButtonVariant::Ghost)
                 .build()
                 .on_click({
-                    let doc = doc.clone();
-                    let id = node_id.to_string();
+                    let handle = ctx.handle();
                     move || {
                         let sc = hint_clone.clone();
-                        doc.update_node(&id, move |node| {
+                        handle.update_node(move |node| {
                             let cfg = node.tooltip.get_or_insert_with(TooltipConfig::default);
                             cfg.shortcut = Some(sc);
                         });
@@ -410,11 +379,10 @@ pub(super) fn build_tooltip_editors(
             text_input(&sc_state)
                 .placeholder("e.g. \u{2318}S")
                 .on_change({
-                    let doc = doc.clone();
-                    let id = node_id.to_string();
+                    let handle = ctx.handle();
                     move |new_sc: &str| {
                         let sc = new_sc.trim().to_string();
-                        doc.update_node(&id, move |node| {
+                        handle.update_node(move |node| {
                             if sc.is_empty() {
                                 if let Some(cfg) = &mut node.tooltip {
                                     cfg.shortcut = None;
@@ -440,17 +408,14 @@ pub(super) fn build_tooltip_editors(
         .iter()
         .position(|p| *p == current_placement)
         .unwrap_or(0);
-    let placement_sig = cache
-        .borrow_mut()
-        .enum_signal("__tooltip_placement__", placement_idx);
-    let placement_open = cache.borrow_mut().open_signal("__tooltip_placement_open__");
+    let placement_sig = ctx.enum_signal("__tooltip_placement__", placement_idx);
+    let placement_open = ctx.open_signal("__tooltip_placement_open__");
     let placement_opts: Vec<SelectOption> = TooltipPlacement::ALL
         .iter()
         .map(|&placement| {
-            let doc = doc.clone();
-            let id = node_id.to_string();
+            let handle = ctx.handle();
             select_option(placement.label()).on_select(move || {
-                doc.update_node(&id, move |node| {
+                handle.update_node(move |node| {
                     let cfg = node.tooltip.get_or_insert_with(TooltipConfig::default);
                     cfg.placement = placement;
                 });
@@ -502,10 +467,9 @@ pub(super) fn build_tooltip_editors(
                         .variant(UiButtonVariant::Ghost)
                         .build()
                         .on_click({
-                            let doc = doc.clone();
-                            let id = node_id.to_string();
+                            let handle = ctx.handle();
                             move || {
-                                doc.update_node(&id, |node| {
+                                handle.update_node(|node| {
                                     node.tooltip = None;
                                 });
                             }
@@ -527,18 +491,16 @@ pub(super) fn build_tooltip_editors(
 // Accessibility Editors (Phase 4)
 // =============================================================================
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn build_accessibility_editors(
-    doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
-    node_id: &str,
+    ctx: NodeEditorCtx<'_>,
     node: &WidgetNode,
     shortcut_hint: Option<&str>,
     adjacent_label: Option<&str>,
-    theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
     use crate::a11y_audit::{synthesize_announcement, widget_is_natively_focusable};
     use crate::description::AccessibleRole;
+
+    let theme = ctx.theme;
 
     let body = theme.text_style(TextTier::Body);
     let small = theme.text_style(TextTier::Caption);
@@ -600,9 +562,7 @@ pub(super) fn build_accessibility_editors(
 
     // Accessible Label override
     let current_label = node.accessibility.label.as_deref().unwrap_or("");
-    let label_state = cache
-        .borrow_mut()
-        .text_state("__a11y_label__", current_label);
+    let label_state = ctx.text_state("__a11y_label__", current_label);
     items.push(
         vstack(vec![
             label("Accessible Label")
@@ -612,11 +572,10 @@ pub(super) fn build_accessibility_editors(
             text_input(&label_state)
                 .placeholder("Override screen reader name\u{2026}")
                 .on_change({
-                    let doc = doc.clone();
-                    let id = node_id.to_string();
+                    let handle = ctx.handle();
                     move |new_text: &str| {
                         let trimmed = new_text.trim().to_string();
-                        doc.update_node(&id, move |n| {
+                        handle.update_node(move |n| {
                             n.accessibility.label =
                                 (!trimmed.is_empty()).then_some(trimmed.clone());
                         });
@@ -635,24 +594,20 @@ pub(super) fn build_accessibility_editors(
         .and_then(|r| AccessibleRole::ALL.iter().position(|cand| *cand == r))
         .map(|i| i + 1)
         .unwrap_or(0);
-    let role_sig = cache
-        .borrow_mut()
-        .enum_signal("__a11y_role__", current_role_idx);
-    let role_open = cache.borrow_mut().open_signal("__a11y_role_open__");
+    let role_sig = ctx.enum_signal("__a11y_role__", current_role_idx);
+    let role_open = ctx.open_signal("__a11y_role_open__");
     let mut role_options = vec![select_option("Auto (from widget)").on_select({
-        let doc = doc.clone();
-        let id = node_id.to_string();
+        let handle = ctx.handle();
         move || {
-            doc.update_node(&id, |n| {
+            handle.update_node(|n| {
                 n.accessibility.role = None;
             });
         }
     })];
     for role in AccessibleRole::ALL {
-        let doc = doc.clone();
-        let id = node_id.to_string();
+        let handle = ctx.handle();
         role_options.push(select_option(role.label()).on_select(move || {
-            doc.update_node(&id, move |n| {
+            handle.update_node(move |n| {
                 n.accessibility.role = Some(role);
             });
         }));
@@ -671,7 +626,7 @@ pub(super) fn build_accessibility_editors(
 
     // Extended Description
     let current_desc = node.accessibility.description.as_deref().unwrap_or("");
-    let desc_state = cache.borrow_mut().text_state("__a11y_desc__", current_desc);
+    let desc_state = ctx.text_state("__a11y_desc__", current_desc);
     items.push(
         vstack(vec![
             label("Description")
@@ -681,11 +636,10 @@ pub(super) fn build_accessibility_editors(
             text_input(&desc_state)
                 .placeholder("Extra context announced after role\u{2026}")
                 .on_change({
-                    let doc = doc.clone();
-                    let id = node_id.to_string();
+                    let handle = ctx.handle();
                     move |new_text: &str| {
                         let trimmed = new_text.trim().to_string();
-                        doc.update_node(&id, move |n| {
+                        handle.update_node(move |n| {
                             n.accessibility.description =
                                 (!trimmed.is_empty()).then_some(trimmed.clone());
                         });
@@ -703,12 +657,11 @@ pub(super) fn build_accessibility_editors(
         widgets::toggle(&hidden_sig, "Hide from Screen Readers")
             .theme(theme)
             .on_change({
-                let doc = doc.clone();
-                let id = node_id.to_string();
+                let handle = ctx.handle();
                 let sig = hidden_sig.clone();
                 move |checked: bool| {
                     sig.set(checked);
-                    doc.update_node(&id, move |n| {
+                    handle.update_node(move |n| {
                         n.accessibility.hidden = checked;
                     });
                 }
@@ -723,12 +676,11 @@ pub(super) fn build_accessibility_editors(
             widgets::toggle(&focus_sig, "Keyboard Focusable")
                 .theme(theme)
                 .on_change({
-                    let doc = doc.clone();
-                    let id = node_id.to_string();
+                    let handle = ctx.handle();
                     let sig = focus_sig.clone();
                     move |checked: bool| {
                         sig.set(checked);
-                        doc.update_node(&id, move |n| {
+                        handle.update_node(move |n| {
                             n.accessibility.focusable = checked;
                         });
                     }
@@ -744,17 +696,14 @@ pub(super) fn build_accessibility_editors(
 // Validation Editors (§1.21)
 // =============================================================================
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn build_validation_editors(
-    doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
-    node_id: &str,
+    ctx: NodeEditorCtx<'_>,
     widget: &Widget,
     rules: &[ValidationRule],
     trigger: ValidationTrigger,
     error_preview_nodes: &Signal<HashSet<String>>,
-    theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
+    let theme = ctx.theme;
     let body = theme.text_style(TextTier::Body);
     let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
@@ -762,14 +711,14 @@ pub(super) fn build_validation_editors(
 
     // Design-time error state preview toggle on canvas
     if !rules.is_empty() {
-        let preview_on = error_preview_nodes.get().contains(node_id);
+        let preview_on = error_preview_nodes.get().contains(ctx.node_id);
         items.push(
             widgets::checkbox(preview_on, "Preview error state")
                 .build()
                 .key("inspector-validation-error-preview")
                 .on_click_event({
                     let sig = error_preview_nodes.clone();
-                    let id = node_id.to_string();
+                    let id = ctx.node_id.to_string();
                     move |_| {
                         sig.update(|set| {
                             if !set.remove(&id) {
@@ -788,20 +737,15 @@ pub(super) fn build_validation_editors(
 
         // Header row: rule type picker + remove button
         let type_idx = rule.rule.picker_index();
-        let type_sig = cache
-            .borrow_mut()
-            .enum_signal(&format!("__val_type_{idx}__"), type_idx);
-        let type_open = cache
-            .borrow_mut()
-            .open_signal(&format!("__val_type_open_{idx}__"));
+        let type_sig = ctx.enum_signal(&format!("__val_type_{idx}__"), type_idx);
+        let type_open = ctx.open_signal(&format!("__val_type_open_{idx}__"));
         let type_opts: Vec<SelectOption> = ValidationType::PICKER_LABELS
             .iter()
             .enumerate()
             .map(|(opt_idx, &opt_label)| {
-                let doc = doc.clone();
-                let id = node_id.to_string();
+                let handle = ctx.handle();
                 select_option(opt_label).on_select(move || {
-                    doc.update_node(&id, move |node| {
+                    handle.update_node(move |node| {
                         if let Some(existing) = node.validation.get_mut(idx) {
                             let prev_default = existing.rule.default_message();
                             let new_type = ValidationType::from_picker_index(opt_idx);
@@ -823,13 +767,13 @@ pub(super) fn build_validation_editors(
 
         let remove_btn = close_icon_btn("Remove rule", theme)
             .on_click({
-                let doc = doc.clone();
-                let id = node_id.to_string();
+                let handle = ctx.handle();
                 let preview_sig = error_preview_nodes.clone();
+                let target_id_base = ctx.node_id.to_string();
                 move || {
                     let preview_sig = preview_sig.clone();
-                    let target_id = id.clone();
-                    doc.update_node(&id, move |node| {
+                    let target_id = target_id_base.clone();
+                    handle.update_node(move |node| {
                         if idx < node.validation.len() {
                             node.validation.remove(idx);
                         }
@@ -853,9 +797,7 @@ pub(super) fn build_validation_editors(
         // Rule-specific parameter editor
         match &rule.rule {
             ValidationType::MinLength { min } => {
-                let min_num = cache
-                    .borrow_mut()
-                    .number_state(&format!("__val_min_len_{idx}__"), *min as f32);
+                let min_num = ctx.number_state(&format!("__val_min_len_{idx}__"), *min as f32);
                 card_items.push(
                     hstack(vec![
                         label("Min chars")
@@ -868,11 +810,10 @@ pub(super) fn build_validation_editors(
                             .step(1.0)
                             .width(88.0)
                             .on_change({
-                                let doc = doc.clone();
-                                let id = node_id.to_string();
+                                let handle = ctx.handle();
                                 move |val: f32| {
                                     let min_val = val.max(0.0).round() as usize;
-                                    doc.update_node(&id, move |node| {
+                                    handle.update_node(move |node| {
                                         if let Some(r) = node.validation.get_mut(idx) {
                                             let prev_def = r.rule.default_message();
                                             r.rule = ValidationType::MinLength { min: min_val };
@@ -891,9 +832,7 @@ pub(super) fn build_validation_editors(
                 );
             }
             ValidationType::MaxLength { max } => {
-                let max_num = cache
-                    .borrow_mut()
-                    .number_state(&format!("__val_max_len_{idx}__"), *max as f32);
+                let max_num = ctx.number_state(&format!("__val_max_len_{idx}__"), *max as f32);
                 card_items.push(
                     hstack(vec![
                         label("Max chars")
@@ -906,11 +845,10 @@ pub(super) fn build_validation_editors(
                             .step(1.0)
                             .width(88.0)
                             .on_change({
-                                let doc = doc.clone();
-                                let id = node_id.to_string();
+                                let handle = ctx.handle();
                                 move |val: f32| {
                                     let max_val = val.max(1.0).round() as usize;
-                                    doc.update_node(&id, move |node| {
+                                    handle.update_node(move |node| {
                                         if let Some(r) = node.validation.get_mut(idx) {
                                             let prev_def = r.rule.default_message();
                                             r.rule = ValidationType::MaxLength { max: max_val };
@@ -929,17 +867,14 @@ pub(super) fn build_validation_editors(
                 );
             }
             ValidationType::Pattern { pattern } => {
-                let pat_state = cache
-                    .borrow_mut()
-                    .text_state(&format!("__val_pattern_{idx}__"), pattern);
+                let pat_state = ctx.text_state(&format!("__val_pattern_{idx}__"), pattern);
                 let mut pat_input = text_input(&pat_state)
                     .placeholder(r"^\S+@\S+\.\S+$")
                     .on_change({
-                        let doc = doc.clone();
-                        let id = node_id.to_string();
+                        let handle = ctx.handle();
                         move |new_pat: &str| {
                             let pat = new_pat.to_string();
-                            doc.update_node(&id, move |node| {
+                            handle.update_node(move |node| {
                                 if let Some(r) = node.validation.get_mut(idx) {
                                     r.rule = ValidationType::Pattern {
                                         pattern: pat.clone(),
@@ -966,12 +901,8 @@ pub(super) fn build_validation_editors(
                 );
             }
             ValidationType::Range { min, max } => {
-                let min_num = cache
-                    .borrow_mut()
-                    .number_state(&format!("__val_range_min_{idx}__"), *min as f32);
-                let max_num = cache
-                    .borrow_mut()
-                    .number_state(&format!("__val_range_max_{idx}__"), *max as f32);
+                let min_num = ctx.number_state(&format!("__val_range_min_{idx}__"), *min as f32);
+                let max_num = ctx.number_state(&format!("__val_range_max_{idx}__"), *max as f32);
                 let min_col = vstack(vec![
                     label("Min")
                         .typography(small)
@@ -981,11 +912,10 @@ pub(super) fn build_validation_editors(
                         .range(NUMBER.min, NUMBER.max)
                         .step(1.0)
                         .on_change({
-                            let doc = doc.clone();
-                            let id = node_id.to_string();
+                            let handle = ctx.handle();
                             move |val: f32| {
                                 let lo = f64::from(val);
-                                doc.update_node(&id, move |node| {
+                                handle.update_node(move |node| {
                                     if let Some(r) = node.validation.get_mut(idx)
                                         && let ValidationType::Range { min, max } = &mut r.rule
                                     {
@@ -1021,11 +951,10 @@ pub(super) fn build_validation_editors(
                         .range(NUMBER.min, NUMBER.max)
                         .step(1.0)
                         .on_change({
-                            let doc = doc.clone();
-                            let id = node_id.to_string();
+                            let handle = ctx.handle();
                             move |val: f32| {
                                 let hi = f64::from(val);
-                                doc.update_node(&id, move |node| {
+                                handle.update_node(move |node| {
                                     if let Some(r) = node.validation.get_mut(idx)
                                         && let ValidationType::Range { min, max } = &mut r.rule
                                     {
@@ -1063,9 +992,7 @@ pub(super) fn build_validation_editors(
         }
 
         // Error message field
-        let msg_state = cache
-            .borrow_mut()
-            .text_state(&format!("__val_msg_{idx}__"), &rule.message);
+        let msg_state = ctx.text_state(&format!("__val_msg_{idx}__"), &rule.message);
         card_items.push(
             vstack(vec![
                 label("Error Message")
@@ -1075,11 +1002,10 @@ pub(super) fn build_validation_editors(
                 text_input(&msg_state)
                     .placeholder(rule.rule.default_message())
                     .on_change({
-                        let doc = doc.clone();
-                        let id = node_id.to_string();
+                        let handle = ctx.handle();
                         move |new_msg: &str| {
                             let msg = new_msg.to_string();
-                            doc.update_node(&id, move |node| {
+                            handle.update_node(move |node| {
                                 if let Some(r) = node.validation.get_mut(idx) {
                                     r.message = msg.clone();
                                 }
@@ -1116,10 +1042,9 @@ pub(super) fn build_validation_editors(
             .build()
             .with_style(|s| s.width_percent(100.0))
             .on_click({
-                let doc = doc.clone();
-                let id = node_id.to_string();
+                let handle = ctx.handle();
                 move || {
-                    doc.update_node(&id, move |node| {
+                    handle.update_node(move |node| {
                         let has_required = node
                             .validation
                             .iter()
@@ -1147,15 +1072,14 @@ pub(super) fn build_validation_editors(
             .iter()
             .position(|t| *t == trigger)
             .unwrap_or(1);
-        let trig_sig = cache.borrow_mut().enum_signal("__val_trigger__", trig_idx);
-        let trig_open = cache.borrow_mut().open_signal("__val_trigger_open__");
+        let trig_sig = ctx.enum_signal("__val_trigger__", trig_idx);
+        let trig_open = ctx.open_signal("__val_trigger_open__");
         let trig_opts: Vec<SelectOption> = ValidationTrigger::ALL
             .iter()
             .map(|&t| {
-                let doc = doc.clone();
-                let id = node_id.to_string();
+                let handle = ctx.handle();
                 select_option(t.label()).on_select(move || {
-                    doc.update_node(&id, move |node| {
+                    handle.update_node(move |node| {
                         node.validation_trigger = t;
                     });
                 })

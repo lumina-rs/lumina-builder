@@ -1,8 +1,5 @@
 //! Widget event binding editors: named handlers, navigation actions, overlay triggers, and inline reactions.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use lumina::{
     AlignItems, CursorStyle, EventResult, FontWeight, Overflow, Role, Signal, Style, View,
 };
@@ -20,7 +17,7 @@ use super::helpers::close_icon_btn;
 use super::reactions::{
     build_event_guard_section, build_event_shortcut_row, build_event_toast_section,
 };
-use super::{DocRef, EditorCache, InspectorState};
+use super::{InspectorState, NodeEditorCtx};
 
 // =============================================================================
 // Event Editors
@@ -47,23 +44,19 @@ pub(super) fn available_events(widget: &Widget) -> &'static [&'static str] {
     }
 }
 
-// Internal event-editor builder: each argument is a distinct piece of
-// per-widget context; bundling them would only move the list into a struct.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_event_editors(
     inspector: &InspectorState,
-    doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
-    node_id: &str,
+    ctx: NodeEditorCtx<'_>,
     events: &std::collections::BTreeMap<String, EventAction>,
     widget: &Widget,
     enclosing_repeater: Option<&RepeaterBinding>,
     proj: &Project,
     screen_names: &[String],
     active_screen_idx: usize,
-    theme: &dyn lumina_ui::theme::Theme,
     app_theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
+    let theme = ctx.theme;
     let is_adaptive = proj.is_adaptive();
     let default_transition = proj.default_transition;
     let body = theme.text_style(TextTier::Body);
@@ -111,12 +104,11 @@ pub(super) fn build_event_editors(
                 .build(),
             spacer().into(),
             close_icon_btn(format!("Remove {event_name}"), theme).on_click_event({
-                let doc = doc.clone();
-                let id = node_id.to_string();
+                let handle = ctx.handle();
                 let ev = event_name.clone();
                 move |_| {
                     let ev = ev.clone();
-                    doc.update_node(&id, move |node| {
+                    handle.update_node(move |node| {
                         node.events.remove(&ev);
                     });
                     EventResult::Consume
@@ -137,20 +129,15 @@ pub(super) fn build_event_editors(
             EventAction::DismissOverlay => 4,
             EventAction::ToggleColorScheme => 5,
         };
-        let kind_sig = cache
-            .borrow_mut()
-            .enum_signal(&format!("__ev_kind_{event_name}__"), kind_idx);
-        let kind_open = cache
-            .borrow_mut()
-            .open_signal(&format!("__ev_kind_open_{event_name}__"));
+        let kind_sig = ctx.enum_signal(&format!("__ev_kind_{event_name}__"), kind_idx);
+        let kind_open = ctx.open_signal(&format!("__ev_kind_open_{event_name}__"));
         let mut kind_options = vec![
             select_option("Handler").on_select({
-                let doc = doc.clone();
-                let id = node_id.to_string();
+                let handle = ctx.handle();
                 let ev = event_name.clone();
                 move || {
                     let ev = ev.clone();
-                    doc.update_node(&id, move |node| {
+                    handle.update_node(move |node| {
                         if !matches!(node.events.get(&ev), Some(EventAction::Handler { .. })) {
                             node.events.insert(ev, EventAction::handler("Action"));
                         }
@@ -158,14 +145,13 @@ pub(super) fn build_event_editors(
                 }
             }),
             select_option("Navigate to Screen").on_select({
-                let doc = doc.clone();
-                let id = node_id.to_string();
+                let handle = ctx.handle();
                 let ev = event_name.clone();
                 let target = default_target_screen.clone();
                 move || {
                     let ev = ev.clone();
                     let target = target.clone();
-                    doc.update_node(&id, move |node| {
+                    handle.update_node(move |node| {
                         if !matches!(node.events.get(&ev), Some(EventAction::NavigateTo { .. })) {
                             node.events.insert(ev, EventAction::navigate_to(&target));
                         }
@@ -173,12 +159,11 @@ pub(super) fn build_event_editors(
                 }
             }),
             select_option("Navigate Back").on_select({
-                let doc = doc.clone();
-                let id = node_id.to_string();
+                let handle = ctx.handle();
                 let ev = event_name.clone();
                 move || {
                     let ev = ev.clone();
-                    doc.update_node(&id, move |node| {
+                    handle.update_node(move |node| {
                         if !matches!(node.events.get(&ev), Some(EventAction::NavigateBack)) {
                             node.events.insert(ev, EventAction::navigate_back());
                         }
@@ -186,14 +171,13 @@ pub(super) fn build_event_editors(
                 }
             }),
             select_option("Present Overlay").on_select({
-                let doc = doc.clone();
-                let id = node_id.to_string();
+                let handle = ctx.handle();
                 let ev = event_name.clone();
                 let target = default_overlay_screen.clone();
                 move || {
                     let ev = ev.clone();
                     let target = target.clone();
-                    doc.update_node(&id, move |node| {
+                    handle.update_node(move |node| {
                         if !matches!(
                             node.events.get(&ev),
                             Some(EventAction::PresentOverlay { .. })
@@ -205,12 +189,11 @@ pub(super) fn build_event_editors(
                 }
             }),
             select_option("Dismiss Overlay").on_select({
-                let doc = doc.clone();
-                let id = node_id.to_string();
+                let handle = ctx.handle();
                 let ev = event_name.clone();
                 move || {
                     let ev = ev.clone();
-                    doc.update_node(&id, move |node| {
+                    handle.update_node(move |node| {
                         if !matches!(node.events.get(&ev), Some(EventAction::DismissOverlay)) {
                             node.events.insert(ev, EventAction::dismiss_overlay());
                         }
@@ -220,12 +203,11 @@ pub(super) fn build_event_editors(
         ];
         if is_adaptive || matches!(action, EventAction::ToggleColorScheme) {
             kind_options.push(select_option("Toggle Light / Dark").on_select({
-                let doc = doc.clone();
-                let id = node_id.to_string();
+                let handle = ctx.handle();
                 let ev = event_name.clone();
                 move || {
                     let ev = ev.clone();
-                    doc.update_node(&id, move |node| {
+                    handle.update_node(move |node| {
                         if !matches!(node.events.get(&ev), Some(EventAction::ToggleColorScheme)) {
                             node.events.insert(ev, EventAction::toggle_color_scheme());
                         }
@@ -243,20 +225,17 @@ pub(super) fn build_event_editors(
         // Kind-specific controls
         match action {
             EventAction::Handler { name, item_args } => {
-                let handler_state = cache
-                    .borrow_mut()
-                    .text_state(&format!("__ev_handler_{event_name}__"), name);
+                let handler_state = ctx.text_state(&format!("__ev_handler_{event_name}__"), name);
                 card_children.push(
                     text_input(&handler_state)
                         .placeholder("handler_name")
                         .on_change({
-                            let doc = doc.clone();
-                            let id = node_id.to_string();
+                            let handle = ctx.handle();
                             let ev = event_name.clone();
                             move |new_text: &str| {
                                 let ev = ev.clone();
                                 let text = new_text.to_string();
-                                doc.update_node(&id, move |node| {
+                                handle.update_node(move |node| {
                                     let existing_args = match node.events.get(&ev) {
                                         Some(EventAction::Handler { item_args, .. }) => {
                                             item_args.clone()
@@ -280,9 +259,8 @@ pub(super) fn build_event_editors(
                         .filter(|s| !s.is_empty())
                         .unwrap_or("item");
                     let args_joined = item_args.join(", ");
-                    let args_state = cache
-                        .borrow_mut()
-                        .text_state(&format!("__ev_item_args_{event_name}__"), &args_joined);
+                    let args_state =
+                        ctx.text_state(&format!("__ev_item_args_{event_name}__"), &args_joined);
                     card_children.push(
                         label("Include from item")
                             .typography(small)
@@ -293,8 +271,7 @@ pub(super) fn build_event_editors(
                         text_input(&args_state)
                             .placeholder(format!("{item_var}.id"))
                             .on_change({
-                                let doc = doc.clone();
-                                let id = node_id.to_string();
+                                let handle = ctx.handle();
                                 let ev = event_name.clone();
                                 move |new_text: &str| {
                                     let ev = ev.clone();
@@ -303,7 +280,7 @@ pub(super) fn build_event_editors(
                                         .map(|s| s.trim().to_string())
                                         .filter(|s| !s.is_empty())
                                         .collect();
-                                    doc.update_node(&id, move |node| {
+                                    handle.update_node(move |node| {
                                         if let Some(EventAction::Handler { item_args, .. }) =
                                             node.events.get_mut(&ev)
                                         {
@@ -323,8 +300,7 @@ pub(super) fn build_event_editors(
                                 .map(|field| {
                                     let expr = format!("{item_var}.{field}");
                                     let already = item_args.iter().any(|a| a.trim() == expr);
-                                    let doc_c = doc.clone();
-                                    let id_c = node_id.to_string();
+                                    let handle = ctx.handle();
                                     let ev_c = event_name.clone();
                                     let expr_c = expr.clone();
                                     let (pill_bg, pill_fg) =
@@ -364,7 +340,7 @@ pub(super) fn build_event_editors(
                                         .on_click(move || {
                                             let ev_c = ev_c.clone();
                                             let expr_c = expr_c.clone();
-                                            doc_c.update_node(&id_c, move |node| {
+                                            handle.update_node(move |node| {
                                                 if let Some(EventAction::Handler {
                                                     item_args,
                                                     ..
@@ -397,18 +373,18 @@ pub(super) fn build_event_editors(
                     card_children.push(divider().build());
                     card_children.extend(build_event_shortcut_row(
                         inspector,
-                        doc,
+                        ctx.doc,
                         proj,
                         event_name,
                         name,
-                        Some(node_id),
+                        Some(ctx.node_id),
                         theme,
                     ));
                     card_children.extend(build_event_toast_section(
-                        doc, cache, proj, event_name, name, theme, app_theme,
+                        ctx.doc, ctx.cache, proj, event_name, name, theme, app_theme,
                     ));
                     card_children.extend(build_event_guard_section(
-                        doc, cache, proj, event_name, name, theme, app_theme,
+                        ctx.doc, ctx.cache, proj, event_name, name, theme, app_theme,
                     ));
                 }
             }
@@ -421,7 +397,7 @@ pub(super) fn build_event_editors(
                 let current_transition = *transition;
                 let screen_idx = screen_names.iter().position(|s| s == screen);
                 let screen_sig = {
-                    let mut c = cache.borrow_mut();
+                    let mut c = ctx.cache.borrow_mut();
                     let sig = c
                         .enums
                         .entry(format!("__ev_screen_{event_name}__"))
@@ -431,20 +407,17 @@ pub(super) fn build_event_editors(
                     }
                     sig.clone()
                 };
-                let screen_open = cache
-                    .borrow_mut()
-                    .open_signal(&format!("__ev_screen_open_{event_name}__"));
+                let screen_open = ctx.open_signal(&format!("__ev_screen_open_{event_name}__"));
                 let screen_options: Vec<SelectOption> = screen_names
                     .iter()
                     .map(|name| {
                         let target_name = name.clone();
-                        let doc = doc.clone();
-                        let id = node_id.to_string();
+                        let handle = ctx.handle();
                         let ev = event_name.clone();
                         select_option(name).on_select(move || {
                             let ev = ev.clone();
                             let target = target_name.clone();
-                            doc.update_node(&id, move |node| {
+                            handle.update_node(move |node| {
                                 node.events.insert(
                                     ev,
                                     EventAction::navigate_to_configured(
@@ -485,21 +458,16 @@ pub(super) fn build_event_editors(
                     NavMode::Replace => 1,
                     NavMode::Reset => 2,
                 };
-                let mode_sig = cache
-                    .borrow_mut()
-                    .enum_signal(&format!("__ev_mode_{event_name}__"), mode_idx);
-                let mode_open = cache
-                    .borrow_mut()
-                    .open_signal(&format!("__ev_mode_open_{event_name}__"));
+                let mode_sig = ctx.enum_signal(&format!("__ev_mode_{event_name}__"), mode_idx);
+                let mode_open = ctx.open_signal(&format!("__ev_mode_open_{event_name}__"));
                 let make_mode_opt = |opt_label: &str, nav_mode: NavMode| -> SelectOption {
-                    let doc = doc.clone();
-                    let id = node_id.to_string();
+                    let handle = ctx.handle();
                     let ev = event_name.clone();
                     let target = screen.clone();
                     select_option(opt_label).on_select(move || {
                         let ev = ev.clone();
                         let target = target.clone();
-                        doc.update_node(&id, move |node| {
+                        handle.update_node(move |node| {
                             node.events.insert(
                                 ev,
                                 EventAction::navigate_to_configured(
@@ -538,22 +506,17 @@ pub(super) fn build_event_editors(
                     Some(NavTransitionKind::Fade) => 2,
                     Some(NavTransitionKind::None) => 3,
                 };
-                let tr_sig = cache
-                    .borrow_mut()
-                    .enum_signal(&format!("__ev_transition_{event_name}__"), tr_idx);
-                let tr_open = cache
-                    .borrow_mut()
-                    .open_signal(&format!("__ev_transition_open_{event_name}__"));
+                let tr_sig = ctx.enum_signal(&format!("__ev_transition_{event_name}__"), tr_idx);
+                let tr_open = ctx.open_signal(&format!("__ev_transition_open_{event_name}__"));
                 let make_tr_opt =
                     |opt_label: String, tr_override: Option<NavTransitionKind>| -> SelectOption {
-                        let doc = doc.clone();
-                        let id = node_id.to_string();
+                        let handle = ctx.handle();
                         let ev = event_name.clone();
                         let target = screen.clone();
                         select_option(opt_label).on_select(move || {
                             let ev = ev.clone();
                             let target = target.clone();
-                            doc.update_node(&id, move |node| {
+                            handle.update_node(move |node| {
                                 node.events.insert(
                                     ev,
                                     EventAction::navigate_to_configured(
@@ -601,18 +564,16 @@ pub(super) fn build_event_editors(
                 // Active-route highlighting toggle (§1.1 shared shell nav links)
                 let highlight_on = proj
                     .screens
-                    .get(doc.active_screen.get_untracked())
-                    .and_then(|s| s.root.find_node(node_id))
+                    .get(ctx.doc.active_screen.get_untracked())
+                    .and_then(|s| s.root.find_node(ctx.node_id))
                     .is_some_and(|n| n.highlight_active_route);
-                let id_for_active = node_id.to_string();
-                let doc_active = doc.clone();
+                let handle = ctx.handle();
                 card_children.push(
                     widgets::checkbox(highlight_on, "Highlight when active route")
                         .build()
                         .key(format!("inspector-active-route-{event_name}"))
                         .on_click(move || {
-                            let nid = id_for_active.clone();
-                            doc_active.update_node(&nid, |n| {
+                            handle.update_node(|n| {
                                 n.highlight_active_route = !n.highlight_active_route;
                             });
                         }),
@@ -638,7 +599,7 @@ pub(super) fn build_event_editors(
 
                 let target_idx = ordered_screens.iter().position(|s| s.name == *screen);
                 let target_sig = {
-                    let mut c = cache.borrow_mut();
+                    let mut c = ctx.cache.borrow_mut();
                     let sig = c
                         .enums
                         .entry(format!("__ev_ov_screen_{event_name}__"))
@@ -648,9 +609,7 @@ pub(super) fn build_event_editors(
                     }
                     sig.clone()
                 };
-                let target_open = cache
-                    .borrow_mut()
-                    .open_signal(&format!("__ev_ov_screen_open_{event_name}__"));
+                let target_open = ctx.open_signal(&format!("__ev_ov_screen_open_{event_name}__"));
                 let target_options: Vec<SelectOption> = ordered_screens
                     .iter()
                     .map(|s| {
@@ -659,15 +618,14 @@ pub(super) fn build_event_editors(
                             Some(b) => format!("{} ({b})", s.name),
                             None => s.name.clone(),
                         };
-                        let doc = doc.clone();
-                        let id = node_id.to_string();
+                        let handle = ctx.handle();
                         let ev = event_name.clone();
                         let ov_pres = current_override.clone();
                         select_option(display).on_select(move || {
                             let ev = ev.clone();
                             let target = target_name.clone();
                             let ov_pres = ov_pres.clone();
-                            doc.update_node(&id, move |node| {
+                            handle.update_node(move |node| {
                                 node.events
                                     .insert(ev, EventAction::present_overlay_as(&target, ov_pres));
                             });
@@ -714,23 +672,18 @@ pub(super) fn build_event_editors(
                     Some(ScreenPresentation::Drawer { .. }) => 3,
                     Some(ScreenPresentation::Fullscreen) => 4,
                 };
-                let pres_sig = cache
-                    .borrow_mut()
-                    .enum_signal(&format!("__ev_ov_pres_{event_name}__"), pres_idx);
-                let pres_open = cache
-                    .borrow_mut()
-                    .open_signal(&format!("__ev_ov_pres_open_{event_name}__"));
+                let pres_sig = ctx.enum_signal(&format!("__ev_ov_pres_{event_name}__"), pres_idx);
+                let pres_open = ctx.open_signal(&format!("__ev_ov_pres_open_{event_name}__"));
                 let make_pres_opt =
                     |opt_label: String, pres: Option<ScreenPresentation>| -> SelectOption {
-                        let doc = doc.clone();
-                        let id = node_id.to_string();
+                        let handle = ctx.handle();
                         let ev = event_name.clone();
                         let target = screen.clone();
                         select_option(opt_label).on_select(move || {
                             let ev = ev.clone();
                             let target = target.clone();
                             let pres = pres.clone();
-                            doc.update_node(&id, move |node| {
+                            handle.update_node(move |node| {
                                 node.events
                                     .insert(ev, EventAction::present_overlay_as(&target, pres));
                             });
@@ -819,12 +772,11 @@ pub(super) fn build_event_editors(
                 .variant(widgets::ButtonVariant::Ghost)
                 .build()
                 .on_click_event({
-                    let doc = doc.clone();
-                    let id = node_id.to_string();
+                    let handle = ctx.handle();
                     let ev = ev_name.to_string();
                     move |_| {
                         let ev = ev.clone();
-                        doc.update_node(&id, move |node| {
+                        handle.update_node(move |node| {
                             node.events
                                 .insert(ev.clone(), EventAction::handler("Action"));
                         });

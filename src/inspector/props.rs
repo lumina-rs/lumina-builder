@@ -1,8 +1,6 @@
 //! Type-specific widget property editors and repeater data-binding wrappers.
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
 use lumina::{
     AlignItems as LuminaAlignItems, Color, CursorStyle, EventResult, FontWeight, Overflow, Role,
@@ -18,13 +16,13 @@ use crate::validation::{
     FONT_SIZE, NON_NEGATIVE, NUMBER, PRECISION, TABLE_ROWS, TEXT_AREA_ROWS, UNIT,
 };
 
+use super::NodeEditorCtx;
 use super::helpers::{
     bool_editor, enum_editor, icon_preview_row, integer_editor, item_icons_editor, number_editor,
     number_editor_with_precision, option_index_editor, optional_number_editor,
     optional_text_editor, set_indexed_icon, string_list_editor, table_columns_editor, text_editor,
     widget_color_editor,
 };
-use super::{DocRef, EditorCache};
 
 // =============================================================================
 // Property Editors per Widget Type
@@ -40,24 +38,20 @@ pub(super) struct BindingCtx<'a> {
 /// inside a repeater template (or already has a binding on `prop_key`).
 ///
 /// Outside repeaters (and with no binding), returns `static_editor()` untouched.
-#[allow(clippy::too_many_arguments)]
 fn bindable_prop(
-    doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
-    node_id: &str,
+    ctx: NodeEditorCtx<'_>,
     prop_key: &str,
     label_text: &str,
     bctx: &BindingCtx<'_>,
-    theme: &dyn lumina_ui::theme::Theme,
     static_editor: impl FnOnce() -> View,
 ) -> View {
     let bound_expr = bctx.bindings.get(prop_key);
     if bctx.repeater.is_none() && bound_expr.is_none() {
         return static_editor();
     }
-    let tc = theme.colors();
-    let body = theme.text_style(TextTier::Body);
-    let caption = theme.text_style(TextTier::Caption);
+    let tc = ctx.theme.colors();
+    let body = ctx.theme.text_style(TextTier::Body);
+    let caption = ctx.theme.text_style(TextTier::Caption);
     let item_var = bctx
         .repeater
         .map(|r| r.item_var.trim())
@@ -65,13 +59,11 @@ fn bindable_prop(
         .unwrap_or("item");
 
     if let Some(expr) = bound_expr {
-        let state = cache
-            .borrow_mut()
-            .text_state(&format!("__bind_{prop_key}__"), expr);
+        let state = ctx.text_state(&format!("__bind_{prop_key}__"), expr);
         let (bound_bg, bound_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
         let unbind_btn = button("\u{1F517} Bound")
             .variant(UiButtonVariant::Ghost)
-            .theme(theme)
+            .theme(ctx.theme)
             .build()
             .with_style(move |s| {
                 s.background(bound_bg)
@@ -80,12 +72,11 @@ fn bindable_prop(
                     .flex_shrink(0.0)
             })
             .on_click({
-                let doc = doc.clone();
-                let id = node_id.to_string();
+                let handle = ctx.handle();
                 let key = prop_key.to_string();
                 move || {
                     let key = key.clone();
-                    doc.update_node(&id, move |node| {
+                    handle.update_node(move |node| {
                         node.bindings.remove(&key);
                     });
                 }
@@ -108,13 +99,12 @@ fn bindable_prop(
         let path_input = text_input(&state)
             .placeholder(format!("{item_var}.{prop_key}"))
             .on_change({
-                let doc = doc.clone();
-                let id = node_id.to_string();
+                let handle = ctx.handle();
                 let key = prop_key.to_string();
                 move |new_text: &str| {
                     let key = key.clone();
                     let val = new_text.to_string();
-                    doc.update_node(&id, move |node| {
+                    handle.update_node(move |node| {
                         node.bindings.insert(key, val);
                     });
                 }
@@ -131,8 +121,7 @@ fn bindable_prop(
                     .take(6)
                     .map(|field| {
                         let target_expr = format!("{item_var}.{field}");
-                        let doc_chip = doc.clone();
-                        let id_chip = node_id.to_string();
+                        let handle = ctx.handle();
                         let key_chip = prop_key.to_string();
                         let target_clone = target_expr.clone();
                         View::new()
@@ -155,7 +144,7 @@ fn bindable_prop(
                             .on_click(move || {
                                 let key_chip = key_chip.clone();
                                 let target_clone = target_clone.clone();
-                                doc_chip.update_node(&id_chip, move |node| {
+                                handle.update_node(move |node| {
                                     node.bindings.insert(key_chip, target_clone);
                                 });
                             })
@@ -182,18 +171,17 @@ fn bindable_prop(
     let default_expr = format!("{item_var}.{prop_key}");
     let bind_btn = button("\u{1F517}")
         .variant(UiButtonVariant::Ghost)
-        .theme(theme)
+        .theme(ctx.theme)
         .build()
         .with_style(|s| s.flex_shrink(0.0))
         .on_click({
-            let doc = doc.clone();
-            let id = node_id.to_string();
+            let handle = ctx.handle();
             let key = prop_key.to_string();
             let expr = default_expr;
             move || {
                 let key = key.clone();
                 let expr = expr.clone();
-                doc.update_node(&id, move |node| {
+                handle.update_node(move |node| {
                     node.bindings.insert(key, expr);
                 });
             }
@@ -213,27 +201,21 @@ fn bindable_prop(
 }
 
 pub(super) fn build_property_editors(
-    doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
-    node_id: &str,
+    ctx: NodeEditorCtx<'_>,
     widget: &Widget,
     bctx: &BindingCtx<'_>,
-    theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
+    let theme = ctx.theme;
     match widget {
         // ── Layout ──────────────────────────────────────────────────────
         Widget::VStack { gap } | Widget::HStack { gap } => {
             vec![optional_number_editor(
-                doc,
-                cache,
-                node_id,
+                ctx,
                 "Gap",
                 *gap,
                 8.0,
                 NUMBER,
-                1,
-                1.0,
-                theme,
+                (1, 1.0),
                 |w, val| match w {
                     Widget::VStack { gap } | Widget::HStack { gap } => *gap = val,
                     _ => {}
@@ -242,16 +224,12 @@ pub(super) fn build_property_editors(
         }
         Widget::Spacer { min_size } => {
             vec![optional_number_editor(
-                doc,
-                cache,
-                node_id,
+                ctx,
                 "Min Size",
                 *min_size,
                 16.0,
                 NON_NEGATIVE,
-                1,
-                1.0,
-                theme,
+                (1, 1.0),
                 |w, val| {
                     if let Widget::Spacer { min_size } = w {
                         *min_size = val;
@@ -274,65 +252,41 @@ pub(super) fn build_property_editors(
             color,
         } => {
             vec![
-                bool_editor(doc, node_id, "Vertical", *vertical, theme, |w, val| {
+                bool_editor(ctx, "Vertical", *vertical, |w, val| {
                     if let Widget::Divider { vertical, .. } = w {
                         *vertical = val;
                     }
                 }),
                 optional_number_editor(
-                    doc,
-                    cache,
-                    node_id,
+                    ctx,
                     "Thickness",
                     *thickness,
                     1.0,
                     NON_NEGATIVE.at_least(0.5),
-                    1,
-                    0.5,
-                    theme,
+                    (1, 0.5),
                     |w, val| {
                         if let Widget::Divider { thickness, .. } = w {
                             *thickness = val;
                         }
                     },
                 ),
-                widget_color_editor(
-                    doc,
-                    cache,
-                    node_id,
-                    "Color",
-                    color,
-                    theme.colors().border,
-                    theme,
-                    |w, val| {
-                        if let Widget::Divider { color, .. } = w {
-                            *color = val;
-                        }
-                    },
-                ),
+                widget_color_editor(ctx, "Color", color, theme.colors().border, |w, val| {
+                    if let Widget::Divider { color, .. } = w {
+                        *color = val;
+                    }
+                }),
             ]
         }
 
         // ── Containers ──────────────────────────────────────────────────
         Widget::SplitView { ratio, vertical } => {
             vec![
-                number_editor_with_precision(
-                    doc,
-                    cache,
-                    node_id,
-                    "Ratio",
-                    *ratio,
-                    UNIT,
-                    2,
-                    0.05,
-                    theme,
-                    |w, val| {
-                        if let Widget::SplitView { ratio, .. } = w {
-                            *ratio = val;
-                        }
-                    },
-                ),
-                bool_editor(doc, node_id, "Vertical", *vertical, theme, |w, val| {
+                number_editor_with_precision(ctx, "Ratio", *ratio, UNIT, 2, 0.05, |w, val| {
+                    if let Widget::SplitView { ratio, .. } = w {
+                        *ratio = val;
+                    }
+                }),
+                bool_editor(ctx, "Vertical", *vertical, |w, val| {
                     if let Widget::SplitView { vertical, .. } = w {
                         *vertical = val;
                     }
@@ -341,16 +295,12 @@ pub(super) fn build_property_editors(
         }
         Widget::Panel { glass } => {
             vec![optional_number_editor(
-                doc,
-                cache,
-                node_id,
+                ctx,
                 "Glass Blur",
                 *glass,
                 12.0,
                 NON_NEGATIVE,
-                1,
-                1.0,
-                theme,
+                (1, 1.0),
                 |w, val| {
                     if let Widget::Panel { glass } = w {
                         *glass = val;
@@ -373,21 +323,18 @@ pub(super) fn build_property_editors(
             };
             let current_icon = icon_name.as_deref().unwrap_or("");
             let mut editors = vec![
-                bindable_prop(doc, cache, node_id, "text", "Text", bctx, theme, || {
-                    text_editor(doc, cache, node_id, "Text", text, theme, |w, val| {
+                bindable_prop(ctx, "text", "Text", bctx, || {
+                    text_editor(ctx, "Text", text, |w, val| {
                         if let Widget::Button { text, .. } = w {
                             *text = val;
                         }
                     })
                 }),
                 enum_editor(
-                    doc,
-                    cache,
-                    node_id,
+                    ctx,
                     "Variant",
                     &["Primary", "Secondary", "Ghost", "Danger"],
                     vi,
-                    theme,
                     |w, idx| {
                         if let Widget::Button { variant, .. } = w {
                             *variant = match idx {
@@ -399,28 +346,20 @@ pub(super) fn build_property_editors(
                         }
                     },
                 ),
-                bindable_prop(doc, cache, node_id, "icon", "Icon", bctx, theme, || {
-                    text_editor(
-                        doc,
-                        cache,
-                        node_id,
-                        "Icon",
-                        current_icon,
-                        theme,
-                        |w, val| {
-                            if let Widget::Button { icon, .. } = w {
-                                let trimmed = val.trim().to_string();
-                                *icon = if trimmed.is_empty() {
-                                    None
-                                } else {
-                                    Some(trimmed)
-                                };
-                            }
-                        },
-                    )
+                bindable_prop(ctx, "icon", "Icon", bctx, || {
+                    text_editor(ctx, "Icon", current_icon, |w, val| {
+                        if let Widget::Button { icon, .. } = w {
+                            let trimmed = val.trim().to_string();
+                            *icon = if trimmed.is_empty() {
+                                None
+                            } else {
+                                Some(trimmed)
+                            };
+                        }
+                    })
                 }),
             ];
-            editors.push(icon_preview_row(doc, current_icon, theme));
+            editors.push(icon_preview_row(ctx, current_icon));
             editors
         }
         Widget::Checkbox {
@@ -428,42 +367,33 @@ pub(super) fn build_property_editors(
             checked,
         } => {
             vec![
-                bindable_prop(doc, cache, node_id, "label", "Label", bctx, theme, || {
-                    text_editor(doc, cache, node_id, "Label", lbl, theme, |w, val| {
+                bindable_prop(ctx, "label", "Label", bctx, || {
+                    text_editor(ctx, "Label", lbl, |w, val| {
                         if let Widget::Checkbox { label, .. } = w {
                             *label = val;
                         }
                     })
                 }),
-                bindable_prop(
-                    doc,
-                    cache,
-                    node_id,
-                    "checked",
-                    "Checked",
-                    bctx,
-                    theme,
-                    || {
-                        bool_editor(doc, node_id, "Checked", *checked, theme, |w, val| {
-                            if let Widget::Checkbox { checked, .. } = w {
-                                *checked = val;
-                            }
-                        })
-                    },
-                ),
+                bindable_prop(ctx, "checked", "Checked", bctx, || {
+                    bool_editor(ctx, "Checked", *checked, |w, val| {
+                        if let Widget::Checkbox { checked, .. } = w {
+                            *checked = val;
+                        }
+                    })
+                }),
             ]
         }
         Widget::Toggle { label: lbl, on } => {
             vec![
-                bindable_prop(doc, cache, node_id, "label", "Label", bctx, theme, || {
-                    text_editor(doc, cache, node_id, "Label", lbl, theme, |w, val| {
+                bindable_prop(ctx, "label", "Label", bctx, || {
+                    text_editor(ctx, "Label", lbl, |w, val| {
                         if let Widget::Toggle { label, .. } = w {
                             *label = val;
                         }
                     })
                 }),
-                bindable_prop(doc, cache, node_id, "on", "On", bctx, theme, || {
-                    bool_editor(doc, node_id, "On", *on, theme, |w, val| {
+                bindable_prop(ctx, "on", "On", bctx, || {
+                    bool_editor(ctx, "On", *on, |w, val| {
                         if let Widget::Toggle { on, .. } = w {
                             *on = val;
                         }
@@ -474,14 +404,11 @@ pub(super) fn build_property_editors(
         Widget::RadioGroup { options, selected } => {
             vec![
                 option_index_editor(
-                    doc,
-                    cache,
-                    node_id,
+                    ctx,
                     "Selected",
                     options,
                     Some(*selected),
                     false,
-                    theme,
                     |w, idx| {
                         if let Widget::RadioGroup { selected, .. } = w
                             && let Some(i) = idx
@@ -491,15 +418,12 @@ pub(super) fn build_property_editors(
                     },
                 ),
                 string_list_editor(
-                    doc,
-                    cache,
-                    node_id,
+                    ctx,
                     "Options",
                     "radio_opt",
                     options,
                     1,
                     "Option",
-                    theme,
                     |w, list| {
                         if let Widget::RadioGroup { options, selected } = w {
                             *options = list;
@@ -518,48 +442,35 @@ pub(super) fn build_property_editors(
             step,
         } => {
             vec![
-                bindable_prop(doc, cache, node_id, "value", "Value", bctx, theme, || {
-                    number_editor(
-                        doc,
-                        cache,
-                        node_id,
-                        "Value",
-                        *value,
-                        NUMBER,
-                        theme,
-                        |w, val| {
-                            if let Widget::Slider { value, .. } = w {
-                                *value = val;
-                            }
-                        },
-                    )
+                bindable_prop(ctx, "value", "Value", bctx, || {
+                    number_editor(ctx, "Value", *value, NUMBER, |w, val| {
+                        if let Widget::Slider { value, .. } = w {
+                            *value = val;
+                        }
+                    })
                 }),
-                bindable_prop(doc, cache, node_id, "min", "Min", bctx, theme, || {
-                    number_editor(doc, cache, node_id, "Min", *min, NUMBER, theme, |w, val| {
+                bindable_prop(ctx, "min", "Min", bctx, || {
+                    number_editor(ctx, "Min", *min, NUMBER, |w, val| {
                         if let Widget::Slider { min, .. } = w {
                             *min = val;
                         }
                     })
                 }),
-                bindable_prop(doc, cache, node_id, "max", "Max", bctx, theme, || {
-                    number_editor(doc, cache, node_id, "Max", *max, NUMBER, theme, |w, val| {
+                bindable_prop(ctx, "max", "Max", bctx, || {
+                    number_editor(ctx, "Max", *max, NUMBER, |w, val| {
                         if let Widget::Slider { max, .. } = w {
                             *max = val;
                         }
                     })
                 }),
-                bindable_prop(doc, cache, node_id, "step", "Step", bctx, theme, || {
+                bindable_prop(ctx, "step", "Step", bctx, || {
                     optional_number_editor(
-                        doc,
-                        cache,
-                        node_id,
+                        ctx,
                         "Step",
                         *step,
                         1.0,
                         NON_NEGATIVE,
-                        1,
-                        1.0,
-                        theme,
+                        (1, 1.0),
                         |w, val| {
                             if let Widget::Slider { step, .. } = w {
                                 *step = val;
@@ -571,37 +482,20 @@ pub(super) fn build_property_editors(
         }
         Widget::TextInput { placeholder, value } => {
             vec![
-                bindable_prop(doc, cache, node_id, "value", "Value", bctx, theme, || {
-                    text_editor(doc, cache, node_id, "Value", value, theme, |w, val| {
+                bindable_prop(ctx, "value", "Value", bctx, || {
+                    text_editor(ctx, "Value", value, |w, val| {
                         if let Widget::TextInput { value, .. } = w {
                             *value = val;
                         }
                     })
                 }),
-                bindable_prop(
-                    doc,
-                    cache,
-                    node_id,
-                    "placeholder",
-                    "Placeholder",
-                    bctx,
-                    theme,
-                    || {
-                        text_editor(
-                            doc,
-                            cache,
-                            node_id,
-                            "Placeholder",
-                            placeholder,
-                            theme,
-                            |w, val| {
-                                if let Widget::TextInput { placeholder, .. } = w {
-                                    *placeholder = val;
-                                }
-                            },
-                        )
-                    },
-                ),
+                bindable_prop(ctx, "placeholder", "Placeholder", bctx, || {
+                    text_editor(ctx, "Placeholder", placeholder, |w, val| {
+                        if let Widget::TextInput { placeholder, .. } = w {
+                            *placeholder = val;
+                        }
+                    })
+                }),
             ]
         }
         Widget::TextArea {
@@ -610,48 +504,27 @@ pub(super) fn build_property_editors(
             rows,
         } => {
             vec![
-                bindable_prop(doc, cache, node_id, "value", "Value", bctx, theme, || {
-                    text_editor(doc, cache, node_id, "Value", value, theme, |w, val| {
+                bindable_prop(ctx, "value", "Value", bctx, || {
+                    text_editor(ctx, "Value", value, |w, val| {
                         if let Widget::TextArea { value, .. } = w {
                             *value = val;
                         }
                     })
                 }),
-                bindable_prop(
-                    doc,
-                    cache,
-                    node_id,
-                    "placeholder",
-                    "Placeholder",
-                    bctx,
-                    theme,
-                    || {
-                        text_editor(
-                            doc,
-                            cache,
-                            node_id,
-                            "Placeholder",
-                            placeholder,
-                            theme,
-                            |w, val| {
-                                if let Widget::TextArea { placeholder, .. } = w {
-                                    *placeholder = val;
-                                }
-                            },
-                        )
-                    },
-                ),
+                bindable_prop(ctx, "placeholder", "Placeholder", bctx, || {
+                    text_editor(ctx, "Placeholder", placeholder, |w, val| {
+                        if let Widget::TextArea { placeholder, .. } = w {
+                            *placeholder = val;
+                        }
+                    })
+                }),
                 optional_number_editor(
-                    doc,
-                    cache,
-                    node_id,
+                    ctx,
                     "Rows",
                     rows.map(|r| r as f32),
                     3.0,
                     TEXT_AREA_ROWS.at_least(1.0),
-                    0,
-                    1.0,
-                    theme,
+                    (0, 1.0),
                     |w, val| {
                         if let Widget::TextArea { rows, .. } = w {
                             *rows = val.map(|v| v as usize);
@@ -668,72 +541,35 @@ pub(super) fn build_property_editors(
             precision,
         } => {
             vec![
-                bindable_prop(doc, cache, node_id, "value", "Value", bctx, theme, || {
-                    number_editor(
-                        doc,
-                        cache,
-                        node_id,
-                        "Value",
-                        *value,
-                        NUMBER,
-                        theme,
-                        |w, val| {
-                            if let Widget::NumberInput { value, .. } = w {
-                                *value = val;
-                            }
-                        },
-                    )
+                bindable_prop(ctx, "value", "Value", bctx, || {
+                    number_editor(ctx, "Value", *value, NUMBER, |w, val| {
+                        if let Widget::NumberInput { value, .. } = w {
+                            *value = val;
+                        }
+                    })
                 }),
-                bindable_prop(doc, cache, node_id, "min", "Min", bctx, theme, || {
-                    optional_number_editor(
-                        doc,
-                        cache,
-                        node_id,
-                        "Min",
-                        *min,
-                        0.0,
-                        NUMBER,
-                        1,
-                        1.0,
-                        theme,
-                        |w, val| {
-                            if let Widget::NumberInput { min, .. } = w {
-                                *min = val;
-                            }
-                        },
-                    )
+                bindable_prop(ctx, "min", "Min", bctx, || {
+                    optional_number_editor(ctx, "Min", *min, 0.0, NUMBER, (1, 1.0), |w, val| {
+                        if let Widget::NumberInput { min, .. } = w {
+                            *min = val;
+                        }
+                    })
                 }),
-                bindable_prop(doc, cache, node_id, "max", "Max", bctx, theme, || {
-                    optional_number_editor(
-                        doc,
-                        cache,
-                        node_id,
-                        "Max",
-                        *max,
-                        100.0,
-                        NUMBER,
-                        1,
-                        1.0,
-                        theme,
-                        |w, val| {
-                            if let Widget::NumberInput { max, .. } = w {
-                                *max = val;
-                            }
-                        },
-                    )
+                bindable_prop(ctx, "max", "Max", bctx, || {
+                    optional_number_editor(ctx, "Max", *max, 100.0, NUMBER, (1, 1.0), |w, val| {
+                        if let Widget::NumberInput { max, .. } = w {
+                            *max = val;
+                        }
+                    })
                 }),
-                bindable_prop(doc, cache, node_id, "step", "Step", bctx, theme, || {
+                bindable_prop(ctx, "step", "Step", bctx, || {
                     optional_number_editor(
-                        doc,
-                        cache,
-                        node_id,
+                        ctx,
                         "Step",
                         *step,
                         1.0,
                         NON_NEGATIVE,
-                        1,
-                        1.0,
-                        theme,
+                        (1, 1.0),
                         |w, val| {
                             if let Widget::NumberInput { step, .. } = w {
                                 *step = val;
@@ -742,16 +578,12 @@ pub(super) fn build_property_editors(
                     )
                 }),
                 optional_number_editor(
-                    doc,
-                    cache,
-                    node_id,
+                    ctx,
                     "Precision",
                     precision.map(|p| p as f32),
                     0.0,
                     PRECISION,
-                    0,
-                    1.0,
-                    theme,
+                    (0, 1.0),
                     |w, val| {
                         if let Widget::NumberInput { precision, .. } = w {
                             *precision = val.map(|v| v as usize);
@@ -766,44 +598,23 @@ pub(super) fn build_property_editors(
             placeholder,
         } => {
             vec![
-                text_editor(
-                    doc,
-                    cache,
-                    node_id,
-                    "Placeholder",
-                    placeholder,
-                    theme,
-                    |w, val| {
-                        if let Widget::Select { placeholder, .. } = w {
-                            *placeholder = val;
-                        }
-                    },
-                ),
-                option_index_editor(
-                    doc,
-                    cache,
-                    node_id,
-                    "Selected",
-                    options,
-                    *selected,
-                    true,
-                    theme,
-                    |w, idx| {
-                        if let Widget::Select { selected, .. } = w {
-                            *selected = idx;
-                        }
-                    },
-                ),
+                text_editor(ctx, "Placeholder", placeholder, |w, val| {
+                    if let Widget::Select { placeholder, .. } = w {
+                        *placeholder = val;
+                    }
+                }),
+                option_index_editor(ctx, "Selected", options, *selected, true, |w, idx| {
+                    if let Widget::Select { selected, .. } = w {
+                        *selected = idx;
+                    }
+                }),
                 string_list_editor(
-                    doc,
-                    cache,
-                    node_id,
+                    ctx,
                     "Options",
                     "select_opt",
                     options,
                     1,
                     "Option",
-                    theme,
                     |w, list| {
                         if let Widget::Select {
                             options, selected, ..
@@ -827,22 +638,13 @@ pub(super) fn build_property_editors(
 
         // ── Display ─────────────────────────────────────────────────────
         Widget::Label { text } => {
-            vec![bindable_prop(
-                doc,
-                cache,
-                node_id,
-                "text",
-                "Text",
-                bctx,
-                theme,
-                || {
-                    text_editor(doc, cache, node_id, "Text", text, theme, |w, val| {
-                        if let Widget::Label { text } = w {
-                            *text = val;
-                        }
-                    })
-                },
-            )]
+            vec![bindable_prop(ctx, "text", "Text", bctx, || {
+                text_editor(ctx, "Text", text, |w, val| {
+                    if let Widget::Label { text } = w {
+                        *text = val;
+                    }
+                })
+            })]
         }
         Widget::Image {
             source,
@@ -860,11 +662,14 @@ pub(super) fn build_property_editors(
             };
             #[cfg(not(target_arch = "wasm32"))]
             let status = {
-                let dir = doc.project_dir();
-                doc.assets.borrow_mut().load_image(source, dir.as_deref())
+                let dir = ctx.doc.project_dir();
+                ctx.doc
+                    .assets
+                    .borrow_mut()
+                    .load_image(source, dir.as_deref())
             };
             #[cfg(target_arch = "wasm32")]
-            let status = doc.assets.borrow_mut().load_image(source);
+            let status = ctx.doc.assets.borrow_mut().load_image(source);
 
             let thumbnail = crate::assets::render_image_thumbnail(
                 &status,
@@ -885,8 +690,8 @@ pub(super) fn build_property_editors(
                     } else {
                         "Browse\u{2026}"
                     };
-                let doc_browse = doc.clone();
-                let nid = node_id.to_string();
+                let doc_browse = ctx.doc.clone();
+                let handle_browse = ctx.handle();
                 let alt_is_default = alt.is_empty() || alt == "Image";
                 action_btns.push(
                     button(browse_label)
@@ -932,7 +737,7 @@ pub(super) fn build_property_editors(
                                                 dims, max_extent,
                                             )
                                         });
-                                        doc_browse.update_node(&nid, move |n| {
+                                        handle_browse.update_node(move |n| {
                                             if let Widget::Image { source, alt, .. } = &mut n.widget
                                             {
                                                 *source = rel;
@@ -967,15 +772,14 @@ pub(super) fn build_property_editors(
                 );
             }
             if !source.is_empty() {
-                let doc_clear = doc.clone();
-                let nid = node_id.to_string();
+                let handle = ctx.handle();
                 action_btns.push(
                     button("Clear")
                         .variant(UiButtonVariant::Ghost)
                         .theme(theme)
                         .build()
                         .on_click(move || {
-                            doc_clear.update_node(&nid, |n| {
+                            handle.update_node(|n| {
                                 if let Widget::Image { source, .. } = &mut n.widget {
                                     source.clear();
                                 }
@@ -996,24 +800,21 @@ pub(super) fn build_property_editors(
 
             vec![
                 preview_block,
-                text_editor(doc, cache, node_id, "Source", source, theme, |w, val| {
+                text_editor(ctx, "Source", source, |w, val| {
                     if let Widget::Image { source, .. } = w {
                         *source = val;
                     }
                 }),
-                text_editor(doc, cache, node_id, "Alt Text", alt, theme, |w, val| {
+                text_editor(ctx, "Alt Text", alt, |w, val| {
                     if let Widget::Image { alt, .. } = w {
                         *alt = val;
                     }
                 }),
                 enum_editor(
-                    doc,
-                    cache,
-                    node_id,
+                    ctx,
                     "Fit",
                     &["Default", "Contain", "Cover", "Fill", "Scale Down"],
                     fit_idx,
-                    theme,
                     |w, idx| {
                         if let Widget::Image { fit, .. } = w {
                             *fit = match idx {
@@ -1026,31 +827,18 @@ pub(super) fn build_property_editors(
                         }
                     },
                 ),
-                widget_color_editor(
-                    doc,
-                    cache,
-                    node_id,
-                    "Tint",
-                    tint,
-                    Color::WHITE,
-                    theme,
-                    |w, val| {
-                        if let Widget::Image { tint, .. } = w {
-                            *tint = val;
-                        }
-                    },
-                ),
+                widget_color_editor(ctx, "Tint", tint, Color::WHITE, |w, val| {
+                    if let Widget::Image { tint, .. } = w {
+                        *tint = val;
+                    }
+                }),
                 optional_number_editor(
-                    doc,
-                    cache,
-                    node_id,
+                    ctx,
                     "Corner Radius",
                     *corner_radius,
                     8.0,
                     NON_NEGATIVE,
-                    0,
-                    1.0,
-                    theme,
+                    (0, 1.0),
                     |w, val| {
                         if let Widget::Image { corner_radius, .. } = w {
                             *corner_radius = val;
@@ -1061,120 +849,58 @@ pub(super) fn build_property_editors(
         }
         Widget::Icon { name, size, color } => {
             vec![
-                icon_preview_row(doc, name, theme),
-                text_editor(doc, cache, node_id, "Name", name, theme, |w, val| {
+                icon_preview_row(ctx, name),
+                text_editor(ctx, "Name", name, |w, val| {
                     if let Widget::Icon { name, .. } = w {
                         *name = val;
                     }
                 }),
-                optional_number_editor(
-                    doc,
-                    cache,
-                    node_id,
-                    "Size",
-                    *size,
-                    24.0,
-                    FONT_SIZE,
-                    0,
-                    1.0,
-                    theme,
-                    |w, val| {
-                        if let Widget::Icon { size, .. } = w {
-                            *size = val;
-                        }
-                    },
-                ),
-                widget_color_editor(
-                    doc,
-                    cache,
-                    node_id,
-                    "Color",
-                    color,
-                    theme.colors().text,
-                    theme,
-                    |w, val| {
-                        if let Widget::Icon { color, .. } = w {
-                            *color = val;
-                        }
-                    },
-                ),
+                optional_number_editor(ctx, "Size", *size, 24.0, FONT_SIZE, (0, 1.0), |w, val| {
+                    if let Widget::Icon { size, .. } = w {
+                        *size = val;
+                    }
+                }),
+                widget_color_editor(ctx, "Color", color, theme.colors().text, |w, val| {
+                    if let Widget::Icon { color, .. } = w {
+                        *color = val;
+                    }
+                }),
             ]
         }
         Widget::Tabs { labels, active } => {
             vec![
-                option_index_editor(
-                    doc,
-                    cache,
-                    node_id,
-                    "Active Tab",
-                    labels,
-                    Some(*active),
-                    false,
-                    theme,
-                    |w, idx| {
-                        if let Widget::Tabs { active, .. } = w
-                            && let Some(i) = idx
-                        {
-                            *active = i;
+                option_index_editor(ctx, "Active Tab", labels, Some(*active), false, |w, idx| {
+                    if let Widget::Tabs { active, .. } = w
+                        && let Some(i) = idx
+                    {
+                        *active = i;
+                    }
+                }),
+                string_list_editor(ctx, "Tabs", "tab", labels, 1, "Tab", |w, list| {
+                    if let Widget::Tabs { labels, active } = w {
+                        *labels = list;
+                        if !labels.is_empty() && *active >= labels.len() {
+                            *active = labels.len() - 1;
                         }
-                    },
-                ),
-                string_list_editor(
-                    doc,
-                    cache,
-                    node_id,
-                    "Tabs",
-                    "tab",
-                    labels,
-                    1,
-                    "Tab",
-                    theme,
-                    |w, list| {
-                        if let Widget::Tabs { labels, active } = w {
-                            *labels = list;
-                            if !labels.is_empty() && *active >= labels.len() {
-                                *active = labels.len() - 1;
-                            }
-                        }
-                    },
-                ),
+                    }
+                }),
             ]
         }
         Widget::ProgressBar { value, label: lbl } => {
             vec![
-                bindable_prop(doc, cache, node_id, "value", "Value", bctx, theme, || {
-                    number_editor_with_precision(
-                        doc,
-                        cache,
-                        node_id,
-                        "Value",
-                        *value,
-                        UNIT,
-                        2,
-                        0.05,
-                        theme,
-                        |w, val| {
-                            if let Widget::ProgressBar { value, .. } = w {
-                                *value = val;
-                            }
-                        },
-                    )
+                bindable_prop(ctx, "value", "Value", bctx, || {
+                    number_editor_with_precision(ctx, "Value", *value, UNIT, 2, 0.05, |w, val| {
+                        if let Widget::ProgressBar { value, .. } = w {
+                            *value = val;
+                        }
+                    })
                 }),
-                bindable_prop(doc, cache, node_id, "label", "Label", bctx, theme, || {
-                    optional_text_editor(
-                        doc,
-                        cache,
-                        node_id,
-                        "Label",
-                        lbl.as_deref(),
-                        "(none)",
-                        theme,
-                        |w, val| {
-                            if let Widget::ProgressBar { label, .. } = w {
-                                *label = val;
-                            }
-                        },
-                    )
+                bindable_prop(ctx, "label", "Label", bctx, || {
+                    optional_text_editor(ctx, "Label", lbl.as_deref(), "(none)", |w, val| {
+                        if let Widget::ProgressBar { label, .. } = w {
+                            *label = val;
+                        }
+                    })
                 }),
             ]
         }
@@ -1186,21 +912,18 @@ pub(super) fn build_property_editors(
                 BadgeVariant::Error => 3,
             };
             vec![
-                bindable_prop(doc, cache, node_id, "text", "Text", bctx, theme, || {
-                    text_editor(doc, cache, node_id, "Text", text, theme, |w, val| {
+                bindable_prop(ctx, "text", "Text", bctx, || {
+                    text_editor(ctx, "Text", text, |w, val| {
                         if let Widget::Badge { text, .. } = w {
                             *text = val;
                         }
                     })
                 }),
                 enum_editor(
-                    doc,
-                    cache,
-                    node_id,
+                    ctx,
                     "Variant",
                     &["Default", "Success", "Warning", "Error"],
                     vi,
-                    theme,
                     |w, idx| {
                         if let Widget::Badge { variant, .. } = w {
                             *variant = match idx {
@@ -1216,29 +939,20 @@ pub(super) fn build_property_editors(
         }
         Widget::Chip { text, selected } => {
             vec![
-                bindable_prop(doc, cache, node_id, "text", "Text", bctx, theme, || {
-                    text_editor(doc, cache, node_id, "Text", text, theme, |w, val| {
+                bindable_prop(ctx, "text", "Text", bctx, || {
+                    text_editor(ctx, "Text", text, |w, val| {
                         if let Widget::Chip { text, .. } = w {
                             *text = val;
                         }
                     })
                 }),
-                bindable_prop(
-                    doc,
-                    cache,
-                    node_id,
-                    "selected",
-                    "Selected",
-                    bctx,
-                    theme,
-                    || {
-                        bool_editor(doc, node_id, "Selected", *selected, theme, |w, val| {
-                            if let Widget::Chip { selected, .. } = w {
-                                *selected = val;
-                            }
-                        })
-                    },
-                ),
+                bindable_prop(ctx, "selected", "Selected", bctx, || {
+                    bool_editor(ctx, "Selected", *selected, |w, val| {
+                        if let Widget::Chip { selected, .. } = w {
+                            *selected = val;
+                        }
+                    })
+                }),
             ]
         }
 
@@ -1250,7 +964,7 @@ pub(super) fn build_property_editors(
             let tc = theme.colors();
             let body = theme.text_style(TextTier::Body);
             let small = theme.text_style(TextTier::Caption);
-            let manifest = doc.custom_widgets.borrow().get(type_name).cloned();
+            let manifest = ctx.doc.custom_widgets.borrow().get(type_name).cloned();
 
             if let Some(manifest) = manifest {
                 let mut v = vec![
@@ -1262,158 +976,125 @@ pub(super) fn build_property_editors(
                 for (prop_key, prop_def) in &manifest.properties {
                     let stored = properties.get(prop_key);
                     let key_owned = prop_key.clone();
-                    let editor =
-                        bindable_prop(doc, cache, node_id, prop_key, prop_key, bctx, theme, || {
-                            match prop_def {
-                                crate::custom_widgets::CustomPropDef::F32 {
-                                    min,
-                                    max,
-                                    step,
-                                    ..
-                                } => {
-                                    let cur = prop_def.f32_value(stored);
-                                    let num_state = cache
-                                        .borrow_mut()
-                                        .number_state(&format!("__custom_{prop_key}__"), cur);
-                                    let lo = min.unwrap_or(NUMBER.min);
-                                    let hi = max.unwrap_or(NUMBER.max);
-                                    let st = step.unwrap_or(1.0);
-                                    let doc = doc.clone();
-                                    let id = node_id.to_string();
-                                    let k = key_owned.clone();
-                                    vstack(vec![
-                                        label(prop_key)
-                                            .typography(body)
-                                            .color(tc.text_secondary)
-                                            .build(),
-                                        widgets::number_input(&num_state)
-                                            .range(lo, hi)
-                                            .step(st)
-                                            .on_change(move |val: f32| {
-                                                let k = k.clone();
-                                                doc.update_node(&id, move |node| {
-                                                    if let Widget::Custom { properties, .. } =
-                                                        &mut node.widget
-                                                    {
-                                                        properties
-                                                            .insert(k, serde_json::json!(val));
-                                                    }
-                                                });
-                                            })
-                                            .build(),
-                                    ])
-                                    .gap(Space::Xs)
-                                    .build()
-                                }
-                                crate::custom_widgets::CustomPropDef::Bool { .. } => {
-                                    let cur = prop_def.bool_value(stored);
-                                    let doc = doc.clone();
-                                    let id = node_id.to_string();
-                                    let k = key_owned.clone();
-                                    let next_val = !cur;
-                                    widgets::checkbox(cur, prop_key).build().on_click_event(
-                                        move |_| {
+                    let editor = bindable_prop(ctx, prop_key, prop_key, bctx, || match prop_def {
+                        crate::custom_widgets::CustomPropDef::F32 { min, max, step, .. } => {
+                            let cur = prop_def.f32_value(stored);
+                            let num_state =
+                                ctx.number_state(&format!("__custom_{prop_key}__"), cur);
+                            let lo = min.unwrap_or(NUMBER.min);
+                            let hi = max.unwrap_or(NUMBER.max);
+                            let st = step.unwrap_or(1.0);
+                            let handle = ctx.handle();
+                            let k = key_owned.clone();
+                            vstack(vec![
+                                label(prop_key)
+                                    .typography(body)
+                                    .color(tc.text_secondary)
+                                    .build(),
+                                widgets::number_input(&num_state)
+                                    .range(lo, hi)
+                                    .step(st)
+                                    .on_change(move |val: f32| {
+                                        let k = k.clone();
+                                        handle.update_node(move |node| {
+                                            if let Widget::Custom { properties, .. } =
+                                                &mut node.widget
+                                            {
+                                                properties.insert(k, serde_json::json!(val));
+                                            }
+                                        });
+                                    })
+                                    .build(),
+                            ])
+                            .gap(Space::Xs)
+                            .build()
+                        }
+                        crate::custom_widgets::CustomPropDef::Bool { .. } => {
+                            let cur = prop_def.bool_value(stored);
+                            let handle = ctx.handle();
+                            let k = key_owned.clone();
+                            let next_val = !cur;
+                            widgets::checkbox(cur, prop_key)
+                                .build()
+                                .on_click_event(move |_| {
+                                    let k = k.clone();
+                                    handle.update_node(move |node| {
+                                        if let Widget::Custom { properties, .. } = &mut node.widget
+                                        {
+                                            properties.insert(k, serde_json::Value::Bool(next_val));
+                                        }
+                                    });
+                                    EventResult::Consume
+                                })
+                        }
+                        crate::custom_widgets::CustomPropDef::Enum { options, .. } => {
+                            let cur_str = prop_def.string_value(stored);
+                            let cur_idx = options.iter().position(|o| o == &cur_str).unwrap_or(0);
+                            let sig = ctx.enum_signal(&format!("__custom_{prop_key}__"), cur_idx);
+                            let open = ctx.open_signal(&format!("__custom_{prop_key}_open__"));
+                            let opt_refs: Vec<&str> = options.iter().map(String::as_str).collect();
+                            let opts_cloned = options.clone();
+                            let handle = ctx.handle();
+                            let k = key_owned.clone();
+                            vstack(vec![
+                                label(prop_key)
+                                    .typography(body)
+                                    .color(tc.text_secondary)
+                                    .build(),
+                                widgets::select(&opt_refs, &sig, &open)
+                                    .on_change(move |idx: usize, _lbl: &str| {
+                                        if let Some(opt) = opts_cloned.get(idx).cloned() {
                                             let k = k.clone();
-                                            doc.update_node(&id, move |node| {
+                                            handle.update_node(move |node| {
                                                 if let Widget::Custom { properties, .. } =
                                                     &mut node.widget
                                                 {
-                                                    properties.insert(
-                                                        k,
-                                                        serde_json::Value::Bool(next_val),
-                                                    );
+                                                    properties
+                                                        .insert(k, serde_json::Value::String(opt));
                                                 }
                                             });
-                                            EventResult::Consume
-                                        },
-                                    )
-                                }
-                                crate::custom_widgets::CustomPropDef::Enum { options, .. } => {
-                                    let cur_str = prop_def.string_value(stored);
-                                    let cur_idx =
-                                        options.iter().position(|o| o == &cur_str).unwrap_or(0);
-                                    let sig = cache
-                                        .borrow_mut()
-                                        .enum_signal(&format!("__custom_{prop_key}__"), cur_idx);
-                                    let open = cache
-                                        .borrow_mut()
-                                        .open_signal(&format!("__custom_{prop_key}_open__"));
-                                    let opt_refs: Vec<&str> =
-                                        options.iter().map(String::as_str).collect();
-                                    let opts_cloned = options.clone();
-                                    let doc = doc.clone();
-                                    let id = node_id.to_string();
-                                    let k = key_owned.clone();
-                                    vstack(vec![
-                                        label(prop_key)
-                                            .typography(body)
-                                            .color(tc.text_secondary)
-                                            .build(),
-                                        widgets::select(&opt_refs, &sig, &open)
-                                            .on_change(move |idx: usize, _lbl: &str| {
-                                                if let Some(opt) = opts_cloned.get(idx).cloned() {
-                                                    let k = k.clone();
-                                                    doc.update_node(&id, move |node| {
-                                                        if let Widget::Custom {
-                                                            properties, ..
-                                                        } = &mut node.widget
-                                                        {
-                                                            properties.insert(
-                                                                k,
-                                                                serde_json::Value::String(opt),
-                                                            );
-                                                        }
-                                                    });
-                                                }
-                                            })
-                                            .build(),
-                                    ])
-                                    .gap(Space::Xs)
-                                    .build()
-                                }
-                                crate::custom_widgets::CustomPropDef::String { .. } => {
-                                    let cur = prop_def.string_value(stored);
-                                    let ts = cache
-                                        .borrow_mut()
-                                        .text_state(&format!("__custom_{prop_key}__"), &cur);
-                                    let doc = doc.clone();
-                                    let id = node_id.to_string();
-                                    let k = key_owned.clone();
-                                    vstack(vec![
-                                        label(prop_key)
-                                            .typography(body)
-                                            .color(tc.text_secondary)
-                                            .build(),
-                                        text_input(&ts)
-                                            .on_change(move |new_text: &str| {
-                                                let k = k.clone();
-                                                let text = new_text.to_string();
-                                                doc.update_node(&id, move |node| {
-                                                    if let Widget::Custom { properties, .. } =
-                                                        &mut node.widget
-                                                    {
-                                                        properties.insert(
-                                                            k,
-                                                            serde_json::Value::String(text),
-                                                        );
-                                                    }
-                                                });
-                                            })
-                                            .build(),
-                                    ])
-                                    .gap(Space::Xs)
-                                    .build()
-                                }
-                            }
-                        });
+                                        }
+                                    })
+                                    .build(),
+                            ])
+                            .gap(Space::Xs)
+                            .build()
+                        }
+                        crate::custom_widgets::CustomPropDef::String { .. } => {
+                            let cur = prop_def.string_value(stored);
+                            let ts = ctx.text_state(&format!("__custom_{prop_key}__"), &cur);
+                            let handle = ctx.handle();
+                            let k = key_owned.clone();
+                            vstack(vec![
+                                label(prop_key)
+                                    .typography(body)
+                                    .color(tc.text_secondary)
+                                    .build(),
+                                text_input(&ts)
+                                    .on_change(move |new_text: &str| {
+                                        let k = k.clone();
+                                        let text = new_text.to_string();
+                                        handle.update_node(move |node| {
+                                            if let Widget::Custom { properties, .. } =
+                                                &mut node.widget
+                                            {
+                                                properties
+                                                    .insert(k, serde_json::Value::String(text));
+                                            }
+                                        });
+                                    })
+                                    .build(),
+                            ])
+                            .gap(Space::Xs)
+                            .build()
+                        }
+                    });
                     v.push(editor);
                 }
                 v
             } else {
                 // Slot (no matching manifest) — editable slot name + slots.rs preview.
-                let slot_state = cache
-                    .borrow_mut()
-                    .text_state("__custom_slot_name__", type_name);
+                let slot_state = ctx.text_state("__custom_slot_name__", type_name);
                 let preview_fn = type_name
                     .chars()
                     .map(|c| {
@@ -1433,11 +1114,10 @@ pub(super) fn build_property_editors(
                         text_input(&slot_state)
                             .placeholder("MySlot")
                             .on_change({
-                                let doc = doc.clone();
-                                let id = node_id.to_string();
+                                let handle = ctx.handle();
                                 move |new_text: &str| {
                                     let text = new_text.to_string();
-                                    doc.update_node(&id, move |node| {
+                                    handle.update_node(move |node| {
                                         if let Widget::Custom { type_name, .. } = &mut node.widget {
                                             *type_name = text.clone();
                                         }
@@ -1469,50 +1149,33 @@ pub(super) fn build_property_editors(
         Widget::Table { columns, row_count } => {
             vec![
                 integer_editor(
-                    doc,
-                    cache,
-                    node_id,
+                    ctx,
                     "Rows",
                     *row_count as f32,
                     TABLE_ROWS.at_least(1.0),
-                    theme,
                     |w, val| {
                         if let Widget::Table { row_count, .. } = w {
                             *row_count = val as usize;
                         }
                     },
                 ),
-                table_columns_editor(doc, cache, node_id, columns, theme),
+                table_columns_editor(ctx, columns),
             ]
         }
         Widget::TreeView { items, item_icons } => {
             vec![
-                string_list_editor(
-                    doc,
-                    cache,
-                    node_id,
-                    "Items",
-                    "tree_item",
-                    items,
-                    0,
-                    "Item",
-                    theme,
-                    |w, list| {
-                        if let Widget::TreeView { items, item_icons } = w {
-                            item_icons.truncate(list.len());
-                            *items = list;
-                        }
-                    },
-                ),
+                string_list_editor(ctx, "Items", "tree_item", items, 0, "Item", |w, list| {
+                    if let Widget::TreeView { items, item_icons } = w {
+                        item_icons.truncate(list.len());
+                        *items = list;
+                    }
+                }),
                 item_icons_editor(
-                    doc,
-                    cache,
-                    node_id,
+                    ctx,
                     "Item Icons",
                     "tree_icon",
                     items,
                     item_icons,
-                    theme,
                     |w, idx, val| {
                         if let Widget::TreeView { items, item_icons } = w {
                             set_indexed_icon(item_icons, items.len(), idx, val);
@@ -1523,15 +1186,12 @@ pub(super) fn build_property_editors(
         }
         Widget::ListView { items } => {
             vec![string_list_editor(
-                doc,
-                cache,
-                node_id,
+                ctx,
                 "Items",
                 "list_item",
                 items,
                 0,
                 "Item",
-                theme,
                 |w, list| {
                     if let Widget::ListView { items } = w {
                         *items = list;
@@ -1546,49 +1206,26 @@ pub(super) fn build_property_editors(
             separator,
         } => {
             vec![
-                string_list_editor(
-                    doc,
-                    cache,
-                    node_id,
-                    "Segments",
-                    "crumb",
-                    segments,
-                    1,
-                    "Page",
-                    theme,
-                    |w, list| {
-                        if let Widget::Breadcrumb { segments, .. } = w {
-                            *segments = list;
-                        }
-                    },
-                ),
-                optional_text_editor(
-                    doc,
-                    cache,
-                    node_id,
-                    "Separator",
-                    separator.as_deref(),
-                    "/",
-                    theme,
-                    |w, val| {
-                        if let Widget::Breadcrumb { separator, .. } = w {
-                            *separator = val;
-                        }
-                    },
-                ),
+                string_list_editor(ctx, "Segments", "crumb", segments, 1, "Page", |w, list| {
+                    if let Widget::Breadcrumb { segments, .. } = w {
+                        *segments = list;
+                    }
+                }),
+                optional_text_editor(ctx, "Separator", separator.as_deref(), "/", |w, val| {
+                    if let Widget::Breadcrumb { separator, .. } = w {
+                        *separator = val;
+                    }
+                }),
             ]
         }
         Widget::MenuBar { labels } => {
             vec![string_list_editor(
-                doc,
-                cache,
-                node_id,
+                ctx,
                 "Menus",
                 "menubar",
                 labels,
                 1,
                 "Menu",
-                theme,
                 |w, list| {
                     if let Widget::MenuBar { labels } = w {
                         *labels = list;
@@ -1600,34 +1237,21 @@ pub(super) fn build_property_editors(
         // ── Feedback ───────────────────────────────────────────────────────
         Widget::Spinner { size, label: lbl } => {
             vec![
-                bindable_prop(doc, cache, node_id, "label", "Label", bctx, theme, || {
-                    optional_text_editor(
-                        doc,
-                        cache,
-                        node_id,
-                        "Label",
-                        lbl.as_deref(),
-                        "(none)",
-                        theme,
-                        |w, val| {
-                            if let Widget::Spinner { label, .. } = w {
-                                *label = val;
-                            }
-                        },
-                    )
+                bindable_prop(ctx, "label", "Label", bctx, || {
+                    optional_text_editor(ctx, "Label", lbl.as_deref(), "(none)", |w, val| {
+                        if let Widget::Spinner { label, .. } = w {
+                            *label = val;
+                        }
+                    })
                 }),
-                bindable_prop(doc, cache, node_id, "size", "Size", bctx, theme, || {
+                bindable_prop(ctx, "size", "Size", bctx, || {
                     optional_number_editor(
-                        doc,
-                        cache,
-                        node_id,
+                        ctx,
                         "Size",
                         *size,
                         20.0,
                         FONT_SIZE,
-                        0,
-                        1.0,
-                        theme,
+                        (0, 1.0),
                         |w, val| {
                             if let Widget::Spinner { size, .. } = w {
                                 *size = val;
@@ -1639,22 +1263,13 @@ pub(super) fn build_property_editors(
         }
         // ── Compound ───────────────────────────────────────────────────────
         Widget::RichLabel { text } => {
-            vec![bindable_prop(
-                doc,
-                cache,
-                node_id,
-                "text",
-                "Text",
-                bctx,
-                theme,
-                || {
-                    text_editor(doc, cache, node_id, "Text", text, theme, |w, val| {
-                        if let Widget::RichLabel { text } = w {
-                            *text = val;
-                        }
-                    })
-                },
-            )]
+            vec![bindable_prop(ctx, "text", "Text", bctx, || {
+                text_editor(ctx, "Text", text, |w, val| {
+                    if let Widget::RichLabel { text } = w {
+                        *text = val;
+                    }
+                })
+            })]
         }
         Widget::IconButton {
             icon: icon_name,
@@ -1662,33 +1277,29 @@ pub(super) fn build_property_editors(
             size,
         } => {
             vec![
-                icon_preview_row(doc, icon_name, theme),
-                bindable_prop(doc, cache, node_id, "icon", "Icon", bctx, theme, || {
-                    text_editor(doc, cache, node_id, "Icon", icon_name, theme, |w, val| {
+                icon_preview_row(ctx, icon_name),
+                bindable_prop(ctx, "icon", "Icon", bctx, || {
+                    text_editor(ctx, "Icon", icon_name, |w, val| {
                         if let Widget::IconButton { icon, .. } = w {
                             *icon = val;
                         }
                     })
                 }),
-                bindable_prop(doc, cache, node_id, "label", "Label", bctx, theme, || {
-                    text_editor(doc, cache, node_id, "Label", lbl, theme, |w, val| {
+                bindable_prop(ctx, "label", "Label", bctx, || {
+                    text_editor(ctx, "Label", lbl, |w, val| {
                         if let Widget::IconButton { label, .. } = w {
                             *label = val;
                         }
                     })
                 }),
-                bindable_prop(doc, cache, node_id, "size", "Size", bctx, theme, || {
+                bindable_prop(ctx, "size", "Size", bctx, || {
                     optional_number_editor(
-                        doc,
-                        cache,
-                        node_id,
+                        ctx,
                         "Size",
                         *size,
                         20.0,
                         FONT_SIZE,
-                        0,
-                        1.0,
-                        theme,
+                        (0, 1.0),
                         |w, val| {
                             if let Widget::IconButton { size, .. } = w {
                                 *size = val;
@@ -1700,32 +1311,18 @@ pub(super) fn build_property_editors(
         }
         Widget::Menu { items, item_icons } => {
             vec![
-                string_list_editor(
-                    doc,
-                    cache,
-                    node_id,
-                    "Items",
-                    "menu_item",
-                    items,
-                    1,
-                    "Item",
-                    theme,
-                    |w, list| {
-                        if let Widget::Menu { items, item_icons } = w {
-                            item_icons.truncate(list.len());
-                            *items = list;
-                        }
-                    },
-                ),
+                string_list_editor(ctx, "Items", "menu_item", items, 1, "Item", |w, list| {
+                    if let Widget::Menu { items, item_icons } = w {
+                        item_icons.truncate(list.len());
+                        *items = list;
+                    }
+                }),
                 item_icons_editor(
-                    doc,
-                    cache,
-                    node_id,
+                    ctx,
                     "Item Icons",
                     "menu_icon",
                     items,
                     item_icons,
-                    theme,
                     |w, idx, val| {
                         if let Widget::Menu { items, item_icons } = w {
                             set_indexed_icon(item_icons, items.len(), idx, val);

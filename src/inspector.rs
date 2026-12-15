@@ -915,6 +915,8 @@ impl InspectorState {
             );
         }
 
+        let ctx = NodeEditorCtx::new(&edits, &self.cache, id, &*theme);
+
         // Identity section: widget type badge + name editor
         let identity = vstack(vec![
             label(node.widget.type_name())
@@ -922,13 +924,7 @@ impl InspectorState {
                 .color(tc.text)
                 .weight(FontWeight::Bold)
                 .build(),
-            name_editor(
-                &edits,
-                &self.cache,
-                id,
-                node.name.as_deref().unwrap_or(""),
-                &*theme,
-            ),
+            name_editor(ctx, node.name.as_deref().unwrap_or("")),
         ])
         .gap(Space::Sm)
         .build()
@@ -947,8 +943,7 @@ impl InspectorState {
         #[cfg(feature = "profiler")]
         let props_start = Instant::now();
 
-        let props =
-            build_property_editors(&edits, &self.cache, id, &node.widget, &binding_ctx, &*theme);
+        let props = build_property_editors(ctx, &node.widget, &binding_ctx);
 
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("inspector:property_editors", props_start.elapsed());
@@ -979,8 +974,7 @@ impl InspectorState {
         };
         sections.push(divider().build());
         sections.extend(build_responsive_scope_controls(
-            &edits,
-            &self.cache,
+            ctx,
             node,
             &proj.breakpoints,
             scope,
@@ -988,14 +982,11 @@ impl InspectorState {
             &self.active_breakpoint_scope,
             &expanded,
             &self.expanded_style_sections,
-            &*theme,
         ));
 
         let active_pole = self.preview_pole.get();
         let style_editors = build_style_editors(
-            &edits,
-            &self.cache,
-            id,
+            ctx,
             idx,
             &proj,
             active_pole,
@@ -1004,7 +995,6 @@ impl InspectorState {
             &expanded,
             &self.expanded_style_sections,
             self.on_edit_material.as_ref(),
-            &*theme,
         );
         sections.extend(style_editors);
 
@@ -1014,8 +1004,7 @@ impl InspectorState {
         // Behavior & interactivity sections (collapsed by default unless configured)
         // Repeater section (containers only)
         if node.widget.is_container() {
-            let rep_editors =
-                build_repeater_editors(&edits, &self.cache, id, node.repeater.as_ref(), &*theme);
+            let rep_editors = build_repeater_editors(ctx, node.repeater.as_ref());
             primary_groups.push(section_disclosure(
                 "Repeater",
                 &self.sec_repeater,
@@ -1027,14 +1016,11 @@ impl InspectorState {
         // Validation section (input widgets only — §1.21)
         if node.widget.supports_validation() {
             let val_editors = build_validation_editors(
-                &edits,
-                &self.cache,
-                id,
+                ctx,
                 &node.widget,
                 &node.validation,
                 node.validation_trigger,
                 &self.error_preview_nodes,
-                &*theme,
             );
             primary_groups.push(section_disclosure(
                 "Validation",
@@ -1048,15 +1034,8 @@ impl InspectorState {
         {
             let app_theme = resolve_project_theme(&proj);
             let auto_shortcut = proj.auto_shortcut_hint_for_node(node);
-            let tt_editors = build_tooltip_editors(
-                &edits,
-                &self.cache,
-                id,
-                node.tooltip.as_ref(),
-                auto_shortcut,
-                &*theme,
-                &*app_theme,
-            );
+            let tt_editors =
+                build_tooltip_editors(ctx, node.tooltip.as_ref(), auto_shortcut, &*app_theme);
             primary_groups.push(section_disclosure(
                 "Tooltip",
                 &self.sec_tooltip,
@@ -1074,13 +1053,10 @@ impl InspectorState {
                 })
             });
             let a11y_editors = build_accessibility_editors(
-                &edits,
-                &self.cache,
-                id,
+                ctx,
                 node,
                 auto_shortcut.as_deref(),
                 adj_label.as_deref(),
-                &*theme,
             );
             primary_groups.push(section_disclosure(
                 "Accessibility",
@@ -1097,16 +1073,13 @@ impl InspectorState {
             let app_theme = resolve_project_theme(&proj);
             let ev_editors = build_event_editors(
                 self,
-                &edits,
-                &self.cache,
-                id,
+                ctx,
                 &node.events,
                 &node.widget,
                 enclosing_repeater,
                 &proj,
                 &screen_names,
                 idx,
-                &*theme,
                 &*app_theme,
             );
             let ev_title = if node.events.is_empty() {
@@ -1332,5 +1305,99 @@ impl DocRef {
                 f(&mut screen.root);
             }
         });
+    }
+}
+
+// =============================================================================
+// NodeEditorCtx & Owned NodeHandle
+// =============================================================================
+
+/// Borrowed context threaded through single-node inspector builders so helpers
+/// share `(doc, cache, node_id, theme)` without repeating 4 parameters at every
+/// call site.
+#[derive(Clone, Copy)]
+struct NodeEditorCtx<'a> {
+    doc: &'a DocRef,
+    cache: &'a Rc<RefCell<EditorCache>>,
+    node_id: &'a str,
+    theme: &'a dyn lumina_ui::theme::Theme,
+}
+
+/// Owned `'static` edit handle cloned from [`NodeEditorCtx`] for widget event
+/// closures, eliminating repetitive `doc.clone()` + `node_id.to_string()` pairs.
+#[derive(Clone)]
+struct NodeHandle {
+    doc: DocRef,
+    node_id: String,
+}
+
+impl NodeHandle {
+    fn update_node(&self, f: impl FnOnce(&mut WidgetNode) + 'static) {
+        self.doc.update_node(&self.node_id, f);
+    }
+
+    fn update_node_coalesced(&self, coalesce_key: &str, f: impl FnOnce(&mut WidgetNode) + 'static) {
+        self.doc
+            .update_node_coalesced(&self.node_id, coalesce_key, f);
+    }
+
+    fn update_style(&self, f: impl FnOnce(&mut NodeStyle) + 'static) {
+        self.doc.update_style(&self.node_id, f);
+    }
+}
+
+impl<'a> NodeEditorCtx<'a> {
+    fn new(
+        doc: &'a DocRef,
+        cache: &'a Rc<RefCell<EditorCache>>,
+        node_id: &'a str,
+        theme: &'a dyn lumina_ui::theme::Theme,
+    ) -> Self {
+        Self {
+            doc,
+            cache,
+            node_id,
+            theme,
+        }
+    }
+
+    /// Clones an owned `'static` handle for use inside widget callbacks.
+    fn handle(self) -> NodeHandle {
+        NodeHandle {
+            doc: self.doc.clone(),
+            node_id: self.node_id.to_string(),
+        }
+    }
+
+    fn text_state(self, key: &str, value: &str) -> TextFieldState {
+        self.cache.borrow_mut().text_state(key, value)
+    }
+
+    fn draft_text_state(self, key: &str, initial: &str) -> TextFieldState {
+        self.cache.borrow_mut().draft_text_state(key, initial)
+    }
+
+    fn number_state(self, key: &str, value: f32) -> NumberInputState {
+        self.cache.borrow_mut().number_state(key, value)
+    }
+
+    fn enum_signal(self, key: &str, value: usize) -> Signal<Option<usize>> {
+        self.cache.borrow_mut().enum_signal(key, value)
+    }
+
+    fn open_signal(self, key: &str) -> Signal<bool> {
+        self.cache.borrow_mut().open_signal(key)
+    }
+
+    fn persistent_bool(self, key: &str, initial: bool) -> Signal<bool> {
+        self.cache.borrow_mut().persistent_bool(key, initial)
+    }
+
+    fn error_signal(self, key: &str) -> Signal<Option<String>> {
+        self.cache.borrow_mut().error_signal(key)
+    }
+
+    fn swatch_state(self, key: &str, color: Color) -> ColorSwatchState {
+        self.cache.borrow_mut().swatch_state(key, color)
     }
 }

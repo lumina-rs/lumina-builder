@@ -1,6 +1,5 @@
 //! Style override editors: layout sizing, edges, colors, borders, typography, materials, and shadows.
 
-use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -24,11 +23,23 @@ use crate::tokens::{ResolvedTokens, color_token_name};
 use crate::validation::{Bounds, FONT_SIZE, NON_NEGATIVE, NUMBER, UNIT};
 
 use super::helpers::close_icon_btn;
-use super::{DocRef, EditMaterialCallback, EditorCache};
+use super::{EditMaterialCallback, NodeEditorCtx};
 
 // =============================================================================
 // Style Override Editors
 // =============================================================================
+
+/// Configuration for a slider + numeric style override row.
+pub(super) struct StyleSliderSpec<'a> {
+    pub label: &'a str,
+    pub cache_key: &'a str,
+    pub slider_key: &'a str,
+    pub value: Option<f32>,
+    pub default_value: f32,
+    pub slider_range: (f32, f32),
+    pub bounds: Bounds,
+    pub precision: usize,
+}
 
 /// Builds a slider+number_input row for an optional style property.
 ///
@@ -37,35 +48,20 @@ use super::{DocRef, EditMaterialCallback, EditorCache};
 /// (e.g. pill/circle corner radii) stay editable. When `value` is `Some`, a
 /// compact reset button clears the override back to `None` so explicit `0.0`
 /// remains distinct from theme default.
-// Internal property-editor builder: each argument is a distinct piece of
-// row configuration; bundling them would only move the list into a struct.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn slider_row(
-    doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
-    node_id: &str,
-    label_text: &str,
-    cache_key: &str,
-    slider_key: &str,
-    value: Option<f32>,
-    default_value: f32,
-    slider_range: (f32, f32),
-    bounds: Bounds,
-    precision: usize,
+    ctx: NodeEditorCtx<'_>,
+    spec: StyleSliderSpec<'_>,
     extra_action: Option<View>,
-    theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut NodeStyle, Option<f32>),
 ) -> View {
-    let small = theme.text_style(TextTier::Caption);
-    let tc = theme.colors();
-    let (slider_min, slider_max) = slider_range;
-    let num = cache
-        .borrow_mut()
-        .number_state(cache_key, value.unwrap_or(default_value));
+    let small = ctx.theme.text_style(TextTier::Caption);
+    let tc = ctx.theme.colors();
+    let (slider_min, slider_max) = spec.slider_range;
+    let num = ctx.number_state(spec.cache_key, spec.value.unwrap_or(spec.default_value));
     let sig = num.signal();
 
     let mut header_items = vec![
-        label(label_text)
+        label(spec.label)
             .typography(small)
             .color(tc.text_secondary)
             .build(),
@@ -74,13 +70,12 @@ pub(super) fn slider_row(
     if let Some(action) = extra_action {
         header_items.push(action);
     }
-    if value.is_some() {
+    if spec.value.is_some() {
         header_items.push(
-            close_icon_btn(format!("Clear {label_text}"), theme).on_click_event({
-                let doc = doc.clone();
-                let id = node_id.to_string();
+            close_icon_btn(format!("Clear {}", spec.label), ctx.theme).on_click_event({
+                let handle = ctx.handle();
                 move |_| {
-                    doc.update_style(&id, move |style| {
+                    handle.update_style(move |style| {
                         updater(style, None);
                     });
                     EventResult::Consume
@@ -95,13 +90,12 @@ pub(super) fn slider_row(
         .with_style(|s| s.width_percent(100.0));
 
     let s = widgets::slider(&sig)
-        .key(slider_key)
+        .key(spec.slider_key)
         .range(slider_min, slider_max)
         .on_change({
-            let doc = doc.clone();
-            let id = node_id.to_string();
+            let handle = ctx.handle();
             move |val: f32| {
-                doc.update_style(&id, move |style| {
+                handle.update_style(move |style| {
                     updater(style, Some(val));
                 });
             }
@@ -109,20 +103,20 @@ pub(super) fn slider_row(
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
+    let bounds = spec.bounds;
     let ni = widgets::number_input(&num)
         .range(bounds.min, bounds.max)
-        .step(if precision == 0 {
+        .step(if spec.precision == 0 {
             1.0
         } else {
-            0.1_f32.powi(precision as i32)
+            0.1_f32.powi(spec.precision as i32)
         })
-        .precision(precision)
+        .precision(spec.precision)
         .on_change({
-            let doc = doc.clone();
-            let id = node_id.to_string();
+            let handle = ctx.handle();
             move |val: f32| {
                 let val = val.clamp(bounds.min, bounds.max);
-                doc.update_style(&id, move |style| {
+                handle.update_style(move |style| {
                     updater(style, Some(val));
                 });
             }
@@ -142,16 +136,13 @@ pub(super) fn slider_row(
 /// Uses `select_items` with per-item `on_select` closures so each option
 /// carries its own write action. No index mapping.
 pub(super) fn dimension_editor(
-    doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
-    node_id: &str,
+    ctx: NodeEditorCtx<'_>,
     label_text: &str,
     value: &Option<Dimension>,
-    theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut NodeStyle, Option<Dimension>),
 ) -> View {
-    let small = theme.text_style(TextTier::Caption);
-    let tc = theme.colors();
+    let small = ctx.theme.text_style(TextTier::Caption);
+    let tc = ctx.theme.colors();
 
     let (mode_idx, num_val) = match value {
         None => (0usize, 0.0),
@@ -160,15 +151,9 @@ pub(super) fn dimension_editor(
         Some(Dimension::Percent(v)) => (3, *v),
     };
 
-    let mode_sig = cache
-        .borrow_mut()
-        .enum_signal(&format!("__dim_mode_{label_text}__"), mode_idx);
-    let open_sig = cache
-        .borrow_mut()
-        .open_signal(&format!("__dim_open_{label_text}__"));
-    let val_num = cache
-        .borrow_mut()
-        .number_state(&format!("__dim_val_{label_text}__"), num_val);
+    let mode_sig = ctx.enum_signal(&format!("__dim_mode_{label_text}__"), mode_idx);
+    let open_sig = ctx.open_signal(&format!("__dim_open_{label_text}__"));
+    let val_num = ctx.number_state(&format!("__dim_val_{label_text}__"), num_val);
     let val_sig = val_num.signal();
 
     let lbl = label(label_text)
@@ -182,8 +167,7 @@ pub(super) fn dimension_editor(
     let make_option =
         |name: &str, seed_if_zero: f32, dim_fn: fn(f32) -> Option<Dimension>| -> SelectOption {
             select_option(name).on_select({
-                let doc = doc.clone();
-                let id = node_id.to_string();
+                let handle = ctx.handle();
                 let vs = val_sig.clone();
                 move || {
                     let raw = vs.get_untracked();
@@ -193,27 +177,22 @@ pub(super) fn dimension_editor(
                         raw
                     };
                     let dim = dim_fn(v);
-                    let id = id.clone();
-                    doc.update_style(&id, move |style| updater(style, dim));
+                    handle.update_style(move |style| updater(style, dim));
                 }
             })
         };
 
     let options = vec![
         select_option("Default").on_select({
-            let doc = doc.clone();
-            let id = node_id.to_string();
+            let handle = ctx.handle();
             move || {
-                let id = id.clone();
-                doc.update_style(&id, move |style| updater(style, None));
+                handle.update_style(move |style| updater(style, None));
             }
         }),
         select_option("Auto").on_select({
-            let doc = doc.clone();
-            let id = node_id.to_string();
+            let handle = ctx.handle();
             move || {
-                let id = id.clone();
-                doc.update_style(&id, move |style| {
+                handle.update_style(move |style| {
                     updater(style, Some(Dimension::Auto));
                 });
             }
@@ -225,7 +204,7 @@ pub(super) fn dimension_editor(
     let has_numeric_value = matches!(mode_idx, 2 | 3);
 
     let mode_select = select_items(&options, &mode_sig, &open_sig)
-        .theme(theme)
+        .theme(ctx.theme)
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
@@ -234,8 +213,7 @@ pub(super) fn dimension_editor(
             .range(NUMBER.min, NUMBER.max)
             .step(1.0)
             .on_change({
-                let doc = doc.clone();
-                let id = node_id.to_string();
+                let handle = ctx.handle();
                 let mode_sig = mode_sig.clone();
                 move |val: f32| {
                     let mode = mode_sig.get_untracked().unwrap_or(0);
@@ -244,7 +222,7 @@ pub(super) fn dimension_editor(
                         3 => Some(Dimension::Percent(val)),
                         _ => return,
                     };
-                    doc.update_style(&id, move |style| updater(style, dim));
+                    handle.update_style(move |style| updater(style, dim));
                 }
             })
             .build()
@@ -260,13 +238,11 @@ pub(super) fn dimension_editor(
 }
 
 /// Compact dropdown for binding a scalar or spacing property to a named design token.
-#[allow(clippy::too_many_arguments)]
 fn token_select_row(
-    cache: &Rc<RefCell<EditorCache>>,
+    ctx: NodeEditorCtx<'_>,
     cache_key: &str,
     bound: Option<&str>,
     entries: &[(String, String)],
-    theme: &dyn lumina_ui::theme::Theme,
     on_select_token: impl Fn(Option<String>) + Clone + 'static,
 ) -> View {
     let mut selected_idx = 0usize;
@@ -282,14 +258,10 @@ fn token_select_row(
         options.push(select_option(display.as_str()).on_select(move || cb(Some(name.clone()))));
     }
 
-    let sig = cache
-        .borrow_mut()
-        .enum_signal(&format!("__tok_sel_{cache_key}__"), selected_idx);
-    let open = cache
-        .borrow_mut()
-        .open_signal(&format!("__tok_open_{cache_key}__"));
+    let sig = ctx.enum_signal(&format!("__tok_sel_{cache_key}__"), selected_idx);
+    let open = ctx.open_signal(&format!("__tok_open_{cache_key}__"));
     select_items(&options, &sig, &open)
-        .theme(theme)
+        .theme(ctx.theme)
         .build()
         .with_style(|s| s.width_percent(100.0))
 }
@@ -317,21 +289,17 @@ fn token_pill(name: &str, theme: &dyn lumina_ui::theme::Theme) -> View {
 
 /// Edges editor — uniform or individual (T/R/B/L) number inputs for padding/margin,
 /// with optional spacing-token binding (`xs..xxl` or custom project spacing tokens).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn edges_editor(
-    doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
-    node_id: &str,
+    ctx: NodeEditorCtx<'_>,
     label_text: &str,
     value: &Option<Edges>,
     bound_token: Option<&str>,
     tokens: &ResolvedTokens,
-    theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut NodeStyle, Option<Edges>),
     token_updater: fn(&mut NodeStyle, Option<String>),
 ) -> View {
-    let small = theme.text_style(TextTier::Caption);
-    let tc = theme.colors();
+    let small = ctx.theme.text_style(TextTier::Caption);
+    let tc = ctx.theme.colors();
 
     let resolved_px = bound_token.and_then(|t| tokens.resolve_spacing(t));
     let [top, right, bottom, left] = match (resolved_px, value) {
@@ -355,13 +323,11 @@ pub(super) fn edges_editor(
             (name, disp)
         })
         .collect();
-    let tok_picker = token_select_row(cache, label_text, bound_token, &spacing_entries, theme, {
-        let doc = doc.clone();
-        let id = node_id.to_string();
+    let tok_picker = token_select_row(ctx, label_text, bound_token, &spacing_entries, {
+        let handle = ctx.handle();
         let current_px = top;
         move |tok| {
-            let id = id.clone();
-            doc.update_style(&id, move |style| {
+            handle.update_style(move |style| {
                 if let Some(name) = tok {
                     token_updater(style, Some(name));
                     updater(style, None);
@@ -380,9 +346,8 @@ pub(super) fn edges_editor(
     let mode_toggle = widgets::checkbox(is_individual, "Individual")
         .build()
         .on_click_event({
-            let doc = doc.clone();
-            let id = node_id.to_string();
-            let cache_ref = cache.clone();
+            let handle = ctx.handle();
+            let cache_ref = ctx.cache.clone();
             let label_t = label_text.to_string();
             let v_uniform = top;
             move |_| {
@@ -393,7 +358,7 @@ pub(super) fn edges_editor(
                         .get(&format!("__edges_{label_t}_0__"))
                         .map(|s| s.get_untracked())
                         .unwrap_or(0.0);
-                    doc.update_style(&id, move |style| {
+                    handle.update_style(move |style| {
                         token_updater(style, None);
                         updater(
                             style,
@@ -405,7 +370,7 @@ pub(super) fn edges_editor(
                         );
                     });
                 } else {
-                    doc.update_style(&id, move |style| {
+                    handle.update_style(move |style| {
                         token_updater(style, None);
                         updater(
                             style,
@@ -425,11 +390,10 @@ pub(super) fn edges_editor(
     let mut header_items = vec![lbl, spacer().into(), mode_toggle];
     if value.is_some() || bound_token.is_some() {
         header_items.push(
-            close_icon_btn(format!("Clear {label_text}"), theme).on_click_event({
-                let doc = doc.clone();
-                let id = node_id.to_string();
+            close_icon_btn(format!("Clear {label_text}"), ctx.theme).on_click_event({
+                let handle = ctx.handle();
                 move |_| {
-                    doc.update_style(&id, move |style| {
+                    handle.update_style(move |style| {
                         token_updater(style, None);
                         updater(style, None);
                     });
@@ -447,7 +411,7 @@ pub(super) fn edges_editor(
     if let Some(tok_name) = bound_token {
         let px_str = resolved_px.map_or_else(|| "unresolved".to_string(), |v| format!("{v:.0} px"));
         let info = hstack(vec![
-            token_pill(tok_name, theme),
+            token_pill(tok_name, ctx.theme),
             label(px_str)
                 .typography(small)
                 .color(tc.text_secondary)
@@ -469,16 +433,13 @@ pub(super) fn edges_editor(
         let vals = [top, right, bottom, left];
         let mut cells = Vec::with_capacity(4);
         for (i, (name, &val)) in names.iter().zip(vals.iter()).enumerate() {
-            let num = cache
-                .borrow_mut()
-                .number_state(&format!("__edges_{label_text}_{i}__"), val);
+            let num = ctx.number_state(&format!("__edges_{label_text}_{i}__"), val);
             let ni = widgets::number_input(&num)
                 .range(NUMBER.min, NUMBER.max)
                 .step(1.0)
                 .on_change({
-                    let doc = doc.clone();
-                    let id = node_id.to_string();
-                    let cache_ref = cache.clone();
+                    let handle = ctx.handle();
+                    let cache_ref = ctx.cache.clone();
                     let label_t = label_text.to_string();
                     move |_val: f32| {
                         let c = cache_ref.borrow();
@@ -503,7 +464,7 @@ pub(super) fn edges_editor(
                             .map(|s| s.get_untracked())
                             .unwrap_or(0.0);
                         drop(c);
-                        doc.update_style(&id, move |style| {
+                        handle.update_style(move |style| {
                             updater(
                                 style,
                                 Some(Edges::Individual {
@@ -546,17 +507,14 @@ pub(super) fn edges_editor(
         vstack(vec![header, row1, row2]).gap(Space::Xs).build()
     } else {
         // Uniform: single number input
-        let num = cache
-            .borrow_mut()
-            .number_state(&format!("__edges_{label_text}_uniform__"), top);
+        let num = ctx.number_state(&format!("__edges_{label_text}_uniform__"), top);
         let ni = widgets::number_input(&num)
             .range(NUMBER.min, NUMBER.max)
             .step(1.0)
             .on_change({
-                let doc = doc.clone();
-                let id = node_id.to_string();
+                let handle = ctx.handle();
                 move |val: f32| {
-                    doc.update_style(&id, move |style| {
+                    handle.update_style(move |style| {
                         updater(
                             style,
                             if val.abs() < 0.001 {
@@ -576,22 +534,16 @@ pub(super) fn edges_editor(
 }
 
 /// Color editor — color picker swatch + semantic/`$palette` token dropdown + Clear button.
-// Internal property-editor builder: each argument is a distinct piece of
-// row configuration; bundling them would only move the list into a struct.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn color_editor(
-    doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
-    node_id: &str,
+    ctx: NodeEditorCtx<'_>,
     label_text: &str,
     value: &Option<ColorValue>,
     default: Color,
     tokens: &ResolvedTokens,
-    theme: &dyn lumina_ui::theme::Theme,
     updater: fn(&mut NodeStyle, Option<ColorValue>),
 ) -> View {
-    let small = theme.text_style(TextTier::Caption);
-    let tc = theme.colors();
+    let small = ctx.theme.text_style(TextTier::Caption);
+    let tc = ctx.theme.colors();
 
     let color = value
         .as_ref()
@@ -599,7 +551,7 @@ pub(super) fn color_editor(
         .unwrap_or(default);
 
     let key = format!("__style_{label_text}__");
-    let swatch_state = cache.borrow_mut().swatch_state(&key, color);
+    let swatch_state = ctx.swatch_state(&key, color);
 
     let lbl = label(label_text)
         .typography(small)
@@ -610,11 +562,10 @@ pub(super) fn color_editor(
         .label(label_text)
         .key(key)
         .on_change({
-            let doc = doc.clone();
-            let id = node_id.to_string();
+            let handle = ctx.handle();
             move |color: Color| {
                 let cv = ColorValue::from_color(color);
-                doc.update_style(&id, move |style| {
+                handle.update_style(move |style| {
                     updater(style, Some(cv.clone()));
                 });
             }
@@ -626,7 +577,7 @@ pub(super) fn color_editor(
         .filter(|cv| cv.is_token())
         .map(|cv| cv.0.as_str());
     let value_label: View = match value {
-        Some(cv) if cv.is_token() => token_pill(&cv.0, theme),
+        Some(cv) if cv.is_token() => token_pill(&cv.0, ctx.theme),
         Some(cv) => label(&cv.0).typography(small).color(tc.text).build(),
         None => label("Default")
             .typography(small)
@@ -638,13 +589,12 @@ pub(super) fn color_editor(
     if value.is_some() {
         let clear = widgets::button("Clear")
             .variant(lumina_ui::widgets::ButtonVariant::Ghost)
-            .theme(theme)
+            .theme(ctx.theme)
             .build()
             .on_click_event({
-                let doc = doc.clone();
-                let id = node_id.to_string();
+                let handle = ctx.handle();
                 move |_| {
-                    doc.update_style(&id, move |style| updater(style, None));
+                    handle.update_style(move |style| updater(style, None));
                     EventResult::Consume
                 }
             });
@@ -667,18 +617,15 @@ pub(super) fn color_editor(
         color_entries.push((tok.clone(), format!("{tok} (Palette)")));
     }
     let tok_picker = token_select_row(
-        cache,
+        ctx,
         &format!("color_{label_text}"),
         bound_token,
         &color_entries,
-        theme,
         {
-            let doc = doc.clone();
-            let id = node_id.to_string();
+            let handle = ctx.handle();
             let current_color = color;
             move |tok| {
-                let id = id.clone();
-                doc.update_style(&id, move |style| {
+                handle.update_style(move |style| {
                     if let Some(name) = tok {
                         updater(style, Some(ColorValue::token(&name)));
                     } else {
@@ -695,13 +642,12 @@ pub(super) fn color_editor(
 /// Live WCAG 2.1 contrast badge rendered inline beneath foreground/background
 /// color pickers in the Inspector (§1.8).
 pub(super) fn inline_contrast_badge(
-    doc: &DocRef,
+    ctx: NodeEditorCtx<'_>,
     info: &crate::design_lint::InlineContrastInfo,
     offer_fix: bool,
-    theme: &dyn lumina_ui::theme::Theme,
 ) -> View {
-    let tc = theme.colors();
-    let small = theme.text_style(TextTier::Caption);
+    let tc = ctx.theme.colors();
+    let small = ctx.theme.text_style(TextTier::Caption);
 
     let (glyph, grade_text, tone) = if info.passes_aa {
         let tier = if info.ratio >= 7.0 { "AAA" } else { "AA" };
@@ -754,15 +700,15 @@ pub(super) fn inline_contrast_badge(
         && let Some(ref fix) = info.fix
     {
         let fix_clone = fix.clone();
-        let proj = doc.project.clone();
-        let undo = doc.undo.clone();
-        let toasts = doc.toasts.clone();
+        let proj = ctx.doc.project.clone();
+        let undo = ctx.doc.undo.clone();
+        let toasts = ctx.doc.toasts.clone();
         let btn_label = fix.label();
         row_items.push(
             widgets::button(btn_label)
                 .key("inspector-contrast-fix")
                 .variant(lumina_ui::widgets::ButtonVariant::Ghost)
-                .theme(theme)
+                .theme(ctx.theme)
                 .build()
                 .on_click_event(move |_| {
                     crate::edit::commit(&proj, &undo, &toasts, |p| {
@@ -783,16 +729,13 @@ pub(super) fn inline_contrast_badge(
 /// Border editor — uniform (`All`) or per-edge (`Top`, `Right`, `Bottom`, `Left`)
 /// widths and colors, matching the Materials workspace border controls.
 pub(super) fn border_editor(
-    doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
-    node_id: &str,
+    ctx: NodeEditorCtx<'_>,
     style: &NodeStyle,
     default_border_color: Color,
     tokens: &ResolvedTokens,
-    theme: &dyn lumina_ui::theme::Theme,
 ) -> View {
-    let small = theme.text_style(TextTier::Caption);
-    let tc = theme.colors();
+    let small = ctx.theme.text_style(TextTier::Caption);
+    let tc = ctx.theme.colors();
 
     let is_per_edge = matches!(style.border_width, Some(Edges::Individual { .. }))
         || matches!(style.border_color, Some(BorderColors::Individual { .. }));
@@ -801,11 +744,10 @@ pub(super) fn border_editor(
         &["All", "Per Edge"],
         Some(usize::from(is_per_edge)),
         {
-            let doc_c = doc.clone();
-            let id = node_id.to_string();
+            let handle = ctx.handle();
             move |idx: usize| {
                 let to_per_edge = idx == 1;
-                doc_c.update_style(&id, move |s| {
+                handle.update_style(move |s| {
                     if to_per_edge {
                         if !matches!(s.border_width, Some(Edges::Individual { .. })) {
                             let v = s.border_width.as_ref().map_or(0.0, Edges::prominent_value);
@@ -836,7 +778,7 @@ pub(super) fn border_editor(
     )
     .key("style-border-mode-bar")
     .label("Border mode")
-    .theme(theme)
+    .theme(ctx.theme)
     .build();
 
     let mut header_children: Vec<View> = vec![
@@ -849,16 +791,15 @@ pub(super) fn border_editor(
     ];
 
     if style.border_width.is_some() || style.border_color.is_some() {
-        let doc_c = doc.clone();
-        let id = node_id.to_string();
+        let handle = ctx.handle();
         header_children.push(
             widgets::button("Clear")
                 .key("style-border-clear")
                 .variant(UiButtonVariant::Ghost)
-                .theme(theme)
+                .theme(ctx.theme)
                 .build()
                 .on_click_event(move |_| {
-                    doc_c.update_style(&id, |s| {
+                    handle.update_style(|s| {
                         s.border_width = None;
                         s.border_color = None;
                     });
@@ -887,20 +828,17 @@ pub(super) fn border_editor(
             ("Left", "left"),
         ];
         for (i, (edge_label, side_slug)) in EDGES.into_iter().enumerate() {
-            let num_state = cache
-                .borrow_mut()
-                .number_state(&format!("__style_border_w_{i}__"), widths[i]);
+            let num_state = ctx.number_state(&format!("__style_border_w_{i}__"), widths[i]);
             let ni = widgets::number_input(&num_state)
                 .key(format!("style-border-{side_slug}-w"))
                 .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
                 .step(0.5)
                 .precision(1)
                 .on_change({
-                    let doc = doc.clone();
-                    let id = node_id.to_string();
+                    let handle = ctx.handle();
                     move |val: f32| {
                         let clamped = val.clamp(NON_NEGATIVE.min, NON_NEGATIVE.max);
-                        doc.update_style(&id, move |s| {
+                        handle.update_style(move |s| {
                             let mut arr = s.border_width.as_ref().map_or([0.0; 4], Edges::to_array);
                             arr[i] = clamped;
                             s.border_width = Some(Edges::Individual {
@@ -922,16 +860,15 @@ pub(super) fn border_editor(
                 .and_then(|cv| cv.resolve(tokens))
                 .unwrap_or(default_border_color);
             let sw_key = format!("__style_border_c_{i}__");
-            let sw_state = cache.borrow_mut().swatch_state(&sw_key, edge_color);
+            let sw_state = ctx.swatch_state(&sw_key, edge_color);
             let sw = widgets::color_swatch(&sw_state)
                 .key(format!("style-border-{side_slug}-color"))
                 .label(format!("{edge_label} Border Color"))
                 .on_change({
-                    let doc = doc.clone();
-                    let id = node_id.to_string();
+                    let handle = ctx.handle();
                     move |color: Color| {
                         let cv = ColorValue::from_color(color);
-                        doc.update_style(&id, move |s| {
+                        handle.update_style(move |s| {
                             s.border_color = BorderColors::with_edge(
                                 s.border_color.as_ref(),
                                 i,
@@ -974,30 +911,26 @@ pub(super) fn border_editor(
             .and_then(BorderColors::first_color)
             .cloned();
         rows.push(slider_row(
-            doc,
-            cache,
-            node_id,
-            "Border Width",
-            "__style_border_width__",
-            "style-border-width",
-            uniform_w,
-            0.0,
-            (0.0, 10.0),
-            NON_NEGATIVE,
-            1,
+            ctx,
+            StyleSliderSpec {
+                label: "Border Width",
+                cache_key: "__style_border_width__",
+                slider_key: "style-border-width",
+                value: uniform_w,
+                default_value: 0.0,
+                slider_range: (0.0, 10.0),
+                bounds: NON_NEGATIVE,
+                precision: 1,
+            },
             None,
-            theme,
             |s, v| s.border_width = v.map(Edges::Uniform),
         ));
         rows.push(color_editor(
-            doc,
-            cache,
-            node_id,
+            ctx,
             "Border Color",
             &uniform_c,
             default_border_color,
             tokens,
-            theme,
             |s, v| s.border_color = v.map(BorderColors::Uniform),
         ));
     }
@@ -1007,21 +940,16 @@ pub(super) fn border_editor(
 
 /// Select editor for NodeStyle enums — each option carries its own on_select action.
 pub(super) fn style_select_editor(
-    cache: &Rc<RefCell<EditorCache>>,
+    ctx: NodeEditorCtx<'_>,
     label_text: &str,
     options: Vec<SelectOption>,
     current: usize,
-    theme: &dyn lumina_ui::theme::Theme,
 ) -> View {
-    let small = theme.text_style(TextTier::Caption);
-    let tc = theme.colors();
+    let small = ctx.theme.text_style(TextTier::Caption);
+    let tc = ctx.theme.colors();
 
-    let sig = cache
-        .borrow_mut()
-        .enum_signal(&format!("__style_{label_text}__"), current);
-    let open = cache
-        .borrow_mut()
-        .open_signal(&format!("__style_{label_text}_open__"));
+    let sig = ctx.enum_signal(&format!("__style_{label_text}__"), current);
+    let open = ctx.open_signal(&format!("__style_{label_text}_open__"));
 
     let lbl = label(label_text)
         .typography(small)
@@ -1029,7 +957,7 @@ pub(super) fn style_select_editor(
         .build();
 
     let sel = select_items(&options, &sig, &open)
-        .theme(theme)
+        .theme(ctx.theme)
         .build()
         .with_style(|s| s.width_percent(100.0));
 
@@ -1173,26 +1101,21 @@ pub(super) fn collapsible_style_section(
 /// First option is always "Default" (sets field to None). Remaining options map
 /// to specific enum variants.
 pub(super) fn make_enum_options<T: Copy + 'static>(
-    doc: &DocRef,
-    node_id: &str,
+    ctx: NodeEditorCtx<'_>,
     variants: &[(&str, T)],
     updater: fn(&mut NodeStyle, Option<T>),
 ) -> Vec<SelectOption> {
     let mut opts = vec![select_option("Default").on_select({
-        let doc = doc.clone();
-        let id = node_id.to_string();
+        let handle = ctx.handle();
         move || {
-            let id = id.clone();
-            doc.update_style(&id, move |style| updater(style, None));
+            handle.update_style(move |style| updater(style, None));
         }
     })];
     for &(name, value) in variants {
         opts.push(select_option(name).on_select({
-            let doc = doc.clone();
-            let id = node_id.to_string();
+            let handle = ctx.handle();
             move || {
-                let id = id.clone();
-                doc.update_style(&id, move |style| updater(style, Some(value)));
+                handle.update_style(move |style| updater(style, Some(value)));
             }
         }));
     }
@@ -1207,30 +1130,24 @@ pub(super) fn make_enum_options<T: Copy + 'static>(
 /// - **Edit in Materials** — jumps to the Materials view with this material active
 /// - **Detach** — copies a named/preset material into a widget-local inline copy
 /// - **Save as Named** — promotes an inline material into `Project::materials`
-#[allow(clippy::too_many_arguments)]
 pub(super) fn material_picker_row(
-    doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
-    node_id: &str,
+    ctx: NodeEditorCtx<'_>,
     screen_idx: usize,
     project: &Project,
     current: Option<&MaterialRef>,
     on_edit_material: Option<&EditMaterialCallback>,
-    theme: &dyn lumina_ui::theme::Theme,
 ) -> View {
-    let tc = theme.colors();
-    let caption = theme.text_style(TextTier::Caption);
+    let tc = ctx.theme.colors();
+    let caption = ctx.theme.text_style(TextTier::Caption);
 
     let mut options: Vec<SelectOption> = Vec::new();
     let mut selected_idx = 0_usize;
 
     // 0: None
     options.push(select_option("None").on_select({
-        let doc = doc.clone();
-        let id = node_id.to_string();
+        let handle = ctx.handle();
         move || {
-            let id = id.clone();
-            doc.update_style(&id, |s| s.material = None);
+            handle.update_style(|s| s.material = None);
         }
     }));
 
@@ -1241,13 +1158,11 @@ pub(super) fn material_picker_row(
             selected_idx = idx;
         }
         options.push(select_option(format!("{name} (Project)")).on_select({
-            let doc = doc.clone();
-            let id = node_id.to_string();
+            let handle = ctx.handle();
             let mat_name = name.clone();
             move || {
-                let id = id.clone();
                 let mat_name = mat_name.clone();
-                doc.update_style(&id, move |s| {
+                handle.update_style(move |s| {
                     s.material = Some(MaterialRef::Named(mat_name));
                 });
             }
@@ -1261,11 +1176,9 @@ pub(super) fn material_picker_row(
             selected_idx = idx;
         }
         options.push(select_option(preset.label()).on_select({
-            let doc = doc.clone();
-            let id = node_id.to_string();
+            let handle = ctx.handle();
             move || {
-                let id = id.clone();
-                doc.update_style(&id, move |s| {
+                handle.update_style(move |s| {
                     s.material = Some(MaterialRef::Preset(preset));
                 });
             }
@@ -1279,10 +1192,8 @@ pub(super) fn material_picker_row(
         options.push(select_option("Custom (Inline)"));
     }
 
-    let sel_sig = cache
-        .borrow_mut()
-        .enum_signal("__style_material__", selected_idx);
-    let open_sig = cache.borrow_mut().open_signal("__style_material_open__");
+    let sel_sig = ctx.enum_signal("__style_material__", selected_idx);
+    let open_sig = ctx.open_signal("__style_material_open__");
 
     let picker = select_items(&options, &sel_sig, &open_sig)
         .build()
@@ -1301,7 +1212,7 @@ pub(super) fn material_picker_row(
         if let Some(on_edit) = on_edit_material {
             let cb = Rc::clone(on_edit);
             let mat_clone = mat_ref.clone();
-            let id = node_id.to_string();
+            let id = ctx.node_id.to_string();
             actions.push(
                 widgets::button("Edit in Materials")
                     .variant(widgets::ButtonVariant::Secondary)
@@ -1322,19 +1233,17 @@ pub(super) fn material_picker_row(
                         }
                         MaterialRef::Inline(_) => None,
                     };
-                    let doc = doc.clone();
-                    let id = node_id.to_string();
+                    let handle = ctx.handle();
                     actions.push(
                         widgets::button("Detach")
                             .variant(widgets::ButtonVariant::Ghost)
                             .build()
                             .on_click(move || {
-                                let id = id.clone();
                                 let def = MaterialDef {
                                     config: cfg.clone(),
                                     base_preset,
                                 };
-                                doc.update_style(&id, move |s| {
+                                handle.update_style(move |s| {
                                     s.material = Some(MaterialRef::Inline(Box::new(def)));
                                 });
                             }),
@@ -1342,10 +1251,10 @@ pub(super) fn material_picker_row(
                 }
             }
             MaterialRef::Inline(def) => {
-                let project_sig = doc.project.clone();
-                let undo = doc.undo.clone();
-                let toasts = doc.toasts.clone();
-                let id = node_id.to_string();
+                let project_sig = ctx.doc.project.clone();
+                let undo = ctx.doc.undo.clone();
+                let toasts = ctx.doc.toasts.clone();
+                let id = ctx.node_id.to_string();
                 let def = (**def).clone();
                 actions.push(
                     widgets::button("Save as Named")
@@ -1389,9 +1298,7 @@ pub(super) fn material_picker_row(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_style_editors(
-    doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
-    node_id: &str,
+    ctx: NodeEditorCtx<'_>,
     screen_idx: usize,
     project: &Project,
     active_pole: crate::theme_editor::ThemePole,
@@ -1400,13 +1307,13 @@ pub(super) fn build_style_editors(
     expanded: &HashSet<&'static str>,
     expanded_signal: &Signal<HashSet<&'static str>>,
     on_edit_material: Option<&EditMaterialCallback>,
-    theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
+    let theme = ctx.theme;
     let tc = theme.colors();
     let app_tc = crate::design_lint::project_active_theme_colors(project, active_pole);
     let resolved_tokens = ResolvedTokens::from_project(project, active_pole);
     let contrast_info =
-        crate::design_lint::evaluate_node_contrast(project, screen_idx, node_id, active_pole);
+        crate::design_lint::evaluate_node_contrast(project, screen_idx, ctx.node_id, active_pole);
     let counts = style_override_counts(style);
     let count_of = |name: &str| {
         counts
@@ -1445,9 +1352,7 @@ pub(super) fn build_style_editors(
                 ),
             ]
             .into_iter()
-            .map(|(name, value, updater)| {
-                dimension_editor(doc, cache, node_id, name, value, theme, updater)
-            })
+            .map(|(name, value, updater)| dimension_editor(ctx, name, value, updater))
             .collect()
         },
     ));
@@ -1462,26 +1367,20 @@ pub(super) fn build_style_editors(
         || {
             let mut rows = vec![
                 edges_editor(
-                    doc,
-                    cache,
-                    node_id,
+                    ctx,
                     "Padding",
                     &style.padding,
                     style.tokens.padding.as_deref(),
                     &resolved_tokens,
-                    theme,
                     |s, v| s.padding = v,
                     |s, t| s.tokens.padding = t,
                 ),
                 edges_editor(
-                    doc,
-                    cache,
-                    node_id,
+                    ctx,
                     "Margin",
                     &style.margin,
                     style.tokens.margin.as_deref(),
                     &resolved_tokens,
-                    theme,
                     |s, v| s.margin = v,
                     |s, t| s.tokens.margin = t,
                 ),
@@ -1506,21 +1405,13 @@ pub(super) fn build_style_editors(
                 if let Some(ref tok) = style.tokens.gap {
                     gap_hdr.push(token_pill(tok, theme));
                 }
-                let gap_picker = token_select_row(
-                    cache,
-                    "gap",
-                    style.tokens.gap.as_deref(),
-                    &spacing_entries,
-                    theme,
-                    {
-                        let doc = doc.clone();
-                        let id = node_id.to_string();
+                let gap_picker =
+                    token_select_row(ctx, "gap", style.tokens.gap.as_deref(), &spacing_entries, {
+                        let handle = ctx.handle();
                         move |tok| {
-                            let id = id.clone();
-                            doc.update_style(&id, move |s| s.tokens.gap = tok);
+                            handle.update_style(move |s| s.tokens.gap = tok);
                         }
-                    },
-                );
+                    });
                 rows.push(
                     vstack(vec![
                         hstack(gap_hdr)
@@ -1548,44 +1439,39 @@ pub(super) fn build_style_editors(
         || {
             vec![
                 slider_row(
-                    doc,
-                    cache,
-                    node_id,
-                    "Flex Grow",
-                    "__style_flex_grow__",
-                    "style-flex-grow",
-                    style.flex_grow,
-                    0.0,
-                    (0.0, 10.0),
-                    NON_NEGATIVE,
-                    1,
+                    ctx,
+                    StyleSliderSpec {
+                        label: "Flex Grow",
+                        cache_key: "__style_flex_grow__",
+                        slider_key: "style-flex-grow",
+                        value: style.flex_grow,
+                        default_value: 0.0,
+                        slider_range: (0.0, 10.0),
+                        bounds: NON_NEGATIVE,
+                        precision: 1,
+                    },
                     None,
-                    theme,
                     |s, v| s.flex_grow = v,
                 ),
                 slider_row(
-                    doc,
-                    cache,
-                    node_id,
-                    "Flex Shrink",
-                    "__style_flex_shrink__",
-                    "style-flex-shrink",
-                    style.flex_shrink,
-                    1.0,
-                    (0.0, 10.0),
-                    NON_NEGATIVE,
-                    1,
+                    ctx,
+                    StyleSliderSpec {
+                        label: "Flex Shrink",
+                        cache_key: "__style_flex_shrink__",
+                        slider_key: "style-flex-shrink",
+                        value: style.flex_shrink,
+                        default_value: 1.0,
+                        slider_range: (0.0, 10.0),
+                        bounds: NON_NEGATIVE,
+                        precision: 1,
+                    },
                     None,
-                    theme,
                     |s, v| s.flex_shrink = v,
                 ),
                 dimension_editor(
-                    doc,
-                    cache,
-                    node_id,
+                    ctx,
                     "Flex Basis",
                     &style.flex_basis,
-                    theme,
                     NodeStyle::set_flex_basis,
                 ),
             ]
@@ -1613,10 +1499,9 @@ pub(super) fn build_style_editors(
                 })
                 .build()
                 .on_click_event({
-                    let doc = doc.clone();
-                    let id = node_id.to_string();
+                    let handle = ctx.handle();
                     move |_| {
-                        doc.update_style(&id, move |s| {
+                        handle.update_style(move |s| {
                             s.tokens.corner_radius = None;
                             s.corner_radius = if is_full_radius {
                                 None
@@ -1636,18 +1521,15 @@ pub(super) fn build_style_editors(
                 })
                 .collect();
             let opacity_tok_picker = token_select_row(
-                cache,
+                ctx,
                 "opacity",
                 style.tokens.opacity.as_deref(),
                 &opacity_entries,
-                theme,
                 {
-                    let doc = doc.clone();
-                    let id = node_id.to_string();
+                    let handle = ctx.handle();
                     let fallback = resolved_tokens.effective_opacity(style);
                     move |tok| {
-                        let id = id.clone();
-                        doc.update_style(&id, move |s| {
+                        handle.update_style(move |s| {
                             if let Some(name) = tok {
                                 s.tokens.opacity = Some(name);
                                 s.opacity = None;
@@ -1675,18 +1557,15 @@ pub(super) fn build_style_editors(
                 })
                 .collect();
             let radius_tok_picker = token_select_row(
-                cache,
+                ctx,
                 "corner_radius",
                 style.tokens.corner_radius.as_deref(),
                 &radius_entries,
-                theme,
                 {
-                    let doc = doc.clone();
-                    let id = node_id.to_string();
+                    let handle = ctx.handle();
                     let fallback = eff_radius;
                     move |tok| {
-                        let id = id.clone();
-                        doc.update_style(&id, move |s| {
+                        handle.update_style(move |s| {
                             if let Some(name) = tok {
                                 s.tokens.corner_radius = Some(name);
                                 s.corner_radius = None;
@@ -1703,34 +1582,32 @@ pub(super) fn build_style_editors(
             let shadow_variants: Vec<(&str, ShadowToken)> =
                 ShadowToken::ALL.iter().map(|&s| (s.label(), s)).collect();
             let shadow_select = style_select_editor(
-                cache,
+                ctx,
                 "Shadow",
-                make_enum_options(doc, node_id, &shadow_variants, |s, v| s.shadow = v),
+                make_enum_options(ctx, &shadow_variants, |s, v| s.shadow = v),
                 style
                     .shadow
                     .and_then(|s| ShadowToken::ALL.iter().position(|&c| c == s))
                     .map_or(0, |i| i + 1),
-                theme,
             );
             let mut visual_rows = vec![
                 slider_row(
-                    doc,
-                    cache,
-                    node_id,
-                    "Opacity",
-                    "__style_opacity__",
-                    "style-opacity",
-                    resolved_tokens.effective_opacity(style),
-                    1.0,
-                    (0.0, 1.0),
-                    UNIT,
-                    2,
+                    ctx,
+                    StyleSliderSpec {
+                        label: "Opacity",
+                        cache_key: "__style_opacity__",
+                        slider_key: "style-opacity",
+                        value: resolved_tokens.effective_opacity(style),
+                        default_value: 1.0,
+                        slider_range: (0.0, 1.0),
+                        bounds: UNIT,
+                        precision: 2,
+                    },
                     style
                         .tokens
                         .opacity
                         .as_deref()
                         .map(|t| token_pill(t, theme)),
-                    theme,
                     |s, v| {
                         s.tokens.opacity = None;
                         s.opacity = v;
@@ -1738,19 +1615,18 @@ pub(super) fn build_style_editors(
                 ),
                 opacity_tok_picker,
                 slider_row(
-                    doc,
-                    cache,
-                    node_id,
-                    "Corner Radius",
-                    "__style_corner_radius__",
-                    "style-corner-radius",
-                    eff_radius,
-                    0.0,
-                    (0.0, 64.0),
-                    NON_NEGATIVE,
-                    1,
+                    ctx,
+                    StyleSliderSpec {
+                        label: "Corner Radius",
+                        cache_key: "__style_corner_radius__",
+                        slider_key: "style-corner-radius",
+                        value: eff_radius,
+                        default_value: 0.0,
+                        slider_range: (0.0, 64.0),
+                        bounds: NON_NEGATIVE,
+                        precision: 1,
+                    },
                     Some(full_radius_btn),
-                    theme,
                     |s, v| {
                         s.tokens.corner_radius = None;
                         s.corner_radius = v;
@@ -1759,40 +1635,26 @@ pub(super) fn build_style_editors(
                 radius_tok_picker,
                 shadow_select,
                 color_editor(
-                    doc,
-                    cache,
-                    node_id,
+                    ctx,
                     "Background",
                     &style.background,
                     app_tc.surface,
                     &resolved_tokens,
-                    theme,
                     |s, v| s.background = v,
                 ),
             ];
             if style.background.is_some()
                 && let Some(ref info) = contrast_info
             {
-                visual_rows.push(inline_contrast_badge(doc, info, true, theme));
+                visual_rows.push(inline_contrast_badge(ctx, info, true));
             }
-            visual_rows.push(border_editor(
-                doc,
-                cache,
-                node_id,
-                style,
-                app_tc.border,
-                &resolved_tokens,
-                theme,
-            ));
+            visual_rows.push(border_editor(ctx, style, app_tc.border, &resolved_tokens));
             visual_rows.push(material_picker_row(
-                doc,
-                cache,
-                node_id,
+                ctx,
                 screen_idx,
                 project,
                 style.material.as_ref(),
                 on_edit_material,
-                theme,
             ));
             visual_rows
         },
@@ -1811,22 +1673,19 @@ pub(super) fn build_style_editors(
                 let tier_variants: Vec<(&str, DescTextTier)> =
                     DescTextTier::ALL.iter().map(|&t| (t.label(), t)).collect();
                 let tier_select = style_select_editor(
-                    cache,
+                    ctx,
                     "Text Tier",
-                    make_enum_options(doc, node_id, &tier_variants, |s, v| s.text_tier = v),
+                    make_enum_options(ctx, &tier_variants, |s, v| s.text_tier = v),
                     style
                         .text_tier
                         .and_then(|t| DescTextTier::ALL.iter().position(|&c| c == t))
                         .map_or(0, |i| i + 1),
-                    theme,
                 );
                 let tier_size = style
                     .text_tier
                     .map_or(14.0, |t| resolved_tokens.resolve_typography(t).size);
                 let fs_val = style.font_size.unwrap_or(tier_size);
-                let fs_num = cache
-                    .borrow_mut()
-                    .number_state("__style_font_size__", fs_val);
+                let fs_num = ctx.number_state("__style_font_size__", fs_val);
                 let small = theme.text_style(TextTier::Caption);
                 let mut fs_header = vec![
                     label("Font Size")
@@ -1837,10 +1696,9 @@ pub(super) fn build_style_editors(
                 ];
                 if style.font_size.is_some() {
                     fs_header.push(close_icon_btn("Clear Font Size", theme).on_click_event({
-                        let doc = doc.clone();
-                        let id = node_id.to_string();
+                        let handle = ctx.handle();
                         move |_| {
-                            doc.update_style(&id, |s| s.font_size = None);
+                            handle.update_style(|s| s.font_size = None);
                             EventResult::Consume
                         }
                     }));
@@ -1856,10 +1714,9 @@ pub(super) fn build_style_editors(
                         .precision(1)
                         .step(1.0)
                         .on_change({
-                            let doc = doc.clone();
-                            let id = node_id.to_string();
+                            let handle = ctx.handle();
                             move |val: f32| {
-                                doc.update_style(&id, move |s| {
+                                handle.update_style(move |s| {
                                     s.font_size = if (val - tier_size).abs() < 0.001 {
                                         None
                                     } else {
@@ -1873,22 +1730,18 @@ pub(super) fn build_style_editors(
                 .gap(Space::Xs)
                 .build();
                 let text_color = color_editor(
-                    doc,
-                    cache,
-                    node_id,
+                    ctx,
                     "Text Color",
                     &style.text_color,
                     app_tc.text,
                     &resolved_tokens,
-                    theme,
                     |s, v| s.text_color = v,
                 );
                 let font_weight = style_select_editor(
-                    cache,
+                    ctx,
                     "Font Weight",
                     make_enum_options(
-                        doc,
-                        node_id,
+                        ctx,
                         &[
                             ("Normal", DescFontWeight::Normal),
                             ("Bold", DescFontWeight::Bold),
@@ -1900,11 +1753,10 @@ pub(super) fn build_style_editors(
                         Some(DescFontWeight::Normal) => 1,
                         Some(DescFontWeight::Bold) => 2,
                     },
-                    theme,
                 );
                 let mut text_rows = vec![tier_select, font_size, text_color];
                 if let Some(ref info) = contrast_info {
-                    text_rows.push(inline_contrast_badge(doc, info, true, theme));
+                    text_rows.push(inline_contrast_badge(ctx, info, true));
                 }
                 text_rows.push(font_weight);
                 text_rows
@@ -1924,11 +1776,10 @@ pub(super) fn build_style_editors(
             || {
                 vec![
                     style_select_editor(
-                        cache,
+                        ctx,
                         "Align Items",
                         make_enum_options(
-                            doc,
-                            node_id,
+                            ctx,
                             &[
                                 ("Start", AlignItems::Start),
                                 ("Center", AlignItems::Center),
@@ -1944,14 +1795,12 @@ pub(super) fn build_style_editors(
                             Some(AlignItems::End) => 3,
                             Some(AlignItems::Stretch) => 4,
                         },
-                        theme,
                     ),
                     style_select_editor(
-                        cache,
+                        ctx,
                         "Justify Content",
                         make_enum_options(
-                            doc,
-                            node_id,
+                            ctx,
                             &[
                                 ("Start", JustifyContent::Start),
                                 ("Center", JustifyContent::Center),
@@ -1971,7 +1820,6 @@ pub(super) fn build_style_editors(
                             Some(JustifyContent::SpaceAround) => 5,
                             Some(JustifyContent::SpaceEvenly) => 6,
                         },
-                        theme,
                     ),
                 ]
             },
@@ -1991,14 +1839,13 @@ pub(super) fn build_style_editors(
                 .map(|&cs| (cs.label(), cs))
                 .collect();
             let control_size_select = style_select_editor(
-                cache,
+                ctx,
                 "Control Size",
-                make_enum_options(doc, node_id, &size_variants, |s, v| s.control_size = v),
+                make_enum_options(ctx, &size_variants, |s, v| s.control_size = v),
                 style
                     .control_size
                     .and_then(|cs| DescControlSize::ALL.iter().position(|&c| c == cs))
                     .map_or(0, |i| i + 1),
-                theme,
             );
             let disabled_val = style.disabled.unwrap_or(false);
             vec![
@@ -2006,11 +1853,10 @@ pub(super) fn build_style_editors(
                 widgets::checkbox(disabled_val, "Disabled")
                     .build()
                     .on_click_event({
-                        let doc = doc.clone();
-                        let id = node_id.to_string();
+                        let handle = ctx.handle();
                         let new_val = !disabled_val;
                         move |_| {
-                            doc.update_style(&id, move |s| {
+                            handle.update_style(move |s| {
                                 s.disabled = if new_val { Some(true) } else { None };
                             });
                             EventResult::Consume

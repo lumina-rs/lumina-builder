@@ -21,7 +21,7 @@ use crate::validation::{DETENT_FRACTION, NON_NEGATIVE, SCREEN_SIZE};
 
 use super::helpers::close_icon_btn;
 use super::style::collapsible_style_section;
-use super::{DocRef, EditorCache, InspectorState};
+use super::{DocRef, EditorCache, InspectorState, NodeEditorCtx};
 
 /// Multi-artboard management section: list side-by-side artboards, focus, add from presets,
 /// duplicate, remove, configure gap, and reset auto-arrangement (§1.10).
@@ -446,8 +446,7 @@ pub(super) fn build_breakpoints_section(
 /// subsection for per-size-class visibility/direction/gap/split overrides (§1.10).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_responsive_scope_controls(
-    doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
+    ctx: NodeEditorCtx<'_>,
     node: &WidgetNode,
     breakpoints: &ProjectBreakpoints,
     active_scope: Option<ResponsiveSizeClass>,
@@ -455,11 +454,10 @@ pub(super) fn build_responsive_scope_controls(
     scope_sig: &Signal<Option<ResponsiveSizeClass>>,
     expanded: &HashSet<&'static str>,
     expanded_signal: &Signal<HashSet<&'static str>>,
-    theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
+    let theme = ctx.theme;
     let tc = theme.colors();
     let small = theme.text_style(TextTier::Caption);
-    let node_id = node.id.0.clone();
 
     let scope_options: &[(Option<ResponsiveSizeClass>, &str)] = &[
         (None, "All"),
@@ -515,15 +513,14 @@ pub(super) fn build_responsive_scope_controls(
                     .build(),
             );
             if node.has_override_for(class) {
-                let doc_c = doc.clone();
-                let id = node_id.clone();
+                let handle = ctx.handle();
                 heading_row.push(
                     widgets::button("Clear")
                         .key("inspector-bp-clear-override")
                         .variant(widgets::ButtonVariant::Ghost)
                         .build()
                         .on_click_event(move |_| {
-                            doc_c.update_node(&id, move |n| n.clear_responsive_override(class));
+                            handle.update_node(move |n| n.clear_responsive_override(class));
                             EventResult::Consume
                         }),
                 );
@@ -593,15 +590,14 @@ pub(super) fn build_responsive_scope_controls(
                 &["Inherit", "Show", "Hide"],
                 Some(vis_idx),
                 {
-                    let doc_c = doc.clone();
-                    let id = node_id.clone();
+                    let handle = ctx.handle();
                     move |idx: usize| {
                         let val = match idx {
                             1 => Some(false),
                             2 => Some(true),
                             _ => None,
                         };
-                        doc_c.update_node(&id, move |n| {
+                        handle.update_node(move |n| {
                             n.edit_responsive_override(class, |o| o.hidden = val);
                         });
                     }
@@ -638,15 +634,14 @@ pub(super) fn build_responsive_scope_controls(
                     &["Inherit", "Vertical", "Horizontal"],
                     Some(dir_idx),
                     {
-                        let doc_c = doc.clone();
-                        let id = node_id.clone();
+                        let handle = ctx.handle();
                         move |idx: usize| {
                             let val = match idx {
                                 1 => Some(StackDirection::Vertical),
                                 2 => Some(StackDirection::Horizontal),
                                 _ => None,
                             };
-                            doc_c.update_node(&id, move |n| {
+                            handle.update_node(move |n| {
                                 n.edit_responsive_override(class, |o| o.direction = val);
                             });
                         }
@@ -676,7 +671,7 @@ pub(super) fn build_responsive_scope_controls(
             if node.supports_gap_override() {
                 let gap_ov = ov.and_then(|o| o.gap);
                 let eff_gap = node.effective_gap(class).unwrap_or(8.0);
-                let gap_num = cache.borrow_mut().number_state("__bp_gap__", eff_gap);
+                let gap_num = ctx.number_state("__bp_gap__", eff_gap);
                 let mut gap_row = vec![
                     label("Gap")
                         .typography(small)
@@ -687,10 +682,9 @@ pub(super) fn build_responsive_scope_controls(
                         .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
                         .step(2.0)
                         .on_change({
-                            let doc_c = doc.clone();
-                            let id = node_id.clone();
+                            let handle = ctx.handle();
                             move |val: f32| {
-                                doc_c.update_node(&id, move |n| {
+                                handle.update_node(move |n| {
                                     n.edit_responsive_override(class, |o| {
                                         o.gap = Some(val.max(0.0))
                                     });
@@ -701,11 +695,10 @@ pub(super) fn build_responsive_scope_controls(
                         .with_style(|s| s.width(76.0)),
                 ];
                 if gap_ov.is_some() {
-                    let doc_c = doc.clone();
-                    let id = node_id.clone();
+                    let handle = ctx.handle();
                     gap_row.push(
                         close_icon_btn("Clear responsive gap", theme).on_click_event(move |_| {
-                            doc_c.update_node(&id, move |n| {
+                            handle.update_node(move |n| {
                                 n.edit_responsive_override(class, |o| o.gap = None);
                             });
                             EventResult::Consume
@@ -725,9 +718,7 @@ pub(super) fn build_responsive_scope_controls(
             if node.supports_split_ratio_override() {
                 let ratio_ov = ov.and_then(|o| o.split_ratio);
                 let eff_ratio = node.effective_split_ratio(class).unwrap_or(0.5);
-                let ratio_num = cache
-                    .borrow_mut()
-                    .number_state("__bp_split_ratio__", eff_ratio);
+                let ratio_num = ctx.number_state("__bp_split_ratio__", eff_ratio);
                 let mut ratio_row = vec![
                     label("Split Ratio")
                         .typography(small)
@@ -739,10 +730,9 @@ pub(super) fn build_responsive_scope_controls(
                         .step(0.05)
                         .precision(2)
                         .on_change({
-                            let doc_c = doc.clone();
-                            let id = node_id.clone();
+                            let handle = ctx.handle();
                             move |val: f32| {
-                                doc_c.update_node(&id, move |n| {
+                                handle.update_node(move |n| {
                                     n.edit_responsive_override(class, |o| {
                                         o.split_ratio = Some(val.clamp(0.05, 0.95));
                                     });
@@ -753,12 +743,11 @@ pub(super) fn build_responsive_scope_controls(
                         .with_style(|s| s.width(76.0)),
                 ];
                 if ratio_ov.is_some() {
-                    let doc_c = doc.clone();
-                    let id = node_id.clone();
+                    let handle = ctx.handle();
                     ratio_row.push(
                         close_icon_btn("Clear responsive split ratio", theme).on_click_event(
                             move |_| {
-                                doc_c.update_node(&id, move |n| {
+                                handle.update_node(move |n| {
                                     n.edit_responsive_override(class, |o| o.split_ratio = None);
                                 });
                                 EventResult::Consume
