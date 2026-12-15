@@ -68,11 +68,13 @@ pub(super) fn build_connect_dialog_content(state: &LiveConnectState) -> View {
         .build()
         .with_style(|s| s.width_percent(100.0));
 
-    let hint = label("Default port is 9229 (override at launch with LUMINA_DEVTOOLS_PORT).")
-        .typography(caption)
-        .color(tc.text_tertiary)
-        .build()
-        .with_style(|s| s.width_percent(100.0));
+    let hint = label(
+        "Enter host:port (e.g. localhost:9230). Target apps listen on 9229 by default, or LUMINA_DEVTOOLS_PORT at launch.",
+    )
+    .typography(caption)
+    .color(tc.text_tertiary)
+    .build()
+    .with_style(|s| s.width_percent(100.0));
 
     body_items.push(
         vstack([field_label, addr_input, hint])
@@ -125,9 +127,9 @@ pub(super) fn build_connect_dialog_content(state: &LiveConnectState) -> View {
     let density = theme.density().scale;
     let dlg_w = 480.0_f32.min(540.0 / density);
     let dlg_h = if matches!(status, ConnectionStatus::Disconnected) {
-        268.0_f32.min(310.0 / density)
+        284.0_f32.min(326.0 / density)
     } else {
-        340.0_f32.min(390.0 / density)
+        356.0_f32.min(406.0 / density)
     };
 
     let cancel_state = state.clone();
