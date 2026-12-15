@@ -561,8 +561,7 @@ impl TreePanelState {
 
         panel()
             .corner_radius(Radius::None)
-            .padding(Space::Px(0.0))
-            .gap(Space::Px(0.0))
+            .flush()
             .build(vec![header, scrollable])
             .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(60.0))
             .user_data(ctx_registration)

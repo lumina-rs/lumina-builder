@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
 use lumina::{Color, Rect, Signal, Style, View, ViewTree};
-use lumina_ui::theme::{Space, Theme};
+use lumina_ui::theme::Theme;
 use lumina_ui::widgets::ToastHost;
 
 use crate::description::{
@@ -1054,7 +1054,7 @@ impl CanvasState {
         };
         let probe = View::new()
             .key("fit-probe-root")
-            .style(Style::new().width(ab.width).column().gap(Space::Px(0.0)))
+            .style(Style::new().width(ab.width).column())
             .child(render_preview_subtree(&screen.root, &ctx, None));
         let Ok(mut tree) = ViewTree::new(probe) else {
             return;

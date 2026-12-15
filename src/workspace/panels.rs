@@ -140,8 +140,7 @@ impl Workspace {
         let _ = screen_count;
         panel()
             .corner_radius(Radius::None)
-            .padding(Space::Px(0.0))
-            .gap(Space::Px(0.0))
+            .flush()
             .build(vec![header, scrollable])
             .with_style(|s| {
                 s.width_percent(100.0)
@@ -674,7 +673,7 @@ impl Workspace {
             }
             scroll_view(
                 vstack(rows)
-                    .gap(Space::Px(0.0))
+                    .gap(Space::None)
                     .build()
                     .with_style(|s| s.width_percent(100.0)),
             )

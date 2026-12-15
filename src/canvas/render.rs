@@ -11,7 +11,7 @@ use lumina::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{Rect, ViewTree};
-use lumina_ui::theme::{Space, Theme};
+use lumina_ui::theme::Theme;
 use lumina_ui::widgets::{self, drop_zone};
 
 use crate::description::{
@@ -793,8 +793,7 @@ pub(super) fn render_screen_with_theme_at_class(
                 .height_percent(100.0)
                 .background(bg)
                 .overflow(Overflow::Hidden)
-                .column()
-                .gap(Space::Px(0.0)),
+                .column(),
         )
         .child(content)
 }

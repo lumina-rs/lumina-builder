@@ -667,7 +667,7 @@ impl TokenInspectorState {
         }
 
         vstack(children)
-            .gap(Space::Px(0.0))
+            .gap(Space::None)
             .build()
             .key("token-inspector-root")
             .with_style(move |s| {
@@ -850,7 +850,7 @@ impl TokenInspectorState {
         });
 
         vstack([body, divider().build()])
-            .gap(Space::Px(0.0))
+            .gap(Space::None)
             .build()
             .with_style(|s| s.width_percent(100.0).flex_shrink(0.0))
     }
@@ -948,7 +948,7 @@ impl TokenInspectorState {
         });
 
         vstack([body, divider().build()])
-            .gap(Space::Px(0.0))
+            .gap(Space::None)
             .build()
             .with_style(|s| s.width_percent(100.0).flex_shrink(0.0))
     }

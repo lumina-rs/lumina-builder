@@ -114,7 +114,7 @@ impl ThemeViewState {
         ]);
 
         vstack(right_children)
-            .gap(Space::Px(0.0))
+            .gap(Space::None)
             .build()
             .key("theme-right-pane")
             .with_style(move |s| {
@@ -327,7 +327,7 @@ impl ThemeViewState {
             .build();
 
         vstack([header_row, drawer])
-            .gap(Space::Px(0.0))
+            .gap(Space::None)
             .build()
             .with_style(|s| s.width_percent(100.0).flex_shrink(0.0))
     }
@@ -1157,7 +1157,7 @@ impl ThemeViewState {
                 })
                 .build(),
         ])
-        .gap(Space::Px(0.0))
+        .gap(Space::None)
         .build()
         .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
@@ -1551,7 +1551,7 @@ impl ThemeViewState {
                             .color(tc.text_tertiary)
                             .build(),
                     ])
-                    .gap(Space::Px(0.0))
+                    .gap(Space::None)
                     .build()
                     .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 

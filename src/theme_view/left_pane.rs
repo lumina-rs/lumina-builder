@@ -488,7 +488,7 @@ impl ThemeViewState {
                         .color(tc.text_tertiary)
                         .build(),
                 ])
-                .gap(Space::Px(0.0))
+                .gap(Space::None)
                 .build()
                 .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
                 widgets::icon_button(
@@ -602,13 +602,13 @@ impl ThemeViewState {
             }
         }
 
-        let scroll = scroll_view(vstack(items).gap(Space::Px(0.0)).build())
+        let scroll = scroll_view(vstack(items).gap(Space::None).build())
             .controller(&self.left_scroll)
             .build()
             .with_style(|s| s.flex_grow(1.0).min_height(0.0));
 
         vstack([header, divider().build(), scroll])
-            .gap(Space::Px(0.0))
+            .gap(Space::None)
             .build()
             .key("theme-left-pane")
             .with_style(move |s| {

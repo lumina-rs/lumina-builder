@@ -1224,8 +1224,7 @@ fn build_panel(header: View, items: Vec<View>, scroll: &ScrollController) -> Vie
 
     panel()
         .corner_radius(Radius::None)
-        .padding(Space::Px(0.0))
-        .gap(Space::Px(0.0))
+        .flush()
         .build(vec![header, scrollable])
         .with_style(|s| s.width_percent(100.0).height_percent(100.0))
         .role(Role::Group)

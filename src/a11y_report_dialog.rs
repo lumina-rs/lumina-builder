@@ -672,7 +672,6 @@ fn build_dialog_content(
         .style(
             Style::new()
                 .column()
-                .gap(Space::Px(0.0))
                 .width(820.0)
                 .height(620.0)
                 .background(tc.surface)

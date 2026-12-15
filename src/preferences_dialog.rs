@@ -440,7 +440,6 @@ impl PreferencesState {
             Divider::vertical().color(tc.border).build(),
             content_panel,
         ])
-        .gap(Space::Px(0.0))
         .build()
         .with_style(|s| s.flex_grow(1.0).min_height(0.0).width_percent(100.0));
 

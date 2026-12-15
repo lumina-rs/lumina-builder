@@ -1364,13 +1364,13 @@ impl MaterialsViewState {
             }
         }
 
-        let scroll = scroll_view(vstack(list_items).gap(Space::Px(0.0)).build())
+        let scroll = scroll_view(vstack(list_items).gap(Space::None).build())
             .controller(&self.left_scroll)
             .build()
             .with_style(|s| s.flex_grow(1.0).min_height(0.0));
 
         vstack([header, divider().build(), scroll])
-            .gap(Space::Px(0.0))
+            .gap(Space::None)
             .build()
             .with_style(move |s| {
                 s.width_percent(100.0)
@@ -1584,7 +1584,7 @@ impl MaterialsViewState {
             divider().build(),
             hint,
         ])
-        .gap(Space::Px(0.0))
+        .gap(Space::None)
         .build()
         .with_style(|s| s.width_percent(100.0).height_percent(100.0).min_height(0.0))
     }
@@ -1767,7 +1767,7 @@ impl MaterialsViewState {
         .with_style(|s| s.flex_grow(1.0).min_height(0.0));
 
         vstack([header, divider().build(), scroll])
-            .gap(Space::Px(0.0))
+            .gap(Space::None)
             .build()
             .with_style(move |s| {
                 s.width_percent(100.0)

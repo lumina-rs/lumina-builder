@@ -174,7 +174,7 @@ pub(super) fn wrapper_layout_style(
     is_root: bool,
     tokens: &crate::tokens::ResolvedTokens,
 ) -> Style {
-    let mut s = Style::new().gap(Space::Px(0.0));
+    let mut s = Style::new();
     s.flex_direction = lumina::FlexDirection::Column;
     s.align_items = lumina::AlignItems::Stretch;
 

@@ -621,8 +621,7 @@ impl PaletteState {
         // here would claim the whole column.
         panel()
             .corner_radius(Radius::None)
-            .padding(Space::Px(0.0))
-            .gap(Space::Px(0.0))
+            .flush()
             .build(vec![header_block, scrollable])
             .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0))
             .role(Role::Navigation)

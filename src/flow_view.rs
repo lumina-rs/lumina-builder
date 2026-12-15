@@ -320,7 +320,6 @@ impl FlowViewState {
             .style(
                 Style::new()
                     .row()
-                    .gap(Space::Px(0.0))
                     .width_percent(100.0)
                     .flex_grow(1.0)
                     .min_height(0.0)
@@ -345,7 +344,6 @@ impl FlowViewState {
             .style(
                 Style::new()
                     .column()
-                    .gap(Space::Px(0.0))
                     .width_percent(100.0)
                     .flex_grow(1.0)
                     .min_height(0.0)
@@ -1570,7 +1568,6 @@ impl FlowViewState {
             .style(
                 Style::new()
                     .column()
-                    .gap(Space::Px(0.0))
                     .width(INSPECTOR_W)
                     .flex_shrink(0.0)
                     .height_percent(100.0)

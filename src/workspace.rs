@@ -15,7 +15,6 @@ use lumina::{Signal, Style, View};
 use lumina_ui::ScrollController;
 use lumina_ui::component;
 use lumina_ui::overlay::ToastLayerExt;
-use lumina_ui::theme::Space;
 use lumina_ui::widgets::{self, TextFieldState, ToastHost, split_view};
 
 use crate::canvas::CanvasState;
@@ -1676,8 +1675,7 @@ impl Workspace {
                 Style::new()
                     .width_percent(100.0)
                     .height_percent(100.0)
-                    .column()
-                    .gap(Space::Px(0.0)),
+                    .column(),
             )
             .children(children)
             .toasts(&self.toasts)

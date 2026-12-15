@@ -1434,7 +1434,6 @@ impl PreviewState {
             .style(
                 Style::new()
                     .column()
-                    .gap(Space::Px(0.0))
                     .width_percent(100.0)
                     .flex_grow(1.0)
                     .min_height(0.0)

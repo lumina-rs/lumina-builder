@@ -415,7 +415,7 @@ impl ThemeViewState {
             });
 
             let drawer = vstack([drawer_header, divider().build(), source_body])
-                .gap(Space::Px(0.0))
+                .gap(Space::None)
                 .build()
                 .key("theme-source-drawer")
                 .with_style(|s| {
@@ -443,7 +443,7 @@ impl ThemeViewState {
         }
 
         vstack(stage_children)
-            .gap(Space::Px(0.0))
+            .gap(Space::None)
             .build()
             .key("theme-stage-area")
             .with_style(|s| s.width_percent(100.0).height_percent(100.0).min_height(0.0))
@@ -740,7 +740,7 @@ impl ThemeViewState {
         };
 
         vstack([diff_header, divider().build(), diff_body])
-            .gap(Space::Px(0.0))
+            .gap(Space::None)
             .build()
             .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0))
     }

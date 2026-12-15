@@ -678,7 +678,7 @@ impl Workspace {
         };
 
         vstack(vec![tab_bar, divider().build(), body])
-            .gap(Space::Px(0.0))
+            .gap(Space::None)
             .build()
             .key("palette")
             .with_style(|s| {

@@ -615,7 +615,7 @@ impl LintPanelState {
                 .map(|issue| self.build_issue_row(issue, &*theme))
                 .collect();
             vstack(rows)
-                .gap(Space::Px(0.0))
+                .gap(Space::None)
                 .build()
                 .with_style(|s| s.width_percent(100.0))
         };
@@ -628,7 +628,7 @@ impl LintPanelState {
         let div = divider().build().key("lint-panel-divider");
 
         vstack(vec![header, div, scroller])
-            .gap(Space::Px(0.0))
+            .gap(Space::None)
             .build()
             .key("lint-panel-root")
             .with_style(|s| {

@@ -443,7 +443,7 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
     let body_view = if let Some(fb) = feedback {
         let banner = build_feedback_banner(state, &fb, tc, small, &*theme);
         vstack(vec![banner, body_scroll])
-            .gap(Space::Px(0.0))
+            .gap(Space::None)
             .build()
             .with_style(|s| {
                 s.width_percent(100.0)

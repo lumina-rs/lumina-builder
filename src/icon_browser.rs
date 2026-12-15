@@ -495,7 +495,6 @@ impl IconBrowserState {
                     .flex_grow(1.0)
                     .min_height(0.0)
                     .column()
-                    .gap(Space::Px(0.0))
             })
     }
 }

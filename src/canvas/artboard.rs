@@ -413,8 +413,7 @@ impl CanvasState {
             .corner_radius(Radius::Px(if ab.show_bezel { 24.0 } else { 12.0 }))
             .border(border_width, border_color)
             .overflow(Overflow::Hidden)
-            .column()
-            .gap(Space::Px(0.0));
+            .column();
         if let Some(chain) = self.a11y_simulation.get().color_vision.to_filter_chain() {
             ab_style = ab_style.filter(chain);
         }
@@ -1167,8 +1166,7 @@ pub(super) fn build_artboard(
                 .corner_radius(Radius::Px(12.0))
                 .border(1.0, Color::hex(0x808080).with_alpha(0.2))
                 .overflow(Overflow::Hidden)
-                .column()
-                .gap(Space::Px(0.0)),
+                .column(),
         )
         .child(content)
 }
