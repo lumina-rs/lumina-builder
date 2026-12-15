@@ -1434,6 +1434,7 @@ impl PreviewState {
             .style(
                 Style::new()
                     .column()
+                    .gap(Space::Px(0.0))
                     .width_percent(100.0)
                     .flex_grow(1.0)
                     .min_height(0.0)
@@ -1583,7 +1584,7 @@ impl PreviewState {
                 .hover_style(StyleOverride::new().background(if active {
                     chip_active_hover_bg
                 } else {
-                    stc.hover_overlay
+                    stc.hover_on(stc.surface_elevated)
                 }))
                 .children(vec![
                     View::new().style(
@@ -4083,9 +4084,54 @@ mod tests {
 
         assert!((hud_b.height - HUD_H).abs() < 1.0);
         assert!((sep_b.height - 1.0).abs() < 0.1);
-        assert!(stage_b.y >= sep_b.bottom() - 0.5);
+        assert!(
+            (sep_b.y - hud_b.bottom()).abs() < 0.5,
+            "preview HUD must sit flush against its separator (gap = {})",
+            sep_b.y - hud_b.bottom()
+        );
+        assert!(
+            (stage_b.y - sep_b.bottom()).abs() < 0.5,
+            "preview stage must sit flush below its separator (gap = {})",
+            stage_b.y - sep_b.bottom()
+        );
         assert!(artboard_b.width > 300.0 && artboard_b.width <= stage_b.width);
         assert!(artboard_b.height > 300.0 && artboard_b.height <= stage_b.height);
+
+        // With the secondary Accessibility Simulation toolbar open, every bar
+        // and hairline must remain flush too.
+        preview.sim_bar_open.set(true);
+        let sim_tree = {
+            let mut t = ViewTree::new(preview.build()).expect("preview sim tree");
+            t.compute_layout(1280.0, 800.0).expect("sim layout");
+            t
+        };
+        let sim_hud_b = sim_tree
+            .get_bounds(sim_tree.find_view_by_key("preview-hud").expect("hud"))
+            .expect("hud bounds");
+        let sim_sep1_b = sim_tree
+            .get_bounds(sim_tree.find_view_by_key("preview-sep").expect("sep"))
+            .expect("sep bounds");
+        let sim_bar_b = sim_tree
+            .get_bounds(
+                sim_tree
+                    .find_view_by_key("preview-a11y-sim-bar")
+                    .expect("sim bar"),
+            )
+            .expect("sim bar bounds");
+        let sim_sep2_b = sim_tree
+            .get_bounds(
+                sim_tree
+                    .find_view_by_key("preview-sim-sep")
+                    .expect("sim sep"),
+            )
+            .expect("sim sep bounds");
+        let sim_stage_b = sim_tree
+            .get_bounds(sim_tree.find_view_by_key("preview-stage").expect("stage"))
+            .expect("stage bounds");
+        assert!((sim_sep1_b.y - sim_hud_b.bottom()).abs() < 0.5);
+        assert!((sim_bar_b.y - sim_sep1_b.bottom()).abs() < 0.5);
+        assert!((sim_sep2_b.y - sim_bar_b.bottom()).abs() < 0.5);
+        assert!((sim_stage_b.y - sim_sep2_b.bottom()).abs() < 0.5);
     }
 
     #[test]

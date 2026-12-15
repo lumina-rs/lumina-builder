@@ -672,6 +672,7 @@ fn build_dialog_content(
         .style(
             Style::new()
                 .column()
+                .gap(Space::Px(0.0))
                 .width(820.0)
                 .height(620.0)
                 .background(tc.surface)
@@ -1025,13 +1026,13 @@ mod tests {
         assert!(sep_mid.height >= 1.0, "sep_mid collapsed: {sep_mid:?}");
         assert!(sep_bot.height >= 1.0, "sep_bot collapsed: {sep_bot:?}");
 
-        // Regions must stack cleanly without vertical overlap.
-        assert!(header.y + header.height <= sep_top.y + 0.5);
-        assert!(sep_top.y + sep_top.height <= summary.y + 0.5);
-        assert!(summary.y + summary.height <= sep_mid.y + 0.5);
-        assert!(sep_mid.y + sep_mid.height <= viewport.y + 0.5);
-        assert!(viewport.y + viewport.height <= sep_bot.y + 0.5);
-        assert!(sep_bot.y + sep_bot.height <= footer.y + 0.5);
+        // Regions must stack flush against each 1px separator.
+        assert!((sep_top.y - (header.y + header.height)).abs() < 0.5);
+        assert!((summary.y - (sep_top.y + sep_top.height)).abs() < 0.5);
+        assert!((sep_mid.y - (summary.y + summary.height)).abs() < 0.5);
+        assert!((viewport.y - (sep_mid.y + sep_mid.height)).abs() < 0.5);
+        assert!((sep_bot.y - (viewport.y + viewport.height)).abs() < 0.5);
+        assert!((footer.y - (sep_bot.y + sep_bot.height)).abs() < 0.5);
 
         // Primary scrollable viewport must retain generous usable height.
         assert!(
