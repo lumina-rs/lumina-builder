@@ -1382,13 +1382,13 @@ Inspect and edit running Lumina applications from the builder.
 - [x] Bidirectional picking: hover/click in Builder's tree or wireframe map draws the remote box-model highlight overlay in the running app; `F12` pick in the running app selects the widget and expands its ancestors in Builder
 - [x] Live Inspector showing Identity + breadcrumb, Box Model diagram, Layout geometry, and Content & Accessibility state
 
-### 5.3 Live Editing (Deferred)
+### 5.3 Live Editing (Slice A ✅, Slice B Deferred)
 
-- [ ] Edit property values in the builder's inspector for the connected app
-- [ ] Changes sent as `InspectorCommand::SetProperty` and applied in real time
-- [ ] Hot-patching of style values in `lumina` without app restart
+- [x] Typed `LiveProperty` / `LiveStyleSnapshot` protocol, `#[non_exhaustive]` wire types, and `RequestNodeStyle` / `SetProperty` / `ClearProperty` / `ClearAllProperties` commands in `lumina` + `lumina-devtools`
+- [x] Keyed runtime style/text override patching in `lumina::ViewTree` (survives `set_root` & `patch_subtree`, restores tokens/base values on clear, auto-clears on disconnect in `lumina-ui`)
+- [ ] Builder Live Inspector editing UI, diff/reset controls, and "Copy Rust" snippet export (Slice B — optional for `0.1.x`)
 
-See [live-connect.md](live-connect.md) for the architecture, workflow, and remaining §5.3 design.
+See [live-connect.md](live-connect.md) for the architecture, workflow, and Slice A / Slice B details.
 
 ---
 

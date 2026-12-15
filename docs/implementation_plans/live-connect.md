@@ -1,6 +1,6 @@
 # Live Connect: Inspecting Running Lumina Apps from the Builder
 
-**Status:** §5.1 Inspector Protocol and §5.2 Runtime Inspection **shipped on `main`** (2026-12-15). §5.3 Live Editing (`SetProperty` runtime style patching in `lumina`) is **deferred**.
+**Status:** §5.1 Inspector Protocol, §5.2 Runtime Inspection, and §5.3 Slice A (typed protocol, `#[non_exhaustive]` wire types, `ViewTree` live-override engine, and `lumina-ui` command/disconnect handling) **shipped on `main`** (2026-12-15). §5.3 Slice B (Builder Live Inspector editing UI) is **deferred / optional for `0.1.x`**.
 
 ## Overview
 
@@ -113,5 +113,5 @@ Lumina Builder acts as a **runtime inspector** for any running Lumina applicatio
 
 ### Delivery Slices (0.1 SemVer Split)
 
-- **Slice A — Protocol + Runtime (`lumina`, `lumina-devtools`, `lumina-ui`) [0.1 candidate]:** `#[non_exhaustive]` audit on inspector wire types, typed `SetProperty` / `ClearProperty` / `ClearAllProperties` / `RequestNodeStyle` / `NodeStyle`, `ViewTree` `live_overrides` persistence + immediate invalidation, `lumina-ui` command handling + disconnect cleanup, and unit/rebuild-persistence tests. Eliminates immediate `0.1 → 0.2` wire/API churn.
+- **Slice A — Protocol + Runtime (`lumina`, `lumina-devtools`, `lumina-ui`) ✅ Shipped on `main` (2026-12-15):** `#[non_exhaustive]` audit on inspector wire types, typed `SetProperty` / `ClearProperty` / `ClearAllProperties` / `RequestNodeStyle` / `NodeStyle`, `ViewTree` `live_overrides` persistence + immediate invalidation, `lumina-ui` command handling + disconnect cleanup, and unit/rebuild-persistence tests (`lumina` `649ef60b`, `lumina-devtools` `7218db5`, `lumina-ui` `ba819fd`, `lumina-builder` `a3e1309`). Eliminates immediate `0.1 → 0.2` wire/API churn.
 - **Slice B — Live Inspector Editing UI (`lumina-builder`) [0.1 optional or immediate `0.1.x`]:** inline property editors, override diff/reset controls, "Copy Rust" snippet generator, and loopback WebSocket round-trip tests. Since Builder is a binary app crate, Slice B can land either right after Slice A or in `0.1.x` without any crate SemVer break.
