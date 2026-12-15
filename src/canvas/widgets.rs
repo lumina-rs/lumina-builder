@@ -241,6 +241,9 @@ pub(super) fn wrapper_layout_style(
     if let Some(fs) = style.flex_shrink {
         s.flex_shrink = fs;
     }
+    if let Some(fb) = style.flex_basis {
+        s.flex_basis = fb;
+    }
 
     s
 }

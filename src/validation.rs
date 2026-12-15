@@ -704,6 +704,7 @@ impl Checker<'_> {
         self.edges("margin", style.margin.as_ref(), NUMBER);
         self.optional("flex_grow", style.flex_grow, NON_NEGATIVE);
         self.optional("flex_shrink", style.flex_shrink, NON_NEGATIVE);
+        self.dimension("flex_basis", style.flex_basis);
         self.color("background", style.background.as_ref());
         self.optional("corner_radius", style.corner_radius, NON_NEGATIVE);
         self.edges("border_width", style.border_width.as_ref(), NON_NEGATIVE);

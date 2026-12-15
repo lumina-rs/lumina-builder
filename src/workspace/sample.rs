@@ -222,6 +222,7 @@ fn compact_full_width() -> ResponsiveOverride {
         style: NodeStyle {
             width: Some(Dimension::Percent(100.0)),
             flex_grow: Some(0.0),
+            flex_basis: Some(Dimension::Auto),
             ..Default::default()
         },
         ..Default::default()
@@ -233,6 +234,7 @@ fn kpi_card(name: &str, caption: &str, metric: &str, progress: f32) -> WidgetNod
         .with_name(name)
         .with_style(NodeStyle {
             flex_grow: Some(1.0),
+            flex_basis: Some(Dimension::Px(0.0)),
             min_width: Some(Dimension::Px(0.0)),
             padding: Some(Edges::Uniform(14.0)),
             material: Some(MaterialRef::Preset(MaterialPreset::ElevatedCard)),
@@ -1113,6 +1115,7 @@ fn settings_screen() -> WidgetNode {
                                 .with_name("Profile")
                                 .with_style(NodeStyle {
                                     flex_grow: Some(1.0),
+                                    flex_basis: Some(Dimension::Px(0.0)),
                                     min_width: Some(Dimension::Px(0.0)),
                                     padding: Some(Edges::Uniform(16.0)),
                                     ..Default::default()
@@ -1286,6 +1289,7 @@ fn settings_screen() -> WidgetNode {
                                 .with_name("Preferences")
                                 .with_style(NodeStyle {
                                     flex_grow: Some(1.0),
+                                    flex_basis: Some(Dimension::Px(0.0)),
                                     min_width: Some(Dimension::Px(0.0)),
                                     padding: Some(Edges::Uniform(16.0)),
                                     ..Default::default()
@@ -1614,6 +1618,7 @@ fn new_task_overlay_screen() -> WidgetNode {
                         .with_name("Priority Field")
                         .with_style(NodeStyle {
                             flex_grow: Some(1.0),
+                            flex_basis: Some(Dimension::Px(0.0)),
                             min_width: Some(Dimension::Px(0.0)),
                             ..Default::default()
                         })
@@ -1647,6 +1652,7 @@ fn new_task_overlay_screen() -> WidgetNode {
                         .with_name("Tag Field")
                         .with_style(NodeStyle {
                             flex_grow: Some(1.0),
+                            flex_basis: Some(Dimension::Px(0.0)),
                             min_width: Some(Dimension::Px(0.0)),
                             ..Default::default()
                         })

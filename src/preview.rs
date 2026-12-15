@@ -3869,6 +3869,7 @@ fn apply_outer_layout_style(
     let max_h = style.max_height;
     let fg = style.flex_grow;
     let fs = style.flex_shrink;
+    let fb = style.flex_basis;
     let margin = tokens.effective_margin(style);
     let fill_width = matches!(
         widget,
@@ -3886,6 +3887,7 @@ fn apply_outer_layout_style(
         || max_h.is_some()
         || fg.is_some()
         || fs.is_some()
+        || fb.is_some()
         || margin.is_some();
     if !has_outer {
         return view;
@@ -3927,6 +3929,9 @@ fn apply_outer_layout_style(
         }
         if let Some(v) = fs {
             s.flex_shrink = v;
+        }
+        if let Some(v) = fb {
+            s.flex_basis = v;
         }
         s
     })

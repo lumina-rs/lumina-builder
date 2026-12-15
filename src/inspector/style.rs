@@ -1087,8 +1087,9 @@ pub(super) fn style_override_counts(style: &NodeStyle) -> [(&'static str, usize)
     let spacing_count = usize::from(style.padding.is_some() || style.tokens.padding.is_some())
         + usize::from(style.margin.is_some() || style.tokens.margin.is_some())
         + usize::from(style.tokens.gap.is_some());
-    let flex_count =
-        usize::from(style.flex_grow.is_some()) + usize::from(style.flex_shrink.is_some());
+    let flex_count = usize::from(style.flex_grow.is_some())
+        + usize::from(style.flex_shrink.is_some())
+        + usize::from(style.flex_basis.is_some());
     let visual_count = [
         style.opacity.is_some() || style.tokens.opacity.is_some(),
         style.corner_radius.is_some() || style.tokens.corner_radius.is_some(),
@@ -1606,6 +1607,15 @@ pub(super) fn build_style_editors(
                     None,
                     theme,
                     |s, v| s.flex_shrink = v,
+                ),
+                dimension_editor(
+                    doc,
+                    cache,
+                    node_id,
+                    "Flex Basis",
+                    &style.flex_basis,
+                    theme,
+                    NodeStyle::set_flex_basis,
                 ),
             ]
         },

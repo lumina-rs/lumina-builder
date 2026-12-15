@@ -933,6 +933,111 @@ fn sample_project_screens_fit_within_their_artboards() {
 }
 
 #[test]
+fn sample_settings_columns_stay_equal_before_and_after_typing_bio() {
+    use lumina::ViewTree;
+    use lumina_ui::theme::FrostedTheme;
+
+    fn find_by_name<'a>(node: &'a WidgetNode, target: &str) -> Option<&'a WidgetNode> {
+        if node.name.as_deref() == Some(target) {
+            return Some(node);
+        }
+        node.children
+            .iter()
+            .find_map(|child| find_by_name(child, target))
+    }
+
+    fn set_bio_value(node: &mut WidgetNode, new_value: &str) -> bool {
+        if let Widget::TextArea { value, .. } = &mut node.widget {
+            *value = new_value.to_string();
+            return true;
+        }
+        node.children
+            .iter_mut()
+            .any(|child| set_bio_value(child, new_value))
+    }
+
+    let measure_settings = |bio_value: &str, vp_w: f32, vp_h: f32| {
+        let mut project = sample_project();
+        let settings_screen = project
+            .screens
+            .iter_mut()
+            .find(|s| s.name == "Settings")
+            .expect("Settings screen");
+        if !bio_value.is_empty() {
+            assert!(
+                set_bio_value(&mut settings_screen.root, bio_value),
+                "Settings should contain Bio TextArea"
+            );
+        }
+        let profile_id = find_by_name(&settings_screen.root, "Profile")
+            .expect("Profile panel")
+            .id
+            .0
+            .clone();
+        let prefs_id = find_by_name(&settings_screen.root, "Preferences")
+            .expect("Preferences panel")
+            .id
+            .0
+            .clone();
+
+        let settings = Settings::default();
+        let prefs = PreferencesState::new(&settings, LiveAppearance::from_settings(&settings));
+        let kbd = KeyboardDirectoryState::new();
+        let ws = Workspace::new(project.clone(), prefs, kbd, settings);
+        let theme = FrostedTheme::new();
+        let root = &project
+            .screens
+            .iter()
+            .find(|s| s.name == "Settings")
+            .expect("Settings")
+            .root;
+        let view = ws.canvas.build(root, vp_w, vp_h, &theme);
+        let mut tree = ViewTree::new(view).expect("canvas tree");
+        let mut measurer = lumina::text::TextRenderer::new();
+        tree.compute_layout_with_text(1600.0, 1200.0, &mut measurer)
+            .expect("layout");
+        let (_, prof) = tree
+            .view_by_key(&format!("canvas-node-{profile_id}"))
+            .expect("Profile bounds");
+        let (_, pref) = tree
+            .view_by_key(&format!("canvas-node-{prefs_id}"))
+            .expect("Preferences bounds");
+        (prof, pref)
+    };
+
+    let (empty_prof, empty_pref) = measure_settings("", SAMPLE_SCREEN_WIDTH, SAMPLE_SCREEN_HEIGHT);
+    assert!(
+        (empty_prof.width - empty_pref.width).abs() <= 1.0,
+        "Settings columns must be equal width with placeholder showing: Profile={}, Preferences={}",
+        empty_prof.width,
+        empty_pref.width
+    );
+
+    let (typed_prof, typed_pref) = measure_settings("a", SAMPLE_SCREEN_WIDTH, SAMPLE_SCREEN_HEIGHT);
+    assert!(
+        (typed_prof.width - empty_prof.width).abs() <= 0.5
+            && (typed_pref.width - empty_pref.width).abs() <= 0.5,
+        "Typing into Bio must not reflow Settings columns: empty=({}, {}), typed=({}, {})",
+        empty_prof.width,
+        empty_pref.width,
+        typed_prof.width,
+        typed_pref.width
+    );
+
+    let (compact_prof, compact_pref) = measure_settings("", 390.0, 844.0);
+    assert!(
+        compact_prof.height > 100.0 && compact_pref.height > 100.0,
+        "Compact vertical Settings columns must keep intrinsic height (flex_basis: Auto): Profile={}, Preferences={}",
+        compact_prof.height,
+        compact_pref.height
+    );
+    assert!(
+        compact_pref.y >= compact_prof.y + compact_prof.height - 1.0,
+        "Compact Settings columns should stack vertically without overlap"
+    );
+}
+
+#[test]
 fn undo_after_add_screen_clamps_active_screen() {
     let ws = test_workspace();
     let initial_screens = ws.project.get_untracked().screens.len();

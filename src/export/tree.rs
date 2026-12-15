@@ -2205,6 +2205,9 @@ impl<'a> Lowerer<'a> {
                 out.push(format!("s = s.{method}({});", float(v)));
             }
         }
+        if let Some(dim) = style.flex_basis {
+            out.push(format!("s.flex_basis = {};", dimension(dim)));
+        }
         if let Some(ref tok) = style.tokens.opacity
             && let Some(val) = self.tokens.resolve_opacity(tok)
         {

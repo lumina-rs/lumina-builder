@@ -506,6 +506,8 @@ pub struct NodeStyle {
     pub flex_grow: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flex_shrink: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flex_basis: Option<Dimension>,
 
     // ── Visual ──────────────────────────────────────────────────────────
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -579,6 +581,7 @@ impl NodeStyle {
                 .or_else(|| self.margin.clone()),
             flex_grow: override_style.flex_grow.or(self.flex_grow),
             flex_shrink: override_style.flex_shrink.or(self.flex_shrink),
+            flex_basis: override_style.flex_basis.or(self.flex_basis),
             background: override_style
                 .background
                 .clone()
@@ -630,5 +633,8 @@ impl NodeStyle {
     }
     pub fn set_max_height(&mut self, v: Option<Dimension>) {
         self.max_height = v;
+    }
+    pub fn set_flex_basis(&mut self, v: Option<Dimension>) {
+        self.flex_basis = v;
     }
 }
