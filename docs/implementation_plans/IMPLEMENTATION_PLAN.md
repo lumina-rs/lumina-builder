@@ -2,7 +2,7 @@
 
 This document lays out the full roadmap for Lumina Builder, from foundational infrastructure through the long-term vision. Phases are roughly sequential but overlap where dependencies allow.
 
-**Last updated:** 2026-12-14
+**Last updated:** 2026-12-15
 
 ---
 
@@ -45,11 +45,11 @@ Every widget the builder needs to both *use* in its chrome and *offer* on the pa
 
 ## Current State
 
-**Phases 0–3 and Phase 4 (§4.1–4.4) are complete.** Every core builder subsystem (§1.1–1.21), Phase 2 Asset Management (§2.1–2.3), Phase 3 Design Tokens & Reactive Theming (§3.1–3.3), and Phase 4 Accessibility Auditing, Simulation, Reports, and Headless CI (§4.1–4.4) has landed on `main`.
+**Phases 0–3, Phase 4 (§4.1–4.4), and Phase 5 Live Connect (§5.1–5.2) are complete.** Every core builder subsystem (§1.1–1.21), Phase 2 Asset Management (§2.1–2.3), Phase 3 Design Tokens & Reactive Theming (§3.1–3.3), Phase 4 Accessibility Auditing, Simulation, Reports, and Headless CI (§4.1–4.4), and Phase 5 Live Connect runtime inspection (§5.1–5.2) has landed on `main`.
 
-- **Five workspaces:** `Screens` (artboards, responsive breakpoints, App Shell with `RouteOutlet` and dimmed shell frame, drag/drop canvas with export-parity widget previews, Inspector, Layers, Palette/Icons/Assets/Tokens), `Flow` (screen graph & transitions), `Theme` (16 built-in themes incl. Windows 11 Light/Dark, DNA/Tokens/Widgets editor, paired Light/Dark poles, WCAG AA contrast health), `Materials` (GPU optical surface studio), and `Distribute` (`cargo-ship` native & Web/PWA packaging).
+- **Five workspaces + Live Connect:** `Screens` (artboards, responsive breakpoints, App Shell with `RouteOutlet` and dimmed shell frame, drag/drop canvas with export-parity widget previews, Inspector, Layers, Palette/Icons/Assets/Tokens), `Flow` (screen graph & transitions), `Theme` (16 built-in themes incl. Windows 11 Light/Dark, DNA/Tokens/Widgets editor, paired Light/Dark poles, WCAG AA contrast health), `Materials` (GPU optical surface studio), `Distribute` (`cargo-ship` native & Web/PWA packaging), and **Live Connect** (3-pane runtime widget tree, scaled layout wireframe map, and live inspector over WebSocket with bidirectional F12 picking).
 - **Signal-native export & safety:** Full crate codegen (`ui.rs`, `main.rs`, `app.rs`, `slots.rs`, `assets/`, custom `.theme.toml`/`.json`, `.lumina-export-manifest.json`), Design Lint panel & export warnings, autosave & crash recovery (desktop + web), version history, custom remappable keybindings, and headless `lumina-builder audit`.
-- **Remaining roadmap:** §4.5 AI Accessibility Assistant (depends on AI infrastructure in `VISION.md`), Phase 5 Live Connect ([`live-connect.md`](live-connect.md)), and Phase 6 Hot Reload & Scripting.
+- **Remaining roadmap:** §4.5 AI Accessibility Assistant (depends on AI infrastructure in `VISION.md`), §5.3 Live Editing (runtime `SetProperty` patching in `lumina`, deferred), and Phase 6 Hot Reload & Scripting.
 
 ### Resolved Upstream Primitives
 
@@ -1364,30 +1364,31 @@ Extends the rule-based checks above with AI-powered contextual understanding (de
 
 ---
 
-## Phase 5: Live Connect
+## Phase 5: Live Connect (§5.1–5.2 ✅, §5.3 Deferred)
 
 Inspect and edit running Lumina applications from the builder.
 
-### 5.1 Inspector Protocol
+### 5.1 Inspector Protocol ✅
 
-- `WidgetSnapshot`: serialized widget tree from a running app
-- `InspectorCommand`: builder -> app commands (highlight, set property)
-- WebSocket transport via `lumina-devtools` crate
+- [x] `WidgetSnapshot`: serialized widget tree from a running app (with `ViewId`, role, label, text, value, bounds, padding, margin, and state flags)
+- [x] `InspectorCommand` & `ProtocolMessage::SelectionChanged`: builder ↔ app highlight, select, clear selection, request snapshot, and bidirectional selection sync
+- [x] WebSocket transport via `lumina-devtools` crate with configurable ports (`AppBuilder::devtools_port`, `LUMINA_DEVTOOLS_PORT`, default `9229`) and automatic highlight cleanup on disconnect
 
-### 5.2 Runtime Inspection
+### 5.2 Runtime Inspection ✅
 
-- Connect to running app via `ws://localhost:9229`
-- Builder's `tree_view` shows the live widget tree
-- Select in builder -> highlight in app; select in app -> highlight in builder
-- Property inspection: bounds, padding, margin, accessibility role, current state
+- [x] Connect to running app via toolbar **Connect** dialog (`ws://localhost:9229` or custom host/port); active `Live :<port>` pill persists while switching freely across design workspaces
+- [x] Dedicated 3-pane Live Connect view (`Live Widget Tree | Live Layout Wireframe Map | Live Inspector`) leaving the design canvas and project untouched
+- [x] Live Widget Tree with search filtering, animated expand/collapse, two-axis scrolling for deeply nested hierarchies, `focus` badges, and structural-path tracking across `ViewId` rebuild churn
+- [x] Bidirectional picking: hover/click in Builder's tree or wireframe map draws the remote box-model highlight overlay in the running app; `F12` pick in the running app selects the widget and expands its ancestors in Builder
+- [x] Live Inspector showing Identity + breadcrumb, Box Model diagram, Layout geometry, and Content & Accessibility state
 
-### 5.3 Live Editing
+### 5.3 Live Editing (Deferred)
 
-- Edit property values in the builder's inspector for the connected app
-- Changes sent as `InspectorCommand::SetProperty` and applied in real time
-- Hot-patching of style values without app restart
+- [ ] Edit property values in the builder's inspector for the connected app
+- [ ] Changes sent as `InspectorCommand::SetProperty` and applied in real time
+- [ ] Hot-patching of style values in `lumina` without app restart
 
-See [live-connect.md](live-connect.md) for the full protocol design.
+See [live-connect.md](live-connect.md) for the architecture, workflow, and remaining §5.3 design.
 
 ---
 

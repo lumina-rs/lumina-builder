@@ -22,11 +22,11 @@ Every `.lumina` project file feeds five specialized workspaces:
 - **Materials** — Author reusable optical surfaces (backdrop blur, vibrancy, refractive displacement, specular lighting, bevels, shadows) across 17 presets on a live GPU stage, bind them by name, or copy standalone Rust code.
 - **Distribute** — Run host preflight checks, compile release builds, and bundle native installers (`.app`/`.dmg`, `.deb`/AppImage/pacman, NSIS/WiX) or Web/PWA packages via integrated [cargo-ship](https://github.com/lumina-rs/cargo-ship).
 
-Press `Cmd+P` (`Ctrl+P`) from any workspace for an artboard-framed **Live Preview** with working navigation transitions, overlays, validation, toast reactions, and confirmation guards.
+Press `Cmd+P` (`Ctrl+P`) from any workspace for an artboard-framed **Live Preview** with working navigation transitions, overlays, validation, toast reactions, and confirmation guards. On desktop, click **Connect** in the toolbar to attach **Live Connect** to any running `lumina-ui` app (`--features devtools`) over WebSocket for a 3-pane runtime widget tree, scaled layout wireframe map, box-model inspector, and bidirectional `F12` element picking.
 
 ## Documentation
 
-- **Builder Manual (12 chapters):** Complete user guide covering all five workspaces, Repeaters & Node States, Custom Widget manifests, round-trip codegen, `SHIP_*` signing variables, and shortcuts — source lives in [lumina-website/docs-src/builder](https://github.com/lumina-rs/lumina-website/tree/main/docs-src/builder) and is linked directly from Builder's **View Guide** (`F1`) and **Help** menu.
+- **Builder Manual (15 chapters):** Complete user guide covering all five workspaces, Live Connect, Repeaters & Node States, Custom Widget manifests, Accessibility auditing, round-trip codegen, `SHIP_*` signing variables, and shortcuts — source lives in [lumina-website/docs-src/builder](https://github.com/lumina-rs/lumina-website/tree/main/docs-src/builder) and is linked directly from Builder's **View Guide** (`F1`) and **Help** menu.
 - **Workflow overview:** [docs/reference/workflow.md](docs/reference/workflow.md) — concise summary of the `ui.rs` / `app.rs` codegen contract.
 - **Studio Design System:** [docs/reference/DESIGN_SYSTEM.md](docs/reference/DESIGN_SYSTEM.md) — Builder's own warm stone & amber chrome specification.
 
@@ -44,9 +44,10 @@ Lumina Builder separates **visual design** from **behavioral logic**:
 
 ```
 lumina-builder (this crate — application binary)
-├── lumina-ui   (widget toolkit — buttons, inputs, panels, tabs, trees, ...)
-├── lumina      (rendering, layout, events, accessibility)
-└── cargo-ship  (build, bundle, sign, and package pipeline — desktop only)
+├── lumina-ui       (widget toolkit — buttons, inputs, panels, tabs, trees, ...)
+├── lumina          (rendering, layout, events, accessibility)
+├── lumina-devtools (WebSocket inspection protocol for Live Connect — desktop only)
+└── cargo-ship      (build, bundle, sign, and package pipeline — desktop only)
 ```
 
 The builder is a **consumer** of `lumina-ui`, not part of it. General-purpose widgets and primitives belong in `lumina-ui` and `lumina`; editor-specific infrastructure lives here.
@@ -65,6 +66,7 @@ The builder is a **consumer** of `lumina-ui`, not part of it. General-purpose wi
 | `theme_view` + `theme_editor` | Progressive Theme Studio (`WorkspaceMode::Theme`), Contrast Health, Split Diff, `.theme.toml`/`.json` |
 | `materials` + `materials_view` | Optical material presets, live GPU stage (`WorkspaceMode::Materials`), and Copy Rust |
 | `ship` | Integrated `cargo-ship` packaging workspace (`WorkspaceMode::Distribute`) |
+| `live_connect` | 3-pane runtime inspector, layout wireframe map, and WebSocket client for running `lumina-ui` apps (desktop only) |
 | `preview` | Artboard-framed interactive Live Preview (`Cmd+P`) |
 | `export` + `export_dialog` | Signal-native Rust codegen (`ui.rs`, `main.rs`, `app.rs`, `slots.rs`, `.lumina-export-manifest.json`) |
 | `custom_widgets` | Hot-reloading `<project>/widgets/*.json` manifest registry and Slot support |
