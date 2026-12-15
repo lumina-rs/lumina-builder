@@ -20,9 +20,7 @@ use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{
     ButtonVariant, ControlSize, button, dialog_shell, menu, menu_item, scroll_view,
 };
-use lumina_ui::{
-    ActionBinding, ActionId, ActionRegistry, Modal, ModalBackdrop, Radius, ScrollState,
-};
+use lumina_ui::{ActionBinding, ActionId, ActionRegistry, Radius, ScrollState};
 
 use crate::keybindings::{self, BindingConflict};
 use crate::shortcuts;
@@ -318,13 +316,8 @@ pub fn build_keyboard_directory(state: &KeyboardDirectoryState) -> View {
     let capturing = state.capturing.get().is_some();
     let state_content = state.clone();
     let state_cancel = state.clone();
-    Modal::new(&state.visible)
-        .key("keyboard-directory-modal")
+    crate::editor_ui::builder_modal(&state.visible, "keyboard-directory-modal")
         .content(move || build_dialog(&state_content))
-        .backdrop(ModalBackdrop::Blur {
-            radius: 4.0,
-            tint: Some(lumina::Color::BLACK.with_alpha(0.45)),
-        })
         // While capturing a shortcut, Escape cancels capture instead of closing the modal.
         .dismiss_on_escape(!capturing)
         .dismiss_on_outside(true)

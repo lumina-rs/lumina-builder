@@ -29,7 +29,7 @@ use lumina_ui::theme::{Theme, ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, dialog_shell, scroll_view};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::widgets::{MenuEntry, menu, menu_item, menu_separator};
-use lumina_ui::{Modal, ModalBackdrop, Radius, ScrollState};
+use lumina_ui::{Radius, ScrollState};
 
 use crate::preferences::RecentProject;
 
@@ -115,18 +115,13 @@ pub struct WelcomeActions {
 pub fn build_welcome(state: &WelcomeState, actions: &WelcomeActions) -> View {
     let state = state.clone();
     let actions = actions.clone();
-    Modal::new(&state.visible)
-        .key("welcome-modal")
+    crate::editor_ui::builder_modal(&state.visible, "welcome-modal")
         .content(move || {
             // Subscribe to settings changes so removing a recent item or
             // toggling "Show on startup" refreshes the dialog live.
             let _ = actions.settings_revision.get();
             let recent = (actions.recent_projects)();
             build_dialog(&state, &actions, &recent)
-        })
-        .backdrop(ModalBackdrop::Blur {
-            radius: 4.0,
-            tint: Some(Color::BLACK.with_alpha(0.45)),
         })
         // Escape dismisses; outside-click does not so an accidental click on
         // launch doesn't dismiss before the user chooses a starting action.
@@ -223,7 +218,13 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
         section_label("Recent", tc.text_secondary, small).key("welcome-recent-heading");
 
     let recent_body: View = if recent.is_empty() {
-        empty_recent_state(tc, body, small)
+        lumina_ui::widgets::empty_state("No recent projects")
+            .description("Projects you open or save will appear here.")
+            .build()
+            .with_style(|mut s| {
+                s.height = lumina::Dimension::Auto;
+                s.flex_grow(1.0).min_height(0.0)
+            })
     } else {
         let rows: Vec<View> = recent
             .iter()
@@ -356,7 +357,7 @@ fn build_recent_context_menu_content(state: &WelcomeState, actions: &WelcomeActi
                 .into(),
             menu_item("Copy Path")
                 .action(move || {
-                    let _ = lumina::Clipboard::new().and_then(|mut cb| cb.set_text(&copy_str));
+                    crate::editor_ui::copy_to_clipboard_quiet(copy_str.as_str());
                 })
                 .into(),
             menu_separator(),
@@ -376,12 +377,7 @@ fn build_recent_context_menu_content(state: &WelcomeState, actions: &WelcomeActi
 // =============================================================================
 
 fn section_label(text: &str, color: Color, style: TextMetrics) -> View {
-    label(text)
-        .typography(style)
-        .color(color)
-        .weight(FontWeight::SemiBold)
-        .build()
-        .with_style(|s| s.padding_bottom(Space::Px(2.0)).flex_shrink(0.0))
+    crate::editor_ui::section_heading(text, color, style)
 }
 
 /// Full-width clickable action card with title + subtitle inside one surface.
@@ -587,30 +583,6 @@ fn recent_row(
     _small: TextMetrics,
 ) -> View {
     View::new()
-}
-
-fn empty_recent_state(tc: &ThemeColors, body: TextMetrics, small: TextMetrics) -> View {
-    let icon = label("\u{2014}")
-        .typography(body)
-        .color(tc.text_tertiary)
-        .build();
-    let text = label("No recent projects")
-        .typography(small)
-        .color(tc.text_tertiary)
-        .build();
-    let hint = label("Projects you open or save will appear here.")
-        .typography(small)
-        .color(tc.text_tertiary)
-        .build();
-    vstack(vec![icon, text, hint])
-        .gap(Space::Px(6.0))
-        .build()
-        .with_style(|s| {
-            s.width_percent(100.0)
-                .flex_grow(1.0)
-                .center()
-                .padding(Space::Px(24.0))
-        })
 }
 
 /// Formats a Unix timestamp as a coarse "time ago" string. Coarse on

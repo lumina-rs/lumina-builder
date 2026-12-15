@@ -16,6 +16,7 @@ mod description;
 mod design_lint;
 mod docs_links;
 mod edit;
+mod editor_ui;
 mod export;
 mod export_dialog;
 mod flow_view;

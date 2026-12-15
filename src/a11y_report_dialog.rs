@@ -14,13 +14,13 @@ use lumina::{
     AlignItems, Color, CursorStyle, FontWeight, JustifyContent, Overflow, Rect, Role, Signal,
     Style, StyleOverride, View,
 };
+use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     ButtonVariant, ControlSize, ScrollController, ToastHost, ToastVariant, button, scroll_view,
     segmented_control_controlled, toast,
 };
-use lumina_ui::{Modal, ModalBackdrop, Radius};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::a11y_audit::render_pdf_report;
@@ -86,8 +86,7 @@ pub fn build_a11y_report_dialog(
     let layout_bounds_revision = layout_bounds_revision.clone();
     let toasts = toasts.clone();
 
-    Modal::new(&state.visible)
-        .key("a11y-report-modal")
+    crate::editor_ui::builder_modal(&state.visible, "a11y-report-modal")
         .content(move || {
             let proj = project.get();
             let active_idx = active_screen.get();
@@ -106,10 +105,6 @@ pub fn build_a11y_report_dialog(
                 },
             );
             build_dialog_content(&state, &report, &toasts, on_reveal.as_ref())
-        })
-        .backdrop(ModalBackdrop::Blur {
-            radius: 4.0,
-            tint: Some(Color::BLACK.with_alpha(0.45)),
         })
         .dismiss_on_escape(true)
         .dismiss_on_outside(true)
@@ -878,36 +873,8 @@ fn build_widget_audit_row(
         .children(card_children)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn copy_report_text(text: &str, toasts: &ToastHost, label_desc: &str) {
-    match lumina::Clipboard::new().and_then(|mut cb| cb.set_text(text)) {
-        Ok(()) => {
-            toasts.show(
-                toast(format!("Copied {label_desc} to clipboard")).variant(ToastVariant::Success),
-                Duration::from_secs(3),
-            );
-        }
-        Err(e) => {
-            toasts.show(
-                toast(format!("Clipboard error: {e}")).variant(ToastVariant::Error),
-                Duration::from_secs(4),
-            );
-        }
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn copy_report_text(text: &str, toasts: &ToastHost, label_desc: &str) {
-    let text = text.to_string();
-    let label_desc = label_desc.to_string();
-    let toasts = toasts.clone();
-    wasm_bindgen_futures::spawn_local(async move {
-        let _ = (text, label_desc);
-        toasts.show(
-            toast("Copied audit report").variant(ToastVariant::Success),
-            Duration::from_secs(3),
-        );
-    });
+    crate::editor_ui::copy_to_clipboard(text, toasts, format!("Copied {label_desc} to clipboard"));
 }
 
 #[cfg(not(target_arch = "wasm32"))]

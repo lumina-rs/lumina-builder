@@ -22,7 +22,7 @@ use lumina_devtools::{
     InspectorCommand, LiveProperty, LivePropertyField, LiveStyleSnapshot, ProtocolMessage,
     WidgetSnapshot,
 };
-use lumina_ui::widgets::{TextFieldState, ToastHost, ToastVariant, toast};
+use lumina_ui::widgets::{TextFieldState, ToastHost};
 use lumina_ui::{MainThreadSender, ScrollController};
 use tungstenite::{Error as WsError, Message};
 
@@ -483,20 +483,11 @@ impl LiveConnectState {
         let Some(code) = snippet else {
             return;
         };
-        match lumina::Clipboard::new().and_then(|mut cb| cb.set_text(&code)) {
-            Ok(()) => {
-                self.toasts.show(
-                    toast("Copied live overrides as Rust snippet").variant(ToastVariant::Success),
-                    Duration::from_secs(3),
-                );
-            }
-            Err(err) => {
-                self.toasts.show(
-                    toast(format!("Clipboard error: {err}")).variant(ToastVariant::Error),
-                    Duration::from_secs(5),
-                );
-            }
-        }
+        crate::editor_ui::copy_to_clipboard(
+            code,
+            &self.toasts,
+            "Copied live overrides as Rust snippet",
+        );
     }
 
     /// Stable cache identity for the currently selected node so editor widget

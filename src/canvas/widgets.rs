@@ -13,7 +13,6 @@ use lumina_ui::theme::{Space, StyledText, TextTier, Theme};
 use lumina_ui::widgets::{self, NumberInputState, TextFieldState};
 
 use crate::description::{NodeStyle, ResponsiveSizeClass, Widget, WidgetNode};
-pub(crate) use crate::widget_render::resolved_text;
 use crate::widget_render::{self, SharedWidgetCtx, WidgetRenderMode};
 
 use super::render::{RenderContext, RepeaterSampleCtx, build_node_widget};

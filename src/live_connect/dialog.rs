@@ -3,7 +3,6 @@
 use lumina::{AlignItems, Color, FontWeight, Overflow, Style, View};
 use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label, vstack};
-use lumina_ui::overlay::{Modal, ModalBackdrop};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier, ThemeContext};
 use lumina_ui::widgets::{self, ButtonVariant, ControlSize, dialog_shell, text_input};
 
@@ -14,14 +13,9 @@ impl LiveConnectState {
     pub fn build_connect_modal(&self) -> View {
         let state = self.clone();
         let cancel_state = self.clone();
-        Modal::new(&self.dialog_open)
-            .key("live-connect-modal")
+        crate::editor_ui::builder_modal(&self.dialog_open, "live-connect-modal")
             .on_cancel(move || cancel_state.close_dialog())
             .content(move || build_connect_dialog_content(&state))
-            .backdrop(ModalBackdrop::Blur {
-                radius: 4.0,
-                tint: Some(Color::BLACK.with_alpha(0.45)),
-            })
             .dismiss_on_escape(true)
             .dismiss_on_outside(true)
             .build()

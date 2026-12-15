@@ -16,7 +16,7 @@ use lumina_ui::layout::{columns, hstack, label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{dialog_shell, scroll_view};
-use lumina_ui::{Modal, ModalBackdrop, Radius, ScrollState};
+use lumina_ui::{Radius, ScrollState};
 
 use crate::description::Project;
 use crate::version_history::{self, SnapshotEntry};
@@ -83,15 +83,10 @@ pub struct VersionHistoryActions {
 pub fn build_version_history(state: &VersionHistoryState, actions: &VersionHistoryActions) -> View {
     let state = state.clone();
     let actions = actions.clone();
-    Modal::new(&state.visible)
-        .key("version-history-modal")
+    crate::editor_ui::builder_modal(&state.visible, "version-history-modal")
         .content(move || {
             let snapshots = (actions.list_snapshots)();
             build_dialog(&state, &actions, &snapshots)
-        })
-        .backdrop(ModalBackdrop::Blur {
-            radius: 4.0,
-            tint: Some(Color::BLACK.with_alpha(0.45)),
         })
         .dismiss_on_escape(true)
         .dismiss_on_outside(true)
@@ -129,7 +124,10 @@ fn build_dialog(
         .map(|snap| snap.load());
 
     let body_view: View = if snapshots.is_empty() {
-        empty_state(tc, &*theme)
+        lumina_ui::widgets::empty_state("No snapshots yet")
+            .description("Save the project to start a history.")
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_height(0.0))
     } else {
         let rows: Vec<View> = snapshots
             .iter()
@@ -395,41 +393,7 @@ fn build_details(
 }
 
 fn detail_row(label_text: &str, value: &str, tc: &ThemeColors, small: TextMetrics) -> View {
-    let lbl = label(label_text)
-        .typography(small)
-        .color(tc.text_tertiary)
-        .build();
-    let val = label(value).typography(small).color(tc.text).build();
-    vstack(vec![lbl, val])
-        .gap(Space::Xs)
-        .build()
-        .with_style(|s| s.width_percent(100.0))
-}
-
-fn empty_state(tc: &ThemeColors, theme: &dyn lumina_ui::theme::Theme) -> View {
-    let small = theme.text_style(TextTier::Caption);
-    let icon = label("\u{2014}")
-        .typography(theme.text_style(TextTier::Subtitle))
-        .color(tc.text_tertiary)
-        .build();
-    let text = label("No snapshots yet")
-        .typography(theme.text_style(TextTier::Callout))
-        .color(tc.text_secondary)
-        .weight(FontWeight::SemiBold)
-        .build();
-    let hint = label("Save the project to start a history.")
-        .typography(small)
-        .color(tc.text_tertiary)
-        .build();
-    vstack(vec![icon, text, hint])
-        .gap(Space::Px(6.0))
-        .build()
-        .with_style(|s| {
-            s.width_percent(100.0)
-                .flex_grow(1.0)
-                .center()
-                .padding(Space::Px(24.0))
-        })
+    crate::editor_ui::kv_row(label_text, value, tc, small)
 }
 
 /// Recursively counts every widget node in a tree.

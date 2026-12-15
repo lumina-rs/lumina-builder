@@ -13,8 +13,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use lumina::{
-    AlignItems, Color, CursorStyle, EventResult, FontWeight, Key, KeyEvent, Overflow, Role, Signal,
-    Style, StyleOverride, View,
+    AlignItems, Color, CursorStyle, EventResult, Key, KeyEvent, Overflow, Role, Signal, Style,
+    StyleOverride, View,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{FileDialog, FileDialogConfig, FileFilter};
@@ -22,7 +22,7 @@ use lumina_ui::layout::{Divider, columns, hstack, label, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::widgets::{self, ColorSwatchState, NumberInputState, TextFieldState, dialog_shell};
-use lumina_ui::{Modal, ModalBackdrop, Radius, ScrollState, scroll_view};
+use lumina_ui::{Radius, ScrollState, scroll_view};
 
 use crate::preferences::{
     BuilderTheme, CanvasBackground, LiveAppearance, MAX_AUTOSAVE_INTERVAL_SECS,
@@ -286,12 +286,7 @@ impl PreferencesState {
     pub fn build(&self) -> View {
         let state = self.clone();
         let dismiss_state = self.clone();
-        Modal::new(&self.visible)
-            .key("preferences-modal")
-            .backdrop(ModalBackdrop::Blur {
-                radius: 4.0,
-                tint: Some(Color::BLACK.with_alpha(0.45)),
-            })
+        crate::editor_ui::builder_modal(&self.visible, "preferences-modal")
             .dismiss_on_outside(false)
             .on_cancel(move || {
                 dismiss_state.cancel();
@@ -1284,12 +1279,7 @@ impl PreferencesState {
 // =============================================================================
 
 fn section_heading(text: &str, color: lumina::Color, style: TextMetrics) -> View {
-    label(text)
-        .typography(style)
-        .color(color)
-        .weight(FontWeight::Bold)
-        .build()
-        .with_style(|s| s.padding_top(Space::Px(4.0)))
+    crate::editor_ui::section_heading(text, color, style)
 }
 
 fn field_reset_btn(

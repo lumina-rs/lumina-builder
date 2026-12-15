@@ -34,7 +34,7 @@ mod widgets;
 pub(crate) use render::measure_screen_bounds_headless;
 pub use render::render_screen_backdrop;
 pub(crate) use render::render_screen_with_theme;
-pub(crate) use widgets::{apply_node_style, resolved_text};
+pub(crate) use widgets::apply_node_style;
 
 use render::RenderContext;
 use widgets::render_preview_subtree;

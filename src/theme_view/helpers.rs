@@ -1,20 +1,15 @@
 //! Shared UI rows, clipboard helpers, and platform enum index mappings for the Theme Editor.
 
-use std::rc::Rc;
-use std::time::Duration;
-
-use lumina::{AlignItems, Color, FontWeight, Signal, Space, View};
-use lumina_ui::layout::{hstack, label, vstack};
-use lumina_ui::theme::{StyledText, TextTier, Theme, ThemeContext};
-use lumina_ui::widgets::{
-    ColorSwatchState, NumberInputState, ToastHost, ToastVariant, color_swatch, number_input,
-    select, slider, toast, toggle,
-};
+use lumina::{FontWeight, Space, View};
+use lumina_ui::layout::{label, vstack};
+use lumina_ui::theme::{StyledText, TextTier, Theme};
+use lumina_ui::widgets::{NumberInputState, ToastHost};
 use lumina_ui::{
     ButtonOrder, ControlShape, Density, ElevationStyle, InteractionFeedback, SeparatorStyle,
     TextDensity, TextFieldVariant,
 };
 
+pub(super) use crate::editor_ui::{select_row, swatch_row, toggle_row};
 use crate::validation::Bounds;
 
 // =============================================================================
@@ -47,49 +42,16 @@ pub(super) fn slider_num_row(
     precision: usize,
     on_change: impl Fn(f32) + 'static,
 ) -> View {
-    let theme = ThemeContext::current_theme();
-    let tc = theme.colors();
-    let caption = theme.text_style(TextTier::Caption);
-    let on_change = Rc::new(on_change);
-    let (slider_min, slider_max) = slider_range;
-
-    let sig = state.signal();
-    let s = slider(&sig)
-        .range(slider_min, slider_max)
-        .on_change({
-            let cb = Rc::clone(&on_change);
-            let st = state.clone();
-            move |v| {
-                st.set(v);
-                cb(v);
-            }
-        })
-        .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
-
-    let ni = number_input(state)
-        .range(bounds.min, bounds.max)
-        .step(step)
-        .precision(precision)
-        .on_change({
-            let cb = Rc::clone(&on_change);
-            move |v| cb(v.clamp(bounds.min, bounds.max))
-        })
-        .build()
-        .with_style(|s| s.width(80.0).flex_shrink(0.0));
-
-    vstack([
-        label(title)
-            .typography(caption)
-            .color(tc.text_secondary)
-            .build(),
-        hstack([s, ni])
-            .gap(Space::Sm)
-            .align(AlignItems::Center)
-            .build(),
-    ])
-    .gap(Space::Px(2.0))
-    .build()
+    crate::editor_ui::slider_num_row(
+        title,
+        None,
+        state,
+        slider_range,
+        bounds,
+        step,
+        precision,
+        on_change,
+    )
 }
 
 /// Computes an inset row's corner radius so it never pokes past the curved
@@ -104,124 +66,12 @@ pub(super) fn concentric_item_radius(
     theme_item_radius.max(concentric)
 }
 
-pub(super) fn toggle_row(
-    title: &str,
-    checked: &Signal<bool>,
-    on_change: impl Fn(bool) + 'static,
-) -> View {
-    let theme = ThemeContext::current_theme();
-    let tc = theme.colors();
-    let body = theme.text_style(TextTier::Body);
-    hstack([
-        label(title)
-            .typography(body)
-            .color(tc.text)
-            .build()
-            .with_style(|s| s.flex_grow(1.0)),
-        toggle(checked, "")
-            .on_change(on_change)
-            .build()
-            .label(title),
-    ])
-    .align(AlignItems::Center)
-    .build()
-}
-
-pub(super) fn swatch_row(
-    title: &str,
-    state: &ColorSwatchState,
-    on_change: impl Fn(Color) + 'static,
-) -> View {
-    let theme = ThemeContext::current_theme();
-    let tc = theme.colors();
-    let body = theme.text_style(TextTier::Body);
-    hstack([
-        label(title)
-            .typography(body)
-            .color(tc.text)
-            .build()
-            .with_style(|s| s.flex_grow(1.0)),
-        color_swatch(state)
-            .label(title)
-            .on_change(on_change)
-            .build(),
-    ])
-    .align(AlignItems::Center)
-    .build()
-}
-
-pub(super) fn select_row(
-    title: &str,
-    options: &[&str],
-    selected: &Signal<Option<usize>>,
-    open: &Signal<bool>,
-    on_change: impl Fn(usize) + 'static,
-) -> View {
-    let theme = ThemeContext::current_theme();
-    let tc = theme.colors();
-    let caption = theme.text_style(TextTier::Caption);
-    vstack([
-        label(title)
-            .typography(caption)
-            .color(tc.text_secondary)
-            .build(),
-        select(options, selected, open)
-            .on_change(move |idx, _| on_change(idx))
-            .build()
-            .with_style(|s| s.width_percent(100.0)),
-    ])
-    .gap(Space::Px(2.0))
-    .build()
-}
-
 // =============================================================================
 // Clipboard Helper (Native & Web)
 // =============================================================================
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn copy_text_to_clipboard(text: &str, toasts: &ToastHost, label_desc: &str) {
-    match lumina::Clipboard::new().and_then(|mut cb| cb.set_text(text)) {
-        Ok(()) => {
-            toasts.show(
-                toast(format!("Copied {label_desc} to clipboard")).variant(ToastVariant::Success),
-                Duration::from_secs(3),
-            );
-        }
-        Err(e) => {
-            toasts.show(
-                toast(format!("Clipboard error: {e}")).variant(ToastVariant::Error),
-                Duration::from_secs(5),
-            );
-        }
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-pub(super) fn copy_text_to_clipboard(text: &str, toasts: &ToastHost, label_desc: &str) {
-    let text = text.to_string();
-    let label_desc = label_desc.to_string();
-    let toasts = toasts.clone();
-    wasm_bindgen_futures::spawn_local(async move {
-        let result = match lumina::web::WebClipboard::new() {
-            Ok(clip) => clip.write_text(&text).await,
-            Err(e) => Err(e),
-        };
-        match result {
-            Ok(()) => {
-                toasts.show(
-                    toast(format!("Copied {label_desc} to clipboard"))
-                        .variant(ToastVariant::Success),
-                    Duration::from_secs(3),
-                );
-            }
-            Err(e) => {
-                toasts.show(
-                    toast(format!("Clipboard error: {e:?}")).variant(ToastVariant::Error),
-                    Duration::from_secs(5),
-                );
-            }
-        }
-    });
+    crate::editor_ui::copy_to_clipboard(text, toasts, format!("Copied {label_desc} to clipboard"));
 }
 
 // =============================================================================

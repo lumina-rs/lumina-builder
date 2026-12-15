@@ -14,7 +14,7 @@ use lumina_ui::layout::{columns, hstack, label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, dialog_shell, scroll_view};
-use lumina_ui::{Modal, ModalBackdrop, Radius, ScrollState};
+use lumina_ui::{Radius, ScrollState};
 
 use crate::autosave::{RecoveryEntry, format_utc_timestamp};
 use crate::welcome::format_relative_time;
@@ -119,8 +119,7 @@ pub fn build_recovery_dialog(state: &RecoveryDialogState, actions: &RecoveryDial
     let actions = actions.clone();
     let cancel_state = state.clone();
     let cancel_actions = actions.clone();
-    Modal::new(&state.visible)
-        .key("recovery-modal")
+    crate::editor_ui::builder_modal(&state.visible, "recovery-modal")
         .on_cancel(move || {
             cancel_state.visible.set(false);
             (cancel_actions.on_dismiss)();
@@ -128,10 +127,6 @@ pub fn build_recovery_dialog(state: &RecoveryDialogState, actions: &RecoveryDial
         .content(move || {
             let entries = state.entries.get();
             build_dialog(&state, &actions, &entries)
-        })
-        .backdrop(ModalBackdrop::Blur {
-            radius: 4.0,
-            tint: Some(Color::BLACK.with_alpha(0.45)),
         })
         .dismiss_on_escape(true)
         // Avoid accidental dismissal on launch from a stray click.
@@ -159,7 +154,12 @@ fn build_dialog(
     let selected_entry = selected_idx.and_then(|i| entries.get(i)).cloned();
 
     let body_view: View = if entries.is_empty() {
-        empty_state(tc, body, small)
+        lumina_ui::widgets::empty_state("No recovery drafts")
+            .description(
+                "Autosaved crash-recovery drafts appear here if Lumina Builder closes unexpectedly.",
+            )
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_height(0.0))
     } else {
         let rows: Vec<View> = entries
             .iter()
@@ -465,35 +465,7 @@ fn build_details(
 }
 
 fn detail_pair(key: &str, value: &str, tc: &ThemeColors, small: TextMetrics) -> View {
-    let k = label(key).typography(small).color(tc.text_tertiary).build();
-    let v = label(value).typography(small).color(tc.text).wrap().build();
-    vstack(vec![k, v])
-        .gap(Space::Px(1.0))
-        .build()
-        .with_style(|s| s.width_percent(100.0))
-}
-
-fn empty_state(tc: &ThemeColors, body: TextMetrics, small: TextMetrics) -> View {
-    let title = label("No recovery drafts")
-        .typography(body)
-        .color(tc.text_secondary)
-        .weight(FontWeight::SemiBold)
-        .build();
-    let subtitle =
-        label("Autosaved crash-recovery drafts appear here if Lumina Builder closes unexpectedly.")
-            .typography(small)
-            .color(tc.text_tertiary)
-            .wrap()
-            .build();
-    vstack(vec![title, subtitle])
-        .gap(Space::Xs)
-        .build()
-        .with_style(|s| {
-            s.width_percent(100.0)
-                .flex_grow(1.0)
-                .center()
-                .padding(Space::Px(24.0))
-        })
+    crate::editor_ui::kv_row(key, value, tc, small)
 }
 
 fn format_draft_location(entry: &RecoveryEntry) -> String {

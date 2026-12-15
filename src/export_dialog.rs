@@ -22,7 +22,7 @@ use lumina::{FileDialog, FileDialogConfig};
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, ButtonVariant, TextFieldState, dialog_shell, scroll_view};
-use lumina_ui::{Modal, ModalBackdrop, Radius, ScrollState};
+use lumina_ui::{Radius, ScrollState};
 
 use crate::description::Project;
 #[cfg(not(target_arch = "wasm32"))]
@@ -159,8 +159,7 @@ pub fn build_export_dialog(
     on_open_lint: Rc<dyn Fn(bool)>,
 ) -> View {
     let state = state.clone();
-    Modal::new(&state.visible)
-        .key("export-modal")
+    crate::editor_ui::builder_modal(&state.visible, "export-modal")
         .content(move || {
             let project = get_project();
             #[cfg(not(target_arch = "wasm32"))]
@@ -173,10 +172,6 @@ pub fn build_export_dialog(
                 Rc::clone(&on_exported),
                 Rc::clone(&on_open_lint),
             )
-        })
-        .backdrop(ModalBackdrop::Blur {
-            radius: 4.0,
-            tint: Some(Color::BLACK.with_alpha(0.45)),
         })
         .dismiss_on_escape(true)
         .dismiss_on_outside(true)
@@ -1136,14 +1131,7 @@ fn build_code_preview(
         .size(widgets::ControlSize::Small)
         .build()
         .on_click(move || {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let _ = lumina::Clipboard::new().and_then(|mut cb| cb.set_text(&source_for_copy));
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                let _ = &source_for_copy;
-            }
+            crate::editor_ui::copy_to_clipboard_quiet(source_for_copy.as_str());
         });
 
     let tabs_rows: View = if tab_buttons.len() <= 5 {

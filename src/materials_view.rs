@@ -38,7 +38,7 @@ use lumina_ui::widgets::{
     self, ButtonVariant, ColorSwatchState, ControlSize, HandleVisibility, MenuEntry,
     NumberInputState, ScrollController, TextFieldState, ToastHost, ToastVariant, color_swatch,
     disclosure_group, menu, menu_item, menu_separator, number_input, rotatable, scroll_view,
-    select, slider, split_view, toast, toggle, with_control_size, xy_pad,
+    select, slider, split_view, toast, with_control_size, xy_pad,
 };
 
 use crate::description::{
@@ -3131,51 +3131,18 @@ fn slider_num_row(
     precision: usize,
     on_change: impl Fn(f32) + 'static,
 ) -> View {
-    let theme = ThemeContext::current_theme();
-    let tc = theme.colors();
-    let caption = theme.text_style(TextTier::Caption);
-    let on_change = Rc::new(on_change);
-    let sig = state.signal();
     let (slider_min, slider_max) = slider_range;
     let step = ((slider_max - slider_min) / 50.0).max(0.005);
-
-    let s = slider(&sig)
-        .key(slider_key)
-        .range(slider_min, slider_max)
-        .on_change({
-            let cb = Rc::clone(&on_change);
-            let st = state.clone();
-            move |v| {
-                st.set(v);
-                cb(v);
-            }
-        })
-        .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
-
-    let ni = number_input(state)
-        .range(bounds.min, bounds.max)
-        .step(step)
-        .precision(precision)
-        .on_change({
-            let cb = Rc::clone(&on_change);
-            move |v| cb(v.clamp(bounds.min, bounds.max))
-        })
-        .build()
-        .with_style(|s| s.width(84.0).flex_shrink(0.0));
-
-    vstack([
-        label(title)
-            .typography(caption)
-            .color(tc.text_secondary)
-            .build(),
-        hstack([s, ni])
-            .gap(Space::Sm)
-            .align(AlignItems::Center)
-            .build(),
-    ])
-    .gap(Space::Px(2.0))
-    .build()
+    crate::editor_ui::slider_num_row(
+        title,
+        Some(slider_key),
+        state,
+        slider_range,
+        bounds,
+        step,
+        precision,
+        on_change,
+    )
 }
 
 fn border_edge_row(
@@ -3239,41 +3206,11 @@ fn border_edge_row(
 }
 
 fn toggle_row(title: &str, checked: &Signal<bool>, on_change: impl Fn(bool) + 'static) -> View {
-    let theme = ThemeContext::current_theme();
-    let tc = theme.colors();
-    let body = theme.text_style(TextTier::Body);
-    hstack([
-        label(title)
-            .typography(body)
-            .color(tc.text)
-            .build()
-            .with_style(|s| s.flex_grow(1.0)),
-        toggle(checked, "")
-            .on_change(on_change)
-            .build()
-            .label(title),
-    ])
-    .align(AlignItems::Center)
-    .build()
+    crate::editor_ui::toggle_row(title, checked, on_change)
 }
 
 fn swatch_row(title: &str, state: &ColorSwatchState, on_change: impl Fn(Color) + 'static) -> View {
-    let theme = ThemeContext::current_theme();
-    let tc = theme.colors();
-    let body = theme.text_style(TextTier::Body);
-    hstack([
-        label(title)
-            .typography(body)
-            .color(tc.text)
-            .build()
-            .with_style(|s| s.flex_grow(1.0)),
-        color_swatch(state)
-            .label(title)
-            .on_change(on_change)
-            .build(),
-    ])
-    .align(AlignItems::Center)
-    .build()
+    crate::editor_ui::swatch_row(title, state, on_change)
 }
 
 fn select_row(
@@ -3284,72 +3221,19 @@ fn select_row(
     open: &Signal<bool>,
     on_change: impl Fn(usize) + 'static,
 ) -> View {
-    let theme = ThemeContext::current_theme();
-    let tc = theme.colors();
-    let caption = theme.text_style(TextTier::Caption);
-    vstack([
-        label(title)
-            .typography(caption)
-            .color(tc.text_secondary)
-            .build(),
-        select(options, selected, open)
-            .on_change(move |idx, _| on_change(idx))
-            .build()
-            .with_style(|s| s.width_percent(100.0)),
-    ])
-    .gap(Space::Px(2.0))
-    .build()
+    crate::editor_ui::select_row(title, options, selected, open, on_change)
 }
 
 // =============================================================================
 // Clipboard Helper (Native & Web)
 // =============================================================================
 
-#[cfg(not(target_arch = "wasm32"))]
 fn copy_to_clipboard(text: &str, toasts: &ToastHost, title: &str) {
-    match lumina::Clipboard::new().and_then(|mut cb| cb.set_text(text)) {
-        Ok(()) => {
-            toasts.show(
-                toast(format!("Copied Rust snippet for \u{201C}{title}\u{201D}"))
-                    .variant(ToastVariant::Success),
-                Duration::from_secs(3),
-            );
-        }
-        Err(e) => {
-            toasts.show(
-                toast(format!("Clipboard error: {e}")).variant(ToastVariant::Error),
-                Duration::from_secs(5),
-            );
-        }
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn copy_to_clipboard(text: &str, toasts: &ToastHost, title: &str) {
-    let text = text.to_string();
-    let title = title.to_string();
-    let toasts = toasts.clone();
-    wasm_bindgen_futures::spawn_local(async move {
-        let result = match lumina::web::WebClipboard::new() {
-            Ok(clip) => clip.write_text(&text).await,
-            Err(e) => Err(e),
-        };
-        match result {
-            Ok(()) => {
-                toasts.show(
-                    toast(format!("Copied Rust snippet for \u{201C}{title}\u{201D}"))
-                        .variant(ToastVariant::Success),
-                    Duration::from_secs(3),
-                );
-            }
-            Err(e) => {
-                toasts.show(
-                    toast(format!("Clipboard error: {e:?}")).variant(ToastVariant::Error),
-                    Duration::from_secs(5),
-                );
-            }
-        }
-    });
+    crate::editor_ui::copy_to_clipboard(
+        text,
+        toasts,
+        format!("Copied Rust snippet for \u{201C}{title}\u{201D}"),
+    );
 }
 
 // =============================================================================

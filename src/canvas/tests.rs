@@ -379,6 +379,7 @@ fn render_widget_vstack_with_children() {
 #[test]
 fn resolved_text_follows_the_tier_and_rescales_for_an_override() {
     use crate::description::TextTier as DescTextTier;
+    use crate::widget_render::resolved_text;
     let theme = test_theme();
     let title = theme.text_style(TextTier::Title);
 

@@ -588,20 +588,7 @@ impl DistributeViewState {
     }
 
     fn copy_text_with_toast(&self, text: &str, success_msg: &str) {
-        match lumina::Clipboard::new().and_then(|mut cb| cb.set_text(text)) {
-            Ok(()) => {
-                self.toasts.show(
-                    toast(success_msg).variant(ToastVariant::Success),
-                    Duration::from_secs(3),
-                );
-            }
-            Err(e) => {
-                self.toasts.show(
-                    toast(format!("Clipboard error: {e}")).variant(ToastVariant::Error),
-                    Duration::from_secs(5),
-                );
-            }
-        }
+        crate::editor_ui::copy_to_clipboard(text, &self.toasts, success_msg);
     }
 
     fn build_context_menu_content(&self) -> View {
@@ -1933,24 +1920,11 @@ impl DistributeViewState {
                         .size(ControlSize::Small)
                         .build()
                         .on_click(move || {
-                            match lumina::Clipboard::new()
-                                .and_then(|mut cb| cb.set_text(&copy_path))
-                            {
-                                Ok(()) => {
-                                    copy_toasts.show(
-                                        toast("Copied artifact path")
-                                            .variant(ToastVariant::Success),
-                                        Duration::from_secs(3),
-                                    );
-                                }
-                                Err(e) => {
-                                    copy_toasts.show(
-                                        toast(format!("Clipboard error: {e}"))
-                                            .variant(ToastVariant::Error),
-                                        Duration::from_secs(5),
-                                    );
-                                }
-                            }
+                            crate::editor_ui::copy_to_clipboard(
+                                copy_path.as_str(),
+                                &copy_toasts,
+                                "Copied artifact path",
+                            );
                         });
 
                     let reveal_btn = widgets::button("Reveal")
@@ -2099,21 +2073,7 @@ impl DistributeViewState {
                     let toasts = self.toasts.clone();
                     move || {
                         let text = runner.log_as_text();
-                        match lumina::Clipboard::new().and_then(|mut cb| cb.set_text(&text)) {
-                            Ok(()) => {
-                                toasts.show(
-                                    toast("Copied build log").variant(ToastVariant::Success),
-                                    Duration::from_secs(3),
-                                );
-                            }
-                            Err(e) => {
-                                toasts.show(
-                                    toast(format!("Clipboard error: {e}"))
-                                        .variant(ToastVariant::Error),
-                                    Duration::from_secs(5),
-                                );
-                            }
-                        }
+                        crate::editor_ui::copy_to_clipboard(text, &toasts, "Copied build log");
                     }
                 });
 
