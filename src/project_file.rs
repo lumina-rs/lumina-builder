@@ -263,7 +263,7 @@ impl ProjectFile {
     }
 
     /// Marks the given project state as the new clean baseline.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(not(target_arch = "wasm32"), test))]
     pub fn mark_clean(&mut self, project: &Project) {
         self.clean_state = project.clone();
         self.force_dirty = false;
