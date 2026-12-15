@@ -212,6 +212,12 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
                             .build(),
                     )
             } else {
+                state.reveal_selected_tree_row(
+                    &tree_nodes,
+                    selected_hash,
+                    theme.list().item_height,
+                    12.0,
+                );
                 let hash_to_id = Rc::new(hash_to_id);
                 let state_hover = state.clone();
                 let mut tv = tree_view(

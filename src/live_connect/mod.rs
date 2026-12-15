@@ -164,6 +164,7 @@ struct ClientRuntime {
     stop_flag: Option<Arc<AtomicBool>>,
     main_sender: Option<MainThreadSender>,
     selected_fingerprint: Option<NodeFingerprint>,
+    last_revealed_path: Option<u64>,
     last_sent_hover: Option<u64>,
     auto_expanded_initial: bool,
 }
@@ -315,6 +316,7 @@ impl LiveConnectState {
             rt.cmd_tx = Some(cmd_tx);
             rt.stop_flag = Some(Arc::clone(&stop_flag));
             rt.selected_fingerprint = None;
+            rt.last_revealed_path = None;
             rt.last_sent_hover = None;
             rt.auto_expanded_initial = false;
             (rt.session_id, rt.main_sender.clone())
@@ -504,6 +506,69 @@ impl LiveConnectState {
             return format!("{:?}:{}", fp.path, fp.type_name);
         }
         format!("id:{id}")
+    }
+
+    /// Scrolls the Live Widget Tree so the selected row is visible when
+    /// selection moves to a new structural path.
+    ///
+    /// Latched on the node's structural path hash (not raw `ViewId`) so target
+    /// app rebuilds and unrelated edits never yank the user's scroll position.
+    /// Does not latch until the scroll viewport has been measured (> 0 px), so
+    /// a selection made on the very first frame still reveals on the next frame.
+    pub(super) fn reveal_selected_tree_row<T: Clone>(
+        &self,
+        nodes: &[lumina_ui::widgets::TreeNode<T>],
+        selected_hash: Option<u64>,
+        item_height: f32,
+        indent_width: f32,
+    ) {
+        let Some(target_hash) = selected_hash else {
+            self.runtime.borrow_mut().last_revealed_path = None;
+            return;
+        };
+        if self.runtime.borrow().last_revealed_path == Some(target_hash) {
+            return;
+        }
+
+        // Ensure ancestors along the rendered tree are expanded (guards against
+        // selections set directly or before the first snapshot arrived).
+        let mut ancestors = Vec::new();
+        if find_tree_node_ancestors(nodes, target_hash, &mut ancestors) && !ancestors.is_empty() {
+            let needs_expand = self
+                .expanded_paths
+                .with_untracked(|set| ancestors.iter().any(|h| !set.contains(h)));
+            if needs_expand {
+                self.expanded_paths.update(|set| {
+                    set.extend(ancestors);
+                });
+            }
+        }
+
+        let signal = self.tree_scroll.scroll_signal();
+        let mut scroll = signal.get_untracked();
+        let viewport_h = scroll.viewport_height();
+        if viewport_h <= 0.0 {
+            return;
+        }
+
+        let expanded = self.expanded_paths.get_untracked();
+        let Some((row_index, depth)) = find_visible_tree_row(nodes, &expanded, target_hash) else {
+            return;
+        };
+
+        scroll.scroll_to_item_ex(row_index, item_height, viewport_h, true);
+        let viewport_w = scroll.viewport_width();
+        if viewport_w > 0.0 {
+            let indent_x = depth as f32 * indent_width;
+            let cur_x = scroll.offset_x();
+            if indent_x < cur_x {
+                scroll.scroll_to_x((indent_x - 8.0).max(0.0), true);
+            } else if indent_x + 120.0 > cur_x + viewport_w {
+                scroll.scroll_to_x((indent_x + 120.0 - viewport_w).max(0.0), true);
+            }
+        }
+        signal.set_quiet(scroll);
+        self.runtime.borrow_mut().last_revealed_path = Some(target_hash);
     }
 
     /// Updates hovered live widget state and sends `Highlight` to the running app.
@@ -698,6 +763,7 @@ impl LiveConnectState {
         }
         rt.cmd_tx = None;
         rt.selected_fingerprint = None;
+        rt.last_revealed_path = None;
         rt.last_sent_hover = None;
     }
 
@@ -705,6 +771,7 @@ impl LiveConnectState {
         let mut rt = self.runtime.borrow_mut();
         rt.cmd_tx = None;
         rt.stop_flag = None;
+        rt.last_revealed_path = None;
         rt.last_sent_hover = None;
     }
 }
@@ -1210,6 +1277,59 @@ fn apply_optimistic_property(style: &mut LiveStyleSnapshot, property: &LivePrope
         style.overridden_fields.push(field);
         style.total_override_count = style.total_override_count.saturating_add(1);
     }
+}
+
+fn find_tree_node_ancestors<T: Clone>(
+    nodes: &[lumina_ui::widgets::TreeNode<T>],
+    target_id: u64,
+    out: &mut Vec<u64>,
+) -> bool {
+    for node in nodes {
+        if node.id == target_id {
+            return true;
+        }
+        if !node.children.is_empty() {
+            out.push(node.id);
+            if find_tree_node_ancestors(&node.children, target_id, out) {
+                return true;
+            }
+            out.pop();
+        }
+    }
+    false
+}
+
+/// Returns `(visible_row_index, depth)` for `target_id` in the flattened
+/// visible rows of `nodes` given `expanded`.
+fn find_visible_tree_row<T: Clone>(
+    nodes: &[lumina_ui::widgets::TreeNode<T>],
+    expanded: &HashSet<u64>,
+    target_id: u64,
+) -> Option<(usize, usize)> {
+    fn walk<T: Clone>(
+        nodes: &[lumina_ui::widgets::TreeNode<T>],
+        expanded: &HashSet<u64>,
+        target_id: u64,
+        depth: usize,
+        row: &mut usize,
+    ) -> Option<(usize, usize)> {
+        for node in nodes {
+            let current = *row;
+            *row += 1;
+            if node.id == target_id {
+                return Some((current, depth));
+            }
+            if !node.children.is_empty()
+                && expanded.contains(&node.id)
+                && let Some(found) = walk(&node.children, expanded, target_id, depth + 1, row)
+            {
+                return Some(found);
+            }
+        }
+        None
+    }
+    let mut row = 0usize;
+    walk(nodes, expanded, target_id, 0, &mut row)
 }
 
 fn collect_initial_expanded_paths(

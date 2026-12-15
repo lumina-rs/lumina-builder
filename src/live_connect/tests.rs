@@ -943,3 +943,81 @@ fn live_inspector_editing_ui_layout_populated_with_overrides_and_leaf_text() {
         );
     }
 }
+
+#[test]
+fn live_tree_reveal_scrolls_offscreen_selection_and_latches_across_rebuild_churn() {
+    use lumina_ui::ScrollState;
+    use lumina_ui::widgets::TreeNode;
+
+    // Build a tree with 20 flat siblings plus a deeply nested branch at the bottom.
+    let mut deep = TreeNode::leaf(hash_path(&[20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), ());
+    for depth in (0..13).rev() {
+        let mut p = vec![20usize];
+        p.extend(std::iter::repeat_n(0usize, depth));
+        deep = TreeNode::new(hash_path(&p), ()).children(vec![deep]);
+    }
+    let mut children: Vec<TreeNode<()>> = (0..20)
+        .map(|i| TreeNode::leaf(hash_path(&[i]), ()))
+        .collect();
+    children.push(deep);
+    let tree_nodes = vec![TreeNode::new(hash_path(&[]), ()).children(children)];
+
+    let deep_hash = hash_path(&[20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let state = LiveConnectState::new();
+
+    // Seed a small viewport (200x112 = 4 rows tall) with a manual clock.
+    let mut scroll = ScrollState::new().with_manual_clock();
+    scroll.set_vertical_bounds(40.0 * 28.0, 112.0);
+    scroll.set_horizontal_bounds(500.0, 200.0);
+    state.tree_scroll.scroll_signal().set(scroll);
+
+    state.reveal_selected_tree_row(&tree_nodes, Some(deep_hash), 28.0, 12.0);
+
+    // Ancestors must have been expanded so the deep node is reachable.
+    assert!(
+        state
+            .expanded_paths
+            .get_untracked()
+            .contains(&hash_path(&[]))
+    );
+    assert!(
+        state
+            .expanded_paths
+            .get_untracked()
+            .contains(&hash_path(&[20]))
+    );
+
+    // Advance physics: both vertical and horizontal scroll offsets must advance
+    // to bring row ~34 at depth 14 into the 200x112 viewport.
+    let mut s = state.tree_scroll.scroll_signal().get_untracked();
+    for _ in 0..80 {
+        s.advance_time(0.05);
+        s.tick(0.05);
+    }
+    assert!(
+        s.offset() > 500.0,
+        "off-screen deep live tree row must scroll vertically into view, got y={}",
+        s.offset()
+    );
+    assert!(
+        s.offset_x() > 40.0,
+        "deeply indented live tree row must scroll horizontally into view, got x={}",
+        s.offset_x()
+    );
+
+    // Manual scroll back to top must NOT be overridden when revealing the same
+    // structural path again (e.g. after a target app rebuild churns ViewIds).
+    s.scroll_to_xy(0.0, 0.0, false);
+    state.tree_scroll.scroll_signal().set(s);
+    state.reveal_selected_tree_row(&tree_nodes, Some(deep_hash), 28.0, 12.0);
+    let mut after = state.tree_scroll.scroll_signal().get_untracked();
+    for _ in 0..20 {
+        after.advance_time(0.05);
+        after.tick(0.05);
+    }
+    assert!(
+        after.offset().abs() < 0.5,
+        "unchanged structural selection must stay latched and not yank scroll back, got y={}",
+        after.offset()
+    );
+}
