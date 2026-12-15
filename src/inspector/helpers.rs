@@ -480,7 +480,7 @@ pub(super) fn option_index_editor(
         .enum_signal(&format!("__opt_idx_{label_text}__"), selected_slot);
     let open = cache
         .borrow_mut()
-        .bool_signal(&format!("__opt_idx_open_{label_text}__"), false);
+        .open_signal(&format!("__opt_idx_open_{label_text}__"));
 
     let mut select_opts: Vec<SelectOption> = Vec::new();
     if allow_none {
@@ -886,7 +886,7 @@ pub(super) fn enum_editor(
     let sig = cache.borrow_mut().enum_signal(label_text, current);
     let open = cache
         .borrow_mut()
-        .bool_signal(&format!("{label_text}_open"), false);
+        .open_signal(&format!("{label_text}_open"));
 
     let lbl = label(label_text)
         .typography(small)

@@ -780,7 +780,7 @@ fn build_widget_audit_row(
                         .cursor(CursorStyle::Pointer)
                         .flex_shrink(0.0),
                 )
-                .hover_style(StyleOverride::new().background(tc.hover_overlay))
+                .hover_style(StyleOverride::new().background(tc.hover_on(tc.surface)))
                 .child(
                     label("Show me")
                         .typography(caption)

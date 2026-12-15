@@ -1427,7 +1427,7 @@ pub fn build_focus_hud(props: FocusHudProps<'_>, theme: &dyn Theme) -> View {
                     .cursor(CursorStyle::Pointer)
                     .flex_shrink(0.0),
             )
-            .hover_style(StyleOverride::new().background(tc.hover_overlay))
+            .hover_style(StyleOverride::new().background(tc.hover_on(tc.surface)))
             .focused_style(
                 StyleOverride::new()
                     .outline(focus.width, tc.focus_ring)

@@ -812,7 +812,7 @@ pub(super) fn build_presentation_section(
     );
     let style_open = cache
         .borrow_mut()
-        .bool_signal("__screen_presentation_style_open__", false);
+        .open_signal("__screen_presentation_style_open__");
 
     let make_style_opt = |opt_label: &str, next: ScreenPresentation| -> SelectOption {
         let doc = doc.clone();
@@ -979,7 +979,7 @@ pub(super) fn build_presentation_section(
                 .enum_signal("__screen_sheet_detent_mode__", detent_mode);
             let mode_open = cache
                 .borrow_mut()
-                .bool_signal("__screen_sheet_detent_mode_open__", false);
+                .open_signal("__screen_sheet_detent_mode_open__");
             let mode_opts = vec![
                 select_option("Default (50% / 92%)").on_select({
                     let doc = doc.clone();
@@ -1138,7 +1138,7 @@ pub(super) fn build_presentation_section(
                 .enum_signal("__screen_drawer_edge__", cur_edge.index());
             let edge_open = cache
                 .borrow_mut()
-                .bool_signal("__screen_drawer_edge_open__", false);
+                .open_signal("__screen_drawer_edge_open__");
             let edge_opts: Vec<SelectOption> = DrawerEdgeKind::ALL
                 .iter()
                 .copied()
@@ -1264,7 +1264,7 @@ pub(super) fn build_presentation_section(
             .enum_signal("__screen_preview_underneath__", under_idx);
         let under_open = cache
             .borrow_mut()
-            .bool_signal("__screen_preview_underneath_open__", false);
+            .open_signal("__screen_preview_underneath_open__");
 
         let mut under_opts = vec![select_option("Auto (Start screen)").on_select({
             let doc = doc.clone();

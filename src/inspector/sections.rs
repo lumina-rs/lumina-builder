@@ -446,9 +446,7 @@ pub(super) fn build_tooltip_editors(
     let placement_sig = cache
         .borrow_mut()
         .enum_signal("__tooltip_placement__", placement_idx);
-    let placement_open = cache
-        .borrow_mut()
-        .bool_signal("__tooltip_placement_open__", false);
+    let placement_open = cache.borrow_mut().open_signal("__tooltip_placement_open__");
     let placement_opts: Vec<SelectOption> = TooltipPlacement::ALL
         .iter()
         .map(|&placement| {
@@ -645,7 +643,7 @@ pub(super) fn build_accessibility_editors(
     let role_sig = cache
         .borrow_mut()
         .enum_signal("__a11y_role__", current_role_idx);
-    let role_open = cache.borrow_mut().bool_signal("__a11y_role_open__", false);
+    let role_open = cache.borrow_mut().open_signal("__a11y_role_open__");
     let mut role_options = vec![select_option("Auto (from widget)").on_select({
         let doc = doc.clone();
         let id = node_id.to_string();
@@ -803,7 +801,7 @@ pub(super) fn build_validation_editors(
             .enum_signal(&format!("__val_type_{idx}__"), type_idx);
         let type_open = cache
             .borrow_mut()
-            .bool_signal(&format!("__val_type_open_{idx}__"), false);
+            .open_signal(&format!("__val_type_open_{idx}__"));
         let type_opts: Vec<SelectOption> = ValidationType::PICKER_LABELS
             .iter()
             .enumerate()
@@ -1160,9 +1158,7 @@ pub(super) fn build_validation_editors(
             .position(|t| *t == trigger)
             .unwrap_or(1);
         let trig_sig = cache.borrow_mut().enum_signal("__val_trigger__", trig_idx);
-        let trig_open = cache
-            .borrow_mut()
-            .bool_signal("__val_trigger_open__", false);
+        let trig_open = cache.borrow_mut().open_signal("__val_trigger_open__");
         let trig_opts: Vec<SelectOption> = ValidationTrigger::ALL
             .iter()
             .map(|&t| {

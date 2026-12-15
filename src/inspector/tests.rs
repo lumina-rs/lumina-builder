@@ -1630,3 +1630,79 @@ fn screen_inspector_edit_shell_button_jumps_to_shell_screen() {
         "clicking Edit next to Wrap in shell should switch to the shell screen"
     );
 }
+
+#[test]
+fn inspector_dropdown_stays_open_across_reactive_rebuild() {
+    use lumina_ui::overlay::OverlayRegistration;
+
+    let inspecting = Inspecting::new(Widget::Button {
+        text: "Save".into(),
+        variant: ButtonVariant::Primary,
+        icon: None,
+    });
+
+    let build_tree = || {
+        lumina_ui::reset_build_ids();
+        let root = View::new()
+            .style(Style::new().width(320.0).height(4000.0))
+            .child(inspecting.inspector.build());
+        let mut tree = ViewTree::new(root).expect("inspector view");
+        tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+            .expect("layout");
+        tree
+    };
+
+    let mut tree = build_tree();
+    // Locate the first ComboBox (Button Variant select) and click it.
+    let mut combos = Vec::new();
+    tree.for_each_view(|v| {
+        if v.a11y().role == Role::ComboBox
+            && let Some(bounds) = tree.get_bounds(v.id())
+        {
+            combos.push((bounds, v.a11y().expanded));
+        }
+    });
+    combos.sort_by(|a, b| a.0.y.total_cmp(&b.0.y));
+    assert!(
+        !combos.is_empty(),
+        "Button inspector must contain a Variant select"
+    );
+    assert_eq!(combos[0].1, Some(false), "dropdown starts closed");
+
+    let b = combos[0].0;
+    let mut ctx = InteractionContext::new();
+    let click = PointerEvent::new(b.x + b.width * 0.5, b.y + b.height * 0.5);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+    tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+
+    // Rebuild the inspector, simulating the reactive rebuild triggered by
+    // Select::build's tracked `open.get()` read.
+    let rebuilt = build_tree();
+    let mut open_dropdowns = 0usize;
+    for (_, _, reg, _) in rebuilt.query_user_data::<OverlayRegistration>() {
+        if let OverlayRegistration::Dropdown(d) = reg
+            && d.visible.get_untracked()
+        {
+            open_dropdowns += 1;
+        }
+    }
+    assert_eq!(
+        open_dropdowns, 1,
+        "clicked inspector dropdown must remain open after reactive rebuild"
+    );
+
+    let mut expanded_after = Vec::new();
+    rebuilt.for_each_view(|v| {
+        if v.a11y().role == Role::ComboBox
+            && let Some(bounds) = rebuilt.get_bounds(v.id())
+        {
+            expanded_after.push((bounds.y, v.a11y().expanded));
+        }
+    });
+    expanded_after.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(
+        expanded_after[0].1,
+        Some(true),
+        "rebuilt ComboBox must report a11y expanded = true"
+    );
+}

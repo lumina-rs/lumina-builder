@@ -166,7 +166,7 @@ pub(super) fn dimension_editor(
         .enum_signal(&format!("__dim_mode_{label_text}__"), mode_idx);
     let open_sig = cache
         .borrow_mut()
-        .bool_signal(&format!("__dim_open_{label_text}__"), false);
+        .open_signal(&format!("__dim_open_{label_text}__"));
     let val_num = cache
         .borrow_mut()
         .number_state(&format!("__dim_val_{label_text}__"), num_val);
@@ -290,7 +290,7 @@ fn token_select_row(
         .enum_signal(&format!("__tok_sel_{cache_key}__"), selected_idx);
     let open = cache
         .borrow_mut()
-        .bool_signal(&format!("__tok_open_{cache_key}__"), false);
+        .open_signal(&format!("__tok_open_{cache_key}__"));
     select_items(&options, &sig, &open)
         .size(ControlSize::Small)
         .theme(theme)
@@ -1032,7 +1032,7 @@ pub(super) fn style_select_editor(
         .enum_signal(&format!("__style_{label_text}__"), current);
     let open = cache
         .borrow_mut()
-        .bool_signal(&format!("__style_{label_text}_open__"), false);
+        .open_signal(&format!("__style_{label_text}_open__"));
 
     let lbl = label(label_text)
         .typography(small)
@@ -1310,9 +1310,7 @@ pub(super) fn material_picker_row(
     let sel_sig = cache
         .borrow_mut()
         .enum_signal("__style_material__", selected_idx);
-    let open_sig = cache
-        .borrow_mut()
-        .bool_signal("__style_material_open__", false);
+    let open_sig = cache.borrow_mut().open_signal("__style_material_open__");
 
     let picker = select_items(&options, &sel_sig, &open_sig)
         .build()

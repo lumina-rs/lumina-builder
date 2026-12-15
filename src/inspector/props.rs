@@ -1341,7 +1341,7 @@ pub(super) fn build_property_editors(
                                         .enum_signal(&format!("__custom_{prop_key}__"), cur_idx);
                                     let open = cache
                                         .borrow_mut()
-                                        .bool_signal(&format!("__custom_{prop_key}_open__"), false);
+                                        .open_signal(&format!("__custom_{prop_key}_open__"));
                                     let opt_refs: Vec<&str> =
                                         options.iter().map(String::as_str).collect();
                                     let opts_cloned = options.clone();

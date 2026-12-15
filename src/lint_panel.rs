@@ -450,7 +450,7 @@ impl LintPanelState {
                         .cursor(CursorStyle::Pointer)
                         .flex_shrink(0.0),
                 )
-                .hover_style(StyleOverride::new().background(tc.hover_overlay))
+                .hover_style(StyleOverride::new().background(tc.hover_on(tc.surface_elevated)))
                 .child(
                     label("A11y Report")
                         .typography(caption)

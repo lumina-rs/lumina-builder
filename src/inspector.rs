@@ -67,9 +67,9 @@ struct EditorCache {
     numbers: HashMap<String, NumberInputState>,
     /// Cached enum selection signals keyed by property name.
     enums: HashMap<String, Signal<Option<usize>>>,
-    /// Cached open/close signals for select dropdowns keyed by property name.
-    bools: HashMap<String, Signal<bool>>,
-    /// Persistent user-toggled booleans (e.g. Sample Data disclosure) not reset on rebuild.
+    /// Document-synced boolean signals (e.g. screen toggles) keyed by property name.
+    synced_bools: HashMap<String, Signal<bool>>,
+    /// Ephemeral UI booleans (dropdown open flags, disclosures) preserved across rebuilds.
     persistent_bools: HashMap<String, Signal<bool>>,
     /// Persistent error/status string signals (e.g. Sample Data JSON parse error).
     errors: HashMap<String, Signal<Option<String>>>,
@@ -86,7 +86,7 @@ impl EditorCache {
             self.text.clear();
             self.numbers.clear();
             self.enums.clear();
-            self.bools.clear();
+            self.synced_bools.clear();
             self.persistent_bools.clear();
             self.errors.clear();
             self.swatches.clear();
@@ -149,9 +149,17 @@ impl EditorCache {
         sig.clone()
     }
 
-    fn bool_signal(&mut self, key: &str, value: bool) -> Signal<bool> {
+    /// Ephemeral open/closed signal for dropdowns, seeded to `false` once per
+    /// inspected node and never clobbered on reactive rebuilds.
+    fn open_signal(&mut self, key: &str) -> Signal<bool> {
+        self.persistent_bool(key, false)
+    }
+
+    /// Document-backed boolean signal that stays synced to `value` on rebuild
+    /// (for toggles whose source of truth lives in `Project`).
+    fn synced_bool(&mut self, key: &str, value: bool) -> Signal<bool> {
         let sig = self
-            .bools
+            .synced_bools
             .entry(key.to_string())
             .or_insert_with(|| Signal::new(value));
         if sig.get_untracked() != value {

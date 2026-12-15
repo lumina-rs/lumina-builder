@@ -142,7 +142,7 @@ pub(super) fn build_event_editors(
             .enum_signal(&format!("__ev_kind_{event_name}__"), kind_idx);
         let kind_open = cache
             .borrow_mut()
-            .bool_signal(&format!("__ev_kind_open_{event_name}__"), false);
+            .open_signal(&format!("__ev_kind_open_{event_name}__"));
         let mut kind_options = vec![
             select_option("Handler").on_select({
                 let doc = doc.clone();
@@ -433,7 +433,7 @@ pub(super) fn build_event_editors(
                 };
                 let screen_open = cache
                     .borrow_mut()
-                    .bool_signal(&format!("__ev_screen_open_{event_name}__"), false);
+                    .open_signal(&format!("__ev_screen_open_{event_name}__"));
                 let screen_options: Vec<SelectOption> = screen_names
                     .iter()
                     .map(|name| {
@@ -490,7 +490,7 @@ pub(super) fn build_event_editors(
                     .enum_signal(&format!("__ev_mode_{event_name}__"), mode_idx);
                 let mode_open = cache
                     .borrow_mut()
-                    .bool_signal(&format!("__ev_mode_open_{event_name}__"), false);
+                    .open_signal(&format!("__ev_mode_open_{event_name}__"));
                 let make_mode_opt = |opt_label: &str, nav_mode: NavMode| -> SelectOption {
                     let doc = doc.clone();
                     let id = node_id.to_string();
@@ -543,7 +543,7 @@ pub(super) fn build_event_editors(
                     .enum_signal(&format!("__ev_transition_{event_name}__"), tr_idx);
                 let tr_open = cache
                     .borrow_mut()
-                    .bool_signal(&format!("__ev_transition_open_{event_name}__"), false);
+                    .open_signal(&format!("__ev_transition_open_{event_name}__"));
                 let make_tr_opt =
                     |opt_label: String, tr_override: Option<NavTransitionKind>| -> SelectOption {
                         let doc = doc.clone();
@@ -650,7 +650,7 @@ pub(super) fn build_event_editors(
                 };
                 let target_open = cache
                     .borrow_mut()
-                    .bool_signal(&format!("__ev_ov_screen_open_{event_name}__"), false);
+                    .open_signal(&format!("__ev_ov_screen_open_{event_name}__"));
                 let target_options: Vec<SelectOption> = ordered_screens
                     .iter()
                     .map(|s| {
@@ -719,7 +719,7 @@ pub(super) fn build_event_editors(
                     .enum_signal(&format!("__ev_ov_pres_{event_name}__"), pres_idx);
                 let pres_open = cache
                     .borrow_mut()
-                    .bool_signal(&format!("__ev_ov_pres_open_{event_name}__"), false);
+                    .open_signal(&format!("__ev_ov_pres_open_{event_name}__"));
                 let make_pres_opt =
                     |opt_label: String, pres: Option<ScreenPresentation>| -> SelectOption {
                         let doc = doc.clone();

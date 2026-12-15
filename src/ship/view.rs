@@ -946,7 +946,7 @@ impl DistributeViewState {
                             .corner_radius(Radius::Px(6.0))
                             .cursor(CursorStyle::Pointer)
                     })
-                    .hover_style(StyleOverride::new().background(tc.hover_overlay))
+                    .hover_style(StyleOverride::new().background(tc.hover_on(bg)))
                     .role(Role::Checkbox)
                     .label(format!("Format {}", format_display_label(fmt)))
                     .on_click(move || {

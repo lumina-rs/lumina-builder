@@ -253,10 +253,9 @@ pub(super) fn build_event_toast_section(
     let var_sig = cache
         .borrow_mut()
         .enum_signal(&format!("__toast_var_{slot_key}_{handler_name}__"), var_idx);
-    let var_open = cache.borrow_mut().bool_signal(
-        &format!("__toast_var_open_{slot_key}_{handler_name}__"),
-        false,
-    );
+    let var_open = cache
+        .borrow_mut()
+        .open_signal(&format!("__toast_var_open_{slot_key}_{handler_name}__"));
     let var_opts: Vec<SelectOption> = ToastVariant::ALL
         .iter()
         .copied()
@@ -542,10 +541,9 @@ pub(super) fn build_event_guard_section(
     let var_sig = cache
         .borrow_mut()
         .enum_signal(&format!("__guard_var_{slot_key}_{handler_name}__"), var_idx);
-    let var_open = cache.borrow_mut().bool_signal(
-        &format!("__guard_var_open_{slot_key}_{handler_name}__"),
-        false,
-    );
+    let var_open = cache
+        .borrow_mut()
+        .open_signal(&format!("__guard_var_open_{slot_key}_{handler_name}__"));
     let var_opts: Vec<SelectOption> = GuardVariant::ALL
         .iter()
         .copied()

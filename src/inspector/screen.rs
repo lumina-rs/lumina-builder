@@ -487,9 +487,7 @@ pub(super) fn build_screen_inspector(
     let dev_sig = cache
         .borrow_mut()
         .enum_signal("__device_preset_select__", matched_idx);
-    let dev_open = cache
-        .borrow_mut()
-        .bool_signal("__device_preset_open__", false);
+    let dev_open = cache.borrow_mut().open_signal("__device_preset_open__");
     let device_picker = vstack(vec![
         label("Device Preset")
             .typography(small)
@@ -566,7 +564,7 @@ pub(super) fn build_screen_inspector(
     let show_bezel = active_ab.show_bezel;
     let bezel_sig = cache
         .borrow_mut()
-        .bool_signal("__screen_bezel__", show_bezel);
+        .synced_bool("__screen_bezel__", show_bezel);
     let bezel_toggle = widgets::toggle(&bezel_sig, "Device bezel frame")
         .theme(theme)
         .on_change({
@@ -691,7 +689,7 @@ pub(super) fn build_screen_inspector(
     let is_overlay = screen.is_overlay();
     let start_sig = cache
         .borrow_mut()
-        .bool_signal("__screen_is_start__", is_start);
+        .synced_bool("__screen_is_start__", is_start);
     let start_toggle = widgets::toggle(&start_sig, "Start screen")
         .theme(theme)
         .disabled(is_overlay || is_shell)
@@ -717,7 +715,7 @@ pub(super) fn build_screen_inspector(
 
     // Shared layout shell controls (§1.1)
     if is_shell {
-        let shell_sig = cache.borrow_mut().bool_signal("__screen_is_shell__", true);
+        let shell_sig = cache.borrow_mut().synced_bool("__screen_is_shell__", true);
         identity_items.push(
             widgets::toggle(&shell_sig, "Shared layout shell")
                 .theme(theme)
@@ -780,7 +778,7 @@ pub(super) fn build_screen_inspector(
         {
             let use_shell_sig = cache
                 .borrow_mut()
-                .bool_signal("__screen_use_shell__", screen.use_shell);
+                .synced_bool("__screen_use_shell__", screen.use_shell);
             let active_screen_sig = inspector.active_screen.clone();
             let sel_sig = inspector.selection.clone();
             let edit_shell_btn = widgets::button("Edit")
@@ -818,7 +816,7 @@ pub(super) fn build_screen_inspector(
                 .with_style(|s| s.width_percent(100.0)),
             );
         } else if proj.screens.len() >= 2 {
-            let shell_sig = cache.borrow_mut().bool_signal("__screen_is_shell__", false);
+            let shell_sig = cache.borrow_mut().synced_bool("__screen_is_shell__", false);
             identity_items.push(
                 widgets::toggle(&shell_sig, "Use as shared layout shell")
                     .theme(theme)
@@ -881,7 +879,7 @@ pub(super) fn build_screen_inspector(
     );
     let def_tr_open = cache
         .borrow_mut()
-        .bool_signal("__project_default_transition_open__", false);
+        .open_signal("__project_default_transition_open__");
     let def_tr_options: Vec<SelectOption> = NavTransitionKind::ALL
         .iter()
         .copied()

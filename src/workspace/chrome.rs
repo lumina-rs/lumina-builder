@@ -1857,7 +1857,9 @@ impl Workspace {
                                 .corner_radius(Radius::Px(4.0))
                                 .cursor(CursorStyle::Pointer)
                         })
-                        .hover_style(StyleOverride::new().background(tc.hover_overlay))
+                        .hover_style(
+                            StyleOverride::new().background(tc.hover_on(tc.surface_elevated)),
+                        )
                         .role(Role::Button)
                         .label("Open Theme workspace to configure app appearance")
                         .on_click(move || ws_theme.switch_mode(WorkspaceMode::Theme)),
