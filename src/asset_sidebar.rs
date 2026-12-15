@@ -202,8 +202,6 @@ impl AssetSidebarState {
     fn build_inner(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let body = theme.text_style(TextTier::Body);
-        let caption = theme.text_style(TextTier::Caption);
 
         let proj = self.project.get();
         let _ = self.assets_revision.get();
@@ -232,14 +230,8 @@ impl AssetSidebarState {
             if report.icons.len() == 1 { "" } else { "s" },
         );
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-        let mut action_row_children = vec![
-            label(summary_text)
-                .typography(caption)
-                .color(tc.text_secondary)
-                .truncate()
-                .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-        ];
+        let mut action_row_children =
+            vec![label(summary_text).caption().truncate().build().flex_fill()];
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(ref import_cb) = self.on_import_images {
             let cb = import_cb.clone();
@@ -265,9 +257,8 @@ impl AssetSidebarState {
         let mut header_children = vec![
             hstack(action_row_children)
                 .gap(Space::Xs)
-                .align(AlignItems::Center)
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
         ];
 
         // ── Broken-reference banner ─────────────────────────────────────
@@ -317,13 +308,9 @@ impl AssetSidebarState {
                 )
                 .child(
                     vstack(vec![
-                        label("No assets used yet")
-                            .typography(body)
-                            .color(tc.text_secondary)
+                        label("No assets used yet").body().secondary()
                             .build(),
-                        label("Drop PNG, JPEG, or SVG files onto the canvas, or add icons from the Icons tab.")
-                            .typography(caption)
-                            .color(tc.text_secondary)
+                        label("Drop PNG, JPEG, or SVG files onto the canvas, or add icons from the Icons tab.").caption()
                             .build(),
                     ])
                     .gap(Space::Xs)
@@ -427,25 +414,21 @@ impl AssetSidebarState {
                     } => {
                         let mut parts = vec![
                             label(format!("{title} ({count})"))
-                                .typography(body)
+                                .body()
                                 .color(text_col)
                                 .build()
-                                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                                .flex_fill(),
                         ];
                         if *broken > 0 {
                             parts.push(
                                 label(format!("{broken}!"))
-                                    .typography(caption)
+                                    .caption()
                                     .color(error_col)
                                     .build()
-                                    .with_style(|s| s.flex_shrink(0.0)),
+                                    .no_shrink(),
                             );
                         }
-                        hstack(parts)
-                            .gap(Space::Xs)
-                            .align(AlignItems::Center)
-                            .build()
-                            .with_style(|s| s.width_percent(100.0))
+                        hstack(parts).gap(Space::Xs).build().fill_width()
                     }
                     AssetTreeItem::Image {
                         source,
@@ -459,7 +442,7 @@ impl AssetSidebarState {
                                 .size(16.0)
                                 .color(error_col)
                                 .build()
-                                .with_style(|s| s.flex_shrink(0.0))
+                                .no_shrink()
                         } else {
                             #[cfg(not(target_arch = "wasm32"))]
                             let status = assets_rc
@@ -477,7 +460,7 @@ impl AssetSidebarState {
                                 crate::assets::ImageBoxSizing::fixed(18.0, 18.0),
                                 &*t,
                             )
-                            .with_style(|s| s.flex_shrink(0.0))
+                            .no_shrink()
                         };
 
                         let meta = match health {
@@ -493,16 +476,16 @@ impl AssetSidebarState {
                         let mut row_parts = vec![
                             thumb,
                             label(short_name)
-                                .typography(body)
+                                .body()
                                 .color(if is_missing { error_col } else { text_col })
                                 .truncate()
                                 .build()
-                                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                                .flex_fill(),
                             label(&meta)
-                                .typography(caption)
+                                .caption()
                                 .color(if is_missing { error_col } else { secondary_col })
                                 .build()
-                                .with_style(|s| s.flex_shrink(0.0)),
+                                .no_shrink(),
                         ];
 
                         if is_missing {
@@ -520,18 +503,14 @@ impl AssetSidebarState {
                             );
                         }
 
-                        let row = hstack(row_parts)
-                            .gap(Space::Xs)
-                            .align(AlignItems::Center)
-                            .build()
-                            .with_style(|s| {
-                                let s = s.width_percent(100.0);
-                                if is_missing {
-                                    s
-                                } else {
-                                    s.cursor(CursorStyle::Grab)
-                                }
-                            });
+                        let row = hstack(row_parts).gap(Space::Xs).build().with_style(|s| {
+                            let s = s.width_percent(100.0);
+                            if is_missing {
+                                s
+                            } else {
+                                s.cursor(CursorStyle::Grab)
+                            }
+                        });
 
                         if is_missing {
                             row
@@ -562,7 +541,7 @@ impl AssetSidebarState {
                                     warning_col
                                 },
                             )
-                            .with_style(|s| s.flex_shrink(0.0))
+                            .no_shrink()
                         };
                         let display_name = if resolved_set.is_some() {
                             name.split_once(':').map(|(_, short)| short).unwrap_or(name)
@@ -576,30 +555,29 @@ impl AssetSidebarState {
                         hstack(vec![
                             preview,
                             label(display_name)
-                                .typography(body)
+                                .body()
                                 .color(text_col)
                                 .truncate()
                                 .build()
-                                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                                .flex_fill(),
                             label(&badge_text)
-                                .typography(caption)
+                                .caption()
                                 .color(if resolved_set.is_some() {
                                     secondary_col
                                 } else {
                                     warning_col
                                 })
                                 .build()
-                                .with_style(|s| s.flex_shrink(0.0)),
+                                .no_shrink(),
                         ])
                         .gap(Space::Xs)
-                        .align(AlignItems::Center)
                         .build()
-                        .with_style(|s| s.width_percent(100.0))
+                        .fill_width()
                     }
                     AssetTreeItem::Usage(usage) => {
                         let text = format!("{} \u{203a} {}", usage.screen_name, usage.node_label);
                         let row = label(&text)
-                            .typography(caption)
+                            .caption()
                             .color(secondary_col)
                             .truncate()
                             .build()
@@ -678,7 +656,6 @@ impl AssetSidebarState {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
         let body_t = theme.text_style(TextTier::Body);
-        let caption = theme.text_style(TextTier::Caption);
 
         let old_source = self.relink_old_source.get();
         let new_source = self.relink_new_source.get();
@@ -699,7 +676,7 @@ impl AssetSidebarState {
             text_input(&self.relink_new_source)
                 .placeholder("assets/replacement.png")
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                .flex_fill(),
         ];
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -751,14 +728,12 @@ impl AssetSidebarState {
             .color(tc.text)
             .build(),
             label("New image path (relative to project)")
-                .typography(caption)
-                .color(tc.text_secondary)
+                .caption()
                 .build(),
             hstack(input_row_children)
                 .gap(Space::Sm)
-                .align(AlignItems::Center)
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
             View::new()
                 .style(
                     Style::new()

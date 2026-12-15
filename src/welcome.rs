@@ -16,15 +16,15 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-#[cfg(not(target_arch = "wasm32"))]
-use lumina::{AlignItems, EventResult, PointerEvent};
 use lumina::{Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View};
+#[cfg(not(target_arch = "wasm32"))]
+use lumina::{EventResult, PointerEvent};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::layout::hstack;
 use lumina_ui::layout::{Divider, columns, label, vstack};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
-use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
+use lumina_ui::theme::{Space, TextMetrics, TextTier};
 use lumina_ui::theme::{Theme, ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, dialog_shell, scroll_view};
 #[cfg(not(target_arch = "wasm32"))]
@@ -134,12 +134,10 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
     let density = theme.density().scale;
-    let body = theme.text_style(TextTier::Body);
     let small = theme.text_style(TextTier::Caption);
 
     let version_pill = label(format!("v{}", env!("CARGO_PKG_VERSION")))
-        .typography(small)
-        .color(tc.text_secondary)
+        .caption()
         .build()
         .with_style(move |s| {
             s.padding_vh(Space::Px(2.0), Space::Px(8.0))
@@ -228,12 +226,9 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
     } else {
         let rows: Vec<View> = recent
             .iter()
-            .map(|entry| recent_row(entry, actions.clone(), state, tc, body, small))
+            .map(|entry| recent_row(entry, actions.clone(), state, tc))
             .collect();
-        let list = vstack(rows)
-            .gap(Space::Xs)
-            .build()
-            .with_style(|s| s.width_percent(100.0));
+        let list = vstack(rows).gap(Space::Xs).build().fill_width();
         let scroller = scroll_view(list)
             .scroll(&state.scroll)
             .key_prefix("welcome-recent")
@@ -389,8 +384,6 @@ fn action_card<F: Fn() + 'static>(
     on_click: F,
 ) -> View {
     let tc = theme.colors();
-    let body = theme.text_style(TextTier::Body);
-    let small = theme.text_style(TextTier::Caption);
 
     let (bg, hover_bg, border_color, title_color, subtitle_color) = if primary {
         let fg = theme.button().primary_text.unwrap_or(tc.text);
@@ -407,14 +400,11 @@ fn action_card<F: Fn() + 'static>(
     };
 
     let title_view = label(title)
-        .typography(body)
+        .body()
         .color(title_color)
         .weight(FontWeight::SemiBold)
         .build();
-    let subtitle_view = label(subtitle)
-        .typography(small)
-        .color(subtitle_color)
-        .build();
+    let subtitle_view = label(subtitle).caption().color(subtitle_color).build();
 
     let focus = theme.focus_ring();
     vstack(vec![title_view, subtitle_view])
@@ -464,8 +454,6 @@ fn recent_row(
     actions: WelcomeActions,
     state: &WelcomeState,
     tc: &ThemeColors,
-    body: TextMetrics,
-    small: TextMetrics,
 ) -> View {
     let path = PathBuf::from(&entry.path);
     let name = path
@@ -483,7 +471,7 @@ fn recent_row(
 
     let title_color = if exists { tc.text } else { tc.text_secondary };
     let title_view = label(&name)
-        .typography(body)
+        .body()
         .color(title_color)
         .weight(FontWeight::SemiBold)
         .truncate()
@@ -495,16 +483,12 @@ fn recent_row(
         format!("Missing  \u{00B7}  {parent}")
     };
     let path_view = label(&path_text)
-        .typography(small)
+        .caption()
         .color(if exists { tc.text_tertiary } else { tc.warning })
         .truncate()
         .build();
 
-    let time_view = label(&relative)
-        .typography(small)
-        .color(tc.text_tertiary)
-        .build()
-        .with_style(|s| s.flex_shrink(0.0));
+    let time_view = label(&relative).caption().tertiary().build().no_shrink();
 
     let remove_btn = lumina_ui::widgets::icon_button(
         lumina_ui::WidgetIcons::builtin().close,
@@ -529,7 +513,6 @@ fn recent_row(
 
     let row = hstack(vec![left, time_view, remove_btn])
         .gap(Space::Px(8.0))
-        .align(AlignItems::Center)
         .build()
         .with_style(|s| {
             s.width_percent(100.0)
@@ -579,8 +562,6 @@ fn recent_row(
     _actions: WelcomeActions,
     _state: &WelcomeState,
     _tc: &ThemeColors,
-    _body: TextMetrics,
-    _small: TextMetrics,
 ) -> View {
     View::new()
 }

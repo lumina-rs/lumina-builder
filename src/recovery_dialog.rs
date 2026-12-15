@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use lumina::{Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View};
 use lumina_ui::layout::{columns, hstack, label, vstack};
-use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
+use lumina_ui::theme::{Space, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, AlertVariant, alert, dialog_shell, scroll_view};
 use lumina_ui::{Radius, ScrollState};
@@ -141,7 +141,6 @@ fn build_dialog(
 ) -> View {
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
-    let body = theme.text_style(TextTier::Body);
     let small = theme.text_style(TextTier::Caption);
 
     let subtitle_text = match entries.len() {
@@ -171,16 +170,11 @@ fn build_dialog(
                     selected_idx == Some(i),
                     state.selected.clone(),
                     tc,
-                    body,
-                    small,
                 )
             })
             .collect();
 
-        let list = vstack(rows)
-            .gap(Space::Xs)
-            .build()
-            .with_style(|s| s.width_percent(100.0));
+        let list = vstack(rows).gap(Space::Xs).build().fill_width();
 
         let scrollable = scroll_view(list)
             .scroll(&state.scroll)
@@ -198,7 +192,7 @@ fn build_dialog(
             )
             .child(scrollable);
 
-        let details = build_details(selected_entry.as_ref(), actions, tc, body, small);
+        let details = build_details(selected_entry.as_ref(), actions, tc, small);
 
         columns(vec![list_pane, details])
             .gap(Space::Lg)
@@ -266,8 +260,6 @@ fn draft_row(
     is_selected: bool,
     selected: Signal<Option<usize>>,
     tc: &ThemeColors,
-    body: TextMetrics,
-    small: TextMetrics,
 ) -> View {
     let (sel_bg, sel_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.14);
     let (sel_hover_bg, _) = crate::theme::accent_pill(tc.primary, tc.surface, 0.18);
@@ -289,7 +281,7 @@ fn draft_row(
 
     let title_color = if is_selected { sel_fg } else { tc.text };
     let title = label(&entry.project_name)
-        .typography(body)
+        .body()
         .color(title_color)
         .weight(FontWeight::SemiBold)
         .build();
@@ -300,10 +292,10 @@ fn draft_row(
     } else {
         relative
     })
-    .typography(small)
-    .color(tc.text_tertiary)
+    .caption()
+    .tertiary()
     .build()
-    .with_style(|s| s.flex_shrink(0.0));
+    .no_shrink();
 
     let header = hstack(vec![
         title.with_style(|s| s.flex_grow(1.0).min_width(0.0).overflow(Overflow::Hidden)),
@@ -311,13 +303,10 @@ fn draft_row(
     ])
     .gap(Space::Sm)
     .build()
-    .with_style(|s| s.width_percent(100.0));
+    .fill_width();
 
     let location = format_draft_location(entry);
-    let location_lbl = label(location)
-        .typography(small)
-        .color(tc.text_secondary)
-        .build();
+    let location_lbl = label(location).caption().build();
 
     let counts = label(format!(
         "{} screen{}  \u{00B7}  {} widget{}",
@@ -326,8 +315,8 @@ fn draft_row(
         entry.widget_count,
         if entry.widget_count == 1 { "" } else { "s" },
     ))
-    .typography(small)
-    .color(tc.text_tertiary)
+    .caption()
+    .tertiary()
     .build();
 
     let current_theme = ThemeContext::current_theme();
@@ -359,15 +348,13 @@ fn build_details(
     entry: Option<&RecoveryEntry>,
     actions: &RecoveryDialogActions,
     tc: &ThemeColors,
-    body: TextMetrics,
     small: TextMetrics,
 ) -> View {
     let mut children: Vec<View> = Vec::new();
 
     if let Some(entry) = entry {
         let heading = label(&entry.project_name)
-            .typography(body)
-            .color(tc.text)
+            .body()
             .weight(FontWeight::SemiBold)
             .build();
         children.push(heading);
@@ -416,11 +403,7 @@ fn build_details(
                 "Recovering restores this browser-saved draft into the workspace."
             }
         };
-        let note = label(note_text)
-            .typography(small)
-            .color(tc.text_tertiary)
-            .wrap()
-            .build();
+        let note = label(note_text).caption().tertiary().wrap().build();
         children.push(note);
 
         let discard_one = widgets::button("Discard Draft")
@@ -436,8 +419,8 @@ fn build_details(
     } else {
         children.push(
             label("Select a draft to inspect its details.")
-                .typography(small)
-                .color(tc.text_tertiary)
+                .caption()
+                .tertiary()
                 .build(),
         );
     }

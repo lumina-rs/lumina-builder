@@ -670,7 +670,6 @@ impl InspectorState {
 
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let small = theme.text_style(TextTier::Caption);
 
         let header = label("Inspector")
             .typography(theme.text_style(TextTier::Subheading))
@@ -769,12 +768,7 @@ impl InspectorState {
         let Some(node) = doc.find_node(id) else {
             return build_panel(
                 header,
-                vec![
-                    label("Widget not found.")
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build(),
-                ],
+                vec![label("Widget not found.").caption().build()],
                 &self.scroll,
             );
         };
@@ -884,7 +878,7 @@ impl InspectorState {
                         .color(enc_fg)
                         .build(),
                     label(format!("{enc_owner_name} \u{00B7} {enc_state}"))
-                        .typography(small)
+                        .caption()
                         .color(enc_fg)
                         .weight(FontWeight::Medium)
                         .build(),
@@ -920,7 +914,7 @@ impl InspectorState {
         ])
         .gap(Space::Sm)
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
         sections.push(identity);
 
         let mut primary_groups: Vec<View> = Vec::new();
@@ -1167,10 +1161,7 @@ fn section_disclosure(
     theme: &dyn lumina_ui::theme::Theme,
 ) -> View {
     disclosure_group(title, open, move || {
-        vstack(body_items)
-            .gap(Space::Sm)
-            .build()
-            .with_style(|s| s.width_percent(100.0))
+        vstack(body_items).gap(Space::Sm).build().fill_width()
     })
     .theme(theme)
     .build()

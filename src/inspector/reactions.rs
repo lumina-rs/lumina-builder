@@ -6,7 +6,7 @@ use std::rc::Rc;
 use lumina::{EventResult, FontWeight, KeyEvent, Overflow, Style, View};
 use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label, spacer, vstack};
-use lumina_ui::theme::{Space, StyledText, TextTier};
+use lumina_ui::theme::{Space, TextTier};
 use lumina_ui::widgets::{
     self, ButtonVariant as UiButtonVariant, SelectOption, alert_dialog, button, confirm_dialog,
     select_items_with_state, select_option, text_input,
@@ -35,7 +35,6 @@ pub(super) fn build_event_shortcut_row(
     node_id: Option<&str>,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
-    let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
     let mut out = Vec::new();
 
@@ -93,10 +92,7 @@ pub(super) fn build_event_shortcut_row(
     }
 
     let mut row_items = vec![
-        label("Shortcut")
-            .typography(small)
-            .color(tc.text_secondary)
-            .build(),
+        label("Shortcut").caption().build(),
         spacer().into(),
         rec_btn,
     ];
@@ -131,13 +127,13 @@ pub(super) fn build_event_shortcut_row(
         if !conflicts.is_empty() {
             out.push(
                 label(format!("Conflicts with {}", conflicts.join(", ")))
-                    .typography(small)
+                    .caption()
                     .color(tc.error)
                     .build(),
             );
         }
         if let Some(warn) = sc.platform_conflict_warning() {
-            out.push(label(warn).typography(small).color(tc.warning).build());
+            out.push(label(warn).caption().color(tc.warning).build());
         }
         if let Some(nid) = node_id
             && let Some(screen) = proj.screens.get(doc.active_screen.get_untracked())
@@ -176,7 +172,6 @@ pub(super) fn build_event_toast_section(
     theme: &dyn lumina_ui::theme::Theme,
     app_theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
-    let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
     let mut out = Vec::new();
     let reaction = proj.toast_reactions.get(handler_name);
@@ -219,10 +214,7 @@ pub(super) fn build_event_toast_section(
     );
     fields.push(
         vstack(vec![
-            label("Toast Message")
-                .typography(small)
-                .color(tc.text_secondary)
-                .build(),
+            label("Toast Message").caption().build(),
             text_input(&text_state)
                 .placeholder("Document saved")
                 .on_change({
@@ -270,14 +262,11 @@ pub(super) fn build_event_toast_section(
         .collect();
     fields.push(
         vstack(vec![
-            label("Variant")
-                .typography(small)
-                .color(tc.text_secondary)
-                .build(),
+            label("Variant").caption().build(),
             select_items_with_state(&var_opts, &var_state)
                 .theme(theme)
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
         ])
         .gap(Space::Px(2.0))
         .build(),
@@ -313,10 +302,7 @@ pub(super) fn build_event_toast_section(
         );
         fields.push(
             hstack(vec![
-                label("Duration (s)")
-                    .typography(small)
-                    .color(tc.text_secondary)
-                    .build(),
+                label("Duration (s)").caption().build(),
                 spacer().into(),
                 widgets::number_input(&dur_num)
                     .range(0.1, NON_NEGATIVE.max)
@@ -380,10 +366,7 @@ pub(super) fn build_event_toast_section(
         fields.push(
             hstack(vec![
                 vstack(vec![
-                    label("Label")
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build(),
+                    label("Label").caption().build(),
                     text_input(&lbl_state)
                         .placeholder("Undo")
                         .on_change({
@@ -405,12 +388,9 @@ pub(super) fn build_event_toast_section(
                 ])
                 .gap(Space::Px(2.0))
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                .flex_fill(),
                 vstack(vec![
-                    label("Event")
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build(),
+                    label("Event").caption().build(),
                     text_input(&ev_state)
                         .placeholder("UndoAction")
                         .on_change({
@@ -432,11 +412,11 @@ pub(super) fn build_event_toast_section(
                 ])
                 .gap(Space::Px(2.0))
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                .flex_fill(),
             ])
             .gap(Space::Xs)
             .build()
-            .with_style(|s| s.width_percent(100.0)),
+            .fill_width(),
         );
     }
 
@@ -490,7 +470,6 @@ pub(super) fn build_event_guard_section(
     theme: &dyn lumina_ui::theme::Theme,
     app_theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
-    let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
     let mut out = Vec::new();
     let guard = proj.confirmation_guards.get(handler_name);
@@ -555,14 +534,11 @@ pub(super) fn build_event_guard_section(
         .collect();
     fields.push(
         vstack(vec![
-            label("Dialog Type")
-                .typography(small)
-                .color(tc.text_secondary)
-                .build(),
+            label("Dialog Type").caption().build(),
             select_items_with_state(&var_opts, &var_state)
                 .theme(theme)
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
         ])
         .gap(Space::Px(2.0))
         .build(),
@@ -575,10 +551,7 @@ pub(super) fn build_event_guard_section(
     );
     fields.push(
         vstack(vec![
-            label("Title")
-                .typography(small)
-                .color(tc.text_secondary)
-                .build(),
+            label("Title").caption().build(),
             text_input(&title_state)
                 .placeholder("Delete Item")
                 .on_change({
@@ -607,10 +580,7 @@ pub(super) fn build_event_guard_section(
     );
     fields.push(
         vstack(vec![
-            label("Message")
-                .typography(small)
-                .color(tc.text_secondary)
-                .build(),
+            label("Message").caption().build(),
             text_input(&msg_state)
                 .placeholder("This cannot be undone.")
                 .on_change({
@@ -649,10 +619,7 @@ pub(super) fn build_event_guard_section(
         fields.push(
             hstack(vec![
                 vstack(vec![
-                    label("Confirm Label")
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build(),
+                    label("Confirm Label").caption().build(),
                     text_input(&confirm_state)
                         .placeholder(confirm_placeholder)
                         .on_change({
@@ -672,12 +639,9 @@ pub(super) fn build_event_guard_section(
                 ])
                 .gap(Space::Px(2.0))
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                .flex_fill(),
                 vstack(vec![
-                    label("Cancel Label")
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build(),
+                    label("Cancel Label").caption().build(),
                     text_input(&cancel_state)
                         .placeholder("Cancel")
                         .on_change({
@@ -697,11 +661,11 @@ pub(super) fn build_event_guard_section(
                 ])
                 .gap(Space::Px(2.0))
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                .flex_fill(),
             ])
             .gap(Space::Xs)
             .build()
-            .with_style(|s| s.width_percent(100.0)),
+            .fill_width(),
         );
 
         fields.push(
@@ -728,10 +692,7 @@ pub(super) fn build_event_guard_section(
         );
         fields.push(
             vstack(vec![
-                label("Cancel Event (optional)")
-                    .typography(small)
-                    .color(tc.text_secondary)
-                    .build(),
+                label("Cancel Event (optional)").caption().build(),
                 text_input(&cancel_ev_state)
                     .placeholder("e.g. DeleteCancelled")
                     .on_change({
@@ -755,10 +716,7 @@ pub(super) fn build_event_guard_section(
     } else {
         fields.push(
             vstack(vec![
-                label("OK Label")
-                    .typography(small)
-                    .color(tc.text_secondary)
-                    .build(),
+                label("OK Label").caption().build(),
                 text_input(&confirm_state)
                     .placeholder(confirm_placeholder)
                     .on_change({
@@ -849,7 +807,6 @@ pub(super) fn build_project_toast_list(
     theme: &dyn lumina_ui::theme::Theme,
     app_theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
-    let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
     let triggered = proj.triggered_events();
     let mut items = Vec::new();
@@ -857,8 +814,7 @@ pub(super) fn build_project_toast_list(
     if proj.toast_reactions.is_empty() {
         items.push(
             label("No toast reactions configured yet.")
-                .typography(small)
-                .color(tc.text_secondary)
+                .caption()
                 .build(),
         );
     } else {
@@ -867,16 +823,12 @@ pub(super) fn build_project_toast_list(
             let mut card_rows = vec![
                 hstack(vec![
                     label(event)
-                        .typography(small)
-                        .color(tc.text)
+                        .tier(TextTier::Caption)
                         .weight(FontWeight::SemiBold)
                         .truncate()
                         .build()
-                        .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-                    label(r.variant.label())
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build(),
+                        .flex_fill(),
+                    label(r.variant.label()).caption().build(),
                     close_icon_btn(format!("Remove toast for {event}"), theme).on_click({
                         let doc = doc.clone();
                         let ev = event.clone();
@@ -900,15 +852,14 @@ pub(super) fn build_project_toast_list(
                         format!("{:.1}s", r.duration_secs)
                     }
                 ))
-                .typography(small)
-                .color(tc.text_secondary)
+                .caption()
                 .truncate()
                 .build(),
             ];
             if orphaned {
                 card_rows.push(
                     label("Orphaned: no widget or shortcut fires this event")
-                        .typography(small)
+                        .caption()
                         .color(tc.warning)
                         .build(),
                 );
@@ -968,7 +919,7 @@ pub(super) fn build_project_toast_list(
                     move |_: &str| commit()
                 })
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                .flex_fill(),
             button("+ Add")
                 .variant(UiButtonVariant::Secondary)
                 .on_click(commit_add_toast)
@@ -989,7 +940,6 @@ pub(super) fn build_project_guard_list(
     theme: &dyn lumina_ui::theme::Theme,
     _app_theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
-    let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
     let triggered = proj.triggered_events();
     let mut items = Vec::new();
@@ -997,8 +947,7 @@ pub(super) fn build_project_guard_list(
     if proj.confirmation_guards.is_empty() {
         items.push(
             label("No confirmation guards configured yet.")
-                .typography(small)
-                .color(tc.text_secondary)
+                .caption()
                 .build(),
         );
     } else {
@@ -1007,18 +956,17 @@ pub(super) fn build_project_guard_list(
             let mut card_rows = vec![
                 hstack(vec![
                     label(event)
-                        .typography(small)
-                        .color(tc.text)
+                        .tier(TextTier::Caption)
                         .weight(FontWeight::SemiBold)
                         .truncate()
                         .build()
-                        .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                        .flex_fill(),
                     label(if g.destructive && g.variant == GuardVariant::Confirm {
                         "Danger"
                     } else {
                         g.variant.short_label()
                     })
-                    .typography(small)
+                    .caption()
                     .color(if g.destructive && g.variant == GuardVariant::Confirm {
                         tc.error
                     } else {
@@ -1040,15 +988,14 @@ pub(super) fn build_project_guard_list(
                 .build()
                 .with_style(|s| s.width_percent(100.0).align(lumina::AlignItems::Center)),
                 label(format!("{} \u{2014} {}", g.title, g.message))
-                    .typography(small)
-                    .color(tc.text_secondary)
+                    .caption()
                     .truncate()
                     .build(),
             ];
             if orphaned {
                 card_rows.push(
                     label("Orphaned: no widget or shortcut fires this event")
-                        .typography(small)
+                        .caption()
                         .color(tc.warning)
                         .build(),
                 );
@@ -1077,11 +1024,11 @@ pub(super) fn build_project_guard_list(
             items.push(
                 hstack(vec![
                     label(format!("Unguarded: {event}"))
-                        .typography(small)
+                        .caption()
                         .color(tc.warning)
                         .truncate()
                         .build()
-                        .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                        .flex_fill(),
                     button("Add Guard")
                         .variant(UiButtonVariant::Ghost)
                         .on_click({
@@ -1142,7 +1089,7 @@ pub(super) fn build_project_guard_list(
                     move |_: &str| commit()
                 })
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                .flex_fill(),
             button("+ Add")
                 .variant(UiButtonVariant::Secondary)
                 .on_click(commit_add_guard)
@@ -1163,7 +1110,6 @@ pub(super) fn build_project_shortcut_list(
     proj: &Project,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
-    let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
     let mut items = Vec::new();
     let active_rec = inspector.recording_shortcut.get();
@@ -1182,12 +1128,7 @@ pub(super) fn build_project_shortcut_list(
     }
 
     if proj.keyboard_shortcuts.is_empty() {
-        items.push(
-            label("No app shortcuts configured yet.")
-                .typography(small)
-                .color(tc.text_secondary)
-                .build(),
-        );
+        items.push(label("No app shortcuts configured yet.").caption().build());
     } else {
         for (i, sc) in proj.keyboard_shortcuts.iter().enumerate() {
             let combo_str = sc.display_string();
@@ -1230,12 +1171,11 @@ pub(super) fn build_project_shortcut_list(
                 hstack(vec![
                     rec_btn,
                     label(&sc.event)
-                        .typography(small)
-                        .color(tc.text)
+                        .tier(TextTier::Caption)
                         .weight(FontWeight::SemiBold)
                         .truncate()
                         .build()
-                        .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                        .flex_fill(),
                     close_icon_btn(format!("Remove shortcut for {}", sc.event), theme).on_click({
                         let doc = doc.clone();
                         move || {
@@ -1255,8 +1195,7 @@ pub(super) fn build_project_shortcut_list(
             if sources.is_empty() {
                 card_rows.push(
                     label("Shortcut-only (no widget fires this event)")
-                        .typography(small)
-                        .color(tc.text_secondary)
+                        .caption()
                         .build(),
                 );
             } else {
@@ -1267,8 +1206,7 @@ pub(super) fn build_project_shortcut_list(
                     .collect();
                 card_rows.push(
                     label(format!("Widgets: {}", summary.join(", ")))
-                        .typography(small)
-                        .color(tc.text_secondary)
+                        .caption()
                         .truncate()
                         .build(),
                 );
@@ -1276,13 +1214,13 @@ pub(super) fn build_project_shortcut_list(
             if duplicate {
                 card_rows.push(
                     label("Duplicate key combination")
-                        .typography(small)
+                        .caption()
                         .color(tc.error)
                         .build(),
                 );
             }
             if let Some(warn) = sc.platform_conflict_warning() {
-                card_rows.push(label(warn).typography(small).color(tc.warning).build());
+                card_rows.push(label(warn).caption().color(tc.warning).build());
             }
 
             items.push(
@@ -1316,18 +1254,17 @@ pub(super) fn build_project_shortcut_list(
                 label(format!(
                     "Press keys for \"{event}\"\u{2026} (Esc to cancel)"
                 ))
-                .typography(small)
+                .caption()
                 .color(rec_fg)
                 .weight(FontWeight::Medium)
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                .flex_fill(),
                 button("Cancel")
                     .variant(UiButtonVariant::Ghost)
                     .on_click(move || rec_sig.set(None))
                     .build(),
             ])
             .gap(Space::Xs)
-            .align(lumina::AlignItems::Center)
             .build()
             .with_style(move |s| {
                 s.width_percent(100.0)
@@ -1367,7 +1304,7 @@ pub(super) fn build_project_shortcut_list(
                     move |_: &str| start()
                 })
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                .flex_fill(),
             button("Record")
                 .variant(UiButtonVariant::Secondary)
                 .on_click(start_recording_new)

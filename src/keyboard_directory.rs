@@ -15,11 +15,11 @@ use lumina::{
 };
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
-use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
+use lumina_ui::theme::{Space, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{
     AlertVariant, ButtonVariant, ControlSize, alert, button, dialog_shell, menu, menu_item,
-    scroll_view,
+    scroll_view, with_control_size,
 };
 use lumina_ui::{ActionBinding, ActionId, ActionRegistry, Radius, ScrollState};
 
@@ -395,6 +395,10 @@ fn estimate_column_height(
 }
 
 fn build_dialog(state: &KeyboardDirectoryState) -> View {
+    with_control_size(ControlSize::Small, || build_dialog_inner(state))
+}
+
+fn build_dialog_inner(state: &KeyboardDirectoryState) -> View {
     let _ = state.actions.revision().get();
     let capturing = state.capturing.get();
     let feedback = state.feedback.get();
@@ -410,8 +414,8 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
     let mid = categories.len().div_ceil(2);
     let (left_cats, right_cats) = categories.split_at(mid);
 
-    let left_col = build_column(state, left_cats, capturing, tc, body, small);
-    let right_col = build_column(state, right_cats, capturing, tc, body, small);
+    let left_col = build_column(state, left_cats, capturing, tc);
+    let right_col = build_column(state, right_cats, capturing, tc);
 
     let grid = hstack(vec![left_col, right_col])
         .gap(Space::Xxl)
@@ -467,7 +471,6 @@ fn build_dialog(state: &KeyboardDirectoryState) -> View {
     let has_overrides = state.actions.has_overrides();
     let reset_all_btn = button("Reset All to Defaults")
         .variant(ButtonVariant::Ghost)
-        .size(ControlSize::Small)
         .disabled(!has_overrides)
         .theme(&*theme)
         .on_click({
@@ -519,7 +522,6 @@ fn build_feedback_banner(
         } => {
             let swap_btn = button("Swap")
                 .variant(ButtonVariant::Primary)
-                .size(ControlSize::Small)
                 .theme(theme)
                 .on_click({
                     let st = state.clone();
@@ -528,7 +530,6 @@ fn build_feedback_banner(
                 .build();
             let cancel_btn = button("Cancel")
                 .variant(ButtonVariant::Secondary)
-                .size(ControlSize::Small)
                 .theme(theme)
                 .on_click({
                     let st = state.clone();
@@ -573,18 +574,13 @@ fn build_column(
     categories: &[DirectoryCategory],
     capturing: Option<ActionId>,
     tc: &ThemeColors,
-    body: TextMetrics,
-    small: TextMetrics,
 ) -> View {
     let sections: Vec<View> = categories
         .iter()
-        .map(|cat| build_category(state, cat, capturing, tc, body, small))
+        .map(|cat| build_category(state, cat, capturing, tc))
         .collect();
 
-    vstack(sections)
-        .gap(Space::Px(20.0))
-        .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+    vstack(sections).gap(Space::Px(20.0)).build().flex_fill()
 }
 
 fn build_category(
@@ -592,25 +588,19 @@ fn build_category(
     category: &DirectoryCategory,
     capturing: Option<ActionId>,
     tc: &ThemeColors,
-    body: TextMetrics,
-    small: TextMetrics,
 ) -> View {
     let heading = label(&category.name)
-        .typography(body)
-        .color(tc.text)
+        .body()
         .weight(FontWeight::SemiBold)
         .build()
         .with_style(|s| s.padding_bottom(Space::Px(4.0)));
 
     let mut rows: Vec<View> = vec![heading];
     for entry in &category.entries {
-        rows.push(shortcut_row(state, entry, capturing, tc, small));
+        rows.push(shortcut_row(state, entry, capturing, tc));
     }
 
-    vstack(rows)
-        .gap(Space::Xs)
-        .build()
-        .with_style(|s| s.width_percent(100.0))
+    vstack(rows).gap(Space::Xs).build().fill_width()
 }
 
 fn shortcut_row(
@@ -618,18 +608,13 @@ fn shortcut_row(
     entry: &DirectoryEntry,
     capturing: Option<ActionId>,
     tc: &ThemeColors,
-    small: TextMetrics,
 ) -> View {
     match entry {
         DirectoryEntry::ReadOnly { keys, description } => {
-            let desc = label(*description)
-                .typography(small)
-                .color(tc.text_secondary)
-                .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+            let desc = label(*description).caption().build().flex_fill();
             let badge = label(keys.display())
-                .typography(small)
-                .color(tc.text_tertiary)
+                .caption()
+                .tertiary()
                 .weight(FontWeight::Medium)
                 .build()
                 .with_style(|s| {
@@ -649,7 +634,7 @@ fn shortcut_row(
             let is_capturing = capturing == Some(binding.id);
             let is_custom = binding.is_customized();
             let desc = label(&binding.display_name)
-                .typography(small)
+                .caption()
                 .color(if is_custom {
                     tc.text
                 } else {
@@ -661,7 +646,7 @@ fn shortcut_row(
                     FontWeight::Normal
                 })
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+                .flex_fill();
 
             let badge_text = if is_capturing {
                 "Press a shortcut\u{2026}".to_string()
@@ -718,7 +703,7 @@ fn shortcut_row(
                 .label(format!("Remap {} ({badge_text})", binding.display_name))
                 .child(
                     label(&badge_text)
-                        .typography(small)
+                        .caption()
                         .color(text_col)
                         .weight(FontWeight::Medium)
                         .build(),

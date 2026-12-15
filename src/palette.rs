@@ -17,7 +17,7 @@ use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
 use lumina_ui::widgets::{
     ControlSize, TextFieldState, ToastHost, disclosure_group_controlled, draggable, icon, panel,
-    scroll_view, text_input,
+    scroll_view, text_input, with_control_size,
 };
 use lumina_ui::{Radius, ScrollController};
 
@@ -387,10 +387,13 @@ impl PaletteState {
 
     /// Builds the palette panel view.
     pub fn build(&self) -> View {
+        with_control_size(ControlSize::Small, || self.build_inner())
+    }
+
+    fn build_inner(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
         let body = theme.text_style(TextTier::Body);
-        let small = theme.text_style(TextTier::Caption);
 
         let search_text = self.search.get();
         let filter = search_text.trim().to_lowercase();
@@ -411,7 +414,6 @@ impl PaletteState {
         };
 
         let search_input = text_input(&self.search)
-            .size(ControlSize::Small)
             .placeholder("Search widgets\u{2026}")
             .on_submit({
                 let project = self.project.clone();
@@ -445,9 +447,9 @@ impl PaletteState {
                     EventResult::Propagate
                 }
             })
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+            .flex_fill();
         let search_bar = if search_text.is_empty() {
-            search_input.with_style(|s| s.width_percent(100.0))
+            search_input.fill_width()
         } else {
             let clear_btn = lumina_ui::widgets::icon_button(
                 lumina_ui::WidgetIcons::builtin().close,
@@ -465,9 +467,8 @@ impl PaletteState {
             });
             hstack(vec![search_input, clear_btn])
                 .gap(Space::Xs)
-                .align(AlignItems::Center)
                 .build()
-                .with_style(|s| s.width_percent(100.0))
+                .fill_width()
         };
 
         let header_block = View::new()
@@ -604,8 +605,8 @@ impl PaletteState {
         if items.is_empty() && is_searching {
             items.push(
                 label("No matching widgets.")
-                    .typography(small)
-                    .color(tc.text_tertiary)
+                    .caption()
+                    .tertiary()
                     .build()
                     .with_style(|s| s.padding_vh(Space::Px(12.0), Space::Px(4.0))),
             );
@@ -623,7 +624,7 @@ impl PaletteState {
             .corner_radius(Radius::None)
             .flush()
             .build(vec![header_block, scrollable])
-            .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0))
+            .fill_pane()
             .role(Role::Navigation)
             .label("Widget palette")
     }
@@ -663,7 +664,7 @@ impl PaletteState {
                 .color(text_color)
                 .truncate()
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                .flex_fill(),
         );
 
         let item_row = View::new()
@@ -689,12 +690,10 @@ impl PaletteState {
             .trigger(item_row)
             .delay_group("palette")
             .build()
-            .with_style(|s| s.width_percent(100.0));
+            .fill_width();
 
         let drag_data = DragData::new(palette_drag_payload(widget_name));
-        draggable(with_tooltip, drag_data)
-            .build()
-            .with_style(|s| s.width_percent(100.0))
+        draggable(with_tooltip, drag_data).build().fill_width()
     }
 
     /// Builds a draggable/clickable row for a custom widget manifest or opaque Slot (§1.12).
@@ -732,7 +731,7 @@ impl PaletteState {
                 .color(text_color)
                 .truncate()
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                .flex_fill(),
         );
 
         let item_row = View::new()
@@ -759,12 +758,10 @@ impl PaletteState {
             .trigger(item_row)
             .delay_group("palette")
             .build()
-            .with_style(|s| s.width_percent(100.0));
+            .fill_width();
 
         let drag_data = DragData::new(custom_drag_payload(manifest));
-        draggable(with_tooltip, drag_data)
-            .build()
-            .with_style(|s| s.width_percent(100.0))
+        draggable(with_tooltip, drag_data).build().fill_width()
     }
 }
 

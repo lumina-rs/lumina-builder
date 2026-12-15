@@ -3,10 +3,10 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use lumina::{AlignItems as LuminaAlignItems, Color, EventResult, Signal, Style, View};
+use lumina::{Color, EventResult, Signal, Style, View};
 use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label, spacer, vstack};
-use lumina_ui::theme::{Space, StyledText, TextTier};
+use lumina_ui::theme::{Space, TextTier};
 use lumina_ui::widgets::{
     self, ButtonVariant as UiButtonVariant, SelectOption, disclosure_group_controlled,
     select_items_with_state, select_option,
@@ -54,19 +54,11 @@ pub(super) fn slider_row(
     extra_action: Option<View>,
     updater: fn(&mut NodeStyle, Option<f32>),
 ) -> View {
-    let small = ctx.theme.text_style(TextTier::Caption);
-    let tc = ctx.theme.colors();
     let (slider_min, slider_max) = spec.slider_range;
     let num = ctx.number_state(spec.cache_key, spec.value.unwrap_or(spec.default_value));
     let sig = num.signal();
 
-    let mut header_items = vec![
-        label(spec.label)
-            .typography(small)
-            .color(tc.text_secondary)
-            .build(),
-        spacer().into(),
-    ];
+    let mut header_items = vec![label(spec.label).caption().build(), spacer().into()];
     if let Some(action) = extra_action {
         header_items.push(action);
     }
@@ -83,11 +75,7 @@ pub(super) fn slider_row(
             }),
         );
     }
-    let header = hstack(header_items)
-        .gap(Space::Xs)
-        .align(LuminaAlignItems::Center)
-        .build()
-        .with_style(|s| s.width_percent(100.0));
+    let header = hstack(header_items).gap(Space::Xs).build().fill_width();
 
     let s = widgets::slider(&sig)
         .key(spec.slider_key)
@@ -101,7 +89,7 @@ pub(super) fn slider_row(
             }
         })
         .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+        .flex_fill();
 
     let bounds = spec.bounds;
     let ni = widgets::number_input(&num)
@@ -124,10 +112,7 @@ pub(super) fn slider_row(
         .build()
         .with_style(|s| s.width(76.0).flex_shrink(0.0));
 
-    let row = hstack(vec![s, ni])
-        .gap(Space::Sm)
-        .build()
-        .with_style(|s| s.width_percent(100.0));
+    let row = hstack(vec![s, ni]).gap(Space::Sm).build().fill_width();
     vstack(vec![header, row]).gap(Space::Xs).build()
 }
 
@@ -141,9 +126,6 @@ pub(super) fn dimension_editor(
     value: &Option<Dimension>,
     updater: fn(&mut NodeStyle, Option<Dimension>),
 ) -> View {
-    let small = ctx.theme.text_style(TextTier::Caption);
-    let tc = ctx.theme.colors();
-
     let (mode_idx, num_val) = match value {
         None => (0usize, 0.0),
         Some(Dimension::Auto) => (1, 0.0),
@@ -155,10 +137,7 @@ pub(super) fn dimension_editor(
     let val_num = ctx.number_state(&format!("__dim_val_{label_text}__"), num_val);
     let val_sig = val_num.signal();
 
-    let lbl = label(label_text)
-        .typography(small)
-        .color(tc.text_secondary)
-        .build();
+    let lbl = label(label_text).caption().build();
 
     // Build per-item on_select actions — each captures val_sig so switching to
     // Px or % carries the current value (seeding 100% if switching to % from 0
@@ -205,7 +184,7 @@ pub(super) fn dimension_editor(
     let mode_select = select_items_with_state(&options, &mode_state)
         .theme(ctx.theme)
         .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+        .flex_fill();
 
     let row = if has_numeric_value {
         let ni = widgets::number_input(&val_num)
@@ -229,9 +208,9 @@ pub(super) fn dimension_editor(
         hstack(vec![mode_select, ni])
             .gap(Space::Sm)
             .build()
-            .with_style(|s| s.width_percent(100.0))
+            .fill_width()
     } else {
-        mode_select.with_style(|s| s.width_percent(100.0))
+        mode_select.fill_width()
     };
     vstack(vec![lbl, row]).gap(Space::Xs).build()
 }
@@ -261,7 +240,7 @@ fn token_select_row(
     select_items_with_state(&options, &sel_state)
         .theme(ctx.theme)
         .build()
-        .with_style(|s| s.width_percent(100.0))
+        .fill_width()
 }
 
 /// Small accented pill badge showing a bound token name (e.g. `md` or `primary`).
@@ -296,9 +275,6 @@ pub(super) fn edges_editor(
     updater: fn(&mut NodeStyle, Option<Edges>),
     token_updater: fn(&mut NodeStyle, Option<String>),
 ) -> View {
-    let small = ctx.theme.text_style(TextTier::Caption);
-    let tc = ctx.theme.colors();
-
     let resolved_px = bound_token.and_then(|t| tokens.resolve_spacing(t));
     let [top, right, bottom, left] = match (resolved_px, value) {
         (Some(px), _) => [px; 4],
@@ -307,10 +283,7 @@ pub(super) fn edges_editor(
     };
     let is_individual = bound_token.is_none() && matches!(value, Some(Edges::Individual { .. }));
 
-    let lbl = label(label_text)
-        .typography(small)
-        .color(tc.text_secondary)
-        .build();
+    let lbl = label(label_text).caption().build();
 
     let spacing_entries: Vec<(String, String)> = tokens
         .spacing_names()
@@ -400,26 +373,18 @@ pub(super) fn edges_editor(
             }),
         );
     }
-    let header = hstack(header_items)
-        .gap(Space::Xs)
-        .align(LuminaAlignItems::Center)
-        .build()
-        .with_style(|s| s.width_percent(100.0));
+    let header = hstack(header_items).gap(Space::Xs).build().fill_width();
 
     if let Some(tok_name) = bound_token {
         let px_str = resolved_px.map_or_else(|| "unresolved".to_string(), |v| format!("{v:.0} px"));
         let info = hstack(vec![
             token_pill(tok_name, ctx.theme),
-            label(px_str)
-                .typography(small)
-                .color(tc.text_secondary)
-                .build(),
+            label(px_str).caption().build(),
             spacer().into(),
         ])
         .gap(Space::Xs)
-        .align(LuminaAlignItems::Center)
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
         return vstack(vec![header, tok_picker, info])
             .gap(Space::Xs)
             .build();
@@ -476,16 +441,13 @@ pub(super) fn edges_editor(
                     }
                 })
                 .build()
-                .with_style(|s| s.width_percent(100.0));
-            let name_lbl = label(*name)
-                .typography(small)
-                .color(tc.text_secondary)
-                .build();
+                .fill_width();
+            let name_lbl = label(*name).caption().build();
             cells.push(
                 vstack(vec![name_lbl, ni])
                     .gap(Space::Px(2.0))
                     .build()
-                    .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                    .flex_fill(),
             );
         }
         let mut iter = cells.into_iter();
@@ -496,11 +458,11 @@ pub(super) fn edges_editor(
         let row1 = hstack(top_cell.into_iter().chain(right_cell).collect::<Vec<_>>())
             .gap(Space::Sm)
             .build()
-            .with_style(|s| s.width_percent(100.0));
+            .fill_width();
         let row2 = hstack(bottom_cell.into_iter().chain(left_cell).collect::<Vec<_>>())
             .gap(Space::Sm)
             .build()
-            .with_style(|s| s.width_percent(100.0));
+            .fill_width();
 
         vstack(vec![header, row1, row2]).gap(Space::Xs).build()
     } else {
@@ -525,7 +487,7 @@ pub(super) fn edges_editor(
                 }
             })
             .build()
-            .with_style(|s| s.width_percent(100.0));
+            .fill_width();
 
         vstack(vec![header, tok_picker, ni]).gap(Space::Xs).build()
     }
@@ -540,9 +502,6 @@ pub(super) fn color_editor(
     tokens: &ResolvedTokens,
     updater: fn(&mut NodeStyle, Option<ColorValue>),
 ) -> View {
-    let small = ctx.theme.text_style(TextTier::Caption);
-    let tc = ctx.theme.colors();
-
     let color = value
         .as_ref()
         .and_then(|c| c.resolve(tokens))
@@ -551,10 +510,7 @@ pub(super) fn color_editor(
     let key = format!("__style_{label_text}__");
     let swatch_state = ctx.swatch_state(&key, color);
 
-    let lbl = label(label_text)
-        .typography(small)
-        .color(tc.text_secondary)
-        .build();
+    let lbl = label(label_text).caption().build();
 
     let picker = widgets::color_swatch(&swatch_state)
         .label(label_text)
@@ -576,11 +532,8 @@ pub(super) fn color_editor(
         .map(|cv| cv.0.as_str());
     let value_label: View = match value {
         Some(cv) if cv.is_token() => token_pill(&cv.0, ctx.theme),
-        Some(cv) => label(&cv.0).typography(small).color(tc.text).build(),
-        None => label("Default")
-            .typography(small)
-            .color(tc.text_secondary)
-            .build(),
+        Some(cv) => label(&cv.0).tier(TextTier::Caption).build(),
+        None => label("Default").caption().build(),
     };
 
     let mut row_children = vec![picker, value_label, spacer().into()];
@@ -645,7 +598,6 @@ pub(super) fn inline_contrast_badge(
     offer_fix: bool,
 ) -> View {
     let tc = ctx.theme.colors();
-    let small = ctx.theme.text_style(TextTier::Caption);
 
     let (glyph, grade_text, tone) = if info.passes_aa {
         let tier = if info.ratio >= 7.0 { "AAA" } else { "AA" };
@@ -668,7 +620,7 @@ pub(super) fn inline_contrast_badge(
                     .corner_radius(Radius::Sm)
                     .flex_shrink(0.0),
             )
-            .child(label(&primary_text).typography(small).color(tone).build()),
+            .child(label(&primary_text).caption().color(tone).build()),
     ];
 
     if let Some((other_pole, other_ratio)) = info.other_pole_fail {
@@ -683,7 +635,7 @@ pub(super) fn inline_contrast_badge(
         };
         row_items.push(
             label(format!("{pole_name} {other_ratio:.1}:1"))
-                .typography(small)
+                .caption()
                 .color(other_tone)
                 .truncate()
                 .build()
@@ -717,11 +669,7 @@ pub(super) fn inline_contrast_badge(
         );
     }
 
-    hstack(row_items)
-        .gap(Space::Xs)
-        .align(AlignItems::Center)
-        .build()
-        .with_style(|s| s.width_percent(100.0))
+    hstack(row_items).gap(Space::Xs).build().fill_width()
 }
 
 /// Border editor — uniform (`All`) or per-edge (`Top`, `Right`, `Bottom`, `Left`)
@@ -732,9 +680,6 @@ pub(super) fn border_editor(
     default_border_color: Color,
     tokens: &ResolvedTokens,
 ) -> View {
-    let small = ctx.theme.text_style(TextTier::Caption);
-    let tc = ctx.theme.colors();
-
     let is_per_edge = matches!(style.border_width, Some(Edges::Individual { .. }))
         || matches!(style.border_color, Some(BorderColors::Individual { .. }));
 
@@ -779,14 +724,8 @@ pub(super) fn border_editor(
     .theme(ctx.theme)
     .build();
 
-    let mut header_children: Vec<View> = vec![
-        label("Border")
-            .typography(small)
-            .color(tc.text_secondary)
-            .build(),
-        spacer().into(),
-        mode_bar,
-    ];
+    let mut header_children: Vec<View> =
+        vec![label("Border").caption().build(), spacer().into(), mode_bar];
 
     if style.border_width.is_some() || style.border_color.is_some() {
         let handle = ctx.handle();
@@ -806,11 +745,7 @@ pub(super) fn border_editor(
         );
     }
 
-    let header = hstack(header_children)
-        .gap(Space::Xs)
-        .align(LuminaAlignItems::Center)
-        .build()
-        .with_style(|s| s.width_percent(100.0));
+    let header = hstack(header_children).gap(Space::Xs).build().fill_width();
 
     let mut rows = vec![header];
 
@@ -849,7 +784,7 @@ pub(super) fn border_editor(
                     }
                 })
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+                .flex_fill();
 
             let edge_color = style
                 .border_color
@@ -888,17 +823,15 @@ pub(super) fn border_editor(
                 .build();
 
             let edge_lbl = label(edge_label)
-                .typography(small)
-                .color(tc.text_secondary)
+                .caption()
                 .build()
                 .with_style(|s| s.width(46.0).flex_shrink(0.0));
 
             rows.push(
                 hstack(vec![edge_lbl, ni, sw])
                     .gap(Space::Xs)
-                    .align(LuminaAlignItems::Center)
                     .build()
-                    .with_style(|s| s.width_percent(100.0)),
+                    .fill_width(),
             );
         }
     } else {
@@ -943,20 +876,14 @@ pub(super) fn style_select_editor(
     options: Vec<SelectOption>,
     current: usize,
 ) -> View {
-    let small = ctx.theme.text_style(TextTier::Caption);
-    let tc = ctx.theme.colors();
-
     let sel_state = ctx.select_state(&format!("__style_{label_text}__"), current);
 
-    let lbl = label(label_text)
-        .typography(small)
-        .color(tc.text_secondary)
-        .build();
+    let lbl = label(label_text).caption().build();
 
     let sel = select_items_with_state(&options, &sel_state)
         .theme(ctx.theme)
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
 
     vstack(vec![lbl, sel]).gap(Space::Xs).build()
 }
@@ -1045,10 +972,7 @@ pub(super) fn collapsible_style_section(
     let tc = theme.colors();
     let small = theme.text_style(TextTier::Caption);
 
-    let body_view = vstack(build_body())
-        .gap(Space::Sm)
-        .build()
-        .with_style(|s| s.width_percent(100.0));
+    let body_view = vstack(build_body()).gap(Space::Sm).build().fill_width();
 
     let sig = expanded_signal.clone();
     let mut group = disclosure_group_controlled(
@@ -1134,9 +1058,6 @@ pub(super) fn material_picker_row(
     current: Option<&MaterialRef>,
     on_edit_material: Option<&EditMaterialCallback>,
 ) -> View {
-    let tc = ctx.theme.colors();
-    let caption = ctx.theme.text_style(TextTier::Caption);
-
     let mut options: Vec<SelectOption> = Vec::new();
     let mut selected_idx = 0_usize;
 
@@ -1193,15 +1114,9 @@ pub(super) fn material_picker_row(
 
     let picker = select_items_with_state(&options, &sel_state)
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
 
-    let mut children = vec![
-        label("Material")
-            .typography(caption)
-            .color(tc.text_secondary)
-            .build(),
-        picker,
-    ];
+    let mut children = vec![label("Material").caption().build(), picker];
 
     if let Some(mat_ref) = current {
         let mut actions: Vec<View> = Vec::new();
@@ -1277,19 +1192,11 @@ pub(super) fn material_picker_row(
         }
 
         if !actions.is_empty() {
-            children.push(
-                hstack(actions)
-                    .gap(Space::Xs)
-                    .align(lumina::AlignItems::Center)
-                    .build(),
-            );
+            children.push(hstack(actions).gap(Space::Xs).build());
         }
     }
 
-    vstack(children)
-        .gap(Space::Xs)
-        .build()
-        .with_style(|s| s.width_percent(100.0))
+    vstack(children).gap(Space::Xs).build().fill_width()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1305,7 +1212,6 @@ pub(super) fn build_style_editors(
     on_edit_material: Option<&EditMaterialCallback>,
 ) -> Vec<View> {
     let theme = ctx.theme;
-    let tc = theme.colors();
     let app_tc = crate::design_lint::project_active_theme_colors(project, active_pole);
     let resolved_tokens = ResolvedTokens::from_project(project, active_pole);
     let contrast_info =
@@ -1382,7 +1288,6 @@ pub(super) fn build_style_editors(
                 ),
             ];
             if matches!(widget, Widget::VStack { .. } | Widget::HStack { .. }) {
-                let small = theme.text_style(TextTier::Caption);
                 let spacing_entries: Vec<(String, String)> = resolved_tokens
                     .spacing_names()
                     .into_iter()
@@ -1391,13 +1296,7 @@ pub(super) fn build_style_editors(
                         (name.clone(), format!("{name} ({px:.0} px)"))
                     })
                     .collect();
-                let mut gap_hdr = vec![
-                    label("Gap Token")
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build(),
-                    spacer().into(),
-                ];
+                let mut gap_hdr = vec![label("Gap Token").caption().build(), spacer().into()];
                 if let Some(ref tok) = style.tokens.gap {
                     gap_hdr.push(token_pill(tok, theme));
                 }
@@ -1410,11 +1309,7 @@ pub(super) fn build_style_editors(
                     });
                 rows.push(
                     vstack(vec![
-                        hstack(gap_hdr)
-                            .gap(Space::Xs)
-                            .align(LuminaAlignItems::Center)
-                            .build()
-                            .with_style(|s| s.width_percent(100.0)),
+                        hstack(gap_hdr).gap(Space::Xs).build().fill_width(),
                         gap_picker,
                     ])
                     .gap(Space::Xs)
@@ -1679,14 +1574,7 @@ pub(super) fn build_style_editors(
                     .map_or(14.0, |t| resolved_tokens.resolve_typography(t).size);
                 let fs_val = style.font_size.unwrap_or(tier_size);
                 let fs_num = ctx.number_state("__style_font_size__", fs_val);
-                let small = theme.text_style(TextTier::Caption);
-                let mut fs_header = vec![
-                    label("Font Size")
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build(),
-                    spacer().into(),
-                ];
+                let mut fs_header = vec![label("Font Size").caption().build(), spacer().into()];
                 if style.font_size.is_some() {
                     fs_header.push(close_icon_btn("Clear Font Size", theme).on_click_event({
                         let handle = ctx.handle();
@@ -1697,11 +1585,7 @@ pub(super) fn build_style_editors(
                     }));
                 }
                 let font_size = vstack(vec![
-                    hstack(fs_header)
-                        .gap(Space::Xs)
-                        .align(LuminaAlignItems::Center)
-                        .build()
-                        .with_style(|s| s.width_percent(100.0)),
+                    hstack(fs_header).gap(Space::Xs).build().fill_width(),
                     widgets::number_input(&fs_num)
                         .range(FONT_SIZE.min, FONT_SIZE.max)
                         .precision(1)

@@ -14,15 +14,13 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use lumina::{
-    AlignItems, Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View,
-};
+use lumina::{Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{FileDialog, FileDialogConfig};
 use lumina_ui::layout::{hstack, label, vstack};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::theme::ThemeColors;
-use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
+use lumina_ui::theme::{Space, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     self, AlertVariant, ButtonVariant, TextFieldState, alert, dialog_shell, scroll_view,
 };
@@ -192,7 +190,6 @@ fn build_dialog(
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
     let density = theme.density().scale;
-    let small = theme.text_style(TextTier::Caption);
 
     let generation = generate_with_assets(
         project,
@@ -241,8 +238,7 @@ fn build_dialog(
     #[cfg(not(target_arch = "wasm32"))]
     {
         let dir_label = label("Crate directory")
-            .typography(small)
-            .color(tc.text_secondary)
+            .caption()
             .weight(FontWeight::Medium)
             .build();
 
@@ -260,7 +256,7 @@ fn build_dialog(
                 }
             })
             .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+            .flex_fill();
 
         let browse_btn = widgets::button("Browse\u{2026}")
             .variant(ButtonVariant::Secondary)
@@ -287,9 +283,8 @@ fn build_dialog(
 
         let dir_row = hstack(vec![dir_input, browse_btn])
             .gap(Space::Sm)
-            .align(AlignItems::Center)
             .build()
-            .with_style(|s| s.width_percent(100.0));
+            .fill_width();
 
         let dir_footer = if project_dir.is_none() {
             let slug = generation
@@ -307,9 +302,7 @@ fn build_dialog(
         } else {
             label(
                 "Writes Cargo.toml, index.html, .gitignore, and src/. Resolves local lumina and lumina-ui paths automatically.",
-            )
-            .typography(small)
-            .color(tc.text_tertiary)
+            ).caption().tertiary()
             .build()
         };
 
@@ -336,18 +329,16 @@ fn build_dialog(
             // Appearance mode summary + inactive toggle warning (if any)
             let appearance_row = hstack(vec![
                 label("Appearance")
-                    .typography(small)
-                    .color(tc.text_tertiary)
+                    .caption()
+                    .tertiary()
                     .build()
                     .with_style(|s| s.width(74.0).flex_shrink(0.0)),
                 label(project.appearance_summary())
-                    .typography(small)
-                    .color(tc.text)
+                    .tier(TextTier::Caption)
                     .weight(FontWeight::Medium)
                     .build(),
             ])
             .gap(Space::Sm)
-            .align(AlignItems::Center)
             .build()
             .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
             body_items.push(appearance_row);
@@ -368,8 +359,8 @@ fn build_dialog(
 
                 let mut gen_pills = vec![
                     label("Generated")
-                        .typography(small)
-                        .color(tc.text_tertiary)
+                        .caption()
+                        .tertiary()
                         .build()
                         .with_style(|s| s.width(74.0).flex_shrink(0.0)),
                     file_status_pill(
@@ -381,7 +372,6 @@ fn build_dialog(
                         },
                         false,
                         tc,
-                        small,
                     ),
                     file_status_pill(
                         "src/main.rs",
@@ -392,7 +382,6 @@ fn build_dialog(
                         },
                         false,
                         tc,
-                        small,
                     ),
                 ];
                 if let Some((rel, _)) = &generated.theme_file {
@@ -401,7 +390,6 @@ fn build_dialog(
                         if exists(rel) { "Overwrite" } else { "Create" },
                         false,
                         tc,
-                        small,
                     ));
                 }
                 if let Some((rel, _)) = &generated.dark_theme_file {
@@ -410,19 +398,17 @@ fn build_dialog(
                         if exists(rel) { "Overwrite" } else { "Create" },
                         false,
                         tc,
-                        small,
                     ));
                 }
                 let gen_row = hstack(gen_pills)
                     .gap(Space::Sm)
-                    .align(AlignItems::Center)
                     .build()
                     .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
 
                 let mut owned_pills = vec![
                     label("User-owned")
-                        .typography(small)
-                        .color(tc.text_tertiary)
+                        .caption()
+                        .tertiary()
                         .build()
                         .with_style(|s| s.width(74.0).flex_shrink(0.0)),
                     file_status_pill(
@@ -434,7 +420,6 @@ fn build_dialog(
                         },
                         exists("src/app.rs"),
                         tc,
-                        small,
                     ),
                 ];
                 if generated.slots_rs.is_some() {
@@ -447,7 +432,6 @@ fn build_dialog(
                         },
                         exists("src/slots.rs"),
                         tc,
-                        small,
                     ));
                 }
                 owned_pills.extend([
@@ -460,7 +444,6 @@ fn build_dialog(
                         },
                         exists("Cargo.toml"),
                         tc,
-                        small,
                     ),
                     file_status_pill(
                         "index.html",
@@ -471,7 +454,6 @@ fn build_dialog(
                         },
                         exists("index.html"),
                         tc,
-                        small,
                     ),
                     file_status_pill(
                         ".gitignore",
@@ -482,12 +464,10 @@ fn build_dialog(
                         },
                         exists(".gitignore"),
                         tc,
-                        small,
                     ),
                 ]);
                 let owned_row = hstack(owned_pills)
                     .gap(Space::Sm)
-                    .align(AlignItems::Center)
                     .build()
                     .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
 
@@ -516,7 +496,6 @@ fn build_dialog(
                         state.last_saved_project_file.get().as_deref(),
                         state.last_lint_summary.get().as_ref(),
                         tc,
-                        small,
                     ));
                 } else if has_dir && let Some(prev) = read_manifest(&target_dir) {
                     let changes = diff(&prev, &generated.manifest);
@@ -525,14 +504,13 @@ fn build_dialog(
                             "Changes since last export",
                             &changes,
                             tc,
-                            small,
                         ));
                     }
                 }
             }
 
             // Code preview tabs + scrollable source box
-            body_items.push(build_code_preview(state, generated, &*theme, small));
+            body_items.push(build_code_preview(state, generated, &*theme));
         }
     }
 
@@ -550,7 +528,7 @@ fn build_dialog(
     } else {
         "User-owned files are preserved automatically on re-export."
     })
-    .typography(small)
+    .caption()
     .color(if has_lint_errors {
         tc.error
     } else {
@@ -653,16 +631,9 @@ fn build_dialog(
 // =============================================================================
 
 #[cfg(not(target_arch = "wasm32"))]
-fn file_status_pill(
-    filename: &str,
-    status: &str,
-    preserved: bool,
-    tc: &ThemeColors,
-    small: lumina_ui::theme::TextMetrics,
-) -> View {
+fn file_status_pill(filename: &str, status: &str, preserved: bool, tc: &ThemeColors) -> View {
     let name_view = label(filename)
-        .typography(small)
-        .color(tc.text)
+        .tier(TextTier::Caption)
         .weight(FontWeight::SemiBold)
         .build();
     let badge_color = if preserved {
@@ -670,10 +641,9 @@ fn file_status_pill(
     } else {
         tc.text_secondary
     };
-    let status_view = label(status).typography(small).color(badge_color).build();
+    let status_view = label(status).caption().color(badge_color).build();
     hstack(vec![name_view, status_view])
         .gap(Space::Xs)
-        .align(AlignItems::Center)
         .build()
         .with_style(move |s| {
             s.padding_vh(Space::Px(4.0), Space::Px(8.0))
@@ -797,7 +767,6 @@ fn build_report_banner(
     saved_project_file: Option<&std::path::Path>,
     lint_summary: Option<&crate::design_lint::ExportLintSummary>,
     tc: &ThemeColors,
-    small: lumina_ui::theme::TextMetrics,
 ) -> View {
     let headline = if report.is_reexport {
         format!(
@@ -826,14 +795,11 @@ fn build_report_banner(
     };
     let mut rows = vec![
         label(&headline)
-            .typography(small)
+            .caption()
             .color(tc.success)
             .weight(FontWeight::SemiBold)
             .build(),
-        label(&detail)
-            .typography(small)
-            .color(tc.text_secondary)
-            .build(),
+        label(&detail).caption().build(),
     ];
     if let Some(lumina_path) = saved_project_file {
         let name = lumina_path
@@ -843,17 +809,14 @@ fn build_report_banner(
         rows.push(
             label(format!(
                 "\u{2022} Saved design file {name} in crate folder — reopen this folder or file in Builder anytime."
-            ))
-            .typography(small)
-            .color(tc.text_secondary)
+            )).caption()
             .build(),
         );
     }
     if cargo_serde_added {
         rows.push(
             label("\u{2022} Enabled lumina-ui `serde` feature in Cargo.toml for custom theme.")
-                .typography(small)
-                .color(tc.text_secondary)
+                .caption()
                 .build(),
         );
     }
@@ -877,7 +840,7 @@ fn build_report_banner(
         };
         rows.push(
             label(&lint_line)
-                .typography(small)
+                .caption()
                 .color(if ls.warnings > 0 {
                     tc.warning
                 } else {
@@ -894,7 +857,7 @@ fn build_report_banner(
         };
         rows.push(
             label(format!("\u{2022} {}", change.message()))
-                .typography(small)
+                .caption()
                 .color(color)
                 .truncate()
                 .build()
@@ -904,8 +867,8 @@ fn build_report_banner(
     if report.changes.len() > 2 {
         rows.push(
             label(format!("… and {} more changes", report.changes.len() - 2))
-                .typography(small)
-                .color(tc.text_tertiary)
+                .caption()
+                .tertiary()
                 .build(),
         );
     }
@@ -920,16 +883,10 @@ fn build_report_banner(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn build_changes_box(
-    title: &str,
-    changes: &[ExportChange],
-    tc: &ThemeColors,
-    small: lumina_ui::theme::TextMetrics,
-) -> View {
+fn build_changes_box(title: &str, changes: &[ExportChange], tc: &ThemeColors) -> View {
     let mut rows = vec![
         label(title)
-            .typography(small)
-            .color(tc.text)
+            .tier(TextTier::Caption)
             .weight(FontWeight::SemiBold)
             .build(),
     ];
@@ -945,7 +902,7 @@ fn build_changes_box(
         };
         rows.push(
             label(format!("\u{2022} {}", change.message()))
-                .typography(small)
+                .caption()
                 .color(color)
                 .truncate()
                 .build()
@@ -955,8 +912,8 @@ fn build_changes_box(
     if changes.len() > 2 {
         rows.push(
             label(format!("… and {} more changes", changes.len() - 2))
-                .typography(small)
-                .color(tc.text_tertiary)
+                .caption()
+                .tertiary()
                 .build(),
         );
     }
@@ -974,7 +931,6 @@ fn build_code_preview(
     state: &ExportDialogState,
     generated: &GeneratedProject,
     theme: &dyn lumina_ui::theme::Theme,
-    small: lumina_ui::theme::TextMetrics,
 ) -> View {
     let tc = theme.colors();
     let focus = theme.focus_ring();
@@ -1008,7 +964,7 @@ fn build_code_preview(
             let text_color = if active { tab_fg } else { tc.text_secondary };
             let bg = if active { tab_bg } else { Color::TRANSPARENT };
             label(*name)
-                .typography(small)
+                .caption()
                 .color(text_color)
                 .weight(if active {
                     FontWeight::SemiBold
@@ -1052,10 +1008,10 @@ fn build_code_preview(
     let source = files[active_tab].1;
     let line_count = source.lines().count();
     let lines_lbl = label(format!("{line_count} lines"))
-        .typography(small)
-        .color(tc.text_tertiary)
+        .caption()
+        .tertiary()
         .build()
-        .with_style(|s| s.flex_shrink(0.0));
+        .no_shrink();
 
     let source_for_copy = source.to_string();
     let copy_btn = widgets::button("Copy")
@@ -1069,7 +1025,6 @@ fn build_code_preview(
     let tabs_rows: View = if tab_buttons.len() <= 5 {
         hstack(tab_buttons)
             .gap(Space::Xs)
-            .align(AlignItems::Center)
             .build()
             .with_style(|s| s.flex_grow(1.0).min_width(0.0).overflow(Overflow::Hidden))
     } else {
@@ -1078,14 +1033,8 @@ fn build_code_preview(
         let row1: Vec<View> = iter.by_ref().take(split).collect();
         let row2: Vec<View> = iter.collect();
         vstack(vec![
-            hstack(row1)
-                .gap(Space::Xs)
-                .align(AlignItems::Center)
-                .build(),
-            hstack(row2)
-                .gap(Space::Xs)
-                .align(AlignItems::Center)
-                .build(),
+            hstack(row1).gap(Space::Xs).build(),
+            hstack(row2).gap(Space::Xs).build(),
         ])
         .gap(Space::Xs)
         .build()
@@ -1094,14 +1043,12 @@ fn build_code_preview(
 
     let tab_bar = hstack(vec![tabs_rows, lines_lbl, copy_btn])
         .gap(Space::Xs)
-        .align(AlignItems::Center)
         .build()
         .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
 
     let code_view = label(source)
-        .typography(small)
+        .tier(TextTier::Caption)
         .font_family("monospace")
-        .color(tc.text)
         .build()
         .with_style(|s| s.width_percent(100.0).padding(Space::Px(12.0)));
 

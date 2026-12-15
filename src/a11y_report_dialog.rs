@@ -12,10 +12,11 @@ use std::rc::Rc;
 use lumina::{AlignItems, Color, FontWeight, JustifyContent, Overflow, Rect, Signal, Style, View};
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
-use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
+use lumina_ui::theme::{Space, ThemeContext};
 use lumina_ui::widgets::{
     AlertVariant, ButtonVariant, ControlSize, ScrollController, ToastHost, alert, button,
     dialog_shell, interactive_surface, scroll_view, segmented_control_controlled,
+    with_control_size,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -113,11 +114,19 @@ fn build_dialog_content(
     toasts: &ToastHost,
     on_reveal: Option<&RevealAuditWidget>,
 ) -> View {
+    with_control_size(ControlSize::Small, || {
+        build_dialog_content_inner(state, report, toasts, on_reveal)
+    })
+}
+
+fn build_dialog_content_inner(
+    state: &A11yReportDialogState,
+    report: &AccessibilityAuditReport,
+    toasts: &ToastHost,
+    on_reveal: Option<&RevealAuditWidget>,
+) -> View {
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
-    let subheading = theme.text_style(TextTier::Subheading);
-    let body = theme.text_style(TextTier::Body);
-    let caption = theme.text_style(TextTier::Caption);
 
     let level = state.wcag_level.get();
     let status_filter = state.status_filter.get();
@@ -140,14 +149,10 @@ fn build_dialog_content(
         )
         .key("a11y-report-wcag-level")
         .label("WCAG conformance level")
-        .size(ControlSize::Small)
-        .theme(&*theme)
         .build(),
         button("\u{00D7}")
             .key("a11y-report-close-x")
             .variant(ButtonVariant::Ghost)
-            .size(ControlSize::Small)
-            .theme(&*theme)
             .on_click(move || close_top.set(false))
             .build()
             .label("Close accessibility report"),
@@ -178,12 +183,9 @@ fn build_dialog_content(
                     .corner_radius(Radius::Sm),
             )
             .children(vec![
-                label(title)
-                    .typography(caption)
-                    .color(tc.text_secondary)
-                    .build(),
+                label(title).caption().build(),
                 label(value)
-                    .typography(subheading)
+                    .subheading()
                     .color(tone)
                     .weight(FontWeight::Bold)
                     .build(),
@@ -219,7 +221,7 @@ fn build_dialog_content(
         |key: String, text: String, active: bool, tone: Color, on_click: Box<dyn Fn()>| -> View {
             interactive_surface(
                 label(&text)
-                    .typography(caption)
+                    .caption()
                     .color(if active { tone } else { tc.text_secondary })
                     .weight(if active {
                         FontWeight::SemiBold
@@ -349,8 +351,7 @@ fn build_dialog_content(
     if !report.global_findings.is_empty() && status_filter != Some(AuditStatus::Pass) {
         let mut gf_cards = vec![
             label("Project, Theme & Screen Findings")
-                .typography(caption)
-                .color(tc.text_secondary)
+                .caption()
                 .weight(FontWeight::SemiBold)
                 .build(),
         ];
@@ -373,12 +374,7 @@ fn build_dialog_content(
                 .build(),
             );
         }
-        rows.push(
-            vstack(gf_cards)
-                .gap(Space::Xs)
-                .build()
-                .with_style(|s| s.width_percent(100.0)),
-        );
+        rows.push(vstack(gf_cards).gap(Space::Xs).build().fill_width());
     }
 
     let filtered_widgets: Vec<&WidgetAuditEntry> = report
@@ -399,8 +395,8 @@ fn build_dialog_content(
                 )
                 .child(
                     label("No widgets match the active filter.")
-                        .typography(body)
-                        .color(tc.text_secondary)
+                        .body()
+                        .secondary()
                         .build(),
                 ),
         );
@@ -459,8 +455,6 @@ fn build_dialog_content(
             button("Export HTML\u{2026}")
                 .key("a11y-report-export-html")
                 .variant(ButtonVariant::Secondary)
-                .size(ControlSize::Small)
-                .theme(&*theme)
                 .on_click(move || {
                     let default_name = format!(
                         "{}-a11y-report.html",
@@ -491,8 +485,6 @@ fn build_dialog_content(
             button("Export PDF\u{2026}")
                 .key("a11y-report-export-pdf")
                 .variant(ButtonVariant::Secondary)
-                .size(ControlSize::Small)
-                .theme(&*theme)
                 .on_click(move || {
                     let default_name = format!(
                         "{}-a11y-report.pdf",
@@ -527,8 +519,6 @@ fn build_dialog_content(
             button("Copy HTML")
                 .key("a11y-report-copy-html")
                 .variant(ButtonVariant::Secondary)
-                .size(ControlSize::Small)
-                .theme(&*theme)
                 .on_click(move || {
                     let html = render_html_report(&report_html);
                     copy_report_text(&html, &toasts_html, "HTML audit report");
@@ -541,8 +531,6 @@ fn build_dialog_content(
         button("Copy JSON")
             .key("a11y-report-copy-json")
             .variant(ButtonVariant::Ghost)
-            .size(ControlSize::Small)
-            .theme(&*theme)
             .on_click(move || match render_json_report(&report_json) {
                 Ok(json) => {
                     copy_report_text(&json, &toasts_json, "JSON audit report");
@@ -599,8 +587,6 @@ fn build_widget_audit_row(
     theme: &dyn lumina_ui::theme::Theme,
 ) -> View {
     let tc = theme.colors();
-    let body = theme.text_style(TextTier::Body);
-    let caption = theme.text_style(TextTier::Caption);
 
     let tone = match w.status {
         AuditStatus::Fail => tc.error,
@@ -628,7 +614,7 @@ fn build_widget_audit_row(
             )
             .child(
                 label(w.status.label().to_uppercase())
-                    .typography(caption)
+                    .caption()
                     .color(tone)
                     .weight(FontWeight::Bold)
                     .build(),
@@ -637,8 +623,7 @@ fn build_widget_audit_row(
             "{} \u{203A} {} ({})",
             w.screen_name, w.node_name, w.widget_type
         ))
-        .typography(body)
-        .color(tc.text)
+        .body()
         .weight(FontWeight::SemiBold)
         .truncate()
         .build()
@@ -656,8 +641,7 @@ fn build_widget_audit_row(
             )
             .child(
                 label(format!("{} \u{00B7} {}", w.semantic_role, focus_chip))
-                    .typography(caption)
-                    .color(tc.text_secondary)
+                    .caption()
                     .build(),
             ),
         spacer().into(),
@@ -670,7 +654,7 @@ fn build_widget_audit_row(
         top_row_items.push(
             interactive_surface(
                 label("Show me")
-                    .typography(caption)
+                    .caption()
                     .color(crate::theme::accent_ink(tc.primary, tc.surface))
                     .weight(FontWeight::Medium)
                     .build()
@@ -690,14 +674,9 @@ fn build_widget_audit_row(
     }
 
     let mut card_children = vec![
-        hstack(top_row_items)
-            .gap(Space::Sm)
-            .align(AlignItems::Center)
-            .build()
-            .with_style(|s| s.width_percent(100.0)),
+        hstack(top_row_items).gap(Space::Sm).build().fill_width(),
         label(format!("Screen reader: \"{}\"", w.announcement))
-            .typography(caption)
-            .color(tc.text_secondary)
+            .caption()
             .build(),
     ];
 
@@ -716,9 +695,7 @@ fn build_widget_audit_row(
                 c.deuteranopia_ratio,
                 c.protanopia_ratio,
                 c.tritanopia_ratio
-            ))
-            .typography(caption)
-            .color(tc.text_secondary)
+            )).caption()
             .build(),
         );
     }

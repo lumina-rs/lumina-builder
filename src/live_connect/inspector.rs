@@ -17,9 +17,7 @@ use lumina_devtools::{
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::overlay::{Alignment as OverlayAlignment, Tooltip};
-use lumina_ui::theme::{
-    Space, StyledText, TextMetrics, TextTier, Theme, ThemeColors, ThemeContext,
-};
+use lumina_ui::theme::{Space, TextTier, Theme, ThemeColors, ThemeContext};
 use lumina_ui::widgets::{
     self, ButtonVariant, ColorSwatchState, ControlSize, NumberInputState, ScrollAxis, SelectOption,
     SelectState, TextFieldState, panel, scroll_view, select_items_with_state, select_option,
@@ -128,8 +126,6 @@ impl LiveEditorCache {
 pub(super) fn build_live_inspector_pane(state: &LiveConnectState) -> View {
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
-    let caption = theme.text_style(TextTier::Caption);
-    let body = theme.text_style(TextTier::Body);
 
     let snapshot = state.snapshot.get();
     let selected_id = state.selected_id.get();
@@ -147,8 +143,7 @@ pub(super) fn build_live_inspector_pane(state: &LiveConnectState) -> View {
     // ── Sticky Header ───────────────────────────────────────────────────
     let mut header_items = vec![
         label("Live Inspector")
-            .typography(caption)
-            .color(tc.text)
+            .tier(TextTier::Caption)
             .weight(FontWeight::SemiBold)
             .truncate()
             .build()
@@ -158,7 +153,7 @@ pub(super) fn build_live_inspector_pane(state: &LiveConnectState) -> View {
     if total_overrides > 0 {
         header_items.push(
             label(format!("{total_overrides}"))
-                .typography(caption)
+                .caption()
                 .color(tc.primary)
                 .weight(FontWeight::SemiBold)
                 .build()
@@ -194,17 +189,13 @@ pub(super) fn build_live_inspector_pane(state: &LiveConnectState) -> View {
         );
     }
 
-    let header = hstack(header_items)
-        .gap(Space::Xs)
-        .align(AlignItems::Center)
-        .build()
-        .with_style(|s| {
-            s.width_percent(100.0)
-                .padding_vh(Space::Sm, Space::Md)
-                .flex_shrink(0.0)
-        });
+    let header = hstack(header_items).gap(Space::Xs).build().with_style(|s| {
+        s.width_percent(100.0)
+            .padding_vh(Space::Sm, Space::Md)
+            .flex_shrink(0.0)
+    });
 
-    let sep = divider().build().with_style(|s| s.flex_shrink(0.0));
+    let sep = divider().build().no_shrink();
 
     let body_content = match selected_node {
         None => View::new()
@@ -219,11 +210,9 @@ pub(super) fn build_live_inspector_pane(state: &LiveConnectState) -> View {
             .child(
                 label(
                     "Select a widget in the Live Tree, click a box in the layout map, or press F12 in the running app.",
-                )
-                .typography(body)
-                .color(tc.text_secondary)
+                ).body().secondary()
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
             ),
         Some((root, node)) => {
             let cache_key = state.selected_cache_key(node.id);
@@ -235,34 +224,29 @@ pub(super) fn build_live_inspector_pane(state: &LiveConnectState) -> View {
                 node,
                 matching_style,
                 tc,
-                caption,
-                body,
             ));
 
             if let Some(style) = matching_style {
-                sections.push(build_box_model_section(state, node, tc, caption));
-                sections.push(build_spacing_section(state, style, &*theme, caption));
-                sections.push(build_layout_section(state, style, &*theme, caption));
-                sections.push(build_appearance_section(state, style, &*theme, caption));
+                sections.push(build_box_model_section(state, node, tc));
+                sections.push(build_spacing_section(state, style, &*theme));
+                sections.push(build_layout_section(state, style, &*theme));
+                sections.push(build_appearance_section(state, style, &*theme));
                 if style.text.is_some() {
-                    sections.push(build_leaf_text_section(state, style, &*theme, caption));
+                    sections.push(build_leaf_text_section(state, style, &*theme));
                 }
             } else {
-                sections.push(build_box_model_section(state, node, tc, caption));
+                sections.push(build_box_model_section(state, node, tc));
                 sections.push(inspector_card(
                     "Live Styles",
                     vec![
-                        label("Loading editable styles from target app\u{2026}")
-                            .typography(caption)
-                            .color(tc.text_tertiary)
+                        label("Loading editable styles from target app\u{2026}").caption().tertiary()
                             .build(),
                     ],
                     tc,
-                    caption,
                 ));
             }
 
-            sections.push(build_a11y_section(state, node, tc, caption));
+            sections.push(build_a11y_section(state, node, tc));
 
             let list = vstack(sections)
                 .gap(Space::Md)
@@ -291,8 +275,8 @@ pub(super) fn build_live_inspector_pane(state: &LiveConnectState) -> View {
     if let Some(style) = matching_style
         && !style.overridden_fields.is_empty()
     {
-        pane_children.push(divider().build().with_style(|s| s.flex_shrink(0.0)));
-        pane_children.push(build_override_action_bar(state, style, tc, caption));
+        pane_children.push(divider().build().no_shrink());
+        pane_children.push(build_override_action_bar(state, style, tc));
     }
 
     panel()
@@ -320,11 +304,9 @@ fn build_identity_section(
     node: &WidgetSnapshot,
     style: Option<&LiveStyleSnapshot>,
     tc: &ThemeColors,
-    caption: TextMetrics,
-    body: TextMetrics,
 ) -> View {
     let type_badge = label(&node.type_name)
-        .typography(caption)
+        .caption()
         .color(tc.primary)
         .weight(FontWeight::SemiBold)
         .build()
@@ -335,33 +317,28 @@ fn build_identity_section(
                 .flex_shrink(0.0)
         });
     let id_badge = label(format!("#{}", node.id))
-        .typography(caption)
-        .color(tc.text_tertiary)
+        .caption()
+        .tertiary()
         .build()
-        .with_style(|s| s.flex_shrink(0.0));
+        .no_shrink();
 
     let mut title_items = vec![type_badge, id_badge, spacer().into()];
     if let Some(st) = style {
-        title_items.push(key_stability_badge(st.key_stability, tc, caption));
+        title_items.push(key_stability_badge(st.key_stability, tc));
     }
 
-    let title_row = hstack(title_items)
-        .gap(Space::Xs)
-        .align(AlignItems::Center)
-        .build()
-        .with_style(|s| s.width_percent(100.0));
+    let title_row = hstack(title_items).gap(Space::Xs).build().fill_width();
 
     let mut id_rows = vec![title_row];
     let heading = node_short_name(node);
     if heading != node.type_name {
         id_rows.push(
             label(&heading)
-                .typography(body)
-                .color(tc.text)
+                .body()
                 .weight(FontWeight::SemiBold)
                 .truncate()
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
         );
     }
     let crumb = breadcrumb_for_id(root, node.id);
@@ -374,25 +351,18 @@ fn build_identity_section(
         } else {
             crumb.join(" \u{203A} ")
         };
-        id_rows.push(
-            label(compact)
-                .typography(caption)
-                .color(tc.text_tertiary)
-                .build()
-                .with_style(|s| s.width_percent(100.0)),
-        );
+        id_rows.push(label(compact).caption().tertiary().build().fill_width());
     }
     id_rows.push(prop_row(
         "Children",
         &node.children.len().to_string(),
         tc.text_secondary,
         tc.text,
-        caption,
     ));
-    inspector_card("Identity", id_rows, tc, caption)
+    inspector_card("Identity", id_rows, tc)
 }
 
-fn key_stability_badge(stability: KeyStability, tc: &ThemeColors, caption: TextMetrics) -> View {
+fn key_stability_badge(stability: KeyStability, tc: &ThemeColors) -> View {
     let (text, color, tip) = match stability {
         KeyStability::Explicit => (
             "keyed",
@@ -406,7 +376,7 @@ fn key_stability_badge(stability: KeyStability, tc: &ThemeColors, caption: TextM
         ),
     };
     let pill = label(text)
-        .typography(caption)
+        .caption()
         .color(color)
         .weight(FontWeight::SemiBold)
         .build()
@@ -427,7 +397,6 @@ fn build_override_action_bar(
     state: &LiveConnectState,
     style: &LiveStyleSnapshot,
     tc: &ThemeColors,
-    caption: TextMetrics,
 ) -> View {
     let count = style.overridden_fields.len();
     let dot = View::new().style(
@@ -443,24 +412,22 @@ fn build_override_action_bar(
     } else {
         format!("{count} overrides")
     })
-    .typography(caption)
-    .color(tc.text)
+    .tier(TextTier::Caption)
     .weight(FontWeight::SemiBold)
     .build()
-    .with_style(|s| s.flex_shrink(0.0));
+    .no_shrink();
 
     let summary_row = hstack([dot, summary, spacer().into()])
         .gap(Space::Xs)
-        .align(AlignItems::Center)
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
 
     let copy_btn = widgets::button("Copy Rust")
         .variant(ButtonVariant::Secondary)
         .size(ControlSize::Small)
         .build()
         .key("live-copy-rust-btn")
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+        .flex_fill()
         .on_click({
             let state = state.clone();
             move || state.copy_rust_snippet()
@@ -471,7 +438,7 @@ fn build_override_action_bar(
         .size(ControlSize::Small)
         .build()
         .key("live-reset-node-btn")
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+        .flex_fill()
         .on_click({
             let state = state.clone();
             move || state.reset_selected_node()
@@ -479,9 +446,8 @@ fn build_override_action_bar(
 
     let actions_row = hstack([copy_btn, reset_btn])
         .gap(Space::Xs)
-        .align(AlignItems::Center)
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
 
     vstack([summary_row, actions_row])
         .gap(Space::Xs)
@@ -503,7 +469,6 @@ fn build_box_model_section(
     state: &LiveConnectState,
     node: &WidgetSnapshot,
     tc: &ThemeColors,
-    caption: TextMetrics,
 ) -> View {
     let open = state
         .editor_cache
@@ -515,24 +480,21 @@ fn build_box_model_section(
         open,
         0,
         vec![
-            build_mini_box_model(node, tc, caption),
+            build_mini_box_model(node, tc),
             prop_row(
                 "Position",
                 &format!("{bx:.1}, {by:.1}"),
                 tc.text_secondary,
                 tc.text,
-                caption,
             ),
             prop_row(
                 "Size",
                 &format!("{bw:.1} \u{00D7} {bh:.1}"),
                 tc.text_secondary,
                 tc.text,
-                caption,
             ),
         ],
         tc,
-        caption,
     )
 }
 
@@ -544,7 +506,6 @@ fn build_spacing_section(
     state: &LiveConnectState,
     style: &LiveStyleSnapshot,
     theme: &dyn Theme,
-    caption: TextMetrics,
 ) -> View {
     let tc = theme.colors();
     let open = state
@@ -570,7 +531,6 @@ fn build_spacing_section(
         0.0,
         4096.0,
         theme,
-        caption,
         LiveProperty::Padding,
     );
     let margin_ed = quad_edges_editor(
@@ -583,7 +543,6 @@ fn build_spacing_section(
         -4096.0,
         4096.0,
         theme,
-        caption,
         LiveProperty::Margin,
     );
     let gap_ed = scalar_number_editor(
@@ -597,7 +556,6 @@ fn build_spacing_section(
         1.0,
         0,
         theme,
-        caption,
         LiveProperty::Gap,
     );
 
@@ -607,7 +565,6 @@ fn build_spacing_section(
         override_count,
         vec![padding_ed, margin_ed, gap_ed],
         tc,
-        caption,
     )
 }
 
@@ -619,7 +576,6 @@ fn build_layout_section(
     state: &LiveConnectState,
     style: &LiveStyleSnapshot,
     theme: &dyn Theme,
-    caption: TextMetrics,
 ) -> View {
     let tc = theme.colors();
     let open = state
@@ -650,7 +606,6 @@ fn build_layout_section(
         LivePropertyField::Width,
         style.width,
         theme,
-        caption,
         LiveProperty::Width,
     );
     let height_ed = dimension_editor(
@@ -660,7 +615,6 @@ fn build_layout_section(
         LivePropertyField::Height,
         style.height,
         theme,
-        caption,
         LiveProperty::Height,
     );
 
@@ -689,7 +643,6 @@ fn build_layout_section(
             ),
         ],
         theme,
-        caption,
     );
 
     let just_idx = match style.justify_content {
@@ -727,7 +680,6 @@ fn build_layout_section(
             ),
         ],
         theme,
-        caption,
     );
 
     let align_idx = match style.align_items {
@@ -749,7 +701,6 @@ fn build_layout_section(
             ("Center", LiveProperty::AlignItems(AlignItems::Center)),
         ],
         theme,
-        caption,
     );
 
     let grow_ed = scalar_number_editor(
@@ -763,10 +714,9 @@ fn build_layout_section(
         0.1,
         2,
         theme,
-        caption,
         LiveProperty::FlexGrow,
     )
-    .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+    .flex_fill();
     let shrink_ed = scalar_number_editor(
         state,
         style,
@@ -778,15 +728,14 @@ fn build_layout_section(
         0.1,
         2,
         theme,
-        caption,
         LiveProperty::FlexShrink,
     )
-    .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+    .flex_fill();
     let flex_factors_row = hstack([grow_ed, shrink_ed])
         .gap(Space::Sm)
         .align(AlignItems::Start)
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
 
     let any_constraints = !matches!(
         (
@@ -827,14 +776,12 @@ fn build_layout_section(
     let constraints_toggle = hstack([
         chevron,
         label("Min / Max Constraints")
-            .typography(caption)
-            .color(tc.text_secondary)
+            .caption()
             .weight(FontWeight::SemiBold)
             .build(),
         spacer().into(),
     ])
     .gap(Space::Xs)
-    .align(AlignItems::Center)
     .build()
     .with_style(|s| {
         s.width_percent(100.0)
@@ -865,7 +812,6 @@ fn build_layout_section(
             LivePropertyField::MinWidth,
             style.min_width,
             theme,
-            caption,
             LiveProperty::MinWidth,
         ));
         rows.push(dimension_editor(
@@ -875,7 +821,6 @@ fn build_layout_section(
             LivePropertyField::MinHeight,
             style.min_height,
             theme,
-            caption,
             LiveProperty::MinHeight,
         ));
         rows.push(dimension_editor(
@@ -885,7 +830,6 @@ fn build_layout_section(
             LivePropertyField::MaxWidth,
             style.max_width,
             theme,
-            caption,
             LiveProperty::MaxWidth,
         ));
         rows.push(dimension_editor(
@@ -895,12 +839,11 @@ fn build_layout_section(
             LivePropertyField::MaxHeight,
             style.max_height,
             theme,
-            caption,
             LiveProperty::MaxHeight,
         ));
     }
 
-    collapsible_card("Layout & Sizing", open, override_count, rows, tc, caption)
+    collapsible_card("Layout & Sizing", open, override_count, rows, tc)
 }
 
 // =============================================================================
@@ -911,7 +854,6 @@ fn build_appearance_section(
     state: &LiveConnectState,
     style: &LiveStyleSnapshot,
     theme: &dyn Theme,
-    caption: TextMetrics,
 ) -> View {
     let tc = theme.colors();
     let open = state
@@ -936,7 +878,6 @@ fn build_appearance_section(
         LivePropertyField::Background,
         style.background,
         theme,
-        caption,
         LiveProperty::Background,
     );
     let border_w_ed = scalar_number_editor(
@@ -950,7 +891,6 @@ fn build_appearance_section(
         1.0,
         1,
         theme,
-        caption,
         LiveProperty::BorderWidth,
     );
     let border_c_ed = color_hex_editor(
@@ -960,7 +900,6 @@ fn build_appearance_section(
         LivePropertyField::BorderColor,
         style.border_color,
         theme,
-        caption,
         LiveProperty::BorderColor,
     );
     let radius_ed = quad_edges_editor(
@@ -973,10 +912,9 @@ fn build_appearance_section(
         0.0,
         1024.0,
         theme,
-        caption,
         LiveProperty::CornerRadius,
     );
-    let opacity_ed = opacity_editor(state, style, theme, caption);
+    let opacity_ed = opacity_editor(state, style, theme);
 
     collapsible_card(
         "Appearance",
@@ -984,7 +922,6 @@ fn build_appearance_section(
         override_count,
         vec![bg_ed, border_w_ed, border_c_ed, radius_ed, opacity_ed],
         tc,
-        caption,
     )
 }
 
@@ -996,7 +933,6 @@ fn build_leaf_text_section(
     state: &LiveConnectState,
     style: &LiveStyleSnapshot,
     theme: &dyn Theme,
-    caption: TextMetrics,
 ) -> View {
     let tc = theme.colors();
     let open = state
@@ -1028,7 +964,6 @@ fn build_leaf_text_section(
             is_overridden,
             None,
             theme,
-            caption,
         );
         let input = text_input(&text_state)
             .size(ControlSize::Small)
@@ -1039,13 +974,8 @@ fn build_leaf_text_section(
                 move |val| state.set_live_property(id, LiveProperty::Text(val.to_string()))
             })
             .build()
-            .with_style(|s| s.width_percent(100.0));
-        rows.push(
-            vstack([header, input])
-                .gap(Space::Xs)
-                .build()
-                .with_style(|s| s.width_percent(100.0)),
-        );
+            .fill_width();
+        rows.push(vstack([header, input]).gap(Space::Xs).build().fill_width());
     }
 
     if let Some(font_size) = style.font_size {
@@ -1060,7 +990,6 @@ fn build_leaf_text_section(
             1.0,
             1,
             theme,
-            caption,
             LiveProperty::FontSize,
         ));
     }
@@ -1073,39 +1002,33 @@ fn build_leaf_text_section(
         LivePropertyField::TextColor,
         text_color,
         theme,
-        caption,
         LiveProperty::TextColor,
     ));
 
-    collapsible_card("Leaf Text", open, override_count, rows, tc, caption)
+    collapsible_card("Leaf Text", open, override_count, rows, tc)
 }
 
 // =============================================================================
 // Content & Accessibility Section (Read-only Metadata)
 // =============================================================================
 
-fn build_a11y_section(
-    state: &LiveConnectState,
-    node: &WidgetSnapshot,
-    tc: &ThemeColors,
-    caption: TextMetrics,
-) -> View {
+fn build_a11y_section(state: &LiveConnectState, node: &WidgetSnapshot, tc: &ThemeColors) -> View {
     let open = state
         .editor_cache
         .borrow_mut()
         .persistent_bool("__sec_a11y__", true);
     let mut a11y_rows = Vec::new();
     if let Some(ref role) = node.role {
-        a11y_rows.push(prop_row("Role", role, tc.text_secondary, tc.text, caption));
+        a11y_rows.push(prop_row("Role", role, tc.text_secondary, tc.text));
     }
     if let Some(ref lbl) = node.label {
-        a11y_rows.push(prop_row("Label", lbl, tc.text_secondary, tc.text, caption));
+        a11y_rows.push(prop_row("Label", lbl, tc.text_secondary, tc.text));
     }
     if let Some(ref txt) = node.text {
-        a11y_rows.push(prop_row("Text", txt, tc.text_secondary, tc.text, caption));
+        a11y_rows.push(prop_row("Text", txt, tc.text_secondary, tc.text));
     }
     if let Some(ref val) = node.value {
-        a11y_rows.push(prop_row("Value", val, tc.text_secondary, tc.text, caption));
+        a11y_rows.push(prop_row("Value", val, tc.text_secondary, tc.text));
     }
 
     let mut flags = Vec::new();
@@ -1132,7 +1055,7 @@ fn build_a11y_section(
             .into_iter()
             .map(|(name, color)| {
                 label(name)
-                    .typography(caption)
+                    .caption()
                     .color(color)
                     .weight(FontWeight::SemiBold)
                     .build()
@@ -1144,25 +1067,19 @@ fn build_a11y_section(
                     })
             })
             .collect();
-        a11y_rows.push(
-            hstack(pills)
-                .gap(Space::Xs)
-                .align(AlignItems::Center)
-                .build()
-                .with_style(|s| s.width_percent(100.0)),
-        );
+        a11y_rows.push(hstack(pills).gap(Space::Xs).build().fill_width());
     }
 
     if a11y_rows.is_empty() {
         a11y_rows.push(
             label("No accessibility or text metadata reported.")
-                .typography(caption)
-                .color(tc.text_tertiary)
+                .caption()
+                .tertiary()
                 .build(),
         );
     }
 
-    collapsible_card("Content & Accessibility", open, 0, a11y_rows, tc, caption)
+    collapsible_card("Content & Accessibility", open, 0, a11y_rows, tc)
 }
 
 // =============================================================================
@@ -1178,7 +1095,6 @@ fn field_header(
     is_overridden: bool,
     extra: Option<View>,
     theme: &dyn Theme,
-    caption: TextMetrics,
 ) -> View {
     let tc = theme.colors();
     let mut items = Vec::new();
@@ -1196,7 +1112,7 @@ fn field_header(
     }
     items.push(
         label(label_text)
-            .typography(caption)
+            .caption()
             .color(if is_overridden {
                 tc.text
             } else {
@@ -1232,11 +1148,7 @@ fn field_header(
             }),
         );
     }
-    hstack(items)
-        .gap(Space::Xs)
-        .align(AlignItems::Center)
-        .build()
-        .with_style(|s| s.width_percent(100.0))
+    hstack(items).gap(Space::Xs).build().fill_width()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1251,7 +1163,6 @@ fn scalar_number_editor(
     step: f32,
     precision: usize,
     theme: &dyn Theme,
-    caption: TextMetrics,
     build_prop: fn(f32) -> LiveProperty,
 ) -> View {
     let is_overridden = style.overridden_fields.contains(&field);
@@ -1267,7 +1178,6 @@ fn scalar_number_editor(
         is_overridden,
         None,
         theme,
-        caption,
     );
     let input = widgets::number_input(&num_state)
         .size(ControlSize::Small)
@@ -1280,12 +1190,9 @@ fn scalar_number_editor(
             move |v: f32| state.set_live_property(id, build_prop(v.clamp(min, max)))
         })
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
 
-    vstack([header, input])
-        .gap(Space::Xs)
-        .build()
-        .with_style(|s| s.width_percent(100.0))
+    vstack([header, input]).gap(Space::Xs).build().fill_width()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1299,10 +1206,8 @@ fn quad_edges_editor(
     min: f32,
     max: f32,
     theme: &dyn Theme,
-    caption: TextMetrics,
     build_prop: fn([f32; 4]) -> LiveProperty,
 ) -> View {
-    let tc = theme.colors();
     let is_overridden = style.overridden_fields.contains(&field);
     let is_uniform = (values[0] - values[1]).abs() < 1e-3
         && (values[1] - values[2]).abs() < 1e-3
@@ -1338,7 +1243,6 @@ fn quad_edges_editor(
         is_overridden,
         Some(mode_toggle),
         theme,
-        caption,
     );
 
     if is_individual {
@@ -1376,33 +1280,27 @@ fn quad_edges_editor(
                     }
                 })
                 .build()
-                .with_style(|s| s.width_percent(100.0));
+                .fill_width();
             cells.push(
-                vstack([
-                    label(name)
-                        .typography(caption)
-                        .color(tc.text_tertiary)
-                        .build(),
-                    ni,
-                ])
-                .gap(Space::Px(2.0))
-                .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                vstack([label(name).caption().tertiary().build(), ni])
+                    .gap(Space::Px(2.0))
+                    .build()
+                    .flex_fill(),
             );
         }
         let mut it = cells.into_iter();
         let row1 = hstack(it.by_ref().take(2).collect::<Vec<_>>())
             .gap(Space::Sm)
             .build()
-            .with_style(|s| s.width_percent(100.0));
+            .fill_width();
         let row2 = hstack(it.collect::<Vec<_>>())
             .gap(Space::Sm)
             .build()
-            .with_style(|s| s.width_percent(100.0));
+            .fill_width();
         vstack([header, row1, row2])
             .gap(Space::Xs)
             .build()
-            .with_style(|s| s.width_percent(100.0))
+            .fill_width()
     } else {
         let num = state
             .editor_cache
@@ -1422,11 +1320,8 @@ fn quad_edges_editor(
                 }
             })
             .build()
-            .with_style(|s| s.width_percent(100.0));
-        vstack([header, ni])
-            .gap(Space::Xs)
-            .build()
-            .with_style(|s| s.width_percent(100.0))
+            .fill_width();
+        vstack([header, ni]).gap(Space::Xs).build().fill_width()
     }
 }
 
@@ -1438,7 +1333,6 @@ fn dimension_editor(
     field: LivePropertyField,
     value: Dimension,
     theme: &dyn Theme,
-    caption: TextMetrics,
     build_prop: fn(Dimension) -> LiveProperty,
 ) -> View {
     let is_overridden = style.overridden_fields.contains(&field);
@@ -1465,7 +1359,6 @@ fn dimension_editor(
         is_overridden,
         None,
         theme,
-        caption,
     );
 
     let options: Vec<SelectOption> = vec![
@@ -1500,7 +1393,7 @@ fn dimension_editor(
         .size(ControlSize::Small)
         .theme(theme)
         .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+        .flex_fill();
 
     let row = if matches!(mode_idx, 1 | 2) {
         let ni = widgets::number_input(&val_num)
@@ -1525,17 +1418,13 @@ fn dimension_editor(
             .with_style(|s| s.width(76.0).flex_shrink(0.0));
         hstack([mode_select, ni])
             .gap(Space::Sm)
-            .align(AlignItems::Center)
             .build()
-            .with_style(|s| s.width_percent(100.0))
+            .fill_width()
     } else {
-        mode_select.with_style(|s| s.width_percent(100.0))
+        mode_select.fill_width()
     };
 
-    vstack([header, row])
-        .gap(Space::Xs)
-        .build()
-        .with_style(|s| s.width_percent(100.0))
+    vstack([header, row]).gap(Space::Xs).build().fill_width()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1547,7 +1436,6 @@ fn enum_editor(
     selected_idx: usize,
     variants: &[(&str, LiveProperty)],
     theme: &dyn Theme,
-    caption: TextMetrics,
 ) -> View {
     let is_overridden = style.overridden_fields.contains(&field);
     let sel_state = state
@@ -1563,7 +1451,6 @@ fn enum_editor(
         is_overridden,
         None,
         theme,
-        caption,
     );
 
     let options: Vec<SelectOption> = variants
@@ -1580,12 +1467,9 @@ fn enum_editor(
         .size(ControlSize::Small)
         .theme(theme)
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
 
-    vstack([header, sel])
-        .gap(Space::Xs)
-        .build()
-        .with_style(|s| s.width_percent(100.0))
+    vstack([header, sel]).gap(Space::Xs).build().fill_width()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1596,7 +1480,6 @@ fn color_hex_editor(
     field: LivePropertyField,
     srgba: [f32; 4],
     theme: &dyn Theme,
-    caption: TextMetrics,
     build_prop: fn([f32; 4]) -> LiveProperty,
 ) -> View {
     let is_overridden = style.overridden_fields.contains(&field);
@@ -1619,7 +1502,6 @@ fn color_hex_editor(
         is_overridden,
         None,
         theme,
-        caption,
     );
 
     let picker = widgets::color_swatch(&swatch_state)
@@ -1648,26 +1530,17 @@ fn color_hex_editor(
             }
         })
         .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+        .flex_fill();
 
     let row = hstack([picker, hex_input])
         .gap(Space::Sm)
-        .align(AlignItems::Center)
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
 
-    vstack([header, row])
-        .gap(Space::Xs)
-        .build()
-        .with_style(|s| s.width_percent(100.0))
+    vstack([header, row]).gap(Space::Xs).build().fill_width()
 }
 
-fn opacity_editor(
-    state: &LiveConnectState,
-    style: &LiveStyleSnapshot,
-    theme: &dyn Theme,
-    caption: TextMetrics,
-) -> View {
+fn opacity_editor(state: &LiveConnectState, style: &LiveStyleSnapshot, theme: &dyn Theme) -> View {
     let is_overridden = style
         .overridden_fields
         .contains(&LivePropertyField::Opacity);
@@ -1685,7 +1558,6 @@ fn opacity_editor(
         is_overridden,
         None,
         theme,
-        caption,
     );
 
     let slider = widgets::slider(&sig)
@@ -1697,7 +1569,7 @@ fn opacity_editor(
             move |v: f32| state.set_live_property(id, LiveProperty::Opacity(v.clamp(0.0, 1.0)))
         })
         .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+        .flex_fill();
 
     let ni = widgets::number_input(&num)
         .size(ControlSize::Small)
@@ -1712,16 +1584,9 @@ fn opacity_editor(
         .build()
         .with_style(|s| s.width(68.0).flex_shrink(0.0));
 
-    let row = hstack([slider, ni])
-        .gap(Space::Sm)
-        .align(AlignItems::Center)
-        .build()
-        .with_style(|s| s.width_percent(100.0));
+    let row = hstack([slider, ni]).gap(Space::Sm).build().fill_width();
 
-    vstack([header, row])
-        .gap(Space::Xs)
-        .build()
-        .with_style(|s| s.width_percent(100.0))
+    vstack([header, row]).gap(Space::Xs).build().fill_width()
 }
 
 // =============================================================================
@@ -1735,12 +1600,8 @@ fn count_overrides(style: &LiveStyleSnapshot, fields: &[LivePropertyField]) -> u
         .count()
 }
 
-fn inspector_card(title: &str, rows: Vec<View>, tc: &ThemeColors, caption: TextMetrics) -> View {
-    let title_view = label(title)
-        .typography(caption)
-        .color(tc.text_secondary)
-        .weight(FontWeight::SemiBold)
-        .build();
+fn inspector_card(title: &str, rows: Vec<View>, tc: &ThemeColors) -> View {
+    let title_view = label(title).caption().weight(FontWeight::SemiBold).build();
     let mut items = Vec::with_capacity(rows.len() + 1);
     items.push(title_view);
     items.extend(rows);
@@ -1759,7 +1620,6 @@ fn collapsible_card(
     override_count: usize,
     rows: Vec<View>,
     tc: &ThemeColors,
-    caption: TextMetrics,
 ) -> View {
     let is_open = open.get();
     let chevron = widgets::icon(if is_open {
@@ -1773,17 +1633,13 @@ fn collapsible_card(
 
     let mut header_items = vec![
         chevron,
-        label(title)
-            .typography(caption)
-            .color(tc.text_secondary)
-            .weight(FontWeight::SemiBold)
-            .build(),
+        label(title).caption().weight(FontWeight::SemiBold).build(),
         spacer().into(),
     ];
     if override_count > 0 {
         header_items.push(
             label(format!("{override_count}"))
-                .typography(caption)
+                .caption()
                 .color(tc.primary)
                 .weight(FontWeight::SemiBold)
                 .build()
@@ -1798,7 +1654,6 @@ fn collapsible_card(
 
     let header = hstack(header_items)
         .gap(Space::Xs)
-        .align(AlignItems::Center)
         .build()
         .with_style(|s| s.width_percent(100.0).cursor(CursorStyle::Pointer))
         .role(Role::Button)
@@ -1822,32 +1677,25 @@ fn collapsible_card(
     })
 }
 
-fn prop_row(
-    key: &str,
-    value: &str,
-    key_color: Color,
-    value_color: Color,
-    caption: TextMetrics,
-) -> View {
+fn prop_row(key: &str, value: &str, key_color: Color, value_color: Color) -> View {
     let k = label(key)
-        .typography(caption)
+        .caption()
         .color(key_color)
         .build()
         .with_style(|s| s.width(72.0).flex_shrink(0.0));
     let v = label(value)
-        .typography(caption)
+        .caption()
         .color(value_color)
         .truncate()
         .build()
         .with_style(|s| s.min_width(0.0).flex_grow(1.0));
     hstack([k, v])
         .gap(Space::Xs)
-        .align(AlignItems::Center)
         .build()
         .with_style(|s| s.width_percent(100.0).min_width(0.0))
 }
 
-fn build_mini_box_model(node: &WidgetSnapshot, tc: &ThemeColors, caption: TextMetrics) -> View {
+fn build_mini_box_model(node: &WidgetSnapshot, tc: &ThemeColors) -> View {
     let [_, _, bw, bh] = node.bounds;
     let [pt, pr, pb, pl] = node.padding;
     let [mt, mr, mb, ml] = node.margin;
@@ -1864,40 +1712,24 @@ fn build_mini_box_model(node: &WidgetSnapshot, tc: &ThemeColors, caption: TextMe
         )
         .child(
             label(format!("{bw:.0} \u{00D7} {bh:.0}"))
-                .typography(caption)
-                .color(tc.text)
+                .tier(TextTier::Caption)
                 .weight(FontWeight::SemiBold)
                 .build(),
         );
 
     let pad_middle = hstack([
-        label(format!("{pl:.0}"))
-            .typography(caption)
-            .color(tc.text_secondary)
-            .build()
-            .with_style(|s| s.flex_shrink(0.0)),
-        content_box.with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-        label(format!("{pr:.0}"))
-            .typography(caption)
-            .color(tc.text_secondary)
-            .build()
-            .with_style(|s| s.flex_shrink(0.0)),
+        label(format!("{pl:.0}")).caption().build().no_shrink(),
+        content_box.flex_fill(),
+        label(format!("{pr:.0}")).caption().build().no_shrink(),
     ])
     .gap(Space::Xs)
-    .align(AlignItems::Center)
     .build()
-    .with_style(|s| s.width_percent(100.0));
+    .fill_width();
 
     let pad_box = vstack([
-        label(format!("pad {pt:.0}"))
-            .typography(caption)
-            .color(tc.text_secondary)
-            .build(),
+        label(format!("pad {pt:.0}")).caption().build(),
         pad_middle,
-        label(format!("{pb:.0}"))
-            .typography(caption)
-            .color(tc.text_secondary)
-            .build(),
+        label(format!("{pb:.0}")).caption().build(),
     ])
     .gap(Space::Px(2.0))
     .align(AlignItems::Center)
@@ -1912,32 +1744,28 @@ fn build_mini_box_model(node: &WidgetSnapshot, tc: &ThemeColors, caption: TextMe
 
     let margin_middle = hstack([
         label(format!("{ml:.0}"))
-            .typography(caption)
-            .color(tc.text_tertiary)
+            .caption()
+            .tertiary()
             .build()
-            .with_style(|s| s.flex_shrink(0.0)),
-        pad_box.with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+            .no_shrink(),
+        pad_box.flex_fill(),
         label(format!("{mr:.0}"))
-            .typography(caption)
-            .color(tc.text_tertiary)
+            .caption()
+            .tertiary()
             .build()
-            .with_style(|s| s.flex_shrink(0.0)),
+            .no_shrink(),
     ])
     .gap(Space::Xs)
-    .align(AlignItems::Center)
     .build()
-    .with_style(|s| s.width_percent(100.0));
+    .fill_width();
 
     vstack([
         label(format!("margin {mt:.0}"))
-            .typography(caption)
-            .color(tc.text_tertiary)
+            .caption()
+            .tertiary()
             .build(),
         margin_middle,
-        label(format!("{mb:.0}"))
-            .typography(caption)
-            .color(tc.text_tertiary)
-            .build(),
+        label(format!("{mb:.0}")).caption().tertiary().build(),
     ])
     .gap(Space::Px(2.0))
     .align(AlignItems::Center)

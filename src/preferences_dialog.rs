@@ -13,8 +13,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use lumina::{
-    AlignItems, Color, CursorStyle, EventResult, Key, KeyEvent, Overflow, Role, Signal, Style,
-    StyleOverride, View,
+    Color, CursorStyle, EventResult, Key, KeyEvent, Overflow, Role, Signal, Style, StyleOverride,
+    View,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{FileDialog, FileDialogConfig, FileFilter};
@@ -306,8 +306,6 @@ impl PreferencesState {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
 
-        let body = theme.text_style(TextTier::Body);
-
         // ── Category sidebar ────────────────────────────────────────────
         let focus = theme.focus_ring();
         let categories = ["Appearance", "Projects", "Editor"];
@@ -327,7 +325,7 @@ impl PreferencesState {
                 };
                 let hover_bg = if is_active { sel_bg } else { list_hover };
                 label(*name)
-                    .typography(body)
+                    .body()
                     .color(text_color)
                     .build()
                     .with_style(move |s| {
@@ -544,22 +542,21 @@ impl PreferencesState {
                     .build();
                 hstack(vec![path_input, browse_btn, reload_btn])
                     .gap(Space::Sm)
-                    .align(AlignItems::Center)
                     .build()
-                    .with_style(|s| s.width_percent(100.0))
+                    .fill_width()
             };
 
             #[cfg(target_arch = "wasm32")]
-            let file_row = path_input.with_style(|s| s.width_percent(100.0));
+            let file_row = path_input.fill_width();
 
             items.push(pref_row("Theme File", file_row, tc.text_secondary, small));
             if let Some(err) = self.live.chrome_theme_error.get() {
-                items.push(label(err).typography(small).color(tc.error).build());
+                items.push(label(err).caption().color(tc.error).build());
             } else {
                 items.push(
                     label("Edits saved to this TOML or JSON file hot-reload live.")
-                        .typography(small)
-                        .color(tc.text_tertiary)
+                        .caption()
+                        .tertiary()
                         .build(),
                 );
             }
@@ -705,14 +702,8 @@ impl PreferencesState {
                         }
                     })
                     .build();
-                let hex_lbl = label(&current_hex)
-                    .typography(small)
-                    .color(tc.text_secondary)
-                    .build();
-                let swatch_row = hstack(vec![picker, hex_lbl])
-                    .gap(Space::Sm)
-                    .align(AlignItems::Center)
-                    .build();
+                let hex_lbl = label(&current_hex).caption().build();
+                let swatch_row = hstack(vec![picker, hex_lbl]).gap(Space::Sm).build();
                 items.push(pref_row(
                     "Accent Color",
                     swatch_row,
@@ -769,14 +760,8 @@ impl PreferencesState {
                     }
                 })
                 .build();
-            let hex_lbl = label(&current_hex)
-                .typography(small)
-                .color(tc.text_secondary)
-                .build();
-            let swatch_row = hstack(vec![picker, hex_lbl])
-                .gap(Space::Sm)
-                .align(AlignItems::Center)
-                .build();
+            let hex_lbl = label(&current_hex).caption().build();
+            let swatch_row = hstack(vec![picker, hex_lbl]).gap(Space::Sm).build();
             items.push(pref_row(
                 "Background Color",
                 swatch_row,
@@ -785,10 +770,7 @@ impl PreferencesState {
             ));
         }
 
-        vstack(items)
-            .gap(Space::Md)
-            .build()
-            .with_style(|s| s.width_percent(100.0))
+        vstack(items).gap(Space::Md).build().fill_width()
     }
 
     fn build_projects(&self, theme: &dyn lumina_ui::theme::Theme) -> View {
@@ -804,7 +786,7 @@ impl PreferencesState {
             .key("prefs-save-dir")
             .placeholder("Documents/Lumina Projects")
             .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+            .flex_fill();
 
         let save_dir_modified = self.save_dir.get() != defaults.project.default_save_dir;
         let save_dir_reset =
@@ -837,11 +819,7 @@ impl PreferencesState {
             if let Some(btn) = save_dir_reset {
                 row.push(btn);
             }
-            hstack(row)
-                .gap(Space::Sm)
-                .align(AlignItems::Center)
-                .build()
-                .with_style(|s| s.width_percent(100.0))
+            hstack(row).gap(Space::Sm).build().fill_width()
         };
 
         #[cfg(target_arch = "wasm32")]
@@ -850,16 +828,12 @@ impl PreferencesState {
             if let Some(btn) = save_dir_reset {
                 row.push(btn);
             }
-            hstack(row)
-                .gap(Space::Sm)
-                .align(AlignItems::Center)
-                .build()
-                .with_style(|s| s.width_percent(100.0))
+            hstack(row).gap(Space::Sm).build().fill_width()
         };
 
         let dir_hint = label("Used as the starting folder when saving or opening projects.")
-            .typography(small)
-            .color(tc.text_tertiary)
+            .caption()
+            .tertiary()
             .build();
 
         let welcome_modified =
@@ -934,18 +908,12 @@ impl PreferencesState {
                 }
             });
         let tpl_status_row = hstack(vec![
-            label(&tpl_summary)
-                .typography(small)
-                .color(tc.text_secondary)
-                .wrap()
-                .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+            label(&tpl_summary).caption().wrap().build().flex_fill(),
             clear_tpl_btn,
         ])
         .gap(Space::Sm)
-        .align(AlignItems::Center)
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
 
         let autosave_on = self.autosave_enabled.get();
         let autosave_modified = autosave_on != defaults.project.autosave_enabled;
@@ -1017,11 +985,7 @@ impl PreferencesState {
                     },
                 ),
             ),
-            label(autosave_hint)
-                .typography(small)
-                .color(tc.text_tertiary)
-                .wrap()
-                .build(),
+            label(autosave_hint).caption().tertiary().wrap().build(),
         ];
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -1033,8 +997,7 @@ impl PreferencesState {
                 n => format!("{n} recent projects stored."),
             };
             let summary_lbl = label(&summary)
-                .typography(small)
-                .color(tc.text_secondary)
+                .caption()
                 .build()
                 .with_style(|s| s.flex_grow(1.0));
 
@@ -1061,16 +1024,12 @@ impl PreferencesState {
             items.push(
                 hstack(vec![summary_lbl, clear_btn])
                     .gap(Space::Sm)
-                    .align(AlignItems::Center)
                     .build()
-                    .with_style(|s| s.width_percent(100.0)),
+                    .fill_width(),
             );
         }
 
-        vstack(items)
-            .gap(Space::Md)
-            .build()
-            .with_style(|s| s.width_percent(100.0))
+        vstack(items).gap(Space::Md).build().fill_width()
     }
 
     fn build_editor(&self, theme: &dyn lumina_ui::theme::Theme) -> View {
@@ -1108,17 +1067,12 @@ impl PreferencesState {
             .build();
 
         let guides_row = hstack(vec![
-            label(&guide_summary)
-                .typography(small)
-                .color(tc.text_secondary)
-                .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+            label(&guide_summary).caption().build().flex_fill(),
             reset_indicators_btn,
         ])
         .gap(Space::Sm)
-        .align(AlignItems::Center)
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
 
         let defaults = Settings::default();
         let default_zoom_pct = defaults.editor.default_zoom * 100.0;
@@ -1153,9 +1107,7 @@ impl PreferencesState {
                     }
                 }),
             ),
-            label("Applied when creating or opening a project, and on Zoom to Fit.")
-                .typography(small)
-                .color(tc.text_tertiary)
+            label("Applied when creating or opening a project, and on Zoom to Fit.").caption().tertiary()
                 .build(),
             section_heading("Design Lint", tc.text, body),
             toggle_row_resettable(
@@ -1180,24 +1132,17 @@ impl PreferencesState {
                     },
                 ),
             ),
-            label("Overlay warning and error badges on flagged widgets in the canvas. Disabling hides only the canvas overlay; the Design Lint panel, status bar, and export checks stay active.")
-                .typography(small)
-                .color(tc.text_tertiary)
+            label("Overlay warning and error badges on flagged widgets in the canvas. Disabling hides only the canvas overlay; the Design Lint panel, status bar, and export checks stay active.").caption().tertiary()
                 .wrap()
                 .build(),
             section_heading("View Guides", tc.text, body),
             guides_row,
-            label("Per-view guides open on demand via F1 or the toolbar Guide button. Unviewed guides show an accent dot on the button.")
-                .typography(small)
-                .color(tc.text_tertiary)
+            label("Per-view guides open on demand via F1 or the toolbar Guide button. Unviewed guides show an accent dot on the button.").caption().tertiary()
                 .wrap()
                 .build(),
         ];
 
-        vstack(items)
-            .gap(Space::Md)
-            .build()
-            .with_style(|s| s.width_percent(100.0))
+        vstack(items).gap(Space::Md).build().fill_width()
     }
 
     /// Apply a `Settings` snapshot back to all signals (used by Reset All,
@@ -1316,7 +1261,7 @@ fn pref_row_resettable(
             .color(label_color)
             .build()
             .with_style(|s| s.min_width(120.0).flex_shrink(0.0)),
-        control.with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+        control.flex_fill(),
     ];
     if let Some(btn) = reset_btn {
         children.push(btn);
@@ -1328,15 +1273,11 @@ fn pref_row_resettable(
 }
 
 fn toggle_row_resettable(toggle_view: View, reset_btn: Option<View>) -> View {
-    let mut children = vec![toggle_view.with_style(|s| s.flex_grow(1.0).min_width(0.0))];
+    let mut children = vec![toggle_view.flex_fill()];
     if let Some(btn) = reset_btn {
         children.push(btn);
     }
-    hstack(children)
-        .gap(Space::Sm)
-        .align(AlignItems::Center)
-        .build()
-        .with_style(|s| s.width_percent(100.0))
+    hstack(children).gap(Space::Sm).build().fill_width()
 }
 
 #[cfg(test)]

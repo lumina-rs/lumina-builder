@@ -7,7 +7,7 @@ use lumina::{
     Role, Signal, Style, StyleOverride, View,
 };
 use lumina_ui::layout::{hstack, label, spacer, vstack};
-use lumina_ui::theme::{Space, StyledText, TextTier};
+use lumina_ui::theme::{Space, TextTier};
 use lumina_ui::widgets::{
     self, ButtonVariant as UiButtonVariant, SelectOption, button, select_items_with_state,
     select_option, text_input,
@@ -32,7 +32,6 @@ pub(super) fn build_repeater_editors(
     repeater: Option<&RepeaterBinding>,
 ) -> Vec<View> {
     let theme = ctx.theme;
-    let body = theme.text_style(TextTier::Body);
     let tc = theme.colors();
     let mut items = Vec::new();
 
@@ -64,10 +63,7 @@ pub(super) fn build_repeater_editors(
         let coll_state = ctx.text_state("__repeater_collection__", &binding.collection);
         items.push(
             vstack(vec![
-                label("Collection")
-                    .typography(body)
-                    .color(tc.text_secondary)
-                    .build(),
+                label("Collection").body().secondary().build(),
                 text_input(&coll_state)
                     .on_change({
                         let handle = ctx.handle();
@@ -90,10 +86,7 @@ pub(super) fn build_repeater_editors(
         let var_state = ctx.text_state("__repeater_item_var__", &binding.item_var);
         items.push(
             vstack(vec![
-                label("Item Variable")
-                    .typography(body)
-                    .color(tc.text_secondary)
-                    .build(),
+                label("Item Variable").body().secondary().build(),
                 text_input(&var_state)
                     .on_change({
                         let handle = ctx.handle();
@@ -116,10 +109,7 @@ pub(super) fn build_repeater_editors(
         let count_num = ctx.number_state("__repeater_sample_count__", binding.sample_count as f32);
         items.push(
             vstack(vec![
-                label("Preview Count")
-                    .typography(body)
-                    .color(tc.text_secondary)
-                    .build(),
+                label("Preview Count").body().secondary().build(),
                 widgets::number_input(&count_num)
                     .range(1.0, PREVIEW_COUNT.max)
                     .step(1.0)
@@ -144,10 +134,7 @@ pub(super) fn build_repeater_editors(
         let key_state = ctx.text_state("__repeater_key__", binding.key.as_deref().unwrap_or(""));
         items.push(
             vstack(vec![
-                label("Key Field (optional)")
-                    .typography(body)
-                    .color(tc.text_secondary)
-                    .build(),
+                label("Key Field (optional)").body().secondary().build(),
                 text_input(&key_state)
                     .on_change({
                         let handle = ctx.handle();
@@ -180,7 +167,6 @@ pub(super) fn build_repeater_editors(
             .unwrap_or_default();
         let sample_state = ctx.draft_text_state("__repeater_sample_data__", &initial_json);
         let sample_err = ctx.error_signal("__repeater_sample_err__");
-        let caption = theme.text_style(TextTier::Caption);
 
         let mut sample_body: Vec<View> = vec![
             widgets::text_area(&sample_state)
@@ -190,7 +176,7 @@ pub(super) fn build_repeater_editors(
                 .build(),
         ];
         if let Some(err_msg) = sample_err.get() {
-            sample_body.push(label(&err_msg).typography(caption).color(tc.error).build());
+            sample_body.push(label(&err_msg).caption().color(tc.error).build());
         }
         let mut btn_row = vec![
             button("Apply JSON")
@@ -257,12 +243,7 @@ pub(super) fn build_repeater_editors(
                     .build(),
             );
         }
-        sample_body.push(
-            hstack(btn_row)
-                .gap(Space::Xs)
-                .align(LuminaAlignItems::Center)
-                .build(),
-        );
+        sample_body.push(hstack(btn_row).gap(Space::Xs).build());
         let sample_title = match binding.sample_data.as_ref().filter(|d| !d.is_empty()) {
             Some(items) => format!("Sample Data ({})", items.len()),
             None => "Sample Data (JSON)".to_string(),
@@ -289,8 +270,6 @@ pub(super) fn build_tooltip_editors(
     app_theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
     let theme = ctx.theme;
-    let body = theme.text_style(TextTier::Body);
-    let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
     let mut items = Vec::new();
 
@@ -302,10 +281,7 @@ pub(super) fn build_tooltip_editors(
     let text_state = ctx.text_state("__tooltip_text__", current_text);
     items.push(
         vstack(vec![
-            label("Message")
-                .typography(body)
-                .color(tc.text_secondary)
-                .build(),
+            label("Message").body().secondary().build(),
             text_input(&text_state)
                 .placeholder("Hover tooltip text\u{2026}")
                 .on_change({
@@ -344,10 +320,7 @@ pub(super) fn build_tooltip_editors(
     // Shortcut hint
     let sc_state = ctx.text_state("__tooltip_shortcut__", current_shortcut);
     let mut sc_header_items = vec![
-        label("Shortcut Hint")
-            .typography(body)
-            .color(tc.text_secondary)
-            .build(),
+        label("Shortcut Hint").body().secondary().build(),
         spacer().into(),
     ];
     if current_shortcut.is_empty()
@@ -423,14 +396,11 @@ pub(super) fn build_tooltip_editors(
         .collect();
     items.push(
         vstack(vec![
-            label("Placement")
-                .typography(body)
-                .color(tc.text_secondary)
-                .build(),
+            label("Placement").body().secondary().build(),
             select_items_with_state(&placement_opts, &placement_state)
                 .theme(theme)
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
         ])
         .gap(Space::Xs)
         .build(),
@@ -457,10 +427,7 @@ pub(super) fn build_tooltip_editors(
         items.push(
             vstack(vec![
                 hstack(vec![
-                    label("Preview")
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build(),
+                    label("Preview").caption().build(),
                     spacer().into(),
                     button("Clear")
                         .variant(UiButtonVariant::Ghost)
@@ -475,7 +442,7 @@ pub(super) fn build_tooltip_editors(
                         .build(),
                 ])
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
                 preview_box,
             ])
             .gap(Space::Xs)
@@ -501,8 +468,6 @@ pub(super) fn build_accessibility_editors(
 
     let theme = ctx.theme;
 
-    let body = theme.text_style(TextTier::Body);
-    let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
     let mut items = Vec::new();
 
@@ -544,7 +509,7 @@ pub(super) fn build_accessibility_editors(
                 } else {
                     "Screen Reader Preview"
                 })
-                .typography(small)
+                .caption()
                 .color(if ann.missing_label || ann.missing_role {
                     tc.warning
                 } else {
@@ -553,8 +518,7 @@ pub(super) fn build_accessibility_editors(
                 .weight(FontWeight::SemiBold)
                 .build(),
                 label(format!("\"{}\"", ann.spoken))
-                    .typography(small)
-                    .color(tc.text)
+                    .tier(TextTier::Caption)
                     .build(),
             ]),
     );
@@ -564,10 +528,7 @@ pub(super) fn build_accessibility_editors(
     let label_state = ctx.text_state("__a11y_label__", current_label);
     items.push(
         vstack(vec![
-            label("Accessible Label")
-                .typography(body)
-                .color(tc.text_secondary)
-                .build(),
+            label("Accessible Label").body().secondary().build(),
             text_input(&label_state)
                 .placeholder("Override screen reader name\u{2026}")
                 .on_change({
@@ -612,10 +573,7 @@ pub(super) fn build_accessibility_editors(
     }
     items.push(
         vstack(vec![
-            label("Semantic Role")
-                .typography(body)
-                .color(tc.text_secondary)
-                .build(),
+            label("Semantic Role").body().secondary().build(),
             select_items_with_state(&role_options, &role_state).build(),
         ])
         .gap(Space::Xs)
@@ -627,10 +585,7 @@ pub(super) fn build_accessibility_editors(
     let desc_state = ctx.text_state("__a11y_desc__", current_desc);
     items.push(
         vstack(vec![
-            label("Description")
-                .typography(body)
-                .color(tc.text_secondary)
-                .build(),
+            label("Description").body().secondary().build(),
             text_input(&desc_state)
                 .placeholder("Extra context announced after role\u{2026}")
                 .on_change({
@@ -702,8 +657,6 @@ pub(super) fn build_validation_editors(
     error_preview_nodes: &Signal<HashSet<String>>,
 ) -> Vec<View> {
     let theme = ctx.theme;
-    let body = theme.text_style(TextTier::Body);
-    let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
     let mut items = Vec::new();
 
@@ -760,7 +713,7 @@ pub(super) fn build_validation_editors(
         let type_select = select_items_with_state(&type_opts, &type_state)
             .theme(theme)
             .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+            .flex_fill();
 
         let remove_btn = close_icon_btn("Remove rule", theme)
             .on_click({
@@ -788,7 +741,7 @@ pub(super) fn build_validation_editors(
             hstack(vec![type_select, remove_btn])
                 .gap(Space::Xs)
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
         );
 
         // Rule-specific parameter editor
@@ -797,10 +750,7 @@ pub(super) fn build_validation_editors(
                 let min_num = ctx.number_state(&format!("__val_min_len_{idx}__"), *min as f32);
                 card_items.push(
                     hstack(vec![
-                        label("Min chars")
-                            .typography(small)
-                            .color(tc.text_secondary)
-                            .build(),
+                        label("Min chars").caption().build(),
                         spacer().into(),
                         widgets::number_input(&min_num)
                             .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
@@ -825,17 +775,14 @@ pub(super) fn build_validation_editors(
                     ])
                     .gap(Space::Xs)
                     .build()
-                    .with_style(|s| s.width_percent(100.0)),
+                    .fill_width(),
                 );
             }
             ValidationType::MaxLength { max } => {
                 let max_num = ctx.number_state(&format!("__val_max_len_{idx}__"), *max as f32);
                 card_items.push(
                     hstack(vec![
-                        label("Max chars")
-                            .typography(small)
-                            .color(tc.text_secondary)
-                            .build(),
+                        label("Max chars").caption().build(),
                         spacer().into(),
                         widgets::number_input(&max_num)
                             .range(1.0, NON_NEGATIVE.max)
@@ -860,7 +807,7 @@ pub(super) fn build_validation_editors(
                     ])
                     .gap(Space::Xs)
                     .build()
-                    .with_style(|s| s.width_percent(100.0)),
+                    .fill_width(),
                 );
             }
             ValidationType::Pattern { pattern } => {
@@ -887,10 +834,7 @@ pub(super) fn build_validation_editors(
                 }
                 card_items.push(
                     vstack(vec![
-                        label("Regex Pattern")
-                            .typography(small)
-                            .color(tc.text_secondary)
-                            .build(),
+                        label("Regex Pattern").caption().build(),
                         pat_input.build(),
                     ])
                     .gap(Space::Xs)
@@ -901,10 +845,7 @@ pub(super) fn build_validation_editors(
                 let min_num = ctx.number_state(&format!("__val_range_min_{idx}__"), *min as f32);
                 let max_num = ctx.number_state(&format!("__val_range_max_{idx}__"), *max as f32);
                 let min_col = vstack(vec![
-                    label("Min")
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build(),
+                    label("Min").caption().build(),
                     widgets::number_input(&min_num)
                         .range(NUMBER.min, NUMBER.max)
                         .step(1.0)
@@ -933,17 +874,14 @@ pub(super) fn build_validation_editors(
                             }
                         })
                         .build()
-                        .with_style(|s| s.width_percent(100.0)),
+                        .fill_width(),
                 ])
                 .gap(Space::Xs)
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+                .flex_fill();
 
                 let max_col = vstack(vec![
-                    label("Max")
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build(),
+                    label("Max").caption().build(),
                     widgets::number_input(&max_num)
                         .range(NUMBER.min, NUMBER.max)
                         .step(1.0)
@@ -972,17 +910,17 @@ pub(super) fn build_validation_editors(
                             }
                         })
                         .build()
-                        .with_style(|s| s.width_percent(100.0)),
+                        .fill_width(),
                 ])
                 .gap(Space::Xs)
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+                .flex_fill();
 
                 card_items.push(
                     hstack(vec![min_col, max_col])
                         .gap(Space::Sm)
                         .build()
-                        .with_style(|s| s.width_percent(100.0)),
+                        .fill_width(),
                 );
             }
             ValidationType::Required | ValidationType::Email | ValidationType::Url => {}
@@ -992,10 +930,7 @@ pub(super) fn build_validation_editors(
         let msg_state = ctx.text_state(&format!("__val_msg_{idx}__"), &rule.message);
         card_items.push(
             vstack(vec![
-                label("Error Message")
-                    .typography(small)
-                    .color(tc.text_secondary)
-                    .build(),
+                label("Error Message").caption().build(),
                 text_input(&msg_state)
                     .placeholder(rule.rule.default_message())
                     .on_change({
@@ -1037,7 +972,7 @@ pub(super) fn build_validation_editors(
         button("+ Add Rule")
             .variant(UiButtonVariant::Secondary)
             .build()
-            .with_style(|s| s.width_percent(100.0))
+            .fill_width()
             .on_click({
                 let handle = ctx.handle();
                 move || {
@@ -1083,14 +1018,11 @@ pub(super) fn build_validation_editors(
             .collect();
         items.push(
             vstack(vec![
-                label("Validate Trigger")
-                    .typography(body)
-                    .color(tc.text_secondary)
-                    .build(),
+                label("Validate Trigger").body().secondary().build(),
                 select_items_with_state(&trig_opts, &trig_state)
                     .theme(theme)
                     .build()
-                    .with_style(|s| s.width_percent(100.0)),
+                    .fill_width(),
             ])
             .gap(Space::Xs)
             .build(),
@@ -1112,15 +1044,12 @@ pub(super) fn build_states_editors(
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
     let tc = theme.colors();
-    let small = theme.text_style(TextTier::Caption);
-    let body = theme.text_style(TextTier::Body);
     let owner_id = owner.id.0.clone();
     let mut items: Vec<View> = Vec::new();
 
     if discourage_nesting {
         items.push(
-            label("Already inside a state variant \u{2014} avoid nesting states deeper than one level.")
-                .typography(small)
+            label("Already inside a state variant \u{2014} avoid nesting states deeper than one level.").caption()
                 .color(tc.warning)
                 .build(),
         );
@@ -1182,7 +1111,7 @@ pub(super) fn build_states_editors(
                             .flex_shrink(0.0),
                     ),
                     label("Default")
-                        .typography(body)
+                        .body()
                         .color(if is_active { state_active_fg } else { tc.text })
                         .weight(if is_active {
                             FontWeight::SemiBold
@@ -1191,10 +1120,7 @@ pub(super) fn build_states_editors(
                         })
                         .build(),
                     spacer().into(),
-                    label("base")
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build(),
+                    label("base").caption().build(),
                 ])
                 .on_click(move || insp.select_node_state(&oid, None)),
         );
@@ -1241,7 +1167,7 @@ pub(super) fn build_states_editors(
                             })
                             .theme(theme)
                             .build()
-                            .with_style(|s| s.width_percent(100.0)),
+                            .fill_width(),
                     )
                     .on_key_down(move |e: &KeyEvent| match e {
                         KeyEvent::Down {
@@ -1255,7 +1181,7 @@ pub(super) fn build_states_editors(
                     }),
             ];
             if let Some(err) = rename_err {
-                form.push(label(&err).typography(small).color(tc.error).build());
+                form.push(label(&err).caption().color(tc.error).build());
             }
             form.push(
                 hstack(vec![
@@ -1347,7 +1273,7 @@ pub(super) fn build_states_editors(
                         .flex_shrink(0.0),
                 ),
                 label(state_name)
-                    .typography(body)
+                    .body()
                     .color(if is_active { state_active_fg } else { tc.text })
                     .weight(if is_active {
                         FontWeight::SemiBold
@@ -1441,7 +1367,7 @@ pub(super) fn build_states_editors(
                         })
                         .theme(theme)
                         .build()
-                        .with_style(|s| s.width_percent(100.0)),
+                        .fill_width(),
                 )
                 .on_key_down(move |e: &KeyEvent| match e {
                     KeyEvent::Down {
@@ -1455,12 +1381,11 @@ pub(super) fn build_states_editors(
                 }),
         ];
         if let Some(msg) = err {
-            form.push(label(&msg).typography(small).color(tc.error).build());
+            form.push(label(&msg).caption().color(tc.error).build());
         } else {
             form.push(
                 label("Must be a valid Rust identifier (becomes an enum variant).")
-                    .typography(small)
-                    .color(tc.text_secondary)
+                    .caption()
                     .build(),
             );
         }
@@ -1509,7 +1434,7 @@ pub(super) fn build_states_editors(
                 .theme(theme)
                 .build()
                 .key("inspector-add-state-btn")
-                .with_style(|s| s.width_percent(100.0))
+                .fill_width()
                 .on_click(move || {
                     insp.renaming_state.set(None);
                     insp.new_state_name.set("");

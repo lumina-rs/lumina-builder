@@ -1625,7 +1625,7 @@ impl Workspace {
                 .min_second(130.0)
                 .max_second(420.0)
                 .build()
-                .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0)),
+                .fill_pane(),
         );
 
         // ── Status bar ──────────────────────────────────────────────────

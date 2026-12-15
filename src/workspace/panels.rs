@@ -6,7 +6,7 @@ use lumina::{CursorStyle, DragData, EventResult, Key, KeyEvent, Role, Style, Sty
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, label, vstack};
 use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
-use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier, ThemeContext};
+use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     self, MenuEntry, drop_zone, menu, menu_item, menu_separator, panel, scroll_view, text_input,
 };
@@ -85,7 +85,7 @@ impl Workspace {
             ])
             .gap(Space::Xs)
             .build()
-            .with_style(|s| s.width_percent(100.0)),
+            .fill_width(),
         );
 
         let content = vstack(items)
@@ -104,7 +104,7 @@ impl Workspace {
         let scrollable = scroll_view(content)
             .controller(&self.screen_list_scroll)
             .build()
-            .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0))
+            .fill_pane()
             .on_key_down({
                 let active = self.active_screen.clone();
                 let selection = self.canvas.selection.clone();
@@ -164,8 +164,6 @@ impl Workspace {
     ) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors().clone();
-        let body = theme.text_style(TextTier::Body);
-        let small = theme.text_style(TextTier::Caption);
         let (sel_bg, sel_fg, sel_accent) = crate::theme::selected_row_colors(&*theme);
         let text_color = if is_active { sel_fg } else { tc.text };
         let bg = if is_active {
@@ -209,18 +207,14 @@ impl Workspace {
                     .background(sel_accent),
             );
             let lbl = label(&screen.name)
-                .typography(body)
+                .body()
                 .color(text_color)
                 .truncate()
                 .build();
             // Narrow accessibility hint appended to the name so assistive
             // technology conveys the indicator's meaning without leaning
             // on the visual dot.
-            let hint = label("start")
-                .typography(small)
-                .color(tc.text_secondary)
-                .build()
-                .with_style(|s| s.flex_shrink(0.0));
+            let hint = label("start").caption().build().no_shrink();
             View::new()
                 .style(
                     Style::new()
@@ -240,16 +234,12 @@ impl Workspace {
                     .background(tc.secondary),
             );
             let lbl = label(&screen.name)
-                .typography(body)
+                .body()
                 .color(text_color)
                 .truncate()
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0));
-            let hint = label("shell")
-                .typography(small)
-                .color(tc.text_secondary)
-                .build()
-                .with_style(|s| s.flex_shrink(0.0));
+                .flex_fill();
+            let hint = label("shell").caption().build().no_shrink();
             View::new()
                 .style(
                     Style::new()
@@ -270,22 +260,16 @@ impl Workspace {
                     tc.text_secondary
                 })
                 .build()
-                .with_style(|s| s.flex_shrink(0.0));
+                .no_shrink();
             let lbl = label(&screen.name)
-                .typography(body)
+                .body()
                 .color(text_color)
                 .truncate()
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+                .flex_fill();
             let mut row_children = vec![icon_view, lbl];
             if let Some(badge) = screen.presentation.short_badge() {
-                row_children.push(
-                    label(badge)
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build()
-                        .with_style(|s| s.flex_shrink(0.0)),
-                );
+                row_children.push(label(badge).caption().build().no_shrink());
             }
             View::new()
                 .style(
@@ -298,7 +282,7 @@ impl Workspace {
                 .children(row_children)
         } else {
             label(&screen.name)
-                .typography(body)
+                .body()
                 .color(text_color)
                 .truncate()
                 .build()
@@ -581,8 +565,6 @@ impl Workspace {
 
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let body = theme.text_style(TextTier::Body);
-        let small = theme.text_style(TextTier::Caption);
 
         // Results list. Live-filtered against the query. We cap the visible
         // set to something reasonable so a 1-char query on a huge project
@@ -622,7 +604,7 @@ impl Workspace {
                 }
             })
             .build()
-            .with_style(|s| s.width_percent(100.0));
+            .fill_width();
 
         let header = View::new()
             .style(
@@ -638,20 +620,18 @@ impl Workspace {
 
         let results_view: View = if query.trim().is_empty() {
             label("Start typing to search widgets across all screens.")
-                .typography(small)
-                .color(tc.text_secondary)
+                .caption()
                 .build()
                 .with_style(|s| s.padding(Space::Px(12.0)))
         } else if hits.is_empty() {
             label("No widgets match your search.")
-                .typography(small)
-                .color(tc.text_secondary)
+                .caption()
                 .build()
                 .with_style(|s| s.padding(Space::Px(12.0)))
         } else {
             let mut rows: Vec<View> = Vec::new();
             for (i, hit) in hits.iter().take(MAX_VISIBLE_RESULTS).enumerate() {
-                rows.push(self.build_search_result_row(hit, i == selected_idx, tc, body, small));
+                rows.push(self.build_search_result_row(hit, i == selected_idx, tc));
             }
             if result_count > MAX_VISIBLE_RESULTS {
                 rows.push(
@@ -659,22 +639,16 @@ impl Workspace {
                         "\u{2026} and {} more (refine your search)",
                         result_count - MAX_VISIBLE_RESULTS
                     ))
-                    .typography(small)
-                    .color(tc.text_secondary)
+                    .caption()
                     .build()
                     .with_style(|s| s.padding(Space::Px(8.0))),
                 );
             }
-            scroll_view(
-                vstack(rows)
-                    .gap(Space::None)
-                    .build()
-                    .with_style(|s| s.width_percent(100.0)),
-            )
-            .controller(&self.search_results_scroll)
-            .external_bounds()
-            .build()
-            .with_style(|s| s.width_percent(100.0).max_height(360.0))
+            scroll_view(vstack(rows).gap(Space::None).build().fill_width())
+                .controller(&self.search_results_scroll)
+                .external_bounds()
+                .build()
+                .with_style(|s| s.width_percent(100.0).max_height(360.0))
         };
 
         let card = panel()
@@ -744,8 +718,6 @@ impl Workspace {
         hit: &crate::description::SearchHit,
         is_selected: bool,
         tc: &lumina_ui::theme::ThemeColors,
-        body: TextMetrics,
-        small: TextMetrics,
     ) -> View {
         let display = hit.display_name.clone();
         let subtitle = match &hit.snippet {
@@ -759,18 +731,15 @@ impl Workspace {
         let theme = ThemeContext::current_theme();
         let (sel_bg, sel_fg, sel_bar) = crate::theme::selected_row_colors(&*theme);
         let main_line = label(&display)
-            .typography(body)
+            .body()
             .color(if is_selected { sel_fg } else { tc.text })
             .build();
-        let sub_line = label(&subtitle)
-            .typography(small)
-            .color(tc.text_secondary)
-            .build();
+        let sub_line = label(&subtitle).caption().build();
 
         let content = vstack(vec![main_line, sub_line])
             .gap(Space::Xs)
             .build()
-            .with_style(|s| s.width_percent(100.0));
+            .fill_width();
 
         let bg = if is_selected {
             sel_bg

@@ -711,7 +711,6 @@ impl Workspace {
     fn build_left_bottom_tabs(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let caption = theme.text_style(TextTier::Caption);
         let active_tab = self.left_bottom_tab.get();
 
         // Track project + asset revision so the broken-asset count indicator stays live.
@@ -778,7 +777,7 @@ impl Workspace {
                 }))
                 .child(
                     label(&text)
-                        .typography(caption)
+                        .caption()
                         .color(text_col)
                         .truncate()
                         .build()
@@ -805,7 +804,6 @@ impl Workspace {
             make_tab(LeftBottomTab::Tokens, "Tokens".to_string(), false),
         ])
         .gap(Space::Px(2.0))
-        .align(AlignItems::Center)
         .build()
         .with_style(|s| {
             s.width_percent(100.0)
@@ -1010,7 +1008,6 @@ impl Workspace {
                 ),
             ])
             .gap(Space::Px(2.0))
-            .align(AlignItems::Center)
             .build(),
         );
 
@@ -1302,7 +1299,6 @@ impl Workspace {
         use crate::live_connect::ConnectionStatus;
 
         let tc = theme.colors();
-        let caption = theme.text_style(TextTier::Caption);
         let status = self.live_connect.status.get();
         let live_active = self.live_connect.view_active.get();
 
@@ -1323,7 +1319,7 @@ impl Workspace {
                         .flex_shrink(0.0),
                 );
                 let text = label(&pill_text)
-                    .typography(caption)
+                    .caption()
                     .color(if live_active { tc.text } else { tc.success })
                     .weight(lumina::FontWeight::SemiBold)
                     .build();
@@ -1409,7 +1405,6 @@ impl Workspace {
         use crate::a11y_audit::{AccessibilitySimulation, ColorVisionMode};
 
         let tc = theme.colors();
-        let small = theme.text_style(TextTier::Caption);
         let sim = self.canvas.a11y_simulation.get();
         let popover_open = self.a11y_sim_popover_open.get();
         let sim_active = sim.is_canvas_simulation_active();
@@ -1431,7 +1426,7 @@ impl Workspace {
         if sim_active {
             trigger_children.push(
                 label(sim.active_summary())
-                    .typography(small)
+                    .caption()
                     .color(tc.primary)
                     .weight(lumina::FontWeight::SemiBold)
                     .build(),
@@ -1479,17 +1474,13 @@ impl Workspace {
             .trigger(trigger)
             .content(move || {
                 let theme = ThemeContext::current_theme();
-                let tc = theme.colors();
                 let density = theme.density().scale;
-                let body = theme.text_style(TextTier::Body);
-                let caption = theme.text_style(TextTier::Caption);
                 let cur = sim_sig.get();
                 let _ = actions_for_pop.revision().get();
 
                 let mut header_items = vec![
                     label("Accessibility Simulation")
-                        .typography(body)
-                        .color(tc.text)
+                        .body()
                         .weight(lumina::FontWeight::SemiBold)
                         .build()
                         .with_style(|s| s.flex_grow(1.0)),
@@ -1507,9 +1498,8 @@ impl Workspace {
                 }
                 let header = lumina_ui::layout::hstack(header_items)
                     .gap(Space::Sm)
-                    .align(AlignItems::Center)
                     .build()
-                    .with_style(|s| s.width_percent(100.0));
+                    .fill_width();
 
                 let cvd_labels: Vec<&str> = ColorVisionMode::ALL
                     .iter()
@@ -1539,25 +1529,19 @@ impl Workspace {
                     .map(|sc| sc.display());
                 let mut cvd_header_items = vec![
                     label("Color Vision")
-                        .typography(caption)
-                        .color(tc.text_secondary)
+                        .caption()
                         .weight(lumina::FontWeight::SemiBold)
                         .build()
                         .with_style(|s| s.flex_grow(1.0)),
                 ];
                 if let Some(ref sc) = sc_hint {
-                    cvd_header_items.push(
-                        label(format!("{sc} to cycle"))
-                            .typography(caption)
-                            .color(tc.text_tertiary)
-                            .build(),
-                    );
+                    cvd_header_items
+                        .push(label(format!("{sc} to cycle")).caption().tertiary().build());
                 }
                 let cvd_header = lumina_ui::layout::hstack(cvd_header_items)
                     .gap(Space::Sm)
-                    .align(AlignItems::Center)
                     .build()
-                    .with_style(|s| s.width_percent(100.0));
+                    .fill_width();
 
                 let s_hc = sim_sig.clone();
                 let hc_toggle = widgets::checkbox(cur.high_contrast, "High Contrast")
@@ -1609,11 +1593,10 @@ impl Workspace {
     pub(super) fn build_status_bar(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let small = theme.text_style(TextTier::Caption);
 
         #[cfg(not(target_arch = "wasm32"))]
         if self.live_connect.view_active.get() {
-            return self.build_live_connect_status_bar(tc, small);
+            return self.build_live_connect_status_bar(tc);
         }
 
         let zoom_pct = (self.canvas.zoom.get() * 100.0) as u32;
@@ -1678,20 +1661,15 @@ impl Workspace {
         let zoom_readout = Tooltip::new(&zoom_tip)
             .key("sb-zoom-tip")
             .trigger(
-                interactive_surface(
-                    label(format!("{zoom_pct}%"))
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build(),
-                )
-                .padding_vh(Space::Px(1.0), Space::Px(4.0))
-                .corner_radius(Radius::Px(3.0))
-                .label(format!("Zoom {zoom_pct}% — click to fit"))
-                .on_click({
-                    let canvas = self.canvas.clone();
-                    move || canvas.zoom_to_fit()
-                })
-                .build(),
+                interactive_surface(label(format!("{zoom_pct}%")).caption().build())
+                    .padding_vh(Space::Px(1.0), Space::Px(4.0))
+                    .corner_radius(Radius::Px(3.0))
+                    .label(format!("Zoom {zoom_pct}% — click to fit"))
+                    .on_click({
+                        let canvas = self.canvas.clone();
+                        move || canvas.zoom_to_fit()
+                    })
+                    .build(),
             )
             .placement(OverlayAlignment::Top)
             .build();
@@ -1705,7 +1683,7 @@ impl Workspace {
         };
 
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-        let mut center_items = vec![label(screen_name).typography(small).build()];
+        let mut center_items = vec![label(screen_name).tier(TextTier::Caption).build()];
 
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -1716,7 +1694,7 @@ impl Workspace {
                         crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
                     let status_pill = interactive_surface(
                         label(format!("Building: {stage}\u{2026}"))
-                            .typography(small)
+                            .caption()
                             .color(build_fg)
                             .weight(lumina::FontWeight::SemiBold)
                             .build(),
@@ -1729,27 +1707,25 @@ impl Workspace {
                     .build();
 
                     let runner_cancel = self.build_runner.clone();
-                    let cancel_pill = interactive_surface(
-                        label("Cancel").typography(small).color(tc.error).build(),
-                    )
-                    .padding_vh(Space::Px(1.0), Space::Px(5.0))
-                    .background(tc.error.with_alpha(0.12))
-                    .corner_radius(Radius::Px(4.0))
-                    .label("Cancel active build")
-                    .on_click(move || runner_cancel.cancel())
-                    .build();
+                    let cancel_pill =
+                        interactive_surface(label("Cancel").caption().color(tc.error).build())
+                            .padding_vh(Space::Px(1.0), Space::Px(5.0))
+                            .background(tc.error.with_alpha(0.12))
+                            .corner_radius(Radius::Px(4.0))
+                            .label("Cancel active build")
+                            .on_click(move || runner_cancel.cancel())
+                            .build();
 
                     center_items.push(
                         lumina_ui::layout::hstack([status_pill, cancel_pill])
                             .gap(Space::Px(4.0))
-                            .align(AlignItems::Center)
                             .build(),
                     );
                 }
                 crate::ship::BuildState::Cancelling { .. } => {
                     center_items.push(
                         label("Cancelling build\u{2026}")
-                            .typography(small)
+                            .caption()
                             .color(tc.warning)
                             .build(),
                     );
@@ -1765,7 +1741,7 @@ impl Workspace {
                 let lc = self.live_connect.clone();
                 let live_pill = interactive_surface(
                     label(format!("\u{25CF} Live \u{00B7} {}", lc_status.pill_label()))
-                        .typography(small)
+                        .caption()
                         .color(tc.success)
                         .weight(lumina::FontWeight::SemiBold)
                         .build(),
@@ -1793,7 +1769,7 @@ impl Workspace {
                         .trigger(
                             interactive_surface(
                                 label(format!("A11y Sim: {summary} \u{00D7}"))
-                                    .typography(small)
+                                    .caption()
                                     .color(sim_fg)
                                     .weight(lumina::FontWeight::SemiBold)
                                     .build(),
@@ -1867,7 +1843,7 @@ impl Workspace {
                     .trigger(
                         interactive_surface(
                             label(&pill_text)
-                                .typography(small)
+                                .caption()
                                 .color(pill_color)
                                 .weight(if errs > 0 || warns > 0 {
                                     lumina::FontWeight::SemiBold
@@ -1914,7 +1890,7 @@ impl Workspace {
                 .trigger(
                     interactive_surface(
                         label(pill_text)
-                            .typography(small)
+                            .caption()
                             .color(app_fg)
                             .weight(lumina::FontWeight::Medium)
                             .build(),
@@ -1937,19 +1913,14 @@ impl Workspace {
             Tooltip::new("Open Theme workspace to configure app appearance")
                 .key("sb-appearance-tip")
                 .trigger(
-                    interactive_surface(
-                        label(pill_text)
-                            .typography(small)
-                            .color(tc.text_secondary)
-                            .build(),
-                    )
-                    .padding_vh(Space::Px(1.0), Space::Px(6.0))
-                    .background(tc.surface_elevated)
-                    .border(0.75, tc.border)
-                    .corner_radius(Radius::Px(4.0))
-                    .label("Open Theme workspace to configure app appearance")
-                    .on_click(move || ws_theme.switch_mode(WorkspaceMode::Theme))
-                    .build(),
+                    interactive_surface(label(pill_text).caption().build())
+                        .padding_vh(Space::Px(1.0), Space::Px(6.0))
+                        .background(tc.surface_elevated)
+                        .border(0.75, tc.border)
+                        .corner_radius(Radius::Px(4.0))
+                        .label("Open Theme workspace to configure app appearance")
+                        .on_click(move || ws_theme.switch_mode(WorkspaceMode::Theme))
+                        .build(),
                 )
                 .placement(OverlayAlignment::Top)
                 .build()
@@ -1989,20 +1960,15 @@ impl Workspace {
             let ab_readout = Tooltip::new(&ab_tip)
                 .key("sb-artboard-tip")
                 .trigger(
-                    interactive_surface(
-                        label(ab_text)
-                            .typography(small)
-                            .color(tc.text_secondary)
-                            .build(),
-                    )
-                    .padding_vh(Space::Px(1.0), Space::Px(5.0))
-                    .corner_radius(Radius::Px(3.0))
-                    .label("Artboard dimensions and size class — click to cycle size preset")
-                    .on_click({
-                        let canvas = self.canvas.clone();
-                        move || canvas.cycle_preset()
-                    })
-                    .build(),
+                    interactive_surface(label(ab_text).caption().build())
+                        .padding_vh(Space::Px(1.0), Space::Px(5.0))
+                        .corner_radius(Radius::Px(3.0))
+                        .label("Artboard dimensions and size class — click to cycle size preset")
+                        .on_click({
+                            let canvas = self.canvas.clone();
+                            move || canvas.cycle_preset()
+                        })
+                        .build(),
                 )
                 .placement(OverlayAlignment::Top)
                 .build();
@@ -2012,21 +1978,11 @@ impl Workspace {
         right_items.push(theme_select);
         right_items.push(zoom_readout);
 
-        let mut left_items = vec![
-            label(&file_text)
-                .typography(small)
-                .color(file_color)
-                .build(),
-        ];
+        let mut left_items = vec![label(&file_text).caption().color(file_color).build()];
         if dirty && self.autosave_saved_at.get().is_some() {
-            left_items.push(
-                label("Draft saved")
-                    .typography(small)
-                    .color(tc.text_tertiary)
-                    .build(),
-            );
+            left_items.push(label("Draft saved").caption().tertiary().build());
         }
-        left_items.push(label(&sel_text).typography(small).build());
+        left_items.push(label(&sel_text).tier(TextTier::Caption).build());
 
         status_bar()
             .left(left_items)
@@ -2037,11 +1993,7 @@ impl Workspace {
 
     /// Status bar rendered while the 3-pane Live Connect inspector is active.
     #[cfg(not(target_arch = "wasm32"))]
-    fn build_live_connect_status_bar(
-        &self,
-        tc: &lumina_ui::theme::ThemeColors,
-        small: lumina_ui::theme::TextMetrics,
-    ) -> View {
+    fn build_live_connect_status_bar(&self, tc: &lumina_ui::theme::ThemeColors) -> View {
         let status = self.live_connect.status.get();
         let snapshot = self.live_connect.snapshot.get();
         let selected_id = self.live_connect.selected_id.get();
@@ -2051,7 +2003,7 @@ impl Workspace {
 
         let left_items = vec![
             label(format!("\u{25CF} Live: {addr}"))
-                .typography(small)
+                .caption()
                 .color(tc.success)
                 .weight(lumina::FontWeight::SemiBold)
                 .build(),
@@ -2066,19 +2018,14 @@ impl Workspace {
             ),
             None => "Waiting for snapshot\u{2026}".to_string(),
         };
-        let center_items = vec![
-            label(center_text)
-                .typography(small)
-                .color(tc.text_secondary)
-                .build(),
-        ];
+        let center_items = vec![label(center_text).caption().build()];
 
         let mut right_items = Vec::new();
         if override_count > 0 {
             let noun = if override_count == 1 { "edit" } else { "edits" };
             right_items.push(
                 label(format!("{override_count} live {noun}"))
-                    .typography(small)
+                    .caption()
                     .color(tc.primary)
                     .weight(lumina::FontWeight::SemiBold)
                     .build()
@@ -2090,18 +2037,13 @@ impl Workspace {
             );
         }
         if let Some(id) = selected_id {
-            right_items.push(
-                label(format!("Selected #{id}"))
-                    .typography(small)
-                    .color(tc.text_secondary)
-                    .build(),
-            );
+            right_items.push(label(format!("Selected #{id}")).caption().build());
         }
         let lc_disconnect = self.live_connect.clone();
         right_items.push(
             interactive_surface(
                 label("Disconnect")
-                    .typography(small)
+                    .caption()
                     .color(tc.error)
                     .weight(lumina::FontWeight::SemiBold)
                     .build(),

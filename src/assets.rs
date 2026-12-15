@@ -2010,7 +2010,6 @@ pub fn render_button_with_dynamic_icon(
             .with_style(|s| s.pointer_events(false)),
     ])
     .gap(Space::Xs)
-    .align(AlignItems::Center)
     .build()
 }
 
@@ -2064,7 +2063,7 @@ pub fn render_image_thumbnail(
     ])
     .gap(Space::Xs)
     .build()
-    .with_style(|s| s.width_percent(100.0))
+    .fill_width()
 }
 
 // =============================================================================

@@ -3,7 +3,7 @@
 use lumina::{AlignItems, CursorStyle, EventResult, FontWeight, Overflow, Role, Style, View};
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
-use lumina_ui::theme::{Space, StyledText, TextTier};
+use lumina_ui::theme::{Space, TextTier};
 use lumina_ui::widgets::{self, SelectOption, select_items_with_state, select_option, text_input};
 
 use crate::description::{
@@ -57,8 +57,6 @@ pub(super) fn build_event_editors(
     let theme = ctx.theme;
     let is_adaptive = proj.is_adaptive();
     let default_transition = proj.default_transition;
-    let body = theme.text_style(TextTier::Body);
-    let small = theme.text_style(TextTier::Caption);
     let tc = theme.colors();
     let mut items = Vec::new();
     let avail = available_events(widget);
@@ -96,8 +94,7 @@ pub(super) fn build_event_editors(
         // Card header: event name + remove button
         let header_row = hstack(vec![
             label(event_name)
-                .typography(small)
-                .color(tc.text)
+                .tier(TextTier::Caption)
                 .weight(FontWeight::Medium)
                 .build(),
             spacer().into(),
@@ -216,7 +213,7 @@ pub(super) fn build_event_editors(
             select_items_with_state(&kind_options, &kind_state)
                 .theme(theme)
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
         );
 
         // Kind-specific controls
@@ -258,12 +255,7 @@ pub(super) fn build_event_editors(
                     let args_joined = item_args.join(", ");
                     let args_state =
                         ctx.text_state(&format!("__ev_item_args_{event_name}__"), &args_joined);
-                    card_children.push(
-                        label("Include from item")
-                            .typography(small)
-                            .color(tc.text_secondary)
-                            .build(),
-                    );
+                    card_children.push(label("Include from item").caption().build());
                     card_children.push(
                         text_input(&args_state)
                             .placeholder(format!("{item_var}.id"))
@@ -326,7 +318,7 @@ pub(super) fn build_event_editors(
                                             } else {
                                                 format!("+ {field}")
                                             })
-                                            .typography(small)
+                                            .caption()
                                             .color(if already {
                                                 pill_fg
                                             } else {
@@ -425,15 +417,12 @@ pub(super) fn build_event_editors(
                 };
                 card_children.push(
                     vstack(vec![
-                        label("Target Screen")
-                            .typography(small)
-                            .color(tc.text_secondary)
-                            .build(),
+                        label("Target Screen").caption().build(),
                         select_items_with_state(&screen_options, &screen_state)
                             .placeholder(target_placeholder)
                             .theme(theme)
                             .build()
-                            .with_style(|s| s.width_percent(100.0)),
+                            .fill_width(),
                     ])
                     .gap(Space::Px(2.0))
                     .build(),
@@ -472,14 +461,11 @@ pub(super) fn build_event_editors(
                 ];
                 card_children.push(
                     vstack(vec![
-                        label("Mode")
-                            .typography(small)
-                            .color(tc.text_secondary)
-                            .build(),
+                        label("Mode").caption().build(),
                         select_items_with_state(&mode_options, &mode_state)
                             .theme(theme)
                             .build()
-                            .with_style(|s| s.width_percent(100.0)),
+                            .fill_width(),
                     ])
                     .gap(Space::Px(2.0))
                     .build(),
@@ -533,14 +519,11 @@ pub(super) fn build_event_editors(
                 ];
                 card_children.push(
                     vstack(vec![
-                        label("Transition")
-                            .typography(small)
-                            .color(tc.text_secondary)
-                            .build(),
+                        label("Transition").caption().build(),
                         select_items_with_state(&tr_options, &tr_state)
                             .theme(theme)
                             .build()
-                            .with_style(|s| s.width_percent(100.0)),
+                            .fill_width(),
                     ])
                     .gap(Space::Px(2.0))
                     .build(),
@@ -567,8 +550,7 @@ pub(super) fn build_event_editors(
             EventAction::NavigateBack => {
                 card_children.push(
                     label("Pops the navigation stack (guard-aware via nav.back()).")
-                        .typography(small)
-                        .color(tc.text_secondary)
+                        .caption()
                         .build(),
                 );
             }
@@ -615,15 +597,12 @@ pub(super) fn build_event_editors(
                 };
                 card_children.push(
                     vstack(vec![
-                        label("Overlay Screen")
-                            .typography(small)
-                            .color(tc.text_secondary)
-                            .build(),
+                        label("Overlay Screen").caption().build(),
                         select_items_with_state(&target_options, &target_state)
                             .placeholder(target_placeholder)
                             .theme(theme)
                             .build()
-                            .with_style(|s| s.width_percent(100.0)),
+                            .fill_width(),
                     ])
                     .gap(Space::Px(2.0))
                     .build(),
@@ -682,14 +661,11 @@ pub(super) fn build_event_editors(
                 ];
                 card_children.push(
                     vstack(vec![
-                        label("Presentation")
-                            .typography(small)
-                            .color(tc.text_secondary)
-                            .build(),
+                        label("Presentation").caption().build(),
                         select_items_with_state(&pres_options, &pres_state)
                             .theme(theme)
                             .build()
-                            .with_style(|s| s.width_percent(100.0)),
+                            .fill_width(),
                     ])
                     .gap(Space::Px(2.0))
                     .build(),
@@ -698,8 +674,7 @@ pub(super) fn build_event_editors(
             EventAction::DismissOverlay => {
                 card_children.push(
                     label("Dismisses the topmost presented overlay.")
-                        .typography(small)
-                        .color(tc.text_secondary)
+                        .caption()
                         .build(),
                 );
             }
@@ -707,14 +682,13 @@ pub(super) fn build_event_editors(
                 if is_adaptive {
                     card_children.push(
                         label("Flips Light / Dark at runtime via toggle_color_scheme().")
-                            .typography(small)
-                            .color(tc.text_secondary)
+                            .caption()
                             .build(),
                     );
                 } else {
                     card_children.push(
                         label("Inactive in Single appearance mode — switch Theme to Follow OS.")
-                            .typography(small)
+                            .caption()
                             .color(tc.warning)
                             .build(),
                     );
@@ -762,12 +736,7 @@ pub(super) fn build_event_editors(
     }
 
     if items.is_empty() {
-        items.push(
-            label("No events available")
-                .typography(body)
-                .color(tc.text_secondary)
-                .build(),
-        );
+        items.push(label("No events available").body().secondary().build());
     }
 
     items

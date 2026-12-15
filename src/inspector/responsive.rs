@@ -4,12 +4,10 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use lumina::{
-    AlignItems as LuminaAlignItems, Color, CursorStyle, EventResult, FontWeight, Role, Signal, View,
-};
+use lumina::{Color, CursorStyle, EventResult, FontWeight, Role, Signal, View};
 use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label, spacer, vstack};
-use lumina_ui::theme::{Space, StyledText, TextTier};
+use lumina_ui::theme::Space;
 use lumina_ui::widgets::{
     self, AlertVariant, SelectOption, alert, select_items_with_state, select_option,
 };
@@ -39,7 +37,6 @@ pub(super) fn build_artboards_manager_section(
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
     let tc = theme.colors();
-    let small = theme.text_style(TextTier::Caption);
     let mut items: Vec<View> = Vec::new();
 
     let (ab_active_bg, ab_active_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.14);
@@ -60,7 +57,7 @@ pub(super) fn build_artboards_manager_section(
                 ab.height.round() as i32,
                 cls.label()
             ))
-            .typography(small)
+            .caption()
             .color(if is_active { ab_active_fg } else { tc.text })
             .weight(if is_active {
                 FontWeight::SemiBold
@@ -68,7 +65,7 @@ pub(super) fn build_artboards_manager_section(
                 FontWeight::Normal
             })
             .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+            .flex_fill(),
             widgets::button("Dup")
                 .variant(widgets::ButtonVariant::Ghost)
                 .build()
@@ -137,7 +134,6 @@ pub(super) fn build_artboards_manager_section(
         items.push(
             hstack(row_children)
                 .gap(Space::Xs)
-                .align(LuminaAlignItems::Center)
                 .build()
                 .with_style(|s| {
                     s.width_percent(100.0)
@@ -192,12 +188,7 @@ pub(super) fn build_artboards_manager_section(
                 })
         })
         .collect();
-    items.push(
-        hstack(add_buttons)
-            .gap(Space::Xs)
-            .build()
-            .with_style(|s| s.width_percent(100.0)),
-    );
+    items.push(hstack(add_buttons).gap(Space::Xs).build().fill_width());
 
     if effective_abs.len() > 1 {
         let gap_num = cache
@@ -205,10 +196,7 @@ pub(super) fn build_artboards_manager_section(
             .number_state("__artboard_gap__", proj.artboard_gap);
         let any_manual_pos = proj.artboards.iter().any(|a| a.position.is_some());
         let mut layout_row = vec![
-            label("Gap")
-                .typography(small)
-                .color(tc.text_secondary)
-                .build(),
+            label("Gap").caption().build(),
             widgets::number_input(&gap_num)
                 .range(0.0, 500.0)
                 .step(8.0)
@@ -249,13 +237,7 @@ pub(super) fn build_artboards_manager_section(
                     }),
             );
         }
-        items.push(
-            hstack(layout_row)
-                .gap(Space::Xs)
-                .align(LuminaAlignItems::Center)
-                .build()
-                .with_style(|s| s.width_percent(100.0)),
-        );
+        items.push(hstack(layout_row).gap(Space::Xs).build().fill_width());
     }
 
     items
@@ -267,12 +249,7 @@ pub(super) fn build_breakpoints_section(
     doc: &DocRef,
     cache: &Rc<RefCell<EditorCache>>,
     proj: &Project,
-    theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
-    let tc = theme.colors();
-    let body = theme.text_style(TextTier::Body);
-    let small = theme.text_style(TextTier::Caption);
-
     let bp = proj.breakpoints;
     let compact_num = cache
         .borrow_mut()
@@ -282,10 +259,7 @@ pub(super) fn build_breakpoints_section(
         .number_state("__bp_expanded__", bp.expanded);
 
     let compact_col = vstack(vec![
-        label("Compact <")
-            .typography(body)
-            .color(tc.text_secondary)
-            .build(),
+        label("Compact <").body().secondary().build(),
         widgets::number_input(&compact_num)
             .range(100.0, (bp.expanded - 1.0).max(100.0))
             .step(10.0)
@@ -299,17 +273,14 @@ pub(super) fn build_breakpoints_section(
                 }
             })
             .build()
-            .with_style(|s| s.width_percent(100.0)),
+            .fill_width(),
     ])
     .gap(Space::Xs)
     .build()
-    .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+    .flex_fill();
 
     let expanded_col = vstack(vec![
-        label("Expanded \u{2265}")
-            .typography(body)
-            .color(tc.text_secondary)
-            .build(),
+        label("Expanded \u{2265}").body().secondary().build(),
         widgets::number_input(&expanded_num)
             .range(bp.compact + 1.0, SCREEN_SIZE.max)
             .step(10.0)
@@ -323,25 +294,24 @@ pub(super) fn build_breakpoints_section(
                 }
             })
             .build()
-            .with_style(|s| s.width_percent(100.0)),
+            .fill_width(),
     ])
     .gap(Space::Xs)
     .build()
-    .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+    .flex_fill();
 
     let mut items = vec![
         hstack(vec![compact_col, expanded_col])
             .gap(Space::Sm)
             .build()
-            .with_style(|s| s.width_percent(100.0)),
+            .fill_width(),
         label(format!(
             "Compact {} \u{00B7} Regular {} \u{00B7} Expanded {}",
             bp.range_label(ResponsiveSizeClass::Compact),
             bp.range_label(ResponsiveSizeClass::Regular),
             bp.range_label(ResponsiveSizeClass::Expanded),
         ))
-        .typography(small)
-        .color(tc.text_secondary)
+        .caption()
         .build(),
     ];
 
@@ -385,10 +355,7 @@ pub(super) fn build_breakpoints_section(
         let mw_num = cache.borrow_mut().number_state("__min_win_w__", mw);
         let mh_num = cache.borrow_mut().number_state("__min_win_h__", mh);
         let mw_col = vstack(vec![
-            label("Min W")
-                .typography(small)
-                .color(tc.text_secondary)
-                .build(),
+            label("Min W").caption().build(),
             widgets::number_input(&mw_num)
                 .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
                 .step(10.0)
@@ -403,16 +370,13 @@ pub(super) fn build_breakpoints_section(
                     }
                 })
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
         ])
         .gap(Space::Xs)
         .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+        .flex_fill();
         let mh_col = vstack(vec![
-            label("Min H")
-                .typography(small)
-                .color(tc.text_secondary)
-                .build(),
+            label("Min H").caption().build(),
             widgets::number_input(&mh_num)
                 .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
                 .step(10.0)
@@ -427,16 +391,16 @@ pub(super) fn build_breakpoints_section(
                     }
                 })
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
         ])
         .gap(Space::Xs)
         .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+        .flex_fill();
         items.push(
             hstack(vec![mw_col, mh_col])
                 .gap(Space::Sm)
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
         );
     }
 
@@ -459,7 +423,6 @@ pub(super) fn build_responsive_scope_controls(
 ) -> Vec<View> {
     let theme = ctx.theme;
     let tc = theme.colors();
-    let small = theme.text_style(TextTier::Caption);
 
     let scope_options: &[(Option<ResponsiveSizeClass>, &str)] = &[
         (None, "All"),
@@ -487,7 +450,7 @@ pub(super) fn build_responsive_scope_controls(
     let scope_accent = crate::theme::accent_ink(tc.primary, tc.surface);
     let mut heading_row = vec![
         label("STYLE & LAYOUT")
-            .typography(small)
+            .caption()
             .color(if active_scope.is_some() {
                 scope_accent
             } else {
@@ -502,15 +465,14 @@ pub(super) fn build_responsive_scope_controls(
         None => {
             heading_row.push(
                 label(format!("Canvas: {}", active_artboard_class.label()))
-                    .typography(small)
-                    .color(tc.text_secondary)
+                    .caption()
                     .build(),
             );
         }
         Some(class) => {
             heading_row.push(
                 label(breakpoints.range_label(class))
-                    .typography(small)
+                    .caption()
                     .color(scope_accent)
                     .build(),
             );
@@ -554,7 +516,6 @@ pub(super) fn build_responsive_scope_controls(
     let mut out = vec![
         hstack(heading_row)
             .gap(Space::Xs)
-            .align(LuminaAlignItems::Center)
             .build()
             .with_style(|s| s.width_percent(100.0).padding_left(Space::Xs)),
         segmented_bar,
@@ -611,17 +572,13 @@ pub(super) fn build_responsive_scope_controls(
             .build();
             body.push(
                 hstack(vec![
-                    label("Visibility")
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build(),
+                    label("Visibility").caption().build(),
                     spacer().into(),
                     vis_seg,
                 ])
                 .gap(Space::Xs)
-                .align(LuminaAlignItems::Center)
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
             );
 
             // Layout axis override (VStack ↔ HStack, SplitView / Divider orientation)
@@ -655,17 +612,13 @@ pub(super) fn build_responsive_scope_controls(
                 .build();
                 body.push(
                     hstack(vec![
-                        label("Direction")
-                            .typography(small)
-                            .color(tc.text_secondary)
-                            .build(),
+                        label("Direction").caption().build(),
                         spacer().into(),
                         dir_seg,
                     ])
                     .gap(Space::Xs)
-                    .align(LuminaAlignItems::Center)
                     .build()
-                    .with_style(|s| s.width_percent(100.0)),
+                    .fill_width(),
                 );
             }
 
@@ -675,10 +628,7 @@ pub(super) fn build_responsive_scope_controls(
                 let eff_gap = node.effective_gap(class).unwrap_or(8.0);
                 let gap_num = ctx.number_state("__bp_gap__", eff_gap);
                 let mut gap_row = vec![
-                    label("Gap")
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build(),
+                    label("Gap").caption().build(),
                     spacer().into(),
                     widgets::number_input(&gap_num)
                         .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
@@ -707,13 +657,7 @@ pub(super) fn build_responsive_scope_controls(
                         }),
                     );
                 }
-                body.push(
-                    hstack(gap_row)
-                        .gap(Space::Xs)
-                        .align(LuminaAlignItems::Center)
-                        .build()
-                        .with_style(|s| s.width_percent(100.0)),
-                );
+                body.push(hstack(gap_row).gap(Space::Xs).build().fill_width());
             }
 
             // SplitView ratio override
@@ -722,10 +666,7 @@ pub(super) fn build_responsive_scope_controls(
                 let eff_ratio = node.effective_split_ratio(class).unwrap_or(0.5);
                 let ratio_num = ctx.number_state("__bp_split_ratio__", eff_ratio);
                 let mut ratio_row = vec![
-                    label("Split Ratio")
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build(),
+                    label("Split Ratio").caption().build(),
                     spacer().into(),
                     widgets::number_input(&ratio_num)
                         .range(0.05, 0.95)
@@ -757,13 +698,7 @@ pub(super) fn build_responsive_scope_controls(
                         ),
                     );
                 }
-                body.push(
-                    hstack(ratio_row)
-                        .gap(Space::Xs)
-                        .align(LuminaAlignItems::Center)
-                        .build()
-                        .with_style(|s| s.width_percent(100.0)),
-                );
+                body.push(hstack(ratio_row).gap(Space::Xs).build().fill_width());
             }
 
             body
@@ -782,9 +717,6 @@ pub(super) fn build_presentation_section(
     proj: &Project,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
-    let tc = theme.colors();
-    let body = theme.text_style(TextTier::Body);
-    let small = theme.text_style(TextTier::Caption);
     let mut items: Vec<View> = Vec::new();
 
     // Style selector: Page (Replace) / Modal / Sheet / Drawer / Fullscreen
@@ -818,14 +750,11 @@ pub(super) fn build_presentation_section(
 
     items.push(
         vstack(vec![
-            label("Style")
-                .typography(body)
-                .color(tc.text_secondary)
-                .build(),
+            label("Style").body().secondary().build(),
             select_items_with_state(&style_options, &style_state)
                 .theme(theme)
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
         ])
         .gap(Space::Xs)
         .build(),
@@ -836,8 +765,7 @@ pub(super) fn build_presentation_section(
         ScreenPresentation::Replace => {
             items.push(
                 label("Standard full-page route inside NavigationStack.")
-                    .typography(small)
-                    .color(tc.text_secondary)
+                    .caption()
                     .build(),
             );
             return items;
@@ -893,7 +821,7 @@ pub(super) fn build_presentation_section(
                             }
                         })
                         .build()
-                        .with_style(|s| s.width_percent(100.0)),
+                        .fill_width(),
                 );
             }
 
@@ -941,7 +869,7 @@ pub(super) fn build_presentation_section(
                             }
                         })
                         .build()
-                        .with_style(|s| s.width_percent(100.0)),
+                        .fill_width(),
                 );
             }
         }
@@ -1002,14 +930,11 @@ pub(super) fn build_presentation_section(
             ];
             items.push(
                 vstack(vec![
-                    label("Detent")
-                        .typography(body)
-                        .color(tc.text_secondary)
-                        .build(),
+                    label("Detent").body().secondary().build(),
                     select_items_with_state(&mode_opts, &mode_state)
                         .theme(theme)
                         .build()
-                        .with_style(|s| s.width_percent(100.0)),
+                        .fill_width(),
                 ])
                 .gap(Space::Xs)
                 .build(),
@@ -1020,10 +945,7 @@ pub(super) fn build_presentation_section(
                     let frac_state = cache.borrow_mut().number_state("__screen_sheet_frac__", f);
                     items.push(
                         vstack(vec![
-                            label("Height Fraction")
-                                .typography(small)
-                                .color(tc.text_secondary)
-                                .build(),
+                            label("Height Fraction").caption().build(),
                             widgets::number_input(&frac_state)
                                 .range(DETENT_FRACTION.min, DETENT_FRACTION.max)
                                 .step(0.05)
@@ -1045,7 +967,7 @@ pub(super) fn build_presentation_section(
                                     }
                                 })
                                 .build()
-                                .with_style(|s| s.width_percent(100.0)),
+                                .fill_width(),
                         ])
                         .gap(Space::Px(2.0))
                         .build(),
@@ -1057,10 +979,7 @@ pub(super) fn build_presentation_section(
                         .number_state("__screen_sheet_height__", h);
                     items.push(
                         vstack(vec![
-                            label("Height (px)")
-                                .typography(small)
-                                .color(tc.text_secondary)
-                                .build(),
+                            label("Height (px)").caption().build(),
                             widgets::number_input(&h_state)
                                 .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
                                 .step(10.0)
@@ -1078,7 +997,7 @@ pub(super) fn build_presentation_section(
                                     }
                                 })
                                 .build()
-                                .with_style(|s| s.width_percent(100.0)),
+                                .fill_width(),
                         ])
                         .gap(Space::Px(2.0))
                         .build(),
@@ -1130,14 +1049,11 @@ pub(super) fn build_presentation_section(
                 .collect();
             items.push(
                 vstack(vec![
-                    label("Edge")
-                        .typography(body)
-                        .color(tc.text_secondary)
-                        .build(),
+                    label("Edge").body().secondary().build(),
                     select_items_with_state(&edge_opts, &edge_state)
                         .theme(theme)
                         .build()
-                        .with_style(|s| s.width_percent(100.0)),
+                        .fill_width(),
                 ])
                 .gap(Space::Xs)
                 .build(),
@@ -1153,10 +1069,7 @@ pub(super) fn build_presentation_section(
                 .number_state("__screen_drawer_size__", cur_size);
             items.push(
                 vstack(vec![
-                    label(size_label)
-                        .typography(body)
-                        .color(tc.text_secondary)
-                        .build(),
+                    label(size_label).body().secondary().build(),
                     widgets::number_input(&size_state)
                         .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
                         .step(10.0)
@@ -1174,7 +1087,7 @@ pub(super) fn build_presentation_section(
                             }
                         })
                         .build()
-                        .with_style(|s| s.width_percent(100.0)),
+                        .fill_width(),
                 ])
                 .gap(Space::Xs)
                 .build(),
@@ -1185,8 +1098,7 @@ pub(super) fn build_presentation_section(
                 label(
                     "Fills the viewport over a translucent backdrop. Explicit dismiss by default.",
                 )
-                .typography(small)
-                .color(tc.text_secondary)
+                .caption()
                 .build(),
             );
         }
@@ -1260,14 +1172,11 @@ pub(super) fn build_presentation_section(
         }
         items.push(
             vstack(vec![
-                label("Preview Underneath")
-                    .typography(body)
-                    .color(tc.text_secondary)
-                    .build(),
+                label("Preview Underneath").body().secondary().build(),
                 select_items_with_state(&under_opts, &under_state)
                     .theme(theme)
                     .build()
-                    .with_style(|s| s.width_percent(100.0)),
+                    .fill_width(),
             ])
             .gap(Space::Xs)
             .build(),

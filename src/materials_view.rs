@@ -1020,8 +1020,6 @@ impl MaterialsViewState {
     fn build_left_pane(&self, project: &Project) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let caption = theme.text_style(TextTier::Caption);
-        let body = theme.text_style(TextTier::Body);
         let active_sel = self.selected.get();
         let renaming = self.renaming.get();
 
@@ -1044,7 +1042,6 @@ impl MaterialsViewState {
             spacer().into(),
             new_btn,
         ])
-        .align(AlignItems::Center)
         .padding_edges(Space::Md, Space::Px(12.0), Space::Md, Space::Px(12.0))
         .build();
 
@@ -1053,8 +1050,7 @@ impl MaterialsViewState {
         // ── Section: Project Materials ──────────────────────────────────────
         list_items.push(
             label("PROJECT MATERIALS")
-                .typography(caption)
-                .color(tc.text_secondary)
+                .caption()
                 .build()
                 .with_style(|s| s.padding_edges(Space::Sm, Space::Md, Space::Xs, Space::Md)),
         );
@@ -1062,8 +1058,7 @@ impl MaterialsViewState {
         if project.materials.is_empty() {
             list_items.push(
                 label("No project materials yet. Click + New or edit any preset below.")
-                    .typography(caption)
-                    .color(tc.text_secondary)
+                    .caption()
                     .build()
                     .with_style(|s| s.padding_edges(Space::Xs, Space::Md, Space::Sm, Space::Md)),
             );
@@ -1113,8 +1108,7 @@ impl MaterialsViewState {
                 let swatch = material_mini_swatch(&def.config, tc.border);
 
                 let name_lbl = label(name)
-                    .typography(body)
-                    .color(tc.text)
+                    .body()
                     .weight(if is_selected {
                         FontWeight::SemiBold
                     } else {
@@ -1122,36 +1116,31 @@ impl MaterialsViewState {
                     })
                     .truncate()
                     .build()
-                    .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+                    .flex_fill();
 
                 let mut row_children = vec![swatch, name_lbl];
 
                 // Usage count badge — click jumps straight to the first using widget
                 if let Some(first_usage) = usages.first().cloned() {
                     let count_text = format!("{}×", usages.len());
-                    let badge = interactive_surface(
-                        label(&count_text)
-                            .typography(caption)
-                            .color(tc.text_secondary)
-                            .build(),
-                    )
-                    .padding_vh(Space::Px(1.0), Space::Px(5.0))
-                    .corner_radius(Radius::Full)
-                    .background(tc.surface_elevated)
-                    .label(format!(
-                        "Jump to {} on {}",
-                        first_usage.node_name, first_usage.screen_name
-                    ))
-                    .on_click({
-                        let st = self.clone();
-                        move || {
-                            st.jump_to_widget(
-                                first_usage.screen_idx,
-                                first_usage.node_id.0.clone(),
-                            );
-                        }
-                    })
-                    .build();
+                    let badge = interactive_surface(label(&count_text).caption().build())
+                        .padding_vh(Space::Px(1.0), Space::Px(5.0))
+                        .corner_radius(Radius::Full)
+                        .background(tc.surface_elevated)
+                        .label(format!(
+                            "Jump to {} on {}",
+                            first_usage.node_name, first_usage.screen_name
+                        ))
+                        .on_click({
+                            let st = self.clone();
+                            move || {
+                                st.jump_to_widget(
+                                    first_usage.screen_idx,
+                                    first_usage.node_id.0.clone(),
+                                );
+                            }
+                        })
+                        .build();
                     row_children.push(badge);
                 }
 
@@ -1225,8 +1214,7 @@ impl MaterialsViewState {
         for &cat in MaterialPresetCategory::ALL {
             list_items.push(
                 label(format!("PRESETS \u{2014} {}", cat.label().to_uppercase()))
-                    .typography(caption)
-                    .color(tc.text_secondary)
+                    .caption()
                     .build()
                     .with_style(|s| s.padding_edges(Space::Sm, Space::Md, Space::Xs, Space::Md)),
             );
@@ -1242,8 +1230,7 @@ impl MaterialsViewState {
                     hstack([
                         swatch,
                         label(preset.label())
-                            .typography(body)
-                            .color(tc.text)
+                            .body()
                             .weight(if is_selected {
                                 FontWeight::SemiBold
                             } else {
@@ -1316,7 +1303,6 @@ impl MaterialsViewState {
     ) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let caption = theme.text_style(TextTier::Caption);
 
         // ── Stage top bar: backdrop picker, shape toggle, image button, reset
         let backdrop_picker = select_with_state(StageBackdrop::LABELS, &self.backdrop_select)
@@ -1355,13 +1341,7 @@ impl MaterialsViewState {
             })
             .build();
 
-        let mut bar_items = vec![
-            label("Backdrop")
-                .typography(caption)
-                .color(tc.text_secondary)
-                .build(),
-            backdrop_picker,
-        ];
+        let mut bar_items = vec![label("Backdrop").caption().build(), backdrop_picker];
 
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -1376,18 +1356,12 @@ impl MaterialsViewState {
         }
 
         bar_items.push(spacer().into());
-        bar_items.push(
-            label("Shape")
-                .typography(caption)
-                .color(tc.text_secondary)
-                .build(),
-        );
+        bar_items.push(label("Shape").caption().build());
         bar_items.push(shape_btn);
         bar_items.push(reset_btn);
 
         let stage_bar = hstack(bar_items)
             .gap(Space::Md)
-            .align(AlignItems::Center)
             .padding_edges(Space::Md, Space::Px(12.0), Space::Md, Space::Px(12.0))
             .build()
             .with_style(move |s| s.background(tc.surface));
@@ -1457,7 +1431,7 @@ impl MaterialsViewState {
             )
             .child(
                 label(subtitle)
-                    .typography(caption)
+                    .caption()
                     .color(card_text_color.with_alpha(0.75))
                     .build(),
             );
@@ -1484,15 +1458,10 @@ impl MaterialsViewState {
         let hint_text = format!(
             "Drag card over backdrop to inspect blur, vibrancy, and refraction. {rotate_chord} or drag the handle to rotate."
         );
-        let hint = hstack([label(hint_text)
-            .typography(caption)
-            .color(tc.text_secondary)
-            .truncate()
+        let hint = hstack([label(hint_text).caption().truncate().build().flex_fill()])
+            .padding_edges(Space::Xs, Space::Md, Space::Xs, Space::Md)
             .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0))])
-        .padding_edges(Space::Xs, Space::Md, Space::Xs, Space::Md)
-        .build()
-        .with_style(move |s| s.background(tc.surface));
+            .with_style(move |s| s.background(tc.surface));
 
         vstack([
             stage_bar,
@@ -1541,7 +1510,6 @@ impl MaterialsViewState {
     ) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let caption = theme.text_style(TextTier::Caption);
 
         // Header: material title + "Copy Rust" button (+ "Save to Project" for presets)
         let copy_btn = widgets::button("Copy Rust")
@@ -1560,11 +1528,10 @@ impl MaterialsViewState {
                 .color(tc.text)
                 .truncate()
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                .flex_fill(),
             copy_btn,
         ])
         .gap(Space::Md)
-        .align(AlignItems::Center)
         .padding_edges(Space::Md, Space::Px(12.0), Space::Md, Space::Px(12.0))
         .build();
 
@@ -1581,14 +1548,12 @@ impl MaterialsViewState {
                 .build();
             let banner = hstack([
                 label("Built-in preset \u{2014} editing any control copies it into your project.")
-                    .typography(caption)
-                    .color(tc.text_secondary)
+                    .caption()
                     .build()
-                    .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                    .flex_fill(),
                 fork_btn,
             ])
             .gap(Space::Md)
-            .align(AlignItems::Center)
             .padding(Space::Md)
             .build()
             .with_style(move |s| {
@@ -1600,8 +1565,7 @@ impl MaterialsViewState {
         } else if !is_named {
             sections.push(
                 label("Editing one-off inline material on widget.")
-                    .typography(caption)
-                    .color(tc.text_secondary)
+                    .caption()
                     .build(),
             );
         }
@@ -2131,14 +2095,9 @@ impl MaterialsViewState {
     }
 
     fn build_lighting_controls(&self) -> View {
-        let theme = ThemeContext::current_theme();
-        let tc = theme.colors();
-        let caption = theme.text_style(TextTier::Caption);
-
         let light_pad = hstack([
             label("Light Position")
-                .typography(caption)
-                .color(tc.text_secondary)
+                .caption()
                 .build()
                 .with_style(|s| s.flex_grow(1.0)),
             xy_pad(&self.controls.light_x, &self.controls.light_y)
@@ -2155,7 +2114,6 @@ impl MaterialsViewState {
                 })
                 .build(),
         ])
-        .align(AlignItems::Center)
         .build();
 
         vstack([
@@ -2264,7 +2222,6 @@ impl MaterialsViewState {
     fn build_bevel_border_controls(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let caption = theme.text_style(TextTier::Caption);
         let per_edge = self.border_per_edge.get();
 
         let mode_pill = |label_text: &str, key: &str, active: bool, to_per_edge: bool| {
@@ -2278,7 +2235,7 @@ impl MaterialsViewState {
                 .key(key)
                 .variant(variant)
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+                .flex_fill()
                 .on_click(move || st.set_border_mode(to_per_edge))
         };
 
@@ -2299,14 +2256,12 @@ impl MaterialsViewState {
 
         let border_header = hstack([
             label("Border")
-                .typography(caption)
-                .color(tc.text_secondary)
+                .caption()
                 .build()
                 .with_style(|s| s.flex_grow(1.0)),
             mode_bar,
         ])
         .gap(Space::Sm)
-        .align(AlignItems::Center)
         .build();
 
         let mut rows = vec![
@@ -3014,9 +2969,7 @@ fn material_mini_swatch(cfg: &MaterialConfig, fallback_border: Color) -> View {
 }
 
 fn compact_text_action(text: &str, color: Color, on_click: impl Fn() + 'static) -> View {
-    let theme = ThemeContext::current_theme();
-    let caption = theme.text_style(TextTier::Caption);
-    interactive_surface(label(text).typography(caption).color(color).build())
+    interactive_surface(label(text).caption().color(color).build())
         .padding_vh(Space::Px(2.0), Space::Px(5.0))
         .label(text)
         .on_click(on_click)
@@ -3055,9 +3008,6 @@ fn border_edge_row(
     on_width: impl Fn(f32) + 'static,
     on_color: impl Fn(Color) + 'static,
 ) -> View {
-    let theme = ThemeContext::current_theme();
-    let tc = theme.colors();
-    let caption = theme.text_style(TextTier::Caption);
     let on_width = Rc::new(on_width);
     let sig = width_state.signal();
 
@@ -3073,7 +3023,7 @@ fn border_edge_row(
             }
         })
         .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+        .flex_fill();
 
     let ni = number_input(width_state)
         .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
@@ -3093,14 +3043,8 @@ fn border_edge_row(
         .build();
 
     vstack([
-        label(edge_name)
-            .typography(caption)
-            .color(tc.text_secondary)
-            .build(),
-        hstack([s, ni, sw])
-            .gap(Space::Xs)
-            .align(AlignItems::Center)
-            .build(),
+        label(edge_name).caption().build(),
+        hstack([s, ni, sw]).gap(Space::Xs).build(),
     ])
     .gap(Space::Px(2.0))
     .build()

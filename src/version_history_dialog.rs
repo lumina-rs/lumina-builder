@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use lumina::{Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View};
 use lumina_ui::layout::{columns, hstack, label, vstack};
-use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier};
+use lumina_ui::theme::{Space, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{dialog_shell, scroll_view};
 use lumina_ui::{Radius, ScrollState};
@@ -100,7 +100,6 @@ fn build_dialog(
 ) -> View {
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
-    let body = theme.text_style(TextTier::Body);
     let small = theme.text_style(TextTier::Caption);
 
     let subtitle_text = if snapshots.is_empty() {
@@ -139,16 +138,11 @@ fn build_dialog(
                     selected_idx == Some(i),
                     state.selected.clone(),
                     &*theme,
-                    body,
-                    small,
                 )
             })
             .collect();
 
-        let list = vstack(rows)
-            .gap(Space::Xs)
-            .build()
-            .with_style(|s| s.width_percent(100.0));
+        let list = vstack(rows).gap(Space::Xs).build().fill_width();
 
         let scrollable = scroll_view(list)
             .scroll(&state.scroll)
@@ -166,14 +160,7 @@ fn build_dialog(
             )
             .child(scrollable);
 
-        let details = build_details(
-            snapshots,
-            selected_idx,
-            selected_loaded.as_ref(),
-            tc,
-            body,
-            small,
-        );
+        let details = build_details(snapshots, selected_idx, selected_loaded.as_ref(), tc, small);
 
         columns(vec![list_pane, details])
             .gap(Space::Lg)
@@ -240,8 +227,6 @@ fn snapshot_row(
     is_selected: bool,
     selected_signal: Signal<Option<usize>>,
     theme: &dyn lumina_ui::theme::Theme,
-    body: TextMetrics,
-    small: TextMetrics,
 ) -> View {
     let tc = theme.colors();
     let focus = theme.focus_ring();
@@ -252,21 +237,17 @@ fn snapshot_row(
     let size_text = format_bytes(snap.size_bytes);
 
     let title_view = label(&label_text)
-        .typography(body)
-        .color(tc.text)
+        .body()
         .weight(FontWeight::SemiBold)
         .truncate()
         .build();
 
-    let size_view = label(&size_text)
-        .typography(small)
-        .color(tc.text_tertiary)
-        .build();
+    let size_view = label(&size_text).caption().tertiary().build();
 
     let left = vstack(vec![title_view, size_view])
         .gap(Space::Xs)
         .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+        .flex_fill();
 
     let (sel_bg, _) = crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
     let (sel_hover_bg, _) = crate::theme::accent_pill(tc.primary, tc.surface, 0.18);
@@ -306,7 +287,6 @@ fn build_details(
     selected: Option<usize>,
     loaded: Option<&Result<Project, crate::project_file::ProjectFileError>>,
     tc: &ThemeColors,
-    body: TextMetrics,
     small: TextMetrics,
 ) -> View {
     let panel_style = |s: Style| {
@@ -325,8 +305,8 @@ fn build_details(
         None => {
             return View::new().style(panel_style(Style::new().column())).child(
                 label("Select a snapshot to see details.")
-                    .typography(small)
-                    .color(tc.text_tertiary)
+                    .caption()
+                    .tertiary()
                     .build(),
             );
         }
@@ -336,8 +316,7 @@ fn build_details(
         "{} UTC",
         version_history::format_timestamp_label(&entry.timestamp)
     ))
-    .typography(body)
-    .color(tc.text)
+    .body()
     .weight(FontWeight::SemiBold)
     .build();
 
@@ -368,28 +347,18 @@ fn build_details(
         Some(Err(e)) => {
             items.push(
                 label("Couldn't read this snapshot")
-                    .typography(small)
+                    .caption()
                     .color(tc.error)
                     .build(),
             );
-            items.push(
-                label(e.to_string())
-                    .typography(small)
-                    .color(tc.text_tertiary)
-                    .build(),
-            );
+            items.push(label(e.to_string()).caption().tertiary().build());
         }
         None => {}
     }
 
     View::new()
         .style(panel_style(Style::new().column()))
-        .children(vec![
-            vstack(items)
-                .gap(Space::Md)
-                .build()
-                .with_style(|s| s.width_percent(100.0)),
-        ])
+        .children(vec![vstack(items).gap(Space::Md).build().fill_width()])
 }
 
 fn detail_row(label_text: &str, value: &str, tc: &ThemeColors, small: TextMetrics) -> View {

@@ -29,7 +29,7 @@ pub(super) fn specimen_section(preview: &dyn Theme, heading: &str, body: View) -
     ])
     .gap(Space::Xs)
     .build()
-    .with_style(|s| s.width_percent(100.0))
+    .fill_width()
 }
 
 #[allow(clippy::too_many_arguments)]

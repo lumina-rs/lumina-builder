@@ -7,10 +7,10 @@
 
 use std::rc::Rc;
 
-use lumina::{AlignItems, Color, FontWeight, Signal, Space, View};
+use lumina::{Color, FontWeight, Signal, Space, View};
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::overlay::{Modal, ModalBackdrop};
-use lumina_ui::theme::{StyledText, TextMetrics, TextTier, ThemeColors, ThemeContext};
+use lumina_ui::theme::{StyledText, TextMetrics, ThemeColors};
 use lumina_ui::widgets::{
     ColorSwatchState, NumberInputState, SelectState, ToastHost, color_swatch, number_input,
     select_with_state, slider, toggle,
@@ -37,9 +37,6 @@ pub(crate) fn slider_num_row(
     precision: usize,
     on_change: impl Fn(f32) + 'static,
 ) -> View {
-    let theme = ThemeContext::current_theme();
-    let tc = theme.colors();
-    let caption = theme.text_style(TextTier::Caption);
     let on_change = Rc::new(on_change);
     let (slider_min, slider_max) = slider_range;
 
@@ -55,7 +52,7 @@ pub(crate) fn slider_num_row(
     if let Some(key) = slider_key {
         s = s.key(key);
     }
-    let s = s.build().with_style(|s| s.flex_grow(1.0).min_width(0.0));
+    let s = s.build().flex_fill();
 
     let ni = number_input(state)
         .range(bounds.min, bounds.max)
@@ -69,14 +66,8 @@ pub(crate) fn slider_num_row(
         .with_style(|s| s.width(84.0).flex_shrink(0.0));
 
     vstack([
-        label(title)
-            .typography(caption)
-            .color(tc.text_secondary)
-            .build(),
-        hstack([s, ni])
-            .gap(Space::Sm)
-            .align(AlignItems::Center)
-            .build(),
+        label(title).caption().build(),
+        hstack([s, ni]).gap(Space::Sm).build(),
     ])
     .gap(Space::Px(2.0))
     .build()
@@ -88,21 +79,13 @@ pub(crate) fn toggle_row(
     checked: &Signal<bool>,
     on_change: impl Fn(bool) + 'static,
 ) -> View {
-    let theme = ThemeContext::current_theme();
-    let tc = theme.colors();
-    let body = theme.text_style(TextTier::Body);
     hstack([
-        label(title)
-            .typography(body)
-            .color(tc.text)
-            .build()
-            .with_style(|s| s.flex_grow(1.0)),
+        label(title).body().build().with_style(|s| s.flex_grow(1.0)),
         toggle(checked, "")
             .on_change(on_change)
             .build()
             .label(title),
     ])
-    .align(AlignItems::Center)
     .build()
 }
 
@@ -112,21 +95,13 @@ pub(crate) fn swatch_row(
     state: &ColorSwatchState,
     on_change: impl Fn(Color) + 'static,
 ) -> View {
-    let theme = ThemeContext::current_theme();
-    let tc = theme.colors();
-    let body = theme.text_style(TextTier::Body);
     hstack([
-        label(title)
-            .typography(body)
-            .color(tc.text)
-            .build()
-            .with_style(|s| s.flex_grow(1.0)),
+        label(title).body().build().with_style(|s| s.flex_grow(1.0)),
         color_swatch(state)
             .label(title)
             .on_change(on_change)
             .build(),
     ])
-    .align(AlignItems::Center)
     .build()
 }
 
@@ -137,18 +112,12 @@ pub(crate) fn select_row(
     state: &SelectState,
     on_change: impl Fn(usize) + 'static,
 ) -> View {
-    let theme = ThemeContext::current_theme();
-    let tc = theme.colors();
-    let caption = theme.text_style(TextTier::Caption);
     vstack([
-        label(title)
-            .typography(caption)
-            .color(tc.text_secondary)
-            .build(),
+        label(title).caption().build(),
         select_with_state(options, state)
             .on_change(move |idx, _| on_change(idx))
             .build()
-            .with_style(|s| s.width_percent(100.0)),
+            .fill_width(),
     ])
     .gap(Space::Px(2.0))
     .build()
@@ -199,10 +168,7 @@ pub(crate) fn builder_modal(visible: &Signal<bool>, key: &'static str) -> Modal 
 pub(crate) fn kv_row(key: &str, value: &str, tc: &ThemeColors, style: TextMetrics) -> View {
     let k = label(key).typography(style).color(tc.text_tertiary).build();
     let v = label(value).typography(style).color(tc.text).wrap().build();
-    vstack(vec![k, v])
-        .gap(Space::Px(1.0))
-        .build()
-        .with_style(|s| s.width_percent(100.0))
+    vstack(vec![k, v]).gap(Space::Px(1.0)).build().fill_width()
 }
 
 /// Section heading label with consistent non-shrinking layout.

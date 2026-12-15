@@ -9,7 +9,7 @@ use lumina::{
 };
 use lumina_ui::Radius;
 use lumina_ui::layout::label;
-use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
+use lumina_ui::theme::{Space, ThemeContext};
 use lumina_ui::widgets;
 
 use crate::description::{RepeaterBinding, ResponsiveSizeClass, WidgetNode};
@@ -663,7 +663,6 @@ pub(super) fn build_lint_overlay(
     on_click_cb: Option<Rc<dyn Fn(String)>>,
 ) -> View {
     let tc = theme.colors();
-    let caption = theme.text_style(TextTier::Caption);
     let mut children = Vec::with_capacity(items.len());
 
     for item in items {
@@ -714,7 +713,7 @@ pub(super) fn build_lint_overlay(
                 )
                 .child(
                     label(&text)
-                        .typography(caption)
+                        .caption()
                         .color(ink)
                         .build()
                         .with_style(|s| s.pointer_events(false)),

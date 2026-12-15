@@ -50,8 +50,6 @@ fn bindable_prop(
         return static_editor();
     }
     let tc = ctx.theme.colors();
-    let body = ctx.theme.text_style(TextTier::Body);
-    let caption = ctx.theme.text_style(TextTier::Caption);
     let item_var = bctx
         .repeater
         .map(|r| r.item_var.trim())
@@ -84,17 +82,16 @@ fn bindable_prop(
 
         let header = hstack(vec![
             label(label_text)
-                .typography(body)
+                .body()
                 .color(crate::theme::accent_ink(tc.primary, tc.surface))
                 .weight(FontWeight::SemiBold)
                 .build(),
             spacer().into(),
             unbind_btn,
         ])
-        .align(LuminaAlignItems::Center)
         .gap(Space::Xs)
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
 
         let path_input = text_input(&state)
             .placeholder(format!("{item_var}.{prop_key}"))
@@ -135,12 +132,7 @@ fn bindable_prop(
                             )
                             .role(Role::Button)
                             .label(format!("Bind to {target_expr}"))
-                            .child(
-                                label(&field)
-                                    .typography(caption)
-                                    .color(tc.text_secondary)
-                                    .build(),
-                            )
+                            .child(label(&field).caption().build())
                             .on_click(move || {
                                 let key_chip = key_chip.clone();
                                 let target_clone = target_clone.clone();
@@ -173,7 +165,7 @@ fn bindable_prop(
         .variant(UiButtonVariant::Ghost)
         .theme(ctx.theme)
         .build()
-        .with_style(|s| s.flex_shrink(0.0))
+        .no_shrink()
         .on_click({
             let handle = ctx.handle();
             let key = prop_key.to_string();
@@ -190,14 +182,11 @@ fn bindable_prop(
         .trigger(bind_btn)
         .build();
 
-    hstack(vec![
-        static_editor().with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-        bind_tip,
-    ])
-    .align(LuminaAlignItems::Start)
-    .gap(Space::Xs)
-    .build()
-    .with_style(|s| s.width_percent(100.0))
+    hstack(vec![static_editor().flex_fill(), bind_tip])
+        .align(LuminaAlignItems::Start)
+        .gap(Space::Xs)
+        .build()
+        .fill_width()
 }
 
 pub(super) fn build_property_editors(
@@ -783,16 +772,10 @@ pub(super) fn build_property_editors(
                         .build(),
                 );
             }
-            let preview_block = vstack(vec![
-                thumbnail,
-                hstack(action_btns)
-                    .gap(Space::Xs)
-                    .align(LuminaAlignItems::Center)
-                    .build(),
-            ])
-            .gap(Space::Xs)
-            .build()
-            .with_style(|s| s.width_percent(100.0));
+            let preview_block = vstack(vec![thumbnail, hstack(action_btns).gap(Space::Xs).build()])
+                .gap(Space::Xs)
+                .build()
+                .fill_width();
 
             vec![
                 preview_block,
@@ -957,16 +940,12 @@ pub(super) fn build_property_editors(
             type_name,
             properties,
         } => {
-            let tc = theme.colors();
-            let body = theme.text_style(TextTier::Body);
-            let small = theme.text_style(TextTier::Caption);
             let manifest = ctx.doc.custom_widgets.borrow().get(type_name).cloned();
 
             if let Some(manifest) = manifest {
                 let mut v = vec![
                     label(format!("{} ({})", manifest.name, manifest.constructor))
-                        .typography(small)
-                        .color(tc.text_secondary)
+                        .caption()
                         .build(),
                 ];
                 for (prop_key, prop_def) in &manifest.properties {
@@ -983,10 +962,7 @@ pub(super) fn build_property_editors(
                             let handle = ctx.handle();
                             let k = key_owned.clone();
                             vstack(vec![
-                                label(prop_key)
-                                    .typography(body)
-                                    .color(tc.text_secondary)
-                                    .build(),
+                                label(prop_key).body().secondary().build(),
                                 widgets::number_input(&num_state)
                                     .range(lo, hi)
                                     .step(st)
@@ -1033,10 +1009,7 @@ pub(super) fn build_property_editors(
                             let handle = ctx.handle();
                             let k = key_owned.clone();
                             vstack(vec![
-                                label(prop_key)
-                                    .typography(body)
-                                    .color(tc.text_secondary)
-                                    .build(),
+                                label(prop_key).body().secondary().build(),
                                 widgets::select_with_state(&opt_refs, &sel_state)
                                     .on_change(move |idx: usize, _lbl: &str| {
                                         if let Some(opt) = opts_cloned.get(idx).cloned() {
@@ -1062,10 +1035,7 @@ pub(super) fn build_property_editors(
                             let handle = ctx.handle();
                             let k = key_owned.clone();
                             vstack(vec![
-                                label(prop_key)
-                                    .typography(body)
-                                    .color(tc.text_secondary)
-                                    .build(),
+                                label(prop_key).body().secondary().build(),
                                 text_input(&ts)
                                     .on_change(move |new_text: &str| {
                                         let k = k.clone();
@@ -1103,10 +1073,7 @@ pub(super) fn build_property_editors(
                     .collect::<String>();
                 let mut v = vec![
                     vstack(vec![
-                        label("Slot Name")
-                            .typography(body)
-                            .color(tc.text_secondary)
-                            .build(),
+                        label("Slot Name").body().secondary().build(),
                         text_input(&slot_state)
                             .placeholder("MySlot")
                             .on_change({
@@ -1125,17 +1092,12 @@ pub(super) fn build_property_editors(
                     .gap(Space::Xs)
                     .build(),
                     label(format!("Exports as slots::{preview_fn}(state)"))
-                        .typography(small)
-                        .color(tc.text_tertiary)
+                        .caption()
+                        .tertiary()
                         .build(),
                 ];
                 for (key, val) in properties {
-                    v.push(
-                        label(format!("{key}: {val}"))
-                            .typography(small)
-                            .color(tc.text_secondary)
-                            .build(),
-                    );
+                    v.push(label(format!("{key}: {val}")).caption().build());
                 }
                 v
             }

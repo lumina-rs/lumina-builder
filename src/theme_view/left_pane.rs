@@ -1,6 +1,6 @@
 //! Left pane of the Theme Editor: active theme header, appearance mode, and built-in theme bases.
 
-use lumina::{AlignItems, EventResult, FontWeight, PointerEvent, Radius, Space, Style, View};
+use lumina::{EventResult, FontWeight, PointerEvent, Radius, Space, Style, View};
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
@@ -43,8 +43,6 @@ impl ThemeViewState {
     ) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let caption = theme.text_style(TextTier::Caption);
-        let body = theme.text_style(TextTier::Body);
 
         // Header bar
         #[cfg(not(target_arch = "wasm32"))]
@@ -71,10 +69,9 @@ impl ThemeViewState {
             spacer().into(),
         ];
         let header = hstack(header_children)
-            .align(AlignItems::Center)
             .padding_edges(Space::Md, Space::Px(12.0), Space::Md, Space::Px(12.0))
             .build()
-            .with_style(|s| s.flex_shrink(0.0));
+            .no_shrink();
 
         let mut items: Vec<View> = Vec::new();
 
@@ -84,7 +81,7 @@ impl ThemeViewState {
             let st = self.clone();
             interactive_surface(
                 label(lbl)
-                    .typography(caption)
+                    .caption()
                     .weight(if on {
                         FontWeight::SemiBold
                     } else {
@@ -117,21 +114,14 @@ impl ThemeViewState {
         };
 
         let mut appearance_rows: Vec<View> = vec![
-            label("APP APPEARANCE")
-                .typography(caption)
-                .color(tc.text_secondary)
-                .build(),
+            label("APP APPEARANCE").caption().build(),
             hstack([
                 mode_pill("Single", AppearanceMode::Single),
                 mode_pill("Follow OS", AppearanceMode::Adaptive),
             ])
             .gap(Space::Xs)
-            .align(AlignItems::Center)
             .build(),
-            label(mode_caption)
-                .typography(caption)
-                .color(tc.text_secondary)
-                .build(),
+            label(mode_caption).caption().build(),
         ];
 
         if is_paired {
@@ -140,7 +130,7 @@ impl ThemeViewState {
                 let st = self.clone();
                 interactive_surface(
                     label(lbl)
-                        .typography(caption)
+                        .caption()
                         .weight(if on {
                             FontWeight::SemiBold
                         } else {
@@ -177,7 +167,6 @@ impl ThemeViewState {
                     pole_pill(&dark_lbl, ThemePole::Dark),
                 ])
                 .gap(Space::Xs)
-                .align(AlignItems::Center)
                 .build(),
             );
         }
@@ -210,8 +199,7 @@ impl ThemeViewState {
             } else {
                 "ACTIVE BUILT-IN THEME"
             })
-            .typography(caption)
-            .color(tc.text_secondary)
+            .caption()
             .build(),
         ];
 
@@ -227,7 +215,7 @@ impl ThemeViewState {
                         }
                     })
                     .build()
-                    .with_style(|s| s.width_percent(100.0)),
+                    .fill_width(),
             );
 
             let fmt_label = match doc.format {
@@ -254,12 +242,10 @@ impl ThemeViewState {
                 override_count,
                 if override_count == 1 { "" } else { "s" }
             ))
-            .typography(caption)
-            .color(tc.text_secondary)
+            .caption()
             .truncate()
             .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0))])
-            .align(AlignItems::Center)
+            .flex_fill()])
             .build();
             active_rows.push(meta_row);
 
@@ -273,24 +259,12 @@ impl ThemeViewState {
                         .build(),
                 );
             }
-            active_rows.push(
-                hstack(action_btns)
-                    .gap(Space::Xs)
-                    .align(AlignItems::Center)
-                    .build(),
-            );
+            active_rows.push(hstack(action_btns).gap(Space::Xs).build());
         } else {
-            active_rows.push(
-                label(&doc.name)
-                    .typography(body)
-                    .weight(FontWeight::SemiBold)
-                    .color(tc.text)
-                    .build(),
-            );
+            active_rows.push(label(&doc.name).body().weight(FontWeight::SemiBold).build());
             active_rows.push(
                 label("Editing any control forks this base into your project.")
-                    .typography(caption)
-                    .color(tc.text_secondary)
+                    .caption()
                     .build(),
             );
             let st_fork = self.clone();
@@ -334,8 +308,7 @@ impl ThemeViewState {
         };
         items.push(
             label(bases_heading)
-                .typography(caption)
-                .color(tc.text_secondary)
+                .caption()
                 .build()
                 .with_style(|s| s.padding_edges(Space::Sm, Space::Md, Space::Xs, Space::Md)),
         );
@@ -381,7 +354,7 @@ impl ThemeViewState {
                 hstack([
                     hstack(dots).gap(Space::Px(2.0)).build().no_shrink(),
                     label(builtin_display_name(slug))
-                        .typography(body)
+                        .body()
                         .weight(if is_active {
                             FontWeight::SemiBold
                         } else {
@@ -432,8 +405,7 @@ impl ThemeViewState {
         // Named $palette Manager
         items.push(
             label("PALETTE ($REFS)")
-                .typography(caption)
-                .color(tc.text_secondary)
+                .caption()
                 .build()
                 .with_style(|s| s.padding_edges(Space::Md, Space::Md, Space::Xs, Space::Md)),
         );
@@ -462,19 +434,18 @@ impl ThemeViewState {
                     .build(),
                 vstack([
                     label(format!("${pal_name}"))
-                        .typography(caption)
+                        .tier(TextTier::Caption)
                         .weight(FontWeight::Medium)
-                        .color(tc.text)
                         .truncate()
                         .build(),
                     label(format_color_hex(pal_color))
-                        .typography(caption)
-                        .color(tc.text_tertiary)
+                        .caption()
+                        .tertiary()
                         .build(),
                 ])
                 .gap(Space::None)
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                .flex_fill(),
                 widgets::icon_button(
                     lumina_ui::WidgetIcons::builtin().close,
                     format!("Remove palette entry {name_del}"),
@@ -488,7 +459,6 @@ impl ThemeViewState {
                 .build(),
             ])
             .gap(Space::Xs)
-            .align(AlignItems::Center)
             .padding_edges(Space::Px(2.0), Space::Sm, Space::Px(2.0), Space::Sm)
             .build()
             .on_context_menu(move |e: &PointerEvent| {
@@ -524,7 +494,7 @@ impl ThemeViewState {
                     move |_| add()
                 })
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                .flex_fill(),
             color_swatch(&self.controls.new_palette_swatch)
                 .label("New palette color")
                 .build(),
@@ -534,7 +504,6 @@ impl ThemeViewState {
                 .build(),
         ])
         .gap(Space::Xs)
-        .align(AlignItems::Center)
         .padding_edges(Space::Xs, Space::Sm, Space::Sm, Space::Sm)
         .build();
         items.push(add_pal_row);
@@ -552,8 +521,7 @@ impl ThemeViewState {
         if !linked_slots.is_empty() {
             items.push(
                 label("LINKED MATERIALS")
-                    .typography(caption)
-                    .color(tc.text_secondary)
+                    .caption()
                     .build()
                     .with_style(|s| s.padding_edges(Space::Sm, Space::Md, Space::Xs, Space::Md)),
             );
@@ -562,11 +530,10 @@ impl ThemeViewState {
                 let on_edit = self.on_edit_material.clone();
                 let mat_row = hstack([
                     label(format!("{} \u{2192} ${mat_name}", sec.label()))
-                        .typography(caption)
-                        .color(tc.text)
+                        .tier(TextTier::Caption)
                         .truncate()
                         .build()
-                        .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                        .flex_fill(),
                     widgets::button("\u{2197}")
                         .variant(ButtonVariant::Ghost)
                         .on_click(move || {
@@ -577,7 +544,6 @@ impl ThemeViewState {
                         .build(),
                 ])
                 .gap(Space::Xs)
-                .align(AlignItems::Center)
                 .padding_edges(Space::Px(2.0), Space::Sm, Space::Px(2.0), Space::Sm)
                 .build();
                 items.push(mat_row);

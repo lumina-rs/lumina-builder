@@ -718,7 +718,6 @@ fn render_tree_view_widget(
                 lbl,
             ])
             .gap(Space::Xs)
-            .align(AlignItems::Center)
             .build()
         } else {
             lbl

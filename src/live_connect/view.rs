@@ -16,7 +16,7 @@ use lumina::{
 use lumina_devtools::WidgetSnapshot;
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::{divider, hstack, label, spacer};
-use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
+use lumina_ui::theme::{Space, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     self, ButtonVariant, ControlSize, ScrollAxis, TreeNode, panel, scroll_view, split_view,
     text_input, tree_view, with_control_size,
@@ -77,7 +77,7 @@ impl LiveConnectState {
             .max_first(460.0)
             .min_second(520.0)
             .build()
-            .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0))
+            .fill_pane()
     }
 }
 
@@ -96,8 +96,6 @@ struct LiveRowData {
 fn build_live_tree_pane(state: &LiveConnectState) -> View {
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
-    let caption = theme.text_style(TextTier::Caption);
-    let body = theme.text_style(TextTier::Body);
     let widget_icons = WidgetIcons::current();
 
     let status = state.status.get();
@@ -123,8 +121,7 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
             .flex_shrink(0.0),
     );
     let addr_text = label(&addr_label)
-        .typography(caption)
-        .color(tc.text)
+        .tier(TextTier::Caption)
         .weight(FontWeight::SemiBold)
         .truncate()
         .build()
@@ -140,7 +137,6 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
 
     let header = hstack([dot, addr_text, disconnect_btn])
         .gap(Space::Xs)
-        .align(AlignItems::Center)
         .build()
         .with_style(|s| {
             s.width_percent(100.0)
@@ -159,10 +155,10 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
             text_input(&state.search_query)
                 .placeholder("Filter widgets\u{2026}")
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
         );
 
-    let sep = divider().build().with_style(|s| s.flex_shrink(0.0));
+    let sep = divider().build().no_shrink();
 
     let content = match snapshot {
         None => View::new()
@@ -176,8 +172,8 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
             )
             .child(
                 label("Waiting for first widget snapshot\u{2026}")
-                    .typography(body)
-                    .color(tc.text_secondary)
+                    .body()
+                    .secondary()
                     .build(),
             ),
         Some(ref root) => {
@@ -207,8 +203,8 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
                     )
                     .child(
                         label("No widgets match this filter.")
-                            .typography(body)
-                            .color(tc.text_secondary)
+                            .body()
+                            .secondary()
                             .build(),
                     )
             } else {
@@ -234,7 +230,7 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
 
                         let mut row_children = vec![
                             label(&data.summary)
-                                .typography(caption)
+                                .caption()
                                 .color(name_color)
                                 .weight(if is_selected {
                                     FontWeight::SemiBold
@@ -242,13 +238,13 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
                                     FontWeight::Normal
                                 })
                                 .build()
-                                .with_style(|s| s.flex_shrink(0.0)),
+                                .no_shrink(),
                         ];
 
                         if data.is_focused {
                             row_children.push(
                                 label("focus")
-                                    .typography(caption)
+                                    .caption()
                                     .color(tc.primary)
                                     .build()
                                     .with_style(|s| {
@@ -262,17 +258,16 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
 
                         row_children.push(
                             label(format!("#{}", data.view_id))
-                                .typography(caption)
-                                .color(tc.text_tertiary)
+                                .caption()
+                                .tertiary()
                                 .build()
-                                .with_style(|s| s.flex_shrink(0.0)),
+                                .no_shrink(),
                         );
 
                         let hover_state = state_hover.clone();
                         let vid = data.view_id;
                         hstack(row_children)
                             .gap(Space::Xs)
-                            .align(AlignItems::Center)
                             .build()
                             .on_mouse_enter(move |_| {
                                 hover_state.hover_node(Some(vid));
@@ -417,8 +412,6 @@ fn node_matches_query(node: &WidgetSnapshot, query: &str) -> bool {
 fn build_live_wireframe_pane(state: &LiveConnectState) -> View {
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
-    let caption = theme.text_style(TextTier::Caption);
-    let body = theme.text_style(TextTier::Body);
 
     let snapshot = state.snapshot.get();
     let selected_id = state.selected_id.get();
@@ -445,22 +438,18 @@ fn build_live_wireframe_pane(state: &LiveConnectState) -> View {
 
     let mut header_items = vec![
         label("Live Layout")
-            .typography(caption)
-            .color(tc.text)
+            .tier(TextTier::Caption)
             .weight(FontWeight::SemiBold)
             .build(),
-        label(dims_label)
-            .typography(caption)
-            .color(tc.text_secondary)
-            .build(),
+        label(dims_label).caption().build(),
         label(format!("{total_nodes} widgets"))
-            .typography(caption)
-            .color(tc.text_tertiary)
+            .caption()
+            .tertiary()
             .build(),
         spacer().into(),
         label("Click to highlight in app \u{00B7} F12 in app to pick")
-            .typography(caption)
-            .color(tc.text_tertiary)
+            .caption()
+            .tertiary()
             .truncate()
             .build()
             .with_style(|s| s.min_width(0.0)),
@@ -479,18 +468,14 @@ fn build_live_wireframe_pane(state: &LiveConnectState) -> View {
         );
     }
 
-    let header = hstack(header_items)
-        .gap(Space::Sm)
-        .align(AlignItems::Center)
-        .build()
-        .with_style(|s| {
-            s.width_percent(100.0)
-                .padding_vh(Space::Sm, Space::Md)
-                .background(tc.surface)
-                .flex_shrink(0.0)
-        });
+    let header = hstack(header_items).gap(Space::Sm).build().with_style(|s| {
+        s.width_percent(100.0)
+            .padding_vh(Space::Sm, Space::Md)
+            .background(tc.surface)
+            .flex_shrink(0.0)
+    });
 
-    let sep = divider().build().with_style(|s| s.flex_shrink(0.0));
+    let sep = divider().build().no_shrink();
 
     let stage = match snapshot.as_ref() {
         None => View::new()
@@ -504,8 +489,8 @@ fn build_live_wireframe_pane(state: &LiveConnectState) -> View {
             )
             .child(
                 label("Connected \u{2014} waiting for the app to render a frame.")
-                    .typography(body)
-                    .color(tc.text_secondary)
+                    .body()
+                    .secondary()
                     .build(),
             ),
         Some(root) => {
@@ -626,7 +611,7 @@ fn build_live_wireframe_pane(state: &LiveConnectState) -> View {
                     let tag = node_short_name(node);
                     box_view = box_view.child(
                         label(&tag)
-                            .typography(caption)
+                            .caption()
                             .color(if is_selected {
                                 tc.text
                             } else if is_hovered {

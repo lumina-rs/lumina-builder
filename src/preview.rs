@@ -993,7 +993,7 @@ impl PreviewState {
                 .typography(studio.text_style(TextTier::Caption))
                 .color(stc.text_secondary)
                 .build()
-                .with_style(|s| s.flex_shrink(0.0)),
+                .no_shrink(),
                 spacer().into(),
             ];
 
@@ -1055,12 +1055,7 @@ impl PreviewState {
                         vp_flip.set((h, w));
                     }),
                 );
-                hud_items.push(
-                    hstack(vp_btns)
-                        .gap(Space::Px(2.0))
-                        .align(AlignItems::Center)
-                        .build(),
-                );
+                hud_items.push(hstack(vp_btns).gap(Space::Px(2.0)).build());
                 // Visual separator between viewport controls and preview session actions.
                 hud_items.push(
                     View::new().style(
@@ -1622,7 +1617,7 @@ impl PreviewState {
                 .color(stc.text_secondary)
                 .weight(FontWeight::SemiBold)
                 .build()
-                .with_style(|s| s.flex_shrink(0.0)),
+                .no_shrink(),
             make_chip(
                 "preview-sim-screen-reader",
                 "Screen Reader",
@@ -1674,7 +1669,7 @@ impl PreviewState {
                 .typography(caption)
                 .color(stc.text_secondary)
                 .build()
-                .with_style(|s| s.flex_shrink(0.0)),
+                .no_shrink(),
             widgets::segmented_control_controlled(&cvd_labels, Some(cvd_idx), move |idx| {
                 let mut next = st_cvd.simulation.get_untracked();
                 next.color_vision = ColorVisionMode::ALL
@@ -3400,7 +3395,6 @@ impl PreviewState {
                                 lbl,
                             ])
                             .gap(Space::Xs)
-                            .align(AlignItems::Center)
                             .build()
                         } else {
                             lbl
@@ -3432,7 +3426,7 @@ impl PreviewState {
                                 .color(tc.text_secondary)
                                 .weight(FontWeight::SemiBold)
                                 .build()
-                                .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+                                .flex_fill()
                         })
                         .collect::<Vec<_>>(),
                 )
@@ -3452,7 +3446,7 @@ impl PreviewState {
                                     .typography(theme.text_style(TextTier::Caption))
                                     .color(tc.text)
                                     .build()
-                                    .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+                                    .flex_fill()
                             })
                             .collect::<Vec<_>>(),
                     )
@@ -3518,7 +3512,7 @@ impl PreviewState {
             ])
             .gap(Space::Xs)
             .build()
-            .with_style(|s| s.flex_shrink(0.0)),
+            .no_shrink(),
         );
 
         if stateful.len() == 1 {

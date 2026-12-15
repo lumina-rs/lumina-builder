@@ -244,13 +244,8 @@ impl TreePanelState {
         let Some(screen) = proj.screens.get(idx) else {
             return panel()
                 .corner_radius(Radius::None)
-                .build(vec![
-                    label("No screen")
-                        .typography(small)
-                        .color(tc.text_secondary)
-                        .build(),
-                ])
-                .with_style(|s| s.width_percent(100.0));
+                .build(vec![label("No screen").caption().build()])
+                .fill_width();
         };
 
         let active_states = self.canvas.active_states.get();
@@ -336,7 +331,7 @@ impl TreePanelState {
                         move || panel.commit_rename()
                     })
                     .build()
-                    .with_style(|s| s.width_percent(100.0));
+                    .fill_width();
                 return View::new()
                     .style(Style::new().width_percent(100.0).flex_grow(1.0))
                     .child(input)
@@ -359,10 +354,7 @@ impl TreePanelState {
             } else {
                 tc.text
             };
-            let name_view = label(&data.display_name)
-                .typography(small)
-                .color(color)
-                .build();
+            let name_view = label(&data.display_name).caption().color(color).build();
             if data.repeater_count.is_some()
                 || data.state_badge.is_some()
                 || data.responsive_badge.is_some()

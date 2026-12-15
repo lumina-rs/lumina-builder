@@ -3,12 +3,12 @@
 use std::time::Duration;
 
 use lumina::{
-    AlignItems, Color, CursorStyle, EventResult, FontWeight, PointerEvent, Radius, Role, Space,
-    Style, StyleOverride, View,
+    Color, CursorStyle, EventResult, FontWeight, PointerEvent, Radius, Role, Space, Style,
+    StyleOverride, View,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::overlay::Tooltip;
-use lumina_ui::theme::{StyledText, TextTier, ThemeContext};
+use lumina_ui::theme::{TextTier, ThemeContext};
 use lumina_ui::widgets::{
     self, BadgeVariant, ButtonVariant, ControlSize, IconSource, NumberInputState, badge,
     collapsible, color_swatch, disclosure_group, icon, scroll_view, tabs, text_input,
@@ -64,7 +64,7 @@ impl ThemeViewState {
 
         let tab_bar = tabs(&["DNA", "Tokens", "Widgets"], &self.right_tab)
             .build()
-            .with_style(|s| s.flex_shrink(0.0));
+            .no_shrink();
 
         let active_tab = self.right_tab.get();
         let body = match active_tab {
@@ -107,7 +107,6 @@ impl ThemeViewState {
         let footer_btns = vec![copy_btn];
         let footer = hstack(footer_btns)
             .gap(Space::Md)
-            .align(AlignItems::Center)
             .padding_edges(Space::Md, Space::Px(12.0), Space::Md, Space::Px(12.0))
             .build()
             .with_style(move |s| s.flex_shrink(0.0).background(tc.surface));
@@ -145,7 +144,6 @@ impl ThemeViewState {
         let (role, widget) = self.inspected_target.get()?;
         let chrome = ThemeContext::current_theme();
         let tc = chrome.colors();
-        let caption = chrome.text_style(TextTier::Caption);
         let consumers = ThemeConfig::role_consumers(role).len();
 
         let tab_tok = self.right_tab.clone();
@@ -163,12 +161,11 @@ impl ThemeViewState {
                         widget.label(),
                         role.label()
                     ))
-                    .typography(caption)
+                    .tier(TextTier::Caption)
                     .weight(FontWeight::SemiBold)
-                    .color(tc.text)
                     .truncate()
                     .build()
-                    .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                    .flex_fill(),
                     widgets::icon_button(
                         lumina_ui::WidgetIcons::builtin().close,
                         "Dismiss token provenance",
@@ -181,7 +178,6 @@ impl ThemeViewState {
                     })
                     .build(),
                 ])
-                .align(AlignItems::Center)
                 .build(),
                 hstack([
                     widgets::button("Edit Token")
@@ -251,15 +247,13 @@ impl ThemeViewState {
                     .flex_shrink(0.0),
             ),
             label(summary_text)
-                .typography(caption)
+                .tier(TextTier::Caption)
                 .weight(FontWeight::SemiBold)
-                .color(tc.text)
                 .build()
                 .with_style(|s| s.flex_grow(1.0)),
             chevron,
         ])
         .gap(Space::Sm)
-        .align(AlignItems::Center)
         .padding_edges(Space::Sm, Space::Md, Space::Sm, Space::Md)
         .build()
         .with_style(|s| s.width_percent(100.0).cursor(CursorStyle::Pointer))
@@ -284,22 +278,21 @@ impl ThemeViewState {
                         .corner_radius(Radius::Sm)
                         .flex_shrink(0.0),
                 )
-                .child(label("Aa").typography(caption).color(check.fg).build());
+                .child(label("Aa").caption().color(check.fg).build());
 
             let ratio_color = if check.passes { tc.success } else { tc.error };
             let mut row_items = vec![
                 chip_view,
                 label(check.label)
-                    .typography(caption)
-                    .color(tc.text)
+                    .tier(TextTier::Caption)
                     .truncate()
                     .build()
-                    .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                    .flex_fill(),
                 label(format!("{:.1}:1 {}", check.ratio, check.status_label()))
-                    .typography(caption)
+                    .caption()
                     .color(ratio_color)
                     .build()
-                    .with_style(|s| s.flex_shrink(0.0)),
+                    .no_shrink(),
             ];
 
             if !check.passes {
@@ -321,7 +314,6 @@ impl ThemeViewState {
             audit_rows.push(
                 hstack(row_items)
                     .gap(Space::Xs)
-                    .align(AlignItems::Center)
                     .padding_edges(Space::Px(2.0), Space::Md, Space::Px(2.0), Space::Md)
                     .build(),
             );
@@ -331,7 +323,7 @@ impl ThemeViewState {
             .gap(Space::Px(2.0))
             .padding_edges(Space::Px(0.0), Space::Px(0.0), Space::Sm, Space::Px(0.0))
             .build()
-            .with_style(|s| s.width_percent(100.0));
+            .fill_width();
 
         let drawer = collapsible(expanded, audit_body)
             .key("theme-contrast-body")
@@ -404,7 +396,7 @@ impl ThemeViewState {
             .gap(Space::Sm)
             .padding(Space::Sm)
             .build()
-            .with_style(|s| s.width_percent(100.0))
+            .fill_width()
     }
 
     fn build_polarity_controls(
@@ -413,10 +405,6 @@ impl ThemeViewState {
         is_adaptive: bool,
         active_pole: ThemePole,
     ) -> View {
-        let theme = ThemeContext::current_theme();
-        let tc = theme.colors();
-        let caption = theme.text_style(TextTier::Caption);
-
         let dark_toggle = if is_adaptive {
             let pole_badge = match active_pole {
                 ThemePole::Light => "Light pole",
@@ -425,17 +413,15 @@ impl ThemeViewState {
             vstack([
                 hstack([
                     label("Surface polarity")
-                        .typography(caption)
-                        .color(tc.text)
+                        .tier(TextTier::Caption)
                         .build()
                         .with_style(|s| s.flex_grow(1.0)),
                     badge(pole_badge).variant(BadgeVariant::Default).build(),
                 ])
-                .align(AlignItems::Center)
                 .build(),
                 label("Controlled by the Light / Dark pole selector in Follow OS mode.")
-                    .typography(caption)
-                    .color(tc.text_tertiary)
+                    .caption()
+                    .tertiary()
                     .build(),
             ])
             .gap(Space::Px(2.0))
@@ -471,10 +457,7 @@ impl ThemeViewState {
         };
 
         let presets = vstack([
-            label("Neutral temperature")
-                .typography(caption)
-                .color(tc.text_secondary)
-                .build(),
+            label("Neutral temperature").caption().build(),
             hstack([
                 preset_btn("Pure", 0.0, 0.0),
                 preset_btn("Cool", 250.0, 0.015),
@@ -546,7 +529,6 @@ impl ThemeViewState {
     fn build_accent_controls(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let caption = theme.text_style(TextTier::Caption);
 
         let accent_row = swatch_row("Primary Accent", &self.controls.swatch_accent, {
             let st = self.clone();
@@ -646,14 +628,10 @@ impl ThemeViewState {
         vstack([
             accent_row,
             hstack([
-                label("Swatches")
-                    .typography(caption)
-                    .color(tc.text_secondary)
-                    .build(),
+                label("Swatches").caption().build(),
                 spacer().into(),
                 hstack(dots).gap(Space::Xs).build(),
             ])
-            .align(AlignItems::Center)
             .build(),
             auto_harm,
             succ_row,
@@ -701,15 +679,8 @@ impl ThemeViewState {
     }
 
     fn build_rhythm_controls(&self) -> View {
-        let theme = ThemeContext::current_theme();
-        let tc = theme.colors();
-        let caption = theme.text_style(TextTier::Caption);
-
         let font_block = vstack([
-            label("Font Family (empty = Inter)")
-                .typography(caption)
-                .color(tc.text_secondary)
-                .build(),
+            label("Font Family (empty = Inter)").caption().build(),
             text_input(&self.controls.font_family)
                 .placeholder("System (Inter)")
                 .on_change({
@@ -726,7 +697,7 @@ impl ThemeViewState {
                     }
                 })
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
         ])
         .gap(Space::Px(2.0))
         .build();
@@ -990,13 +961,12 @@ impl ThemeViewState {
         .gap(Space::Sm)
         .padding(Space::Sm)
         .build()
-        .with_style(|s| s.width_percent(100.0))
+        .fill_width()
     }
 
     fn build_surface_matrix(&self, doc: &ThemeDocument, resolved: &ThemeConfig) -> View {
         let chrome = ThemeContext::current_theme();
         let tc = chrome.colors();
-        let caption = chrome.text_style(TextTier::Caption);
         let c = &resolved.colors;
 
         // Visual layered preview card showing inks directly on each surface
@@ -1017,30 +987,28 @@ impl ThemeViewState {
                 .children(vec![
                     hstack([
                         label(title)
-                            .typography(caption)
+                            .caption()
                             .weight(FontWeight::SemiBold)
                             .color(c.text)
                             .build(),
                         spacer().into(),
                         label(format!("{r_pri:.1}:1"))
-                            .typography(caption)
+                            .caption()
                             .color(c.text)
                             .build(),
                     ])
-                    .align(AlignItems::Center)
                     .build(),
                     hstack([
                         label("Secondary text")
-                            .typography(caption)
+                            .caption()
                             .color(c.text_secondary)
                             .build(),
                         spacer().into(),
                         label(format!("{r_sec:.1}:1"))
-                            .typography(caption)
+                            .caption()
                             .color(c.text_secondary)
                             .build(),
                     ])
-                    .align(AlignItems::Center)
                     .build(),
                     View::new().style(
                         Style::new()
@@ -1106,8 +1074,6 @@ impl ThemeViewState {
     ) -> View {
         let chrome = ThemeContext::current_theme();
         let tc = chrome.colors();
-        let caption = chrome.text_style(TextTier::Caption);
-        let body = chrome.text_style(TextTier::Body);
 
         let role_idx = ThemeColorRole::ALL
             .iter()
@@ -1126,13 +1092,7 @@ impl ThemeViewState {
             (None, _) => hex,
         };
 
-        let mut left_title = vec![
-            label(role.label())
-                .typography(body)
-                .color(tc.text)
-                .truncate()
-                .build(),
-        ];
+        let mut left_title = vec![label(role.label()).body().truncate().build()];
         if overridden {
             left_title.push(
                 View::new().style(
@@ -1146,12 +1106,9 @@ impl ThemeViewState {
         }
 
         let label_col = vstack([
-            hstack(left_title)
-                .gap(Space::Xs)
-                .align(AlignItems::Center)
-                .build(),
+            hstack(left_title).gap(Space::Xs).build(),
             label(subtitle)
-                .typography(caption)
+                .caption()
                 .color(if pal_ref.is_some() {
                     tc.primary
                 } else {
@@ -1161,7 +1118,7 @@ impl ThemeViewState {
         ])
         .gap(Space::None)
         .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+        .flex_fill();
 
         let swatch = color_swatch(&self.controls.role_swatches[role_idx])
             .label(role.label())
@@ -1219,7 +1176,6 @@ impl ThemeViewState {
         let st_ctx = self.clone();
         hstack(items)
             .gap(Space::Xs)
-            .align(AlignItems::Center)
             .padding_edges(Space::Px(2.0), Space::Xs, Space::Px(2.0), Space::Xs)
             .build()
             .with_style(move |s| {
@@ -1391,8 +1347,6 @@ impl ThemeViewState {
     ) -> View {
         let chrome = ThemeContext::current_theme();
         let tc = chrome.colors();
-        let caption = chrome.text_style(TextTier::Caption);
-        let body = chrome.text_style(TextTier::Body);
 
         let section = self.selected_widget.get();
         let modified_only = self.widgets_modified_only.get();
@@ -1418,8 +1372,7 @@ impl ThemeViewState {
             } else {
                 "All derived".to_string()
             })
-            .typography(caption)
-            .color(tc.text_secondary)
+            .caption()
             .build(),
             spacer().into(),
         ];
@@ -1434,10 +1387,7 @@ impl ThemeViewState {
                     .build(),
             );
         }
-        let section_header = hstack(header_items)
-            .gap(Space::Xs)
-            .align(AlignItems::Center)
-            .build();
+        let section_header = hstack(header_items).gap(Space::Xs).build();
 
         let filter_toggle = toggle_row("Modified only", &self.widgets_modified_only, {
             let sig = self.widgets_modified_only.clone();
@@ -1490,9 +1440,7 @@ impl ThemeViewState {
                 );
             } else if mat_names.is_empty() {
                 rows.push(
-                    label("Create named optical materials in the Materials workspace to bind them here.")
-                        .typography(caption)
-                        .color(tc.text_tertiary)
+                    label("Create named optical materials in the Materials workspace to bind them here.").caption().tertiary()
                         .build(),
                 );
             }
@@ -1521,7 +1469,7 @@ impl ThemeViewState {
                     rendered_any = true;
                     let mut title_parts = vec![
                         label(spec.label)
-                            .typography(body)
+                            .body()
                             .color(if overridden {
                                 tc.text
                             } else {
@@ -1542,18 +1490,12 @@ impl ThemeViewState {
                         );
                     }
                     let lbl_col = vstack([
-                        hstack(title_parts)
-                            .gap(Space::Xs)
-                            .align(AlignItems::Center)
-                            .build(),
-                        label(format_color_hex(col))
-                            .typography(caption)
-                            .color(tc.text_tertiary)
-                            .build(),
+                        hstack(title_parts).gap(Space::Xs).build(),
+                        label(format_color_hex(col)).caption().tertiary().build(),
                     ])
                     .gap(Space::None)
                     .build()
-                    .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+                    .flex_fill();
 
                     let sw = color_swatch(swatch_state)
                         .label(spec.label)
@@ -1577,12 +1519,7 @@ impl ThemeViewState {
                                 .build(),
                         );
                     }
-                    rows.push(
-                        hstack(row_items)
-                            .gap(Space::Xs)
-                            .align(AlignItems::Center)
-                            .build(),
-                    );
+                    rows.push(hstack(row_items).gap(Space::Xs).build());
                 }
                 WidgetFieldKind::Number {
                     min,
@@ -1619,7 +1556,7 @@ impl ThemeViewState {
                         let st_rst = self.clone();
                         rows.push(
                             hstack([
-                                control.with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                                control.flex_fill(),
                                 widgets::button("\u{21BA}")
                                     .variant(ButtonVariant::Ghost)
                                     .on_click(move || {
@@ -1629,7 +1566,6 @@ impl ThemeViewState {
                                     .build(),
                             ])
                             .gap(Space::Xs)
-                            .align(AlignItems::Center)
                             .build(),
                         );
                     } else {
@@ -1644,9 +1580,7 @@ impl ThemeViewState {
                 label(format!(
                     "No explicit overrides on {} \u{2014} every field currently inherits from DNA / Tokens.",
                     section.label()
-                ))
-                .typography(caption)
-                .color(tc.text_secondary)
+                )).caption()
                 .build(),
             );
         }
@@ -1656,6 +1590,6 @@ impl ThemeViewState {
             .padding(Space::Sm)
             .build()
             .key("theme-widgets-tab")
-            .with_style(|s| s.width_percent(100.0))
+            .fill_width()
     }
 }

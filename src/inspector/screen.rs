@@ -176,10 +176,7 @@ pub(super) fn build_screen_inspector(
         }
     };
     let name_field = vstack(vec![
-        label("Name")
-            .typography(small)
-            .color(tc.text_secondary)
-            .build(),
+        label("Name").caption().build(),
         text_input(&name_state)
             .placeholder("Screen name")
             .on_submit({
@@ -200,10 +197,7 @@ pub(super) fn build_screen_inspector(
     };
     let (class_bg, class_fg) = crate::theme::accent_pill(raw_class_color, tc.surface, 0.16);
     let size_class_row = hstack(vec![
-        label("Size Class")
-            .typography(small)
-            .color(tc.text_secondary)
-            .build(),
+        label("Size Class").caption().build(),
         spacer().into(),
         View::new()
             .style(
@@ -224,9 +218,8 @@ pub(super) fn build_screen_inspector(
                 .build(),
             ),
     ])
-    .align(LuminaAlignItems::Center)
     .build()
-    .with_style(|s| s.width_percent(100.0));
+    .fill_width();
 
     // Side-by-side Width & Height inputs (targets active artboard; mirrors artboard 0 / single mode onto screen)
     let w_num = cache
@@ -237,10 +230,7 @@ pub(super) fn build_screen_inspector(
         .number_state("__screen_height__", active_ab.height);
 
     let width_col = vstack(vec![
-        label("Width")
-            .typography(small)
-            .color(tc.text_secondary)
-            .build(),
+        label("Width").caption().build(),
         widgets::number_input(&w_num)
             .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
             .step(10.0)
@@ -266,17 +256,14 @@ pub(super) fn build_screen_inspector(
                 }
             })
             .build()
-            .with_style(|s| s.width_percent(100.0)),
+            .fill_width(),
     ])
     .gap(Space::Xs)
     .build()
-    .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+    .flex_fill();
 
     let height_col = vstack(vec![
-        label("Height")
-            .typography(small)
-            .color(tc.text_secondary)
-            .build(),
+        label("Height").caption().build(),
         widgets::number_input(&h_num)
             .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
             .step(10.0)
@@ -302,16 +289,16 @@ pub(super) fn build_screen_inspector(
                 }
             })
             .build()
-            .with_style(|s| s.width_percent(100.0)),
+            .fill_width(),
     ])
     .gap(Space::Xs)
     .build()
-    .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+    .flex_fill();
 
     let dims_row = hstack(vec![width_col, height_col])
         .gap(Space::Sm)
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
 
     // Quick Size presets (Desktop / Wide / Mobile) as a real segmented control
     let quick_preset_names: Vec<&str> = QUICK_SCREEN_PRESETS.iter().map(|p| p.name).collect();
@@ -475,14 +462,11 @@ pub(super) fn build_screen_inspector(
         .borrow_mut()
         .select_state("__device_preset_select__", matched_idx);
     let device_picker = vstack(vec![
-        label("Device Preset")
-            .typography(small)
-            .color(tc.text_secondary)
-            .build(),
+        label("Device Preset").caption().build(),
         select_items_with_state(&device_opts, &dev_state)
             .theme(theme)
             .build()
-            .with_style(|s| s.width_percent(100.0)),
+            .fill_width(),
     ])
     .gap(Space::Xs)
     .build();
@@ -498,7 +482,7 @@ pub(super) fn build_screen_inspector(
             .key("inspector-flip-orientation")
             .variant(widgets::ButtonVariant::Secondary)
             .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+            .flex_fill()
             .on_click_event({
                 let doc = doc.clone();
                 let on_fit = inspector.on_fit_canvas.clone();
@@ -538,10 +522,7 @@ pub(super) fn build_screen_inspector(
                 }),
         );
     }
-    let actions_row = hstack(artboard_actions)
-        .gap(Space::Xs)
-        .build()
-        .with_style(|s| s.width_percent(100.0));
+    let actions_row = hstack(artboard_actions).gap(Space::Xs).build().fill_width();
 
     // Device bezel chrome toggle
     let show_bezel = active_ab.show_bezel;
@@ -598,7 +579,7 @@ pub(super) fn build_screen_inspector(
                 move |_: &str| save()
             })
             .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+            .flex_fill(),
         widgets::button("Save")
             .variant(widgets::ButtonVariant::Secondary)
             .build()
@@ -611,15 +592,11 @@ pub(super) fn build_screen_inspector(
             }),
     ])
     .gap(Space::Xs)
-    .align(LuminaAlignItems::Center)
     .build()
-    .with_style(|s| s.width_percent(100.0));
+    .fill_width();
 
     let quick_presets_group = vstack(vec![
-        label("Presets")
-            .typography(small)
-            .color(tc.text_secondary)
-            .build(),
+        label("Presets").caption().build(),
         quick_presets_control,
     ])
     .gap(Space::Xs)
@@ -647,7 +624,7 @@ pub(super) fn build_screen_inspector(
                 .variant(widgets::ButtonVariant::Secondary)
                 .build()
                 .key("inspector-apply-size-all-screens")
-                .with_style(|s| s.width_percent(100.0))
+                .fill_width()
                 .on_click_event({
                     let doc = doc.clone();
                     move |_| {
@@ -714,7 +691,7 @@ pub(super) fn build_screen_inspector(
         if !screen.has_route_outlet() {
             identity_items.push(
                 label("Add a RouteOutlet widget so routed screens mount inside this shell.")
-                    .typography(small)
+                    .caption()
                     .color(tc.warning)
                     .wrap()
                     .build(),
@@ -724,7 +701,7 @@ pub(super) fn build_screen_inspector(
                     .variant(widgets::ButtonVariant::Secondary)
                     .build()
                     .key("inspector-insert-route-outlet")
-                    .with_style(|s| s.width_percent(100.0))
+                    .fill_width()
                     .on_click_event({
                         let doc = doc.clone();
                         move |_| {
@@ -789,9 +766,8 @@ pub(super) fn build_screen_inspector(
                     edit_shell_btn,
                 ])
                 .gap(Space::Xs)
-                .align(LuminaAlignItems::Center)
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
             );
         } else if proj.screens.len() >= 2 {
             let shell_sig = cache.borrow_mut().synced_bool("__screen_is_shell__", false);
@@ -831,7 +807,7 @@ pub(super) fn build_screen_inspector(
     };
 
     // Project Responsive Breakpoints + Min Window Size section (§1.10)
-    let breakpoints_items = build_breakpoints_section(doc, cache, proj, theme);
+    let breakpoints_items = build_breakpoints_section(doc, cache, proj);
     let breakpoints_title = if proj.breakpoints.is_default() {
         "Breakpoints".to_string()
     } else {
@@ -845,10 +821,7 @@ pub(super) fn build_screen_inspector(
     let presentation_items =
         build_presentation_section(doc, cache, screen_idx, screen, proj, theme);
 
-    let identity = vstack(identity_items)
-        .gap(Space::Sm)
-        .build()
-        .with_style(|s| s.width_percent(100.0));
+    let identity = vstack(identity_items).gap(Space::Sm).build().fill_width();
 
     // Project-wide default screen transition + connection counts
     let def_tr_state = cache.borrow_mut().select_state(
@@ -868,14 +841,11 @@ pub(super) fn build_screen_inspector(
         })
         .collect();
     let default_transition_field = vstack(vec![
-        label("Default Transition")
-            .typography(small)
-            .color(tc.text_secondary)
-            .build(),
+        label("Default Transition").caption().build(),
         select_items_with_state(&def_tr_options, &def_tr_state)
             .theme(theme)
             .build()
-            .with_style(|s| s.width_percent(100.0)),
+            .fill_width(),
     ])
     .gap(Space::Xs)
     .build();
@@ -890,13 +860,11 @@ pub(super) fn build_screen_inspector(
         .filter(|e| e.target_screen_idx == Some(screen_idx))
         .count();
     let links_summary = label(format!("{outgoing} outgoing \u{00B7} {incoming} incoming"))
-        .typography(small)
-        .color(tc.text_secondary)
+        .caption()
         .build();
 
     let hint = label("Select a widget on the canvas or Layers panel to edit its properties.")
-        .typography(small)
-        .color(tc.text_secondary)
+        .caption()
         .build();
 
     let toast_title = if proj.toast_reactions.is_empty() {
@@ -921,8 +889,8 @@ pub(super) fn build_screen_inspector(
     let shortcut_items = build_project_shortcut_list(inspector, doc, cache, proj, theme);
 
     let project_heading = label("PROJECT")
-        .typography(small)
-        .color(tc.text_tertiary)
+        .caption()
+        .tertiary()
         .weight(FontWeight::SemiBold)
         .build()
         .role(Role::Heading { level: 3 })
@@ -975,7 +943,6 @@ pub(super) fn build_multi_selection_inspector(
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
     let tc = theme.colors();
-    let small = theme.text_style(TextTier::Caption);
 
     let mut type_counts: std::collections::BTreeMap<&'static str, usize> =
         std::collections::BTreeMap::new();
@@ -1022,14 +989,11 @@ pub(super) fn build_multi_selection_inspector(
             .color(tc.text)
             .weight(FontWeight::Bold)
             .build(),
-        label(breakdown)
-            .typography(small)
-            .color(tc.text_secondary)
-            .build(),
+        label(breakdown).caption().build(),
     ])
     .gap(Space::Xs)
     .build()
-    .with_style(|s| s.width_percent(100.0));
+    .fill_width();
 
     let ids_vec: Vec<String> = selected_ids.iter().cloned().collect();
 
@@ -1041,7 +1005,7 @@ pub(super) fn build_multi_selection_inspector(
         widgets::button(btn_label)
             .variant(widgets::ButtonVariant::Secondary)
             .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+            .flex_fill()
             .on_click_event(move |_| {
                 let ids_for_edit = ids.clone();
                 let new_wrapper_id: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
@@ -1088,14 +1052,14 @@ pub(super) fn build_multi_selection_inspector(
     ])
     .gap(Space::Xs)
     .build()
-    .with_style(|s| s.width_percent(100.0));
+    .fill_width();
 
     // Bulk state actions: Hide/Show, Lock/Unlock, Clear Styles, Delete
     let hide_btn = widgets::button(if all_hidden { "Show All" } else { "Hide All" })
         .key("inspector-bulk-hide")
         .variant(widgets::ButtonVariant::Secondary)
         .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+        .flex_fill()
         .on_click_event({
             let doc = doc.clone();
             let ids = ids_vec.clone();
@@ -1117,7 +1081,7 @@ pub(super) fn build_multi_selection_inspector(
         .key("inspector-bulk-lock")
         .variant(widgets::ButtonVariant::Secondary)
         .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+        .flex_fill()
         .on_click_event({
             let doc = doc.clone();
             let ids = ids_vec.clone();
@@ -1138,13 +1102,13 @@ pub(super) fn build_multi_selection_inspector(
     let visibility_row = hstack(vec![hide_btn, lock_btn])
         .gap(Space::Xs)
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
 
     let clear_styles_btn = widgets::button("Clear Style Overrides")
         .variant(widgets::ButtonVariant::Secondary)
         .disabled(!any_styled)
         .build()
-        .with_style(|s| s.width_percent(100.0))
+        .fill_width()
         .on_click_event({
             let doc = doc.clone();
             let ids = ids_vec.clone();
@@ -1168,7 +1132,7 @@ pub(super) fn build_multi_selection_inspector(
         .variant(widgets::ButtonVariant::Danger)
         .disabled(deletable_count == 0)
         .build()
-        .with_style(|s| s.width_percent(100.0))
+        .fill_width()
         .on_click_event({
             let doc = doc.clone();
             let selection = selection.clone();

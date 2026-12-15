@@ -184,8 +184,6 @@ impl LintPanelState {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
         let heading = theme.text_style(TextTier::Subheading);
-        let body = theme.text_style(TextTier::Body);
-        let caption = theme.text_style(TextTier::Caption);
 
         let report = self.evaluate_live();
         let sev_filter = self.severity_filter.get();
@@ -218,7 +216,7 @@ impl LintPanelState {
             let text = format!("{} {count}", sev.icon_glyph());
             interactive_surface(
                 label(&text)
-                    .typography(caption)
+                    .caption()
                     .color(fg)
                     .build()
                     .with_style(|s| s.pointer_events(false)),
@@ -264,7 +262,7 @@ impl LintPanelState {
             let sup_sig = self.show_suppressed.clone();
             interactive_surface(
                 label(text)
-                    .typography(caption)
+                    .caption()
                     .color(fg)
                     .build()
                     .with_style(|s| s.pointer_events(false)),
@@ -287,7 +285,7 @@ impl LintPanelState {
                 .typography(heading)
                 .color(tc.text)
                 .build()
-                .with_style(|s| s.flex_shrink(0.0)),
+                .no_shrink(),
             make_sev_pill(LintSeverity::Error, err_count, tc.error),
             make_sev_pill(LintSeverity::Warning, warn_count, tc.warning),
             make_sev_pill(LintSeverity::Info, info_count, tc.text_secondary),
@@ -309,7 +307,7 @@ impl LintPanelState {
             header_items.push(
                 interactive_surface(
                     label("Widget filter \u{00D7}")
-                        .typography(caption)
+                        .caption()
                         .color(pill_fg)
                         .build()
                         .with_style(|s| s.pointer_events(false)),
@@ -370,7 +368,7 @@ impl LintPanelState {
                 } else {
                     "Badges Off"
                 })
-                .typography(caption)
+                .caption()
                 .color(badges_fg)
                 .build()
                 .with_style(|s| s.pointer_events(false)),
@@ -403,15 +401,14 @@ impl LintPanelState {
                 .trigger(badges_pill)
                 .build()
                 .key("lint-badges-toggle")
-                .with_style(|s| s.flex_shrink(0.0)),
+                .no_shrink(),
         );
 
         if let Some(ref on_report) = self.on_open_audit_report {
             let cb = Rc::clone(on_report);
             let report_pill = interactive_surface(
                 label("A11y Report")
-                    .typography(caption)
-                    .color(tc.text)
+                    .tier(TextTier::Caption)
                     .build()
                     .with_style(|s| s.pointer_events(false)),
             )
@@ -428,7 +425,7 @@ impl LintPanelState {
                     .trigger(report_pill)
                     .build()
                     .key("lint-a11y-report-tip")
-                    .with_style(|s| s.flex_shrink(0.0)),
+                    .no_shrink(),
             );
         }
 
@@ -447,7 +444,7 @@ impl LintPanelState {
             header_items.push(
                 interactive_surface(
                     label(format!("Suppressed ({suppressed_count})"))
-                        .typography(caption)
+                        .caption()
                         .color(sup_fg)
                         .build()
                         .with_style(|s| s.pointer_events(false)),
@@ -480,7 +477,6 @@ impl LintPanelState {
 
         let header = hstack(header_items)
             .gap(Space::Sm)
-            .align(AlignItems::Center)
             .build()
             .key("lint-panel-header")
             .with_style(|s| {
@@ -529,7 +525,7 @@ impl LintPanelState {
             };
             let mut empty_items = vec![
                 label(empty_msg)
-                    .typography(body)
+                    .body()
                     .color(if report.active_count() == 0 && !show_suppressed {
                         tc.success
                     } else {
@@ -562,7 +558,6 @@ impl LintPanelState {
             }
             hstack(empty_items)
                 .gap(Space::Md)
-                .align(AlignItems::Center)
                 .justify(JustifyContent::Center)
                 .build()
                 .with_style(|s| s.width_percent(100.0).padding(Space::Lg))
@@ -571,10 +566,7 @@ impl LintPanelState {
                 .iter()
                 .map(|issue| self.build_issue_row(issue, &*theme))
                 .collect();
-            vstack(rows)
-                .gap(Space::None)
-                .build()
-                .with_style(|s| s.width_percent(100.0))
+            vstack(rows).gap(Space::None).build().fill_width()
         };
 
         let scroller = scroll_view(list_content)
@@ -599,8 +591,6 @@ impl LintPanelState {
 
     fn build_issue_row(&self, issue: &LintIssue, theme: &dyn lumina_ui::theme::Theme) -> View {
         let tc = theme.colors();
-        let body = theme.text_style(TextTier::Body);
-        let caption = theme.text_style(TextTier::Caption);
 
         let sev_color = match issue.severity {
             LintSeverity::Error => tc.error,
@@ -621,7 +611,7 @@ impl LintPanelState {
             )
             .child(
                 label(issue.severity.icon_glyph())
-                    .typography(caption)
+                    .caption()
                     .color(sev_color)
                     .build(),
             );
@@ -635,24 +625,18 @@ impl LintPanelState {
                     .corner_radius(Radius::Sm)
                     .flex_shrink(0.0),
             )
-            .child(
-                label(issue.category.label())
-                    .typography(caption)
-                    .color(tc.text_secondary)
-                    .build(),
-            );
+            .child(label(issue.category.label()).caption().build());
 
         let location = label(issue.target.display_location())
-            .typography(caption)
-            .color(tc.text_tertiary)
+            .caption()
+            .tertiary()
             .truncate()
             .build()
             .with_style(|s| s.min_width(0.0));
 
         let top_line = hstack(vec![
             label(&issue.summary)
-                .typography(body)
-                .color(tc.text)
+                .body()
                 .truncate()
                 .build()
                 .with_style(|s| s.min_width(0.0)),
@@ -660,7 +644,6 @@ impl LintPanelState {
             location,
         ])
         .gap(Space::Sm)
-        .align(AlignItems::Center)
         .build()
         .with_style(|s| {
             s.width_percent(100.0)
@@ -669,8 +652,7 @@ impl LintPanelState {
         });
 
         let detail_line = label(&issue.detail)
-            .typography(caption)
-            .color(tc.text_secondary)
+            .caption()
             .truncate()
             .build()
             .with_style(|s| s.width_percent(100.0).min_width(0.0));
@@ -752,15 +734,10 @@ impl LintPanelState {
             );
         }
 
-        let action_row = hstack(actions)
-            .gap(Space::Xs)
-            .align(AlignItems::Center)
-            .build()
-            .with_style(|s| s.flex_shrink(0.0));
+        let action_row = hstack(actions).gap(Space::Xs).build().no_shrink();
 
         hstack(vec![sev_badge, text_col, action_row])
             .gap(Space::Sm)
-            .align(AlignItems::Center)
             .build()
             .key(format!("lint-row-{}", issue.id))
             .with_style(|s| {

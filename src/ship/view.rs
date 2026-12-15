@@ -35,7 +35,7 @@ use lumina_ui::widgets::{self, ButtonVariant, ToastHost};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::widgets::{
     ControlSize, IconSource, MenuEntry, ScrollState, TextFieldState, icon, image_bytes, menu,
-    menu_item, scroll_view, split_view,
+    menu_item, scroll_view, split_view, with_control_size,
 };
 
 use crate::description::Project;
@@ -436,7 +436,6 @@ impl DistributeViewState {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
         let title = theme.text_style(TextTier::Heading);
-        let body = theme.text_style(TextTier::Body);
         let open_export = Rc::clone(&actions.open_export);
 
         let card = vstack(vec![
@@ -447,9 +446,7 @@ impl DistributeViewState {
                 .build(),
             label(
                 "Compiling and packaging native applications runs in the desktop build of Lumina Builder. You can still inspect and copy the generated Rust crate here.",
-            )
-            .typography(body)
-            .color(tc.text_secondary)
+            ).body().secondary()
             .build(),
             widgets::button("Preview Exported Crate")
                 .variant(ButtonVariant::Primary)
@@ -482,6 +479,11 @@ impl DistributeViewState {
     /// Build the full-width two-column Distribute workspace view (desktop).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn build(&self, actions: &DistributeActions) -> View {
+        with_control_size(ControlSize::Small, || self.build_inner(actions))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn build_inner(&self, actions: &DistributeActions) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
         let proj = self.project.get();
@@ -696,8 +698,6 @@ impl DistributeViewState {
     ) -> View {
         let theme = ThemeContext::current_theme();
         let heading = theme.text_style(TextTier::Subheading);
-        let body = theme.text_style(TextTier::Body);
-        let small = theme.text_style(TextTier::Caption);
 
         let mut sections: Vec<View> = Vec::new();
 
@@ -706,7 +706,7 @@ impl DistributeViewState {
             .key("distribute-export-dir")
             .placeholder("/path/to/exported-crate")
             .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+            .flex_fill();
 
         let browse_btn = widgets::button("Browse\u{2026}")
             .variant(ButtonVariant::Secondary)
@@ -733,14 +733,11 @@ impl DistributeViewState {
             vec![
                 hstack(vec![dir_input, browse_btn])
                     .gap(Space::Sm)
-                    .align(AlignItems::Center)
                     .build()
-                    .with_style(|s| s.width_percent(100.0)),
+                    .fill_width(),
                 label(
                     "Clicking Ship refreshes src/ui.rs and src/main.rs here while preserving Cargo.toml and src/app.rs.",
-                )
-                .typography(small)
-                .color(tc.text_tertiary)
+                ).caption().tertiary()
                 .build(),
             ],
             heading,
@@ -765,9 +762,8 @@ impl DistributeViewState {
                 .with_style(|s| s.flex_grow(1.0)),
             recheck_btn,
         ])
-        .align(AlignItems::Center)
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
 
         let mut target_rows: Vec<View> = vec![target_header];
         for target in [
@@ -804,7 +800,7 @@ impl DistributeViewState {
             let mut row_lines = vec![
                 hstack(vec![
                     label(name_lbl)
-                        .typography(body)
+                        .body()
                         .color(if buildable { tc.text } else { tc.text_tertiary })
                         .weight(if selected {
                             FontWeight::SemiBold
@@ -813,22 +809,13 @@ impl DistributeViewState {
                         })
                         .build()
                         .with_style(|s| s.flex_grow(1.0)),
-                    label(badge_text)
-                        .typography(small)
-                        .color(badge_color)
-                        .build(),
+                    label(badge_text).caption().color(badge_color).build(),
                 ])
-                .align(AlignItems::Center)
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
             ];
             if let Some(reason_text) = reason {
-                row_lines.push(
-                    label(reason_text)
-                        .typography(small)
-                        .color(tc.text_tertiary)
-                        .build(),
-                );
+                row_lines.push(label(reason_text).caption().tertiary().build());
             }
 
             let (sel_bg, sel_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
@@ -887,7 +874,7 @@ impl DistributeViewState {
                 let state_for_preflight = self.clone();
 
                 let chip = label(format_display_label(fmt))
-                    .typography(small)
+                    .caption()
                     .color(fg)
                     .weight(if is_on {
                         FontWeight::SemiBold
@@ -934,12 +921,7 @@ impl DistributeViewState {
                 chips.push(chip);
             }
 
-            let mut fmt_items = vec![
-                hstack(chips)
-                    .gap(Space::Sm)
-                    .align(AlignItems::Center)
-                    .build(),
-            ];
+            let mut fmt_items = vec![hstack(chips).gap(Space::Sm).build()];
 
             if platform == Platform::Macos {
                 let project_sig = self.project.clone();
@@ -991,16 +973,14 @@ impl DistributeViewState {
                 fmt_items.push(
                     hstack(vec![
                         label("Menu category")
-                            .typography(small)
-                            .color(tc.text_secondary)
+                            .caption()
                             .build()
                             .with_style(|s| s.flex_grow(1.0)),
                         cat_select,
                     ])
                     .gap(Space::Sm)
-                    .align(AlignItems::Center)
                     .build()
-                    .with_style(|s| s.width_percent(100.0)),
+                    .fill_width(),
                 );
             }
 
@@ -1034,9 +1014,7 @@ impl DistributeViewState {
                     .build(),
                     label(
                         "Uses exported index.html (Trunk auto-detected) and writes manifest.json + WASM assets into target/ship/web.",
-                    )
-                    .typography(small)
-                    .color(tc.text_tertiary)
+                    ).caption().tertiary()
                     .build(),
                 ],
                 heading,
@@ -1053,8 +1031,6 @@ impl DistributeViewState {
             drop_hover,
             proj_dir,
             heading,
-            body,
-            small,
             tc,
         ));
 
@@ -1079,8 +1055,6 @@ impl DistributeViewState {
                     }
                 })
                 .build(),
-            small,
-            tc,
         );
 
         let version_field = labeled_input(
@@ -1100,8 +1074,6 @@ impl DistributeViewState {
                     }
                 })
                 .build(),
-            small,
-            tc,
         );
 
         let mut id_children = vec![labeled_input(
@@ -1121,11 +1093,9 @@ impl DistributeViewState {
                     }
                 })
                 .build(),
-            small,
-            tc,
         )];
         if let Err(msg) = id_validation {
-            id_children.push(label(msg).typography(small).color(tc.error).build());
+            id_children.push(label(msg).caption().color(tc.error).build());
         }
 
         let desc_field = labeled_input(
@@ -1145,8 +1115,6 @@ impl DistributeViewState {
                     }
                 })
                 .build(),
-            small,
-            tc,
         );
 
         let authors_field = labeled_input(
@@ -1171,18 +1139,16 @@ impl DistributeViewState {
                     }
                 })
                 .build(),
-            small,
-            tc,
         );
 
         let mut identity_items = vec![
             hstack(vec![
                 name_field.with_style(|s| s.flex_grow(2.0).min_width(0.0)),
-                version_field.with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                version_field.flex_fill(),
             ])
             .gap(Space::Sm)
             .build()
-            .with_style(|s| s.width_percent(100.0)),
+            .fill_width(),
         ];
         identity_items.extend(id_children);
         identity_items.push(desc_field);
@@ -1213,8 +1179,6 @@ impl DistributeViewState {
                                 }
                             })
                             .build(),
-                        small,
-                        tc,
                     ),
                     hstack(vec![
                         labeled_input(
@@ -1235,8 +1199,6 @@ impl DistributeViewState {
                                     }
                                 })
                                 .build(),
-                            small,
-                            tc,
                         )
                         .with_style(|s| s.flex_grow(1.5).min_width(0.0)),
                         labeled_input(
@@ -1257,19 +1219,15 @@ impl DistributeViewState {
                                     }
                                 })
                                 .build(),
-                            small,
-                            tc,
                         )
-                        .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                        .flex_fill(),
                     ])
                     .gap(Space::Sm)
                     .build()
-                    .with_style(|s| s.width_percent(100.0)),
+                    .fill_width(),
                     label(
                         "Secrets are never saved to .lumina files. Set SHIP_APPLE_PASSWORD (and optionally SHIP_MACOS_SIGNING_IDENTITY, SHIP_APPLE_ID, SHIP_APPLE_TEAM_ID) in your environment.",
-                    )
-                    .typography(small)
-                    .color(tc.text_tertiary)
+                    ).caption().tertiary()
                     .build(),
                 ],
                 heading,
@@ -1297,8 +1255,6 @@ impl DistributeViewState {
                                 }
                             })
                             .build(),
-                        small,
-                        tc,
                     ),
                     labeled_input(
                         "Timestamp Server URL",
@@ -1318,12 +1274,10 @@ impl DistributeViewState {
                                 }
                             })
                             .build(),
-                        small,
-                        tc,
                     ),
                     label("Certificates and passwords stay outside .lumina project files.")
-                        .typography(small)
-                        .color(tc.text_tertiary)
+                        .caption()
+                        .tertiary()
                         .build(),
                 ],
                 heading,
@@ -1352,8 +1306,6 @@ impl DistributeViewState {
         drop_hover: Option<&str>,
         proj_dir: Option<&Path>,
         heading: lumina_ui::theme::TextMetrics,
-        body: lumina_ui::theme::TextMetrics,
-        small: lumina_ui::theme::TextMetrics,
         tc: &ThemeColors,
     ) -> View {
         let stored_path = proj
@@ -1466,7 +1418,7 @@ impl DistributeViewState {
 
         let mut header_row: Vec<View> = vec![
             label(title_text)
-                .typography(body)
+                .body()
                 .color(title_color)
                 .weight(FontWeight::SemiBold)
                 .build()
@@ -1484,19 +1436,18 @@ impl DistributeViewState {
                     "{width}\u{00D7}{height} \u{00B7} {}",
                     format_bytes(*byte_len as u64)
                 ))
-                .typography(small)
-                .color(tc.text_secondary)
+                .caption()
                 .build()
-                .with_style(|s| s.flex_shrink(0.0)),
+                .no_shrink(),
             );
             if warning.is_none() {
                 header_row.push(
                     label("Ready")
-                        .typography(small)
+                        .caption()
                         .color(tc.success)
                         .weight(FontWeight::Medium)
                         .build()
-                        .with_style(|s| s.flex_shrink(0.0)),
+                        .no_shrink(),
                 );
             }
         }
@@ -1530,7 +1481,6 @@ impl DistributeViewState {
             widgets::button(choose_label)
                 .key("dist-app-icon-choose")
                 .variant(ButtonVariant::Secondary)
-                .size(ControlSize::Small)
                 .on_click(move || {
                     browse_state.browse_app_icon(browse_dir.as_deref());
                 })
@@ -1542,7 +1492,6 @@ impl DistributeViewState {
                 widgets::button("Clear")
                     .key("dist-app-icon-clear")
                     .variant(ButtonVariant::Ghost)
-                    .size(ControlSize::Small)
                     .on_click(move || clear_state.clear_app_icon())
                     .build(),
             );
@@ -1551,11 +1500,10 @@ impl DistributeViewState {
         let details = vstack(vec![
             hstack(header_row)
                 .gap(Space::Xs)
-                .align(AlignItems::Center)
                 .build()
                 .with_style(|s| s.width_percent(100.0).min_width(0.0)),
             label(sub_text)
-                .typography(small)
+                .caption()
                 .color(sub_color)
                 .build()
                 .with_style(|s| {
@@ -1563,20 +1511,16 @@ impl DistributeViewState {
                         .min_width(0.0)
                         .overflow(Overflow::Hidden)
                 }),
-            hstack(btn_row)
-                .gap(Space::Xs)
-                .align(AlignItems::Center)
-                .build(),
+            hstack(btn_row).gap(Space::Xs).build(),
         ])
         .gap(Space::Xs)
         .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+        .flex_fill();
 
         let top_row = hstack(vec![preview_well, details])
             .gap(Space::Md)
-            .align(AlignItems::Center)
             .build()
-            .with_style(|s| s.width_percent(100.0));
+            .fill_width();
 
         let (footer_text, footer_color) = match icon_status {
             AppIconStatus::UnsetRequired { reason } | AppIconStatus::InvalidFormat { reason } => {
@@ -1603,10 +1547,7 @@ impl DistributeViewState {
             "App Icon",
             vec![
                 top_row,
-                label(footer_text)
-                    .typography(small)
-                    .color(footer_color)
-                    .build(),
+                label(footer_text).caption().color(footer_color).build(),
             ],
             heading,
             tc,
@@ -1628,7 +1569,6 @@ impl DistributeViewState {
         let theme = ThemeContext::current_theme();
         let title = theme.text_style(TextTier::Heading);
         let heading = theme.text_style(TextTier::Subheading);
-        let body = theme.text_style(TextTier::Body);
         let small = theme.text_style(TextTier::Caption);
 
         let is_buildable = reports
@@ -1702,18 +1642,14 @@ impl DistributeViewState {
                     .color(tc.text)
                     .weight(FontWeight::SemiBold)
                     .build(),
-                label(subtitle)
-                    .typography(small)
-                    .color(subtitle_color)
-                    .build(),
+                label(subtitle).caption().color(subtitle_color).build(),
             ])
             .gap(Space::Px(2.0))
             .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+            .flex_fill(),
             action_btn,
         ])
         .gap(Space::Md)
-        .align(AlignItems::Center)
         .build()
         .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
 
@@ -1779,26 +1715,23 @@ impl DistributeViewState {
                     step_views.push(
                         hstack(vec![
                             label(format!("{}.", idx + 1))
-                                .typography(small)
-                                .color(tc.text_tertiary)
+                                .caption()
+                                .tertiary()
                                 .build()
                                 .with_style(|s| s.width(20.0).flex_shrink(0.0)),
                             label(step.stage.to_string())
-                                .typography(body)
-                                .color(tc.text)
+                                .body()
                                 .weight(FontWeight::Medium)
                                 .build()
                                 .with_style(|s| s.width(140.0).flex_shrink(0.0)),
                             label(&description)
-                                .typography(small)
-                                .color(tc.text_secondary)
+                                .caption()
                                 .build()
                                 .with_style(|s| s.flex_grow(1.0)),
                         ])
                         .gap(Space::Sm)
-                        .align(AlignItems::Center)
                         .build()
-                        .with_style(|s| s.width_percent(100.0)),
+                        .fill_width(),
                     );
                 }
                 items.push(section_card("Pipeline Preview", step_views, heading, tc));
@@ -1816,24 +1749,16 @@ impl DistributeViewState {
                     vec![
                         hstack(vec![
                             label(format!("{stage}\u{2026}"))
-                                .typography(body)
-                                .color(tc.text)
+                                .body()
                                 .weight(FontWeight::SemiBold)
                                 .build()
                                 .with_style(|s| s.flex_grow(1.0)),
-                            label(elapsed)
-                                .typography(small)
-                                .color(tc.text_secondary)
-                                .build(),
+                            label(elapsed).caption().build(),
                         ])
-                        .align(AlignItems::Center)
                         .build()
-                        .with_style(|s| s.width_percent(100.0)),
+                        .fill_width(),
                         widgets::progress_bar(fraction).build(),
-                        label(status_line)
-                            .typography(small)
-                            .color(tc.text_secondary)
-                            .build(),
+                        label(status_line).caption().build(),
                     ],
                     heading,
                     tc,
@@ -1846,19 +1771,15 @@ impl DistributeViewState {
                     vec![
                         hstack(vec![
                             label(format!("Stopping {stage}\u{2026}"))
-                                .typography(body)
+                                .body()
                                 .color(tc.warning)
                                 .weight(FontWeight::SemiBold)
                                 .build()
                                 .with_style(|s| s.flex_grow(1.0)),
-                            label(elapsed)
-                                .typography(small)
-                                .color(tc.text_secondary)
-                                .build(),
+                            label(elapsed).caption().build(),
                         ])
-                        .align(AlignItems::Center)
                         .build()
-                        .with_style(|s| s.width_percent(100.0)),
+                        .fill_width(),
                         widgets::progress_bar(stage.progress_fraction().max(0.06)).build(),
                     ],
                     heading,
@@ -1875,7 +1796,7 @@ impl DistributeViewState {
                         if outputs.len() == 1 { "" } else { "s" },
                         format_elapsed(*elapsed),
                     ))
-                    .typography(body)
+                    .body()
                     .color(tc.success)
                     .weight(FontWeight::SemiBold)
                     .build(),
@@ -1891,7 +1812,6 @@ impl DistributeViewState {
 
                     let copy_btn = widgets::button("Copy Path")
                         .variant(ButtonVariant::Secondary)
-                        .size(ControlSize::Small)
                         .on_click(move || {
                             crate::editor_ui::copy_to_clipboard(
                                 copy_path.as_str(),
@@ -1903,7 +1823,6 @@ impl DistributeViewState {
 
                     let reveal_btn = widgets::button("Reveal")
                         .variant(ButtonVariant::Secondary)
-                        .size(ControlSize::Small)
                         .on_click(move || {
                             if let Err(e) = lumina::reveal_in_file_manager(&reveal_path) {
                                 reveal_toasts.error(format!("Could not reveal artifact: {e}"));
@@ -1917,7 +1836,7 @@ impl DistributeViewState {
                     let card = vstack(vec![
                         hstack(vec![
                             label(artifact.format.to_uppercase())
-                                .typography(small)
+                                .caption()
                                 .color(fmt_fg)
                                 .weight(FontWeight::SemiBold)
                                 .build()
@@ -1927,18 +1846,16 @@ impl DistributeViewState {
                                         .corner_radius(Radius::Px(4.0))
                                 }),
                             label(size_str)
-                                .typography(small)
-                                .color(tc.text_secondary)
+                                .caption()
                                 .build()
                                 .with_style(|s| s.flex_grow(1.0)),
                             copy_btn,
                             reveal_btn,
                         ])
                         .gap(Space::Sm)
-                        .align(AlignItems::Center)
                         .build()
-                        .with_style(|s| s.width_percent(100.0)),
-                        label(&path_str).typography(small).color(tc.text).build(),
+                        .fill_width(),
+                        label(&path_str).tier(TextTier::Caption).build(),
                     ])
                     .gap(Space::Xs)
                     .build()
@@ -2041,7 +1958,6 @@ impl DistributeViewState {
                 log_header_items.push(
                     widgets::button("Jump to Error")
                         .variant(ButtonVariant::Secondary)
-                        .size(ControlSize::Small)
                         .on_click(move || {
                             exp_sig.set(true);
                             log_scroll_sig.update(|s| s.set_offset(target_y));
@@ -2052,19 +1968,15 @@ impl DistributeViewState {
             log_header_items.push(copy_log_btn);
             log_header_items.push(toggle_btn);
 
-            let log_header = hstack(log_header_items)
-                .gap(Space::Xs)
-                .align(AlignItems::Center)
-                .build()
-                .with_style(|s| s.width_percent(100.0));
+            let log_header = hstack(log_header_items).gap(Space::Xs).build().fill_width();
 
             let mut log_section = vec![log_header];
             if expanded {
                 let line_views: Vec<View> = if log_lines.is_empty() {
                     vec![
                         label("Waiting for build output\u{2026}")
-                            .typography(small)
-                            .color(tc.text_tertiary)
+                            .caption()
+                            .tertiary()
                             .build(),
                     ]
                 } else {
@@ -2090,7 +2002,7 @@ impl DistributeViewState {
                             let line_ctx = line.text.clone();
                             let st_ctx = self.clone();
                             label(&line.text)
-                                .typography(small)
+                                .caption()
                                 .font_family("monospace")
                                 .color(color)
                                 .weight(if line.kind == LogKind::Stage {
@@ -2303,23 +2215,14 @@ fn section_card(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn labeled_input(
-    caption: &str,
-    input: View,
-    small: lumina_ui::theme::TextMetrics,
-    tc: &ThemeColors,
-) -> View {
+fn labeled_input(caption: &str, input: View) -> View {
     vstack(vec![
-        label(caption)
-            .typography(small)
-            .color(tc.text_secondary)
-            .weight(FontWeight::Medium)
-            .build(),
-        input.with_style(|s| s.width_percent(100.0)),
+        label(caption).caption().weight(FontWeight::Medium).build(),
+        input.fill_width(),
     ])
     .gap(Space::Px(4.0))
     .build()
-    .with_style(|s| s.width_percent(100.0))
+    .fill_width()
 }
 
 #[cfg(not(target_arch = "wasm32"))]

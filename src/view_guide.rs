@@ -15,7 +15,7 @@ use std::rc::Rc;
 use lumina::Role;
 use lumina::{AlignItems, Color, FontWeight, Signal, Style, View};
 use lumina_ui::layout::{hstack, label, vstack};
-use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier, ThemeColors, ThemeContext};
+use lumina_ui::theme::{Space, StyledText, TextTier, ThemeColors, ThemeContext};
 use lumina_ui::widgets::{
     self, ButtonVariant, ControlSize, icon, icon_button, interactive_surface, tabs,
     with_control_size,
@@ -518,16 +518,13 @@ fn build_guide_popover_content_inner(
 ) -> View {
     let theme = ThemeContext::current_theme();
     let tc = theme.colors();
-    let body = theme.text_style(TextTier::Body);
-    let small = theme.text_style(TextTier::Caption);
     let _ = state.actions.revision().get();
     let spec = content_for(mode, &state.actions);
 
-    let header = build_header(state, &spec, tc, body, small);
+    let header = build_header(state, &spec, tc);
 
     let summary = label(spec.summary)
-        .typography(small)
-        .color(tc.text_secondary)
+        .caption()
         .wrap()
         .build()
         .key("view-guide-summary")
@@ -540,9 +537,9 @@ fn build_guide_popover_content_inner(
 
     let active_tab = state.active_tab.get();
     let tab_rows = match active_tab {
-        1 => build_zones_rows(spec.zones, tc, small),
-        2 => build_tips_rows(&spec.tips, tc, small),
-        _ => build_steps_rows(spec.steps, tc, small),
+        1 => build_zones_rows(spec.zones, tc),
+        2 => build_tips_rows(&spec.tips, tc),
+        _ => build_steps_rows(spec.steps, tc),
     };
 
     let tab_body = vstack(tab_rows)
@@ -573,33 +570,25 @@ fn build_guide_popover_content_inner(
         .with_style(|s| s.width(POPOVER_WIDTH).padding(Space::Xs))
 }
 
-fn build_header(
-    state: &ViewGuideState,
-    spec: &ViewGuideContent,
-    tc: &ThemeColors,
-    body: TextMetrics,
-    small: TextMetrics,
-) -> View {
+fn build_header(state: &ViewGuideState, spec: &ViewGuideContent, tc: &ThemeColors) -> View {
     let help_icon = icon(ToolbarIcons::builtin().help)
         .size(14.0)
         .color(crate::theme::accent_ink(tc.primary, tc.surface))
         .build()
-        .with_style(|s| s.flex_shrink(0.0));
+        .no_shrink();
 
     let title = label(format!("{} Guide", spec.mode.label()))
-        .typography(body)
-        .color(tc.text)
+        .body()
         .weight(FontWeight::SemiBold)
         .build()
-        .with_style(|s| s.flex_shrink(0.0));
+        .no_shrink();
 
     let step_pill = label(format!(
         "{} of {}",
         spec.mode.step_number(),
         WorkspaceMode::ALL.len()
     ))
-    .typography(small)
-    .color(tc.text_secondary)
+    .caption()
     .build()
     .with_style(move |s| {
         s.padding_vh(Space::Px(1.0), Space::Px(7.0))
@@ -629,13 +618,12 @@ fn build_header(
 
     hstack([help_icon, title, step_pill, spacer, close_btn])
         .gap(Space::Sm)
-        .align(AlignItems::Center)
         .build()
         .key("view-guide-header")
         .with_style(|s| s.width_percent(100.0).flex_shrink(0.0))
 }
 
-fn build_steps_rows(steps: &[&'static str], tc: &ThemeColors, small: TextMetrics) -> Vec<View> {
+fn build_steps_rows(steps: &[&'static str], tc: &ThemeColors) -> Vec<View> {
     let (badge_bg, badge_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.14);
     steps
         .iter()
@@ -657,7 +645,7 @@ fn build_steps_rows(steps: &[&'static str], tc: &ThemeColors, small: TextMetrics
                 )
                 .child(
                     label(format!("{}", i + 1))
-                        .typography(small)
+                        .caption()
                         .color(badge_fg)
                         .weight(FontWeight::SemiBold)
                         .build()
@@ -665,22 +653,21 @@ fn build_steps_rows(steps: &[&'static str], tc: &ThemeColors, small: TextMetrics
                 );
 
             let text = label(*step)
-                .typography(small)
-                .color(tc.text)
+                .tier(TextTier::Caption)
                 .wrap()
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+                .flex_fill();
 
             hstack([num_badge, text])
                 .gap(Space::Sm)
                 .align(AlignItems::Start)
                 .build()
-                .with_style(|s| s.width_percent(100.0))
+                .fill_width()
         })
         .collect()
 }
 
-fn build_zones_rows(zones: &[ZoneItem], tc: &ThemeColors, small: TextMetrics) -> Vec<View> {
+fn build_zones_rows(zones: &[ZoneItem], tc: &ThemeColors) -> Vec<View> {
     zones
         .iter()
         .enumerate()
@@ -699,51 +686,48 @@ fn build_zones_rows(zones: &[ZoneItem], tc: &ThemeColors, small: TextMetrics) ->
                 )
                 .child(
                     label(z.area)
-                        .typography(small)
-                        .color(tc.text)
+                        .tier(TextTier::Caption)
                         .weight(FontWeight::Medium)
                         .build()
                         .key(format!("view-guide-zone-label-{i}")),
                 );
 
             let detail = label(z.detail)
-                .typography(small)
-                .color(tc.text)
+                .tier(TextTier::Caption)
                 .wrap()
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+                .flex_fill();
 
             hstack([area_tag, detail])
                 .gap(Space::Sm)
                 .align(AlignItems::Start)
                 .build()
-                .with_style(|s| s.width_percent(100.0))
+                .fill_width()
         })
         .collect()
 }
 
-fn build_tips_rows(tips: &[String], tc: &ThemeColors, small: TextMetrics) -> Vec<View> {
+fn build_tips_rows(tips: &[String], tc: &ThemeColors) -> Vec<View> {
     let bullet_color = crate::theme::accent_ink(tc.primary, tc.surface);
     tips.iter()
         .map(|tip| {
             let dot = label("\u{2022}")
-                .typography(small)
+                .caption()
                 .color(bullet_color)
                 .build()
-                .with_style(|s| s.flex_shrink(0.0));
+                .no_shrink();
 
             let text = label(tip)
-                .typography(small)
-                .color(tc.text)
+                .tier(TextTier::Caption)
                 .wrap()
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+                .flex_fill();
 
             hstack([dot, text])
                 .gap(Space::Sm)
                 .align(AlignItems::Start)
                 .build()
-                .with_style(|s| s.width_percent(100.0))
+                .fill_width()
         })
         .collect()
 }
@@ -834,7 +818,6 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
 
     hstack(footer_items)
         .gap(Space::Xs)
-        .align(AlignItems::Center)
         .build()
         .key("view-guide-footer")
         .with_style(|s| s.width_percent(100.0).flex_shrink(0.0))

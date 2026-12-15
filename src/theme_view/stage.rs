@@ -35,7 +35,6 @@ impl ThemeViewState {
     ) -> View {
         let chrome = ThemeContext::current_theme();
         let tc = chrome.colors();
-        let caption = chrome.text_style(TextTier::Caption);
 
         let active_stage = self.stage_mode.get();
         let show_source = self.show_source_drawer.get();
@@ -134,7 +133,7 @@ impl ThemeViewState {
                 }))
                 .child(
                     label(title)
-                        .typography(caption)
+                        .caption()
                         .weight(if on {
                             FontWeight::SemiBold
                         } else {
@@ -175,7 +174,7 @@ impl ThemeViewState {
                 )
                 .child(
                     label("Preview on Builder")
-                        .typography(caption)
+                        .caption()
                         .weight(if preview_chrome_on {
                             FontWeight::SemiBold
                         } else {
@@ -218,7 +217,7 @@ impl ThemeViewState {
                 )
                 .child(
                     label(fmt_tag)
-                        .typography(caption)
+                        .caption()
                         .color(if show_source {
                             tc.text
                         } else {
@@ -250,7 +249,6 @@ impl ThemeViewState {
 
         let top_bar = hstack(bar_items)
             .gap(Space::Sm)
-            .align(AlignItems::Center)
             .padding_edges(Space::Md, Space::Px(10.0), Space::Md, Space::Px(10.0))
             .build()
             .key("theme-stage-top-bar")
@@ -312,11 +310,10 @@ impl ThemeViewState {
                 label(
                     "Previewing on Builder Chrome (temporary \u{2014} reverts on workspace switch)",
                 )
-                .typography(caption)
-                .color(tc.text)
+                .tier(TextTier::Caption)
                 .truncate()
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                .flex_fill(),
                 widgets::button("Apply to Builder")
                     .variant(ButtonVariant::Primary)
                     .size(ControlSize::Small)
@@ -329,7 +326,6 @@ impl ThemeViewState {
                     .build(),
             ])
             .gap(Space::Md)
-            .align(AlignItems::Center)
             .padding_edges(Space::Md, Space::Px(12.0), Space::Md, Space::Px(12.0))
             .build()
             .key("theme-chrome-preview-banner")
@@ -350,8 +346,7 @@ impl ThemeViewState {
                     doc.format.ext().to_uppercase(),
                     line_count
                 ))
-                .typography(caption)
-                .color(tc.text_secondary)
+                .caption()
                 .build(),
                 spacer().into(),
                 widgets::button("Copy")
@@ -390,7 +385,6 @@ impl ThemeViewState {
                     }),
             ])
             .gap(Space::Xs)
-            .align(AlignItems::Center)
             .padding_edges(Space::Sm, Space::Px(12.0), Space::Sm, Space::Px(12.0))
             .build()
             .with_style(move |s| s.flex_shrink(0.0).background(tc.surface));
@@ -398,12 +392,7 @@ impl ThemeViewState {
             let source_body = scroll_view(
                 View::new()
                     .style(Style::new().width_percent(100.0).padding(Space::Sm))
-                    .child(
-                        label(source_text)
-                            .typography(caption)
-                            .color(tc.text)
-                            .build(),
-                    ),
+                    .child(label(source_text).tier(TextTier::Caption).build()),
             )
             .controller(&self.source_scroll)
             .build()
@@ -435,7 +424,7 @@ impl ThemeViewState {
                     .min_second(110.0)
                     .build()
                     .key("theme-source-split")
-                    .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0));
+                    .fill_pane();
                 stage_children.push(stage_with_drawer);
             }
         } else {
@@ -460,7 +449,6 @@ impl ThemeViewState {
     ) -> View {
         let chrome = ThemeContext::current_theme();
         let tc = chrome.colors();
-        let caption = chrome.text_style(TextTier::Caption);
 
         let target = self.diff_target.get();
         let diff_layout = self.diff_layout.get();
@@ -474,7 +462,7 @@ impl ThemeViewState {
             let sig = self.diff_layout.clone();
             interactive_surface(
                 label(title)
-                    .typography(caption)
+                    .caption()
                     .weight(if on {
                         FontWeight::SemiBold
                     } else {
@@ -505,7 +493,6 @@ impl ThemeViewState {
             ),
         ])
         .gap(Space::Px(2.0))
-        .align(AlignItems::Center)
         .padding(Space::Px(2.0))
         .build()
         .with_style(move |s| {
@@ -527,14 +514,14 @@ impl ThemeViewState {
         let header_accent = crate::theme::accent_ink(tc.primary, tc.surface);
         let diff_header = hstack([
             label("REFERENCE")
-                .typography(caption)
+                .caption()
                 .weight(FontWeight::SemiBold)
                 .color(header_accent)
                 .build(),
             diff_target_select,
             label(&ref_label)
-                .typography(caption)
-                .color(tc.text_tertiary)
+                .caption()
+                .tertiary()
                 .truncate()
                 .build()
                 .with_style(|s| s.flex_shrink(1.0).min_width(0.0)),
@@ -542,19 +529,17 @@ impl ThemeViewState {
             diff_mode_switch,
             spacer().into(),
             label(&doc.name)
-                .typography(caption)
-                .color(tc.text_secondary)
+                .caption()
                 .truncate()
                 .build()
                 .with_style(|s| s.flex_shrink(1.0).min_width(0.0)),
             label("ACTIVE")
-                .typography(caption)
+                .caption()
                 .weight(FontWeight::SemiBold)
                 .color(header_accent)
                 .build(),
         ])
         .gap(Space::Sm)
-        .align(AlignItems::Center)
         .padding_edges(Space::Xs, Space::Px(10.0), Space::Xs, Space::Px(10.0))
         .build()
         .key("theme-diff-header")
@@ -620,7 +605,6 @@ impl ThemeViewState {
                 };
                 let grab_pill = hstack([grip_bar(), grip_bar()])
                     .gap(Space::Px(3.0))
-                    .align(AlignItems::Center)
                     .justify(lumina::JustifyContent::Center)
                     .build()
                     .with_style(move |s| {
@@ -718,14 +702,14 @@ impl ThemeViewState {
                     .min_first(160.0)
                     .min_second(160.0)
                     .build()
-                    .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0))
+                    .fill_pane()
             }
         };
 
         vstack([diff_header, divider().build(), diff_body])
             .gap(Space::None)
             .build()
-            .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0))
+            .fill_pane()
     }
 
     /// Wraps a specimen element with bidirectional cross-highlighting:
@@ -836,9 +820,6 @@ impl ThemeViewState {
         compact: bool,
     ) -> View {
         let pc = preview.colors();
-        let caption = preview.text_style(TextTier::Caption);
-        let body = preview.text_style(TextTier::Body);
-        let subhead = preview.text_style(TextTier::Subheading);
 
         // ── Zone A: Nested Elevation Stack ──────────────────────────────────
         let nav_rows = ["Overview", "Deployments", "Metrics", "Settings"];
@@ -871,7 +852,7 @@ impl ThemeViewState {
                     )
                     .child(
                         label(*title)
-                            .typography(caption)
+                            .caption()
                             .color(if active { sel_fg } else { pc.text_secondary })
                             .weight(if active {
                                 FontWeight::SemiBold
@@ -939,7 +920,7 @@ impl ThemeViewState {
                 .child(
                     hstack([
                         label("Deploy Release")
-                            .typography(caption)
+                            .caption()
                             .color(
                                 preview
                                     .menu()
@@ -949,7 +930,7 @@ impl ThemeViewState {
                             .build(),
                         spacer().into(),
                         label("\u{2318}D")
-                            .typography(caption)
+                            .caption()
                             .color(
                                 preview
                                     .menu()
@@ -958,7 +939,6 @@ impl ThemeViewState {
                             )
                             .build(),
                     ])
-                    .align(AlignItems::Center)
                     .build(),
                 ),
             View::new()
@@ -970,17 +950,13 @@ impl ThemeViewState {
                 ))
                 .child(
                     hstack([
-                        label("Inspect Logs")
-                            .typography(caption)
-                            .color(pc.text)
-                            .build(),
+                        label("Inspect Logs").tier(TextTier::Caption).build(),
                         spacer().into(),
                         label("\u{2318}L")
-                            .typography(caption)
+                            .caption()
                             .color(preview.menu().shortcut_color.unwrap_or(pc.text_secondary))
                             .build(),
                     ])
-                    .align(AlignItems::Center)
                     .build(),
                 ),
             View::new().style(
@@ -996,28 +972,18 @@ impl ThemeViewState {
                     Space::Xs,
                     Space::Sm,
                 ))
-                .child(
-                    label("Rollback\u{2026}")
-                        .typography(caption)
-                        .color(pc.error)
-                        .build(),
-                ),
+                .child(label("Rollback\u{2026}").caption().color(pc.error).build()),
         ]);
 
         let card_content = vstack([
             hstack([
-                label("Production Cluster")
-                    .typography(subhead)
-                    .color(pc.text)
-                    .build(),
+                label("Production Cluster").subheading().build(),
                 spacer().into(),
                 badge("Healthy").variant(BadgeVariant::Success).build(),
             ])
-            .align(AlignItems::Center)
             .build(),
             label("Surface card over root background with an elevated menu layer beside it.")
-                .typography(caption)
-                .color(pc.text_secondary)
+                .caption()
                 .build(),
             View::new().style(
                 Style::new()
@@ -1037,15 +1003,12 @@ impl ThemeViewState {
                     .build(),
             ])
             .gap(Space::Sm)
-            .align(AlignItems::Center)
             .build(),
         ])
         .gap(Space::Sm)
         .build();
 
-        let main_card = panel()
-            .build(vec![card_content])
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+        let main_card = panel().build(vec![card_content]).flex_fill();
 
         let mini_sidebar = self.inspect_wrap(
             mini_sidebar,
@@ -1073,7 +1036,7 @@ impl ThemeViewState {
                 enable_inspect,
                 pc.primary,
             )
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+            .flex_fill();
         let elevated_menu = self.inspect_wrap(
             elevated_menu,
             ThemeColorRole::SurfaceElevated,
@@ -1088,20 +1051,20 @@ impl ThemeViewState {
         );
 
         let zone_a_body = if compact {
-            let main_card_full = main_card.with_style(|s| s.width_percent(100.0));
-            let mini_sidebar_flex = mini_sidebar.with_style(|s| s.flex_grow(1.0).min_width(0.0));
-            let elevated_menu_flex = elevated_menu.with_style(|s| s.flex_grow(1.0).min_width(0.0));
+            let main_card_full = main_card.fill_width();
+            let mini_sidebar_flex = mini_sidebar.flex_fill();
+            let elevated_menu_flex = elevated_menu.flex_fill();
             vstack([
                 main_card_full,
                 hstack([mini_sidebar_flex, elevated_menu_flex])
                     .gap(Space::Sm)
                     .align(AlignItems::Start)
                     .build()
-                    .with_style(|s| s.width_percent(100.0)),
+                    .fill_width(),
             ])
             .gap(Space::Sm)
             .build()
-            .with_style(|s| s.width_percent(100.0))
+            .fill_width()
         } else {
             hstack([mini_sidebar, main_card, elevated_menu])
                 .gap(Space::Md)
@@ -1152,13 +1115,10 @@ impl ThemeViewState {
                 }]);
             }
             vstack([
-                label(state_lbl)
-                    .typography(caption)
-                    .color(pc.text_tertiary)
-                    .build(),
+                label(state_lbl).caption().tertiary().build(),
                 View::new().style(pill).child(
                     label("Action")
-                        .typography(body)
+                        .body()
                         .weight(FontWeight::Medium)
                         .color(fg)
                         .build(),
@@ -1177,14 +1137,12 @@ impl ThemeViewState {
                     state_btn("Pressed", prim_press, prim_fg, None, None),
                 ])
                 .gap(Space::Sm)
-                .align(AlignItems::Center)
                 .build(),
                 hstack([
                     state_btn("Focused", prim_bg, prim_fg, None, Some(focus_c)),
                     state_btn("Disabled", dis_bg, dis_fg, Some((1.0, pc.border)), None),
                 ])
                 .gap(Space::Sm)
-                .align(AlignItems::Center)
                 .build(),
             ])
             .gap(Space::Sm)
@@ -1198,7 +1156,6 @@ impl ThemeViewState {
                 state_btn("Disabled", dis_bg, dis_fg, Some((1.0, pc.border)), None),
             ])
             .gap(Space::Md)
-            .align(AlignItems::Center)
             .build()
         };
 
@@ -1206,9 +1163,7 @@ impl ThemeViewState {
             preview,
             "PINNED STATES \u{00B7} IDLE / HOVER / PRESSED / FOCUSED / DISABLED",
             self.inspect_wrap(
-                panel()
-                    .build(vec![state_strip])
-                    .with_style(|s| s.width_percent(100.0)),
+                panel().build(vec![state_strip]).fill_width(),
                 ThemeColorRole::Primary,
                 &[
                     ThemeColorRole::Primary,
@@ -1219,7 +1174,7 @@ impl ThemeViewState {
                 enable_inspect,
                 pc.primary,
             )
-            .with_style(|s| s.width_percent(100.0)),
+            .fill_width(),
         );
 
         // ── Zone C: Dense Form, Data & Feedback Cluster ─────────────────────
@@ -1240,7 +1195,6 @@ impl ThemeViewState {
                     toggle(&self.controls.spec_toggle_off, "Muted").build(),
                 ])
                 .gap(Space::Sm)
-                .align(AlignItems::Center)
                 .build(),
             ])
             .gap(Space::Sm)
@@ -1250,7 +1204,7 @@ impl ThemeViewState {
                 text_input(&self.controls.spec_input)
                     .placeholder("Search or filter\u{2026}")
                     .build()
-                    .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                    .flex_fill(),
                 checkbox(self.controls.spec_checked.get(), "Auto-sync")
                     .build()
                     .on_click({
@@ -1261,7 +1215,6 @@ impl ThemeViewState {
                 toggle(&self.controls.spec_toggle_off, "Muted").build(),
             ])
             .gap(Space::Md)
-            .align(AlignItems::Center)
             .build()
         };
 
@@ -1275,14 +1228,12 @@ impl ThemeViewState {
                     badge("Error").variant(BadgeVariant::Error).build(),
                 ])
                 .gap(Space::Xs)
-                .align(AlignItems::Center)
                 .build(),
                 hstack([
                     chip("Selected").selected(true).build(),
                     chip("Filter").selected(false).build(),
                 ])
                 .gap(Space::Xs)
-                .align(AlignItems::Center)
                 .build(),
             ])
             .gap(Space::Xs)
@@ -1299,7 +1250,6 @@ impl ThemeViewState {
                 chip("Filter").selected(false).build(),
             ])
             .gap(Space::Xs)
-            .align(AlignItems::Center)
             .build()
         };
 
@@ -1310,13 +1260,12 @@ impl ThemeViewState {
                 slider(&self.controls.spec_slider)
                     .range(0.0, 1.0)
                     .build()
-                    .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                    .flex_fill(),
                 progress_bar(self.controls.spec_slider.get())
                     .build()
                     .with_style(move |s| s.width(if compact { 88.0 } else { 120.0 })),
             ])
             .gap(Space::Md)
-            .align(AlignItems::Center)
             .build(),
             badges_and_chips,
         ])
@@ -1335,7 +1284,7 @@ impl ThemeViewState {
         let table_row = |col1: &str, col2: &str, col3: &str, bg: Color, fg: Color, bold: bool| {
             hstack([
                 label(col1)
-                    .typography(caption)
+                    .caption()
                     .weight(if bold {
                         FontWeight::SemiBold
                     } else {
@@ -1343,20 +1292,19 @@ impl ThemeViewState {
                     })
                     .color(fg)
                     .build()
-                    .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                    .flex_fill(),
                 label(col2)
-                    .typography(caption)
+                    .caption()
                     .color(fg)
                     .truncate()
                     .build()
                     .with_style(move |s| s.width(if compact { 72.0 } else { 88.0 })),
                 label(col3)
-                    .typography(caption)
+                    .caption()
                     .color(fg)
                     .build()
                     .with_style(move |s| s.width(if compact { 48.0 } else { 64.0 })),
             ])
-            .align(AlignItems::Center)
             .padding_edges(Space::Xs, Space::Sm, Space::Xs, Space::Sm)
             .build()
             .with_style(move |s| s.width_percent(100.0).background(bg))
@@ -1411,7 +1359,7 @@ impl ThemeViewState {
                 )
                 .child(
                     label(title)
-                        .typography(caption)
+                        .caption()
                         .weight(FontWeight::Medium)
                         .color(best_ink(bg))
                         .build(),
@@ -1441,7 +1389,7 @@ impl ThemeViewState {
                 enable_inspect,
                 pc.primary,
             )
-            .with_style(|s| s.width_percent(100.0));
+            .fill_width();
 
         let mini_table = self
             .inspect_wrap(
@@ -1456,7 +1404,7 @@ impl ThemeViewState {
                 enable_inspect,
                 pc.primary,
             )
-            .with_style(|s| s.width_percent(100.0));
+            .fill_width();
 
         let toast_strip = self
             .inspect_wrap(
@@ -1472,7 +1420,7 @@ impl ThemeViewState {
                 enable_inspect,
                 pc.primary,
             )
-            .with_style(|s| s.width_percent(100.0));
+            .fill_width();
 
         let zone_c = specimen_section(
             preview,
@@ -1483,7 +1431,7 @@ impl ThemeViewState {
                         .gap(Space::Md)
                         .build(),
                 ])
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
         );
 
         // ── Zone D: Typography & Geometry Ruler ─────────────────────────────
@@ -1501,8 +1449,8 @@ impl ThemeViewState {
                 let metrics = preview.text_style(*tier);
                 hstack([
                     label(format!("{name} ({:.0}px)", metrics.size))
-                        .typography(caption)
-                        .color(pc.text_tertiary)
+                        .caption()
+                        .tertiary()
                         .build()
                         .with_style(move |s| {
                             s.width(if compact { 86.0 } else { 108.0 }).flex_shrink(0.0)
@@ -1512,10 +1460,9 @@ impl ThemeViewState {
                         .color(pc.text)
                         .truncate()
                         .build()
-                        .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                        .flex_fill(),
                 ])
                 .gap(Space::Sm)
-                .align(AlignItems::Center)
                 .build()
             })
             .collect();
@@ -1532,10 +1479,7 @@ impl ThemeViewState {
                             .border(1.5, pc.primary)
                             .corner_radius(Radius::Px(*val)),
                     ),
-                    label(format!("{lbl} {val:.0}"))
-                        .typography(caption)
-                        .color(pc.text_secondary)
-                        .build(),
+                    label(format!("{lbl} {val:.0}")).caption().build(),
                 ])
                 .gap(Space::Px(2.0))
                 .align(AlignItems::Center)
@@ -1555,8 +1499,7 @@ impl ThemeViewState {
         .map(|(lbl, val)| {
             hstack([
                 label(format!("{lbl} {val:.0}px"))
-                    .typography(caption)
-                    .color(pc.text_secondary)
+                    .caption()
                     .build()
                     .with_style(|s| s.width(56.0)),
                 View::new().style(
@@ -1568,7 +1511,6 @@ impl ThemeViewState {
                 ),
             ])
             .gap(Space::Xs)
-            .align(AlignItems::Center)
             .build()
         })
         .collect();
@@ -1586,7 +1528,6 @@ impl ThemeViewState {
                 spacer().into(),
                 vstack(space_bars).gap(Space::Px(3.0)).build(),
             ])
-            .align(AlignItems::Center)
             .build()
         };
 
@@ -1608,7 +1549,7 @@ impl ThemeViewState {
                     .gap(Space::Sm)
                     .build(),
                 ])
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
         );
 
         vstack([zone_a, zone_b, zone_c, zone_d])

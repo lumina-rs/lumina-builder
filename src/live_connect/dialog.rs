@@ -2,9 +2,10 @@
 
 use lumina::{FontWeight, Overflow, View};
 use lumina_ui::layout::{label, vstack};
-use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
+use lumina_ui::theme::{Space, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     self, AlertVariant, ButtonVariant, ControlSize, alert, dialog_shell, text_input,
+    with_control_size,
 };
 
 use super::{ConnectionStatus, LiveConnectState};
@@ -28,10 +29,13 @@ impl LiveConnectState {
 /// Exposed `pub(super)` so headless layout tests can assert non-overlapping
 /// header/body/footer geometry with worst-case error banners active.
 pub(super) fn build_connect_dialog_content(state: &LiveConnectState) -> View {
+    with_control_size(ControlSize::Small, || {
+        build_connect_dialog_content_inner(state)
+    })
+}
+
+fn build_connect_dialog_content_inner(state: &LiveConnectState) -> View {
     let theme = ThemeContext::current_theme();
-    let tc = theme.colors();
-    let body_typo = theme.text_style(TextTier::Body);
-    let caption = theme.text_style(TextTier::Caption);
     let status = state.status.get();
 
     let is_connecting = matches!(status, ConnectionStatus::Connecting { .. });
@@ -42,16 +46,13 @@ pub(super) fn build_connect_dialog_content(state: &LiveConnectState) -> View {
     body_items.push(
         label(
             "Connect to a running Lumina app built with --features devtools to inspect its live widget tree, layout bounds, and properties.",
-        )
-        .typography(body_typo)
-        .color(tc.text_secondary)
+        ).body().secondary()
         .build()
-        .with_style(|s| s.width_percent(100.0)),
+        .fill_width(),
     );
 
     let field_label = label("Target address")
-        .typography(caption)
-        .color(tc.text)
+        .tier(TextTier::Caption)
         .weight(FontWeight::SemiBold)
         .build();
 
@@ -61,21 +62,19 @@ pub(super) fn build_connect_dialog_content(state: &LiveConnectState) -> View {
         .request_focus()
         .on_submit(move |_| submit_state.connect_from_input())
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
 
     let hint = label(
         "Enter host:port (e.g. localhost:9230). Target apps listen on 9229 by default, or LUMINA_DEVTOOLS_PORT at launch.",
-    )
-    .typography(caption)
-    .color(tc.text_tertiary)
+    ).caption().tertiary()
     .build()
-    .with_style(|s| s.width_percent(100.0));
+    .fill_width();
 
     body_items.push(
         vstack([field_label, addr_input, hint])
             .gap(Space::Xs)
             .build()
-            .with_style(|s| s.width_percent(100.0)),
+            .fill_width(),
     );
 
     match &status {
@@ -153,7 +152,6 @@ pub(super) fn build_connect_dialog_content(state: &LiveConnectState) -> View {
         let disconnect_state = state.clone();
         let disconnect_btn = widgets::button("Disconnect")
             .variant(ButtonVariant::Danger)
-            .size(ControlSize::Small)
             .on_click(move || {
                 disconnect_state.disconnect();
                 disconnect_state.close_dialog();

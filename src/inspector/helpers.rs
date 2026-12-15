@@ -76,7 +76,7 @@ pub(super) fn icon_preview_row(ctx: NodeEditorCtx<'_>, icon_name: &str) -> View 
             .color(tc.text_secondary)
             .truncate()
             .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+            .flex_fill(),
     );
     if let Some(ref open_cb) = ctx.doc.on_open_icon_browser {
         let cb = open_cb.clone();
@@ -89,11 +89,7 @@ pub(super) fn icon_preview_row(ctx: NodeEditorCtx<'_>, icon_name: &str) -> View 
         );
     }
 
-    hstack(row_children)
-        .gap(Space::Xs)
-        .align(LuminaAlignItems::Center)
-        .build()
-        .with_style(|s| s.width_percent(100.0))
+    hstack(row_children).gap(Space::Xs).build().fill_width()
 }
 
 /// Updates an indexed per-item icon slot, pruning trailing `None`s so JSON stays clean.
@@ -130,16 +126,9 @@ pub(super) fn item_icons_editor(
     setter: impl Fn(&mut Widget, usize, String) + Clone + 'static,
 ) -> View {
     let tc = ctx.theme.colors();
-    let caption = ctx.theme.text_style(TextTier::Caption);
     let mut rows: Vec<View> = Vec::with_capacity(items.len() + 1);
 
-    let mut header_children = vec![
-        label(title)
-            .typography(caption)
-            .color(tc.text_secondary)
-            .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-    ];
+    let mut header_children = vec![label(title).caption().build().flex_fill()];
     if let Some(ref open_cb) = ctx.doc.on_open_icon_browser {
         let cb = open_cb.clone();
         header_children.push(
@@ -150,13 +139,7 @@ pub(super) fn item_icons_editor(
                 .build(),
         );
     }
-    rows.push(
-        hstack(header_children)
-            .gap(Space::Xs)
-            .align(LuminaAlignItems::Center)
-            .build()
-            .with_style(|s| s.width_percent(100.0)),
-    );
+    rows.push(hstack(header_children).gap(Space::Xs).build().fill_width());
 
     for (idx, item_label) in items.iter().enumerate() {
         let current = item_icons.get(idx).and_then(|o| o.as_deref()).unwrap_or("");
@@ -202,21 +185,17 @@ pub(super) fn item_icons_editor(
                 handle.update_node(move |n| s(&mut n.widget, idx, owned));
             })
             .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+            .flex_fill();
 
         rows.push(
             hstack(vec![preview, input])
                 .gap(Space::Xs)
-                .align(LuminaAlignItems::Center)
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
         );
     }
 
-    vstack(rows)
-        .gap(Space::Xs)
-        .build()
-        .with_style(|s| s.width_percent(100.0))
+    vstack(rows).gap(Space::Xs).build().fill_width()
 }
 
 // =============================================================================
@@ -235,15 +214,9 @@ pub(super) fn optional_number_editor(
     precision_step: (usize, f32),
     updater: fn(&mut Widget, Option<f32>),
 ) -> View {
-    let body = ctx.theme.text_style(TextTier::Body);
-    let small = ctx.theme.text_style(TextTier::Caption);
-    let tc = ctx.theme.colors();
     let (precision, step) = precision_step;
 
-    let lbl = label(label_text)
-        .typography(body)
-        .color(tc.text_secondary)
-        .build();
+    let lbl = label(label_text).body().secondary().build();
 
     if let Some(val) = value {
         let state = ctx.number_state(label_text, val);
@@ -260,7 +233,7 @@ pub(super) fn optional_number_editor(
                 }
             })
             .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+            .flex_fill();
         let reset = close_icon_btn(format!("Clear {label_text}"), ctx.theme).on_click_event({
             let handle = ctx.handle();
             move |_| {
@@ -291,10 +264,7 @@ pub(super) fn optional_number_editor(
         hstack(vec![
             lbl,
             spacer().into(),
-            label("Default")
-                .typography(small)
-                .color(tc.text_secondary)
-                .build(),
+            label("Default").caption().build(),
             set_btn,
         ])
         .gap(Space::Xs)
@@ -311,14 +281,9 @@ pub(super) fn optional_text_editor(
     placeholder: &str,
     updater: fn(&mut Widget, Option<String>),
 ) -> View {
-    let body = ctx.theme.text_style(TextTier::Body);
-    let tc = ctx.theme.colors();
     let state = ctx.text_state(&format!("__opt_text_{label_text}__"), value.unwrap_or(""));
 
-    let lbl = label(label_text)
-        .typography(body)
-        .color(tc.text_secondary)
-        .build();
+    let lbl = label(label_text).body().secondary().build();
     let input = text_input(&state)
         .placeholder(placeholder)
         .on_change({
@@ -347,10 +312,6 @@ pub(super) fn widget_color_editor(
     default: Color,
     updater: fn(&mut Widget, Option<ColorValue>),
 ) -> View {
-    let body = ctx.theme.text_style(TextTier::Body);
-    let small = ctx.theme.text_style(TextTier::Caption);
-    let tc = ctx.theme.colors();
-
     let proj_snap = ctx.doc.project.get_untracked();
     let resolved_tokens = crate::tokens::ResolvedTokens::from_project(
         &proj_snap,
@@ -363,10 +324,7 @@ pub(super) fn widget_color_editor(
     let key = format!("__widget_color_{label_text}__");
     let swatch_state = ctx.swatch_state(&key, color);
 
-    let lbl = label(label_text)
-        .typography(body)
-        .color(tc.text_secondary)
-        .build();
+    let lbl = label(label_text).body().secondary().build();
     let picker = widgets::color_swatch(&swatch_state)
         .label(label_text)
         .key(key)
@@ -382,11 +340,8 @@ pub(super) fn widget_color_editor(
         .build();
 
     let value_label = match value {
-        Some(cv) => label(&cv.0).typography(small).color(tc.text).build(),
-        None => label("Default")
-            .typography(small)
-            .color(tc.text_secondary)
-            .build(),
+        Some(cv) => label(&cv.0).tier(TextTier::Caption).build(),
+        None => label("Default").caption().build(),
     };
 
     let mut row_children = vec![picker, value_label, spacer().into()];
@@ -422,9 +377,6 @@ pub(super) fn option_index_editor(
     allow_none: bool,
     updater: fn(&mut Widget, Option<usize>),
 ) -> View {
-    let body = ctx.theme.text_style(TextTier::Body);
-    let tc = ctx.theme.colors();
-
     let selected_slot = if allow_none {
         match current {
             None => 0usize,
@@ -458,14 +410,11 @@ pub(super) fn option_index_editor(
         }));
     }
 
-    let lbl = label(label_text)
-        .typography(body)
-        .color(tc.text_secondary)
-        .build();
+    let lbl = label(label_text).body().secondary().build();
     let sel = select_items_with_state(&select_opts, &sel_state)
         .theme(ctx.theme)
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
 
     vstack(vec![lbl, sel]).gap(Space::Xs).build()
 }
@@ -481,20 +430,10 @@ pub(super) fn string_list_editor(
     new_item_prefix: &str,
     updater: fn(&mut Widget, Vec<String>),
 ) -> View {
-    let body = ctx.theme.text_style(TextTier::Body);
-    let small = ctx.theme.text_style(TextTier::Caption);
-    let tc = ctx.theme.colors();
-
     let header = hstack(vec![
-        label(label_text)
-            .typography(body)
-            .color(tc.text_secondary)
-            .build(),
+        label(label_text).body().secondary().build(),
         spacer().into(),
-        label(format!("{}", items.len()))
-            .typography(small)
-            .color(tc.text_secondary)
-            .build(),
+        label(format!("{}", items.len())).caption().build(),
     ])
     .gap(Space::Xs)
     .build()
@@ -519,7 +458,7 @@ pub(super) fn string_list_editor(
                 }
             })
             .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+            .flex_fill();
 
         let mut row_children = vec![input];
         if can_remove {
@@ -564,28 +503,15 @@ pub(super) fn string_list_editor(
         });
     rows.push(add_btn);
 
-    vstack(rows)
-        .gap(Space::Xs)
-        .build()
-        .with_style(|s| s.width_percent(100.0))
+    vstack(rows).gap(Space::Xs).build().fill_width()
 }
 
 /// Editable Table columns list (header text + pixel width + add/remove).
 pub(super) fn table_columns_editor(ctx: NodeEditorCtx<'_>, columns: &[TableColumnDef]) -> View {
-    let body = ctx.theme.text_style(TextTier::Body);
-    let small = ctx.theme.text_style(TextTier::Caption);
-    let tc = ctx.theme.colors();
-
     let header = hstack(vec![
-        label("Columns")
-            .typography(body)
-            .color(tc.text_secondary)
-            .build(),
+        label("Columns").body().secondary().build(),
         spacer().into(),
-        label(format!("{}", columns.len()))
-            .typography(small)
-            .color(tc.text_secondary)
-            .build(),
+        label(format!("{}", columns.len())).caption().build(),
     ])
     .gap(Space::Xs)
     .build()
@@ -614,7 +540,7 @@ pub(super) fn table_columns_editor(ctx: NodeEditorCtx<'_>, columns: &[TableColum
                 }
             })
             .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+            .flex_fill();
 
         let w_input = widgets::number_input(&w_state)
             .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
@@ -673,10 +599,7 @@ pub(super) fn table_columns_editor(ctx: NodeEditorCtx<'_>, columns: &[TableColum
         });
     rows.push(add_btn);
 
-    vstack(rows)
-        .gap(Space::Xs)
-        .build()
-        .with_style(|s| s.width_percent(100.0))
+    vstack(rows).gap(Space::Xs).build().fill_width()
 }
 
 /// Text property editor — uses cached TextFieldState so focus persists.
@@ -686,14 +609,9 @@ pub(super) fn text_editor(
     value: &str,
     updater: fn(&mut Widget, String),
 ) -> View {
-    let small = ctx.theme.text_style(TextTier::Caption);
-    let tc = ctx.theme.colors();
     let state = ctx.text_state(label_text, value);
 
-    let lbl = label(label_text)
-        .typography(small)
-        .color(tc.text_secondary)
-        .build();
+    let lbl = label(label_text).caption().build();
     let input = text_input(&state)
         .on_change({
             let handle = ctx.handle();
@@ -743,14 +661,9 @@ pub(super) fn number_editor_with_precision(
     step: f32,
     updater: fn(&mut Widget, f32),
 ) -> View {
-    let small = ctx.theme.text_style(TextTier::Caption);
-    let tc = ctx.theme.colors();
     let state = ctx.number_state(label_text, value);
 
-    let lbl = label(label_text)
-        .typography(small)
-        .color(tc.text_secondary)
-        .build();
+    let lbl = label(label_text).caption().build();
     let input = widgets::number_input(&state)
         .range(bounds.min, bounds.max)
         .precision(precision)
@@ -776,14 +689,9 @@ pub(super) fn enum_editor(
     current: usize,
     updater: fn(&mut Widget, usize),
 ) -> View {
-    let small = ctx.theme.text_style(TextTier::Caption);
-    let tc = ctx.theme.colors();
     let sel_state = ctx.select_state(label_text, current);
 
-    let lbl = label(label_text)
-        .typography(small)
-        .color(tc.text_secondary)
-        .build();
+    let lbl = label(label_text).caption().build();
     let sel = widgets::select_with_state(options, &sel_state)
         .on_change({
             let handle = ctx.handle();
@@ -825,14 +733,9 @@ pub(super) fn bool_editor(
 
 /// Widget name editor — text input at the top of the inspector.
 pub(super) fn name_editor(ctx: NodeEditorCtx<'_>, current_name: &str) -> View {
-    let small = ctx.theme.text_style(TextTier::Caption);
-    let tc = ctx.theme.colors();
     let state = ctx.text_state("__name__", current_name);
 
-    let lbl = label("Name")
-        .typography(small)
-        .color(tc.text_secondary)
-        .build();
+    let lbl = label("Name").caption().build();
     let input = text_input(&state)
         .placeholder("(unnamed)")
         .on_change({

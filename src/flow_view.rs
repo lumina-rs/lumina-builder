@@ -664,7 +664,6 @@ impl FlowViewState {
         theme: &dyn lumina_ui::theme::Theme,
     ) -> View {
         let tc = theme.colors();
-        let small = theme.text_style(TextTier::Caption);
         let broken = edges
             .iter()
             .filter(|e| e.target_screen_idx.is_none())
@@ -697,7 +696,7 @@ impl FlowViewState {
                 .weight(FontWeight::SemiBold)
                 .build(),
             label(summary_text)
-                .typography(small)
+                .caption()
                 .color(if broken > 0 {
                     tc.error
                 } else {
@@ -713,8 +712,7 @@ impl FlowViewState {
                 })
                 .build(),
             label(format!("{}%", (zoom * 100.0).round() as i32))
-                .typography(small)
-                .color(tc.text_secondary)
+                .caption()
                 .build(),
             widgets::button("+")
                 .variant(ButtonVariant::Ghost)
@@ -1225,7 +1223,6 @@ impl FlowViewState {
         theme: &dyn lumina_ui::theme::Theme,
     ) -> View {
         let tc = theme.colors();
-        let body = theme.text_style(TextTier::Body);
         let small = theme.text_style(TextTier::Caption);
 
         let sx = pos[0] * zoom + pan.0;
@@ -1246,12 +1243,11 @@ impl FlowViewState {
 
         let mut header_children: Vec<View> = vec![
             label(&screen.name)
-                .typography(body)
-                .color(tc.text)
+                .body()
                 .weight(FontWeight::SemiBold)
                 .truncate()
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                .flex_fill(),
         ];
         if screen.is_start {
             let (start_bg, start_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.18);
@@ -1293,11 +1289,7 @@ impl FlowViewState {
             );
         }
 
-        let header = hstack(header_children)
-            .gap(Space::Xs)
-            .align(AlignItems::Center)
-            .build()
-            .with_style(|s| s.width_percent(100.0));
+        let header = hstack(header_children).gap(Space::Xs).build().fill_width();
 
         // Miniature wireframe preview of the screen's top-level children.
         let mut preview_bars: Vec<View> = Vec::new();
@@ -1359,9 +1351,8 @@ impl FlowViewState {
                 .color(tc.text_secondary)
                 .build(),
         ])
-        .align(AlignItems::Center)
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
 
         let st_down = self.clone();
         let st_move = self.clone();
@@ -1477,7 +1468,6 @@ impl FlowViewState {
         let tc = theme.colors();
         let heading = theme.text_style(TextTier::Subheading);
         let body = theme.text_style(TextTier::Body);
-        let small = theme.text_style(TextTier::Caption);
 
         let cache_key = match selection {
             FlowSelection::None => "none".to_string(),
@@ -1505,12 +1495,7 @@ impl FlowViewState {
                 }) {
                     items.extend(self.build_edge_inspector(proj, edge, actions, theme));
                 } else {
-                    items.push(
-                        label("Transition no longer exists.")
-                            .typography(small)
-                            .color(tc.text_secondary)
-                            .build(),
-                    );
+                    items.push(label("Transition no longer exists.").caption().build());
                 }
             }
             FlowSelection::Screen(idx) => {
@@ -1549,7 +1534,7 @@ impl FlowViewState {
         let body_scroll = scroll_view(content)
             .controller(&self.inspector_scroll)
             .build()
-            .with_style(|s| s.width_percent(100.0).flex_grow(1.0).min_height(0.0));
+            .fill_pane();
 
         // Suppress unused `body` warning if any branch doesn't read it.
         let _ = body;
@@ -1584,9 +1569,6 @@ impl FlowViewState {
         proj: &Project,
         theme: &dyn lumina_ui::theme::Theme,
     ) -> View {
-        let tc = theme.colors();
-        let small = theme.text_style(TextTier::Caption);
-
         let sel_state = self
             .cache
             .borrow_mut()
@@ -1603,14 +1585,11 @@ impl FlowViewState {
             .collect();
 
         vstack(vec![
-            label("Default Transition")
-                .typography(small)
-                .color(tc.text_secondary)
-                .build(),
+            label("Default Transition").caption().build(),
             select_items_with_state(&options, &sel_state)
                 .theme(theme)
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
         ])
         .gap(Space::Px(4.0))
         .build()
@@ -1622,8 +1601,6 @@ impl FlowViewState {
         edges: &[NavEdge],
         theme: &dyn lumina_ui::theme::Theme,
     ) -> Vec<View> {
-        let tc = theme.colors();
-        let small = theme.text_style(TextTier::Caption);
         let mut items = vec![
             self.build_default_transition_picker(proj, theme),
             divider().build(),
@@ -1631,18 +1608,12 @@ impl FlowViewState {
 
         items.push(
             label(format!("Transitions ({})", edges.len()))
-                .typography(small)
-                .color(tc.text_secondary)
+                .caption()
                 .weight(FontWeight::SemiBold)
                 .build(),
         );
         if edges.is_empty() {
-            items.push(
-                label("No navigation bindings yet.")
-                    .typography(small)
-                    .color(tc.text_secondary)
-                    .build(),
-            );
+            items.push(label("No navigation bindings yet.").caption().build());
         } else {
             let mut rows = Vec::new();
             for edge in edges {
@@ -1663,18 +1634,10 @@ impl FlowViewState {
         actions: &FlowActions,
         theme: &dyn lumina_ui::theme::Theme,
     ) -> Vec<View> {
-        let tc = theme.colors();
-        let body = theme.text_style(TextTier::Body);
-        let small = theme.text_style(TextTier::Caption);
-
         let mut items = Vec::new();
         items.push(
             vstack(vec![
-                label(&screen.name)
-                    .typography(body)
-                    .color(tc.text)
-                    .weight(FontWeight::Bold)
-                    .build(),
+                label(&screen.name).body().weight(FontWeight::Bold).build(),
                 label(format!(
                     "{}\u{00D7}{} {}",
                     screen.width.round() as i32,
@@ -1685,8 +1648,7 @@ impl FlowViewState {
                         ""
                     }
                 ))
-                .typography(small)
-                .color(tc.text_secondary)
+                .caption()
                 .build(),
             ])
             .gap(Space::Px(2.0))
@@ -1722,18 +1684,12 @@ impl FlowViewState {
             .collect();
         items.push(
             label(format!("Outgoing ({})", outgoing.len()))
-                .typography(small)
-                .color(tc.text_secondary)
+                .caption()
                 .weight(FontWeight::SemiBold)
                 .build(),
         );
         if outgoing.is_empty() {
-            items.push(
-                label("None")
-                    .typography(small)
-                    .color(tc.text_secondary)
-                    .build(),
-            );
+            items.push(label("None").caption().build());
         } else {
             let rows: Vec<View> = outgoing
                 .into_iter()
@@ -1748,18 +1704,12 @@ impl FlowViewState {
             .collect();
         items.push(
             label(format!("Incoming ({})", incoming.len()))
-                .typography(small)
-                .color(tc.text_secondary)
+                .caption()
                 .weight(FontWeight::SemiBold)
                 .build(),
         );
         if incoming.is_empty() {
-            items.push(
-                label("None")
-                    .typography(small)
-                    .color(tc.text_secondary)
-                    .build(),
-            );
+            items.push(label("None").caption().build());
         } else {
             let rows: Vec<View> = incoming
                 .into_iter()
@@ -1781,8 +1731,6 @@ impl FlowViewState {
         theme: &dyn lumina_ui::theme::Theme,
     ) -> Vec<View> {
         let tc = theme.colors();
-        let body = theme.text_style(TextTier::Body);
-        let small = theme.text_style(TextTier::Caption);
 
         let src_idx = edge.source_screen_idx;
         let node_id = edge.source_node_id.clone();
@@ -1798,7 +1746,7 @@ impl FlowViewState {
                     "{} \u{2192} {}",
                     edge.source_screen_name, edge.target_screen_name
                 ))
-                .typography(body)
+                .body()
                 .color(if edge.target_screen_idx.is_none() {
                     tc.error
                 } else {
@@ -1810,8 +1758,7 @@ impl FlowViewState {
                     "{} \u{00B7} {}",
                     edge.source_widget_label, edge.event_name
                 ))
-                .typography(small)
-                .color(tc.text_secondary)
+                .caption()
                 .build(),
             ])
             .gap(Space::Px(2.0))
@@ -1878,15 +1825,12 @@ impl FlowViewState {
             .collect();
         items.push(
             vstack(vec![
-                label("Target Screen")
-                    .typography(small)
-                    .color(tc.text_secondary)
-                    .build(),
+                label("Target Screen").caption().build(),
                 select_items_with_state(&target_options, &target_state)
                     .placeholder(format!("Missing: {}", edge.target_screen_name))
                     .theme(theme)
                     .build()
-                    .with_style(|s| s.width_percent(100.0)),
+                    .fill_width(),
             ])
             .gap(Space::Px(4.0))
             .build(),
@@ -1930,14 +1874,11 @@ impl FlowViewState {
         ];
         items.push(
             vstack(vec![
-                label("Mode")
-                    .typography(small)
-                    .color(tc.text_secondary)
-                    .build(),
+                label("Mode").caption().build(),
                 select_items_with_state(&mode_options, &mode_state)
                     .theme(theme)
                     .build()
-                    .with_style(|s| s.width_percent(100.0)),
+                    .fill_width(),
             ])
             .gap(Space::Px(4.0))
             .build(),
@@ -1998,14 +1939,11 @@ impl FlowViewState {
         ];
         items.push(
             vstack(vec![
-                label("Transition")
-                    .typography(small)
-                    .color(tc.text_secondary)
-                    .build(),
+                label("Transition").caption().build(),
                 select_items_with_state(&tr_options, &tr_state)
                     .theme(theme)
                     .build()
-                    .with_style(|s| s.width_percent(100.0)),
+                    .fill_width(),
             ])
             .gap(Space::Px(4.0))
             .build(),
@@ -2092,21 +2030,20 @@ impl FlowViewState {
                         "{} \u{2192} {}",
                         edge.source_screen_name, edge.target_screen_name
                     ))
-                    .typography(small)
+                    .caption()
                     .color(if is_broken { tc.error } else { tc.text })
                     .weight(FontWeight::Medium)
                     .truncate()
                     .build()
-                    .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                    .flex_fill(),
                     label(edge.effective_transition.short_label())
                         .font_size((small.size - 1.0).max(9.0))
                         .color(crate::theme::accent_ink(tc.primary, tc.surface))
                         .build(),
                 ])
                 .gap(Space::Xs)
-                .align(AlignItems::Center)
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
                 label(format!(
                     "{} \u{00B7} {}",
                     edge.source_widget_label, edge.event_name

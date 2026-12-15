@@ -1223,9 +1223,8 @@ pub fn build_focus_hud(props: FocusHudProps<'_>, theme: &dyn Theme) -> View {
                 .build(),
         ])
         .gap(Space::Xs)
-        .align(AlignItems::Center)
         .build()
-        .with_style(|s| s.flex_shrink(0.0)),
+        .no_shrink(),
     );
 
     pill_children.push(hud_divider(tc.border));

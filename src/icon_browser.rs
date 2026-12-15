@@ -11,12 +11,12 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use lumina::{AlignItems, CursorStyle, DragData, EventResult, Overflow, Signal, Style, View};
+use lumina::{CursorStyle, DragData, EventResult, Overflow, Signal, Style, View};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, hstack, label, vstack};
 use lumina_ui::overlay::Tooltip;
-use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
+use lumina_ui::theme::{Space, ThemeContext};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::widgets::{ButtonVariant, button};
 use lumina_ui::widgets::{ControlSize, with_control_size};
@@ -215,8 +215,6 @@ impl IconBrowserState {
     fn build_inner(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let body = theme.text_style(TextTier::Body);
-        let caption = theme.text_style(TextTier::Caption);
 
         #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
         let proj = self.project.get();
@@ -243,7 +241,7 @@ impl IconBrowserState {
         // ── Set filter dropdown + Folder button on one compact row ──────
         let set_picker = select_with_state(&option_refs, &self.set_select)
             .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+            .flex_fill();
 
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut top_row_children = vec![set_picker];
@@ -257,11 +255,7 @@ impl IconBrowserState {
                     .build(),
             );
         }
-        let top_row = hstack(top_row_children)
-            .gap(Space::Xs)
-            .align(AlignItems::Center)
-            .build()
-            .with_style(|s| s.width_percent(100.0));
+        let top_row = hstack(top_row_children).gap(Space::Xs).build().fill_width();
 
         // ── Search input ────────────────────────────────────────────────
         let search_text = self.search.get();
@@ -270,9 +264,9 @@ impl IconBrowserState {
             .placeholder("Search icons\u{2026}")
             .consume_vertical_arrows(false)
             .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+            .flex_fill();
         let search_bar = if search_text.is_empty() {
-            search_input.with_style(|s| s.width_percent(100.0))
+            search_input.fill_width()
         } else {
             let clear_btn =
                 icon_button(lumina_ui::WidgetIcons::builtin().close, "Clear icon search")
@@ -288,9 +282,8 @@ impl IconBrowserState {
                     });
             hstack(vec![search_input, clear_btn])
                 .gap(Space::Xs)
-                .align(AlignItems::Center)
                 .build()
-                .with_style(|s| s.width_percent(100.0))
+                .fill_width()
         };
 
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
@@ -317,11 +310,11 @@ impl IconBrowserState {
                     };
                     let row = hstack(vec![
                         label(&detail)
-                            .typography(caption)
+                            .caption()
                             .color(detail_color)
                             .truncate()
                             .build()
-                            .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                            .flex_fill(),
                         icon_button(
                             lumina_ui::WidgetIcons::builtin().close,
                             format!("Remove icon folder {lbl}"),
@@ -335,7 +328,6 @@ impl IconBrowserState {
                         }),
                     ])
                     .gap(Space::Xs)
-                    .align(AlignItems::Center)
                     .build()
                     .with_style(|s| {
                         s.width_percent(100.0)
@@ -345,12 +337,7 @@ impl IconBrowserState {
                     });
                     folder_rows.push(row);
                 }
-                header_children.push(
-                    vstack(folder_rows)
-                        .gap(Space::Px(3.0))
-                        .build()
-                        .with_style(|s| s.width_percent(100.0)),
-                );
+                header_children.push(vstack(folder_rows).gap(Space::Px(3.0)).build().fill_width());
             }
         }
 
@@ -386,12 +373,7 @@ impl IconBrowserState {
                         .min_height(0.0)
                         .padding(Space::Md),
                 )
-                .child(
-                    label(empty_msg)
-                        .typography(caption)
-                        .color(tc.text_secondary)
-                        .build(),
-                )
+                .child(label(empty_msg).caption().build())
         } else {
             let list_items: Vec<ListItem<IconEntry>> = entries
                 .into_iter()
@@ -415,19 +397,18 @@ impl IconBrowserState {
                     render_resolved_icon(&entry.resolved, 16.0, icon_col)
                         .with_style(|s| s.flex_shrink(0.0).pointer_events(false)),
                     label(&entry.display_name)
-                        .typography(body)
+                        .body()
                         .color(text_col)
                         .truncate()
                         .build()
                         .with_style(|s| s.flex_grow(1.0).min_width(0.0).pointer_events(false)),
                     label(&entry.set_label)
-                        .typography(caption)
+                        .caption()
                         .color(secondary_col)
                         .build()
                         .with_style(|s| s.flex_shrink(0.0).pointer_events(false)),
                 ])
                 .gap(Space::Sm)
-                .align(AlignItems::Center)
                 .build()
                 .with_style(|s| {
                     s.width_percent(100.0)
@@ -443,15 +424,13 @@ impl IconBrowserState {
                     .trigger(row)
                     .delay_group("icon-browser")
                     .build()
-                    .with_style(|s| s.width_percent(100.0));
+                    .fill_width();
 
                 let drag_payload = DragData::new(IconDragPayload {
                     icon_name: entry.reference.clone(),
                 });
 
-                draggable(with_tip, drag_payload)
-                    .build()
-                    .with_style(|s| s.width_percent(100.0))
+                draggable(with_tip, drag_payload).build().fill_width()
             })
             .key("icon-browser-list")
             .item_height(30.0)

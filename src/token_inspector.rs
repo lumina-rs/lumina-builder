@@ -19,7 +19,7 @@ use lumina::{
     StyleOverride, View,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
-use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
+use lumina_ui::theme::{Space, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     ButtonVariant, ColorSwatchState, ControlSize, NumberInputState, TextFieldState, ToastHost,
     TreeNode, button, collapsible, color_swatch, icon_button, number_input, scroll_view,
@@ -432,7 +432,6 @@ impl TokenInspectorState {
     fn build_inner(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let caption = theme.text_style(TextTier::Caption);
 
         let proj = self.project.get();
         let pole = self.active_pole.get();
@@ -449,7 +448,7 @@ impl TokenInspectorState {
             .key("token-inspector-search")
             .placeholder("Filter tokens\u{2026}")
             .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+            .flex_fill();
 
         let batch_btn = Tooltip::new(
             "Toggle batch token edits (adjust all borders, radii, spacing, type, opacity, or tokenize raw values in 1 undo step)",
@@ -476,7 +475,7 @@ impl TokenInspectorState {
                 .build(),
         )
         .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+        .flex_fill();
 
         let add_btn = Tooltip::new(
             "Create a new project design token ($palette color, spacing, corner radius, or opacity)",
@@ -504,7 +503,7 @@ impl TokenInspectorState {
                 }),
         )
         .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+        .flex_fill();
 
         let mut action_row = vec![add_btn, batch_btn];
         if let Some(ref on_theme) = self.on_open_theme {
@@ -526,12 +525,8 @@ impl TokenInspectorState {
         }
 
         let header = vstack([
-            search_box.with_style(|s| s.width_percent(100.0)),
-            hstack(action_row)
-                .gap(Space::Xs)
-                .align(AlignItems::Center)
-                .build()
-                .with_style(|s| s.width_percent(100.0)),
+            search_box.fill_width(),
+            hstack(action_row).gap(Space::Xs).build().fill_width(),
         ])
         .gap(Space::Xs)
         .padding_edges(Space::Sm, Space::Sm, Space::Sm, Space::Sm)
@@ -586,7 +581,7 @@ impl TokenInspectorState {
         .horizontal_overflow(true)
         .build()
         .key("token-inspector-tree")
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
 
         let tree_scroll = scroll_view(tree)
             .controller(&self.scroll)
@@ -618,20 +613,18 @@ impl TokenInspectorState {
                     "{total_bindings} binding{}",
                     if total_bindings == 1 { "" } else { "s" }
                 ))
-                .typography(caption)
-                .color(tc.text_secondary)
+                .caption()
                 .truncate()
                 .build()
                 .with_style(|s| s.min_width(0.0)),
                 spacer().into(),
                 label("Click to edit")
-                    .typography(caption)
-                    .color(tc.text_tertiary)
+                    .caption()
+                    .tertiary()
                     .truncate()
                     .build()
-                    .with_style(|s| s.flex_shrink(0.0)),
+                    .no_shrink(),
             ])
-            .align(AlignItems::Center)
             .padding_edges(Space::Xs, Space::Sm, Space::Xs, Space::Sm)
             .build()
             .with_style(move |s| {
@@ -661,7 +654,6 @@ impl TokenInspectorState {
     fn build_batch_drawer(&self, proj: &Project, pole: ThemePole) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let caption = theme.text_style(TextTier::Caption);
 
         let border_summary =
             preview_batch_edit(proj, pole, BatchEditOp::AdjustAllBorders { delta_px: -1.0 });
@@ -682,14 +674,13 @@ impl TokenInspectorState {
                             .build(),
                     )
                     .build()
-                    .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+                    .flex_fill()
             };
 
         let stepper_row = |title: &'static str, left: View, right: View| -> View {
             hstack([
                 label(title)
-                    .typography(caption)
-                    .color(tc.text_secondary)
+                    .caption()
                     .truncate()
                     .build()
                     .with_style(|s| s.width(56.0).flex_shrink(0.0)),
@@ -697,9 +688,8 @@ impl TokenInspectorState {
                 right,
             ])
             .gap(Space::Xs)
-            .align(AlignItems::Center)
             .build()
-            .with_style(|s| s.width_percent(100.0))
+            .fill_width()
         };
 
         let border_count = border_summary.affected_count;
@@ -718,17 +708,15 @@ impl TokenInspectorState {
                     .variant(ButtonVariant::Secondary)
                     .on_click(move || st.run_batch(BatchEditOp::TokenizeRawValues))
                     .build()
-                    .with_style(|s| s.width_percent(100.0)),
+                    .fill_width(),
             )
             .build()
-            .with_style(|s| s.width_percent(100.0))
+            .fill_width()
         };
 
         let body = vstack([
-            label("BATCH EDITS (1 UNDO STEP)")
-                .typography(caption)
+            label("BATCH EDITS (1 UNDO STEP)").caption()
                 .weight(FontWeight::SemiBold)
-                .color(tc.text_secondary)
                 .build(),
             stepper_row(
                 "Borders",
@@ -833,7 +821,6 @@ impl TokenInspectorState {
     fn build_add_token_drawer(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let caption = theme.text_style(TextTier::Caption);
         let kind = self.new_token_kind.get();
 
         let kind_sig = self.new_token_kind.clone();
@@ -867,7 +854,7 @@ impl TokenInspectorState {
             .placeholder(placeholder)
             .on_submit(move |_| st_submit.commit_add_custom_token())
             .build()
-            .with_style(|s| s.flex_grow(1.0).min_width(0.0));
+            .flex_fill();
 
         let val_control: View = if kind == 0 {
             color_swatch(&self.new_token_swatch)
@@ -897,16 +884,12 @@ impl TokenInspectorState {
             .build();
 
         let body = vstack([
-            label("NEW CUSTOM TOKEN")
-                .typography(caption)
-                .color(tc.text_secondary)
-                .build(),
+            label("NEW CUSTOM TOKEN").caption().build(),
             seg,
             hstack([name_input, val_control, add_confirm])
                 .gap(Space::Xs)
-                .align(AlignItems::Center)
                 .build()
-                .with_style(|s| s.width_percent(100.0)),
+                .fill_width(),
         ])
         .gap(Space::Xs)
         .padding(Space::Sm)
@@ -1239,13 +1222,12 @@ impl TokenInspectorState {
             } => {
                 let mut row = vec![
                     label(category.label())
-                        .typography(caption)
+                        .tier(TextTier::Caption)
                         .weight(FontWeight::SemiBold)
-                        .color(tc.text)
                         .build(),
                     label(format!("({token_count})"))
-                        .typography(caption)
-                        .color(tc.text_tertiary)
+                        .caption()
+                        .tertiary()
                         .build(),
                     spacer().into(),
                 ];
@@ -1268,11 +1250,7 @@ impl TokenInspectorState {
                             ),
                     );
                 }
-                hstack(row)
-                    .gap(Space::Xs)
-                    .align(AlignItems::Center)
-                    .build()
-                    .with_style(|s| s.width_percent(100.0))
+                hstack(row).gap(Space::Xs).build().fill_width()
             }
 
             TokenTreeItem::Token {
@@ -1288,21 +1266,16 @@ impl TokenInspectorState {
                 let mut row_items = vec![
                     chip,
                     label(&token_ref.name)
-                        .typography(caption)
+                        .tier(TextTier::Caption)
                         .weight(if is_selected {
                             FontWeight::SemiBold
                         } else {
                             FontWeight::Normal
                         })
-                        .color(tc.text)
                         .truncate()
                         .build()
-                        .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-                    label(value_text)
-                        .typography(caption)
-                        .color(tc.text_tertiary)
-                        .build()
-                        .with_style(|s| s.flex_shrink(0.0)),
+                        .flex_fill(),
+                    label(value_text).caption().tertiary().build().no_shrink(),
                 ];
                 if *usage_count > 0 {
                     let (bg, fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.16);
@@ -1333,7 +1306,6 @@ impl TokenInspectorState {
                 let tok_click = token_ref.clone();
                 hstack(row_items)
                     .gap(Space::Xs)
-                    .align(AlignItems::Center)
                     .padding_edges(Space::Px(2.0), Space::Xs, Space::Px(2.0), Space::Xs)
                     .build()
                     .with_style(move |s| {
@@ -1366,19 +1338,17 @@ impl TokenInspectorState {
                 let node_id = usage.node_id.clone();
                 hstack([
                     label(format!("{} \u{00B7} {}", usage.node_name, usage.property))
-                        .typography(caption)
-                        .color(tc.text_secondary)
+                        .caption()
                         .truncate()
                         .build()
-                        .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                        .flex_fill(),
                     label(&usage.screen_name)
-                        .typography(caption)
-                        .color(tc.text_tertiary)
+                        .caption()
+                        .tertiary()
                         .build()
-                        .with_style(|s| s.flex_shrink(0.0)),
+                        .no_shrink(),
                 ])
                 .gap(Space::Xs)
-                .align(AlignItems::Center)
                 .padding_edges(Space::Px(1.0), Space::Xs, Space::Px(1.0), Space::Xs)
                 .build()
                 .with_style(|s| {
@@ -1516,20 +1486,18 @@ impl TokenInspectorState {
         let st_close = self.clone();
         let header = hstack([
             label(&tok.name)
-                .typography(caption)
+                .tier(TextTier::Caption)
                 .weight(FontWeight::SemiBold)
-                .color(tc.text)
                 .truncate()
                 .build()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                .flex_fill(),
             label(format!(
                 "{consumers} consumer{}",
                 if consumers == 1 { "" } else { "s" }
             ))
-            .typography(caption)
-            .color(tc.text_secondary)
+            .caption()
             .build()
-            .with_style(|s| s.flex_shrink(0.0)),
+            .no_shrink(),
             icon_button(
                 lumina_ui::WidgetIcons::builtin().close,
                 "Close token editor",
@@ -1540,9 +1508,8 @@ impl TokenInspectorState {
             .build(),
         ])
         .gap(Space::Xs)
-        .align(AlignItems::Center)
         .build()
-        .with_style(|s| s.width_percent(100.0));
+        .fill_width();
 
         let mut rows: Vec<View> = vec![header];
 
@@ -1583,10 +1550,7 @@ impl TokenInspectorState {
                             }
                         })
                         .build(),
-                    label(col_hex)
-                        .typography(caption)
-                        .color(tc.text_secondary)
-                        .build(),
+                    label(col_hex).caption().build(),
                     spacer().into(),
                 ];
                 if is_palette {
@@ -1615,13 +1579,7 @@ impl TokenInspectorState {
                             .build(),
                     );
                 }
-                rows.push(
-                    hstack(edit_row)
-                        .gap(Space::Xs)
-                        .align(AlignItems::Center)
-                        .build()
-                        .with_style(|s| s.width_percent(100.0)),
-                );
+                rows.push(hstack(edit_row).gap(Space::Xs).build().fill_width());
                 if has_selection {
                     let bind = |lbl: &'static str, target: &'static str, tip: String| {
                         let st = self.clone();
@@ -1639,7 +1597,7 @@ impl TokenInspectorState {
                                     .build(),
                             )
                             .build()
-                            .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+                            .flex_fill()
                     };
                     rows.push(
                         hstack([
@@ -1667,7 +1625,7 @@ impl TokenInspectorState {
                         ])
                         .gap(Space::Xs)
                         .build()
-                        .with_style(|s| s.width_percent(100.0)),
+                        .fill_width(),
                     );
                 }
             }
@@ -1677,10 +1635,7 @@ impl TokenInspectorState {
                 let st_edit = self.clone();
                 let name_c = tok.name.clone();
                 let mut edit_row = vec![
-                    label("Pixels")
-                        .typography(caption)
-                        .color(tc.text_secondary)
-                        .build(),
+                    label("Pixels").caption().build(),
                     number_input(&self.edit_scalar)
                         .key("token-inline-spacing-input")
                         .range(NON_NEGATIVE.min, 256.0)
@@ -1712,7 +1667,7 @@ impl TokenInspectorState {
                             }
                         })
                         .build()
-                        .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                        .flex_fill(),
                 ];
                 if is_custom {
                     let st_del = self.clone();
@@ -1737,13 +1692,7 @@ impl TokenInspectorState {
                             .build(),
                     );
                 }
-                rows.push(
-                    hstack(edit_row)
-                        .gap(Space::Xs)
-                        .align(AlignItems::Center)
-                        .build()
-                        .with_style(|s| s.width_percent(100.0)),
-                );
+                rows.push(hstack(edit_row).gap(Space::Xs).build().fill_width());
                 if has_selection {
                     let st_p = self.clone();
                     let t_p = tok.clone();
@@ -1771,7 +1720,7 @@ impl TokenInspectorState {
                                     .build(),
                             )
                             .build()
-                            .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                            .flex_fill(),
                             Tooltip::new(format!(
                                 "Bind '{}' ({px_str}) as the child spacing gap on the selected stack container",
                                 tok.name
@@ -1788,11 +1737,11 @@ impl TokenInspectorState {
                                     .build(),
                             )
                             .build()
-                            .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                            .flex_fill(),
                         ])
                         .gap(Space::Xs)
                         .build()
-                        .with_style(|s| s.width_percent(100.0)),
+                        .fill_width(),
                     );
                 }
             }
@@ -1802,10 +1751,7 @@ impl TokenInspectorState {
                 let st_edit = self.clone();
                 let name_c = tok.name.clone();
                 let mut edit_row = vec![
-                    label("Radius (px)")
-                        .typography(caption)
-                        .color(tc.text_secondary)
-                        .build(),
+                    label("Radius (px)").caption().build(),
                     number_input(&self.edit_scalar)
                         .key("token-inline-radius-input")
                         .range(NON_NEGATIVE.min, 9999.0)
@@ -1837,7 +1783,7 @@ impl TokenInspectorState {
                             }
                         })
                         .build()
-                        .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                        .flex_fill(),
                 ];
                 if is_custom {
                     let st_del = self.clone();
@@ -1862,13 +1808,7 @@ impl TokenInspectorState {
                             .build(),
                     );
                 }
-                rows.push(
-                    hstack(edit_row)
-                        .gap(Space::Xs)
-                        .align(AlignItems::Center)
-                        .build()
-                        .with_style(|s| s.width_percent(100.0)),
-                );
+                rows.push(hstack(edit_row).gap(Space::Xs).build().fill_width());
                 if has_selection {
                     let st_b = self.clone();
                     let t_b = tok.clone();
@@ -1891,10 +1831,10 @@ impl TokenInspectorState {
                                     st_b.apply_selected_token_to_selection(&t_b, "radius")
                                 })
                                 .build()
-                                .with_style(|s| s.width_percent(100.0)),
+                                .fill_width(),
                         )
                         .build()
-                        .with_style(|s| s.width_percent(100.0)),
+                        .fill_width(),
                     );
                 }
             }
@@ -1907,10 +1847,7 @@ impl TokenInspectorState {
                     let st_edit = self.clone();
                     rows.push(
                         hstack([
-                            label("Size (px)")
-                                .typography(caption)
-                                .color(tc.text_secondary)
-                                .build(),
+                            label("Size (px)").caption().build(),
                             number_input(&self.edit_scalar)
                                 .key("token-inline-type-input")
                                 .range(FONT_SIZE.min, FONT_SIZE.max)
@@ -1934,12 +1871,11 @@ impl TokenInspectorState {
                                     }
                                 })
                                 .build()
-                                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                                .flex_fill(),
                         ])
                         .gap(Space::Xs)
-                        .align(AlignItems::Center)
                         .build()
-                        .with_style(|s| s.width_percent(100.0)),
+                        .fill_width(),
                     );
                     if has_selection {
                         let st_b = self.clone();
@@ -1960,7 +1896,7 @@ impl TokenInspectorState {
                             .variant(ButtonVariant::Secondary)
                             .disabled(!selection_has_text_widget)
                             .build()
-                            .with_style(|s| s.width_percent(100.0));
+                            .fill_width();
                         if selection_has_text_widget {
                             btn = btn.on_click(move || {
                                 st_b.apply_selected_token_to_selection(&t_b, "tier")
@@ -1973,7 +1909,7 @@ impl TokenInspectorState {
                                 .delay_group("token-inspector")
                                 .trigger(btn)
                                 .build()
-                                .with_style(|s| s.width_percent(100.0)),
+                                .fill_width(),
                         );
                     }
                 }
@@ -1986,10 +1922,7 @@ impl TokenInspectorState {
                     let cur_preset = resolved.resolve_shadow(lvl);
                     rows.push(
                         hstack([
-                            label("Blur")
-                                .typography(caption)
-                                .color(tc.text_secondary)
-                                .build(),
+                            label("Blur").caption().build(),
                             number_input(&self.edit_shadow_blur)
                                 .key("token-inline-shadow-blur")
                                 .range(0.0, 64.0)
@@ -2016,11 +1949,8 @@ impl TokenInspectorState {
                                     }
                                 })
                                 .build()
-                                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
-                            label("Y")
-                                .typography(caption)
-                                .color(tc.text_secondary)
-                                .build(),
+                                .flex_fill(),
+                            label("Y").caption().build(),
                             number_input(&self.edit_shadow_y)
                                 .key("token-inline-shadow-y")
                                 .range(-32.0, 48.0)
@@ -2044,12 +1974,11 @@ impl TokenInspectorState {
                                     }
                                 })
                                 .build()
-                                .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                                .flex_fill(),
                         ])
                         .gap(Space::Xs)
-                        .align(AlignItems::Center)
                         .build()
-                        .with_style(|s| s.width_percent(100.0)),
+                        .fill_width(),
                     );
                     if has_selection {
                         let st_b = self.clone();
@@ -2069,10 +1998,10 @@ impl TokenInspectorState {
                                         st_b.apply_selected_token_to_selection(&t_b, "shadow")
                                     })
                                     .build()
-                                    .with_style(|s| s.width_percent(100.0)),
+                                    .fill_width(),
                             )
                             .build()
-                            .with_style(|s| s.width_percent(100.0)),
+                            .fill_width(),
                         );
                     }
                 }
@@ -2083,10 +2012,7 @@ impl TokenInspectorState {
                 let st_edit = self.clone();
                 let name_c = tok.name.clone();
                 let mut edit_row = vec![
-                    label("Alpha")
-                        .typography(caption)
-                        .color(tc.text_secondary)
-                        .build(),
+                    label("Alpha").caption().build(),
                     number_input(&self.edit_scalar)
                         .key("token-inline-opacity-input")
                         .range(UNIT.min, UNIT.max)
@@ -2107,7 +2033,7 @@ impl TokenInspectorState {
                             }
                         })
                         .build()
-                        .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                        .flex_fill(),
                 ];
                 if is_custom {
                     let st_del = self.clone();
@@ -2132,13 +2058,7 @@ impl TokenInspectorState {
                             .build(),
                     );
                 }
-                rows.push(
-                    hstack(edit_row)
-                        .gap(Space::Xs)
-                        .align(AlignItems::Center)
-                        .build()
-                        .with_style(|s| s.width_percent(100.0)),
-                );
+                rows.push(hstack(edit_row).gap(Space::Xs).build().fill_width());
                 if has_selection {
                     let st_b = self.clone();
                     let t_b = tok.clone();
@@ -2161,10 +2081,10 @@ impl TokenInspectorState {
                                     st_b.apply_selected_token_to_selection(&t_b, "opacity")
                                 })
                                 .build()
-                                .with_style(|s| s.width_percent(100.0)),
+                                .fill_width(),
                         )
                         .build()
-                        .with_style(|s| s.width_percent(100.0)),
+                        .fill_width(),
                     );
                 }
             }
@@ -2189,7 +2109,7 @@ impl TokenInspectorState {
                                 .build(),
                         )
                         .build()
-                        .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                        .flex_fill(),
                     );
                 }
                 if has_selection && proj.materials.contains_key(&tok.name) {
@@ -2212,16 +2132,11 @@ impl TokenInspectorState {
                                 .build(),
                         )
                         .build()
-                        .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                        .flex_fill(),
                     );
                 }
                 if !btns.is_empty() {
-                    rows.push(
-                        hstack(btns)
-                            .gap(Space::Xs)
-                            .build()
-                            .with_style(|s| s.width_percent(100.0)),
-                    );
+                    rows.push(hstack(btns).gap(Space::Xs).build().fill_width());
                 }
             }
         }
@@ -2247,16 +2162,15 @@ impl TokenInspectorState {
                             .build(),
                     ),
                 label("Consumers outlined on canvas")
-                    .typography(caption)
-                    .color(tc.text_tertiary)
+                    .caption()
+                    .tertiary()
                     .truncate()
                     .build()
-                    .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
+                    .flex_fill(),
             ])
             .gap(Space::Xs)
-            .align(AlignItems::Center)
             .build()
-            .with_style(|s| s.width_percent(100.0)),
+            .fill_width(),
         );
 
         vstack(rows)
