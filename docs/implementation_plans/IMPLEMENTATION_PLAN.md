@@ -2,7 +2,7 @@
 
 This document lays out the full roadmap for Lumina Builder, from foundational infrastructure through the long-term vision. Phases are roughly sequential but overlap where dependencies allow.
 
-**Last updated:** 2026-06-04
+**Last updated:** 2026-12-14
 
 ---
 
@@ -45,13 +45,11 @@ Every widget the builder needs to both *use* in its chrome and *offer* on the pa
 
 ## Current State
 
-**Phase 1 is in progress.** Sections 1.1–1.4 are complete. Section 1.6 (Workspace Shell) is actively in progress — toolbar (tool modes, zoom, alignment/distribution with tooltips), undo/redo, layers tree panel, canvas context menus, keyboard shortcuts, **project save/load**, **welcome screen**, and **version history** are done. Section 1.7 (User Preferences) is mostly complete (recent projects list now active). Per-item completion status is tracked in the section headings below.
+**Phases 0–3 and Phase 4 (§4.1–4.4) are complete.** Every core builder subsystem (§1.1–1.21), Phase 2 Asset Management (§2.1–2.3), Phase 3 Design Tokens & Reactive Theming (§3.1–3.3), and Phase 4 Accessibility Auditing, Simulation, Reports, and Headless CI (§4.1–4.4) has landed on `main`.
 
-Foundations complete: Studio theme (4 variants × 4 size presets), AppBuilder integration (signals, ThemeContext, shortcuts), security hardening (`#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]`), user preferences with full preferences dialog (appearance, project, and editor settings persist via `settings.json`, accessible via Cmd+,).
-
-Recently completed: Full theme override section in inspector — all 23 NodeStyle fields with dimension/edges/color/enum editors, canvas rendering of all style overrides. **Canvas section (1.2) fully complete** — drag-to-reorder/reparent (with ancestry checks), palette-to-canvas drag, marquee selection, selection handles, empty container placeholders (dashed-border with type label, 44pt minimum size), app theme for canvas content (Frosted/Obsidian/HighContrast via `.theme()` per widget, status bar picker), zoom to fit/selection (Cmd+0/Cmd+1). **Canvas zoom fully working** — zoom-toward-cursor, trackpad pinch-to-zoom via `on_magnify`, proportional scroll-zoom, snap-to-round-percentages, visual zoom via lumina's `Style::subtree_scale()` primitive.
-
-Not yet started: export, design linting, build & distribute, artboards, overlay screens, material editor, node states, toast reactions, confirmation guards, custom widgets, repeaters, tooltips on user widgets, form validation.
+- **Five workspaces:** `Screens` (artboards, responsive breakpoints, App Shell with `RouteOutlet` and dimmed shell frame, drag/drop canvas with export-parity widget previews, Inspector, Layers, Palette/Icons/Assets/Tokens), `Flow` (screen graph & transitions), `Theme` (16 built-in themes incl. Windows 11 Light/Dark, DNA/Tokens/Widgets editor, paired Light/Dark poles, WCAG AA contrast health), `Materials` (GPU optical surface studio), and `Distribute` (`cargo-ship` native & Web/PWA packaging).
+- **Signal-native export & safety:** Full crate codegen (`ui.rs`, `main.rs`, `app.rs`, `slots.rs`, `assets/`, custom `.theme.toml`/`.json`, `.lumina-export-manifest.json`), Design Lint panel & export warnings, autosave & crash recovery (desktop + web), version history, custom remappable keybindings, and headless `lumina-builder audit`.
+- **Remaining roadmap:** §4.5 AI Accessibility Assistant (depends on AI infrastructure in `VISION.md`), Phase 5 Live Connect ([`live-connect.md`](live-connect.md)), and Phase 6 Hot Reload & Scripting.
 
 ### Resolved Upstream Primitives
 
@@ -65,9 +63,9 @@ Not yet started: export, design linting, build & distribute, artboards, overlay 
 
 ---
 
-## Phase 1: Core Builder Infrastructure
+## Phase 1: Core Builder Infrastructure ✅
 
-The minimum to load, edit, and export a UI design. All upstream dependencies are met — this phase can proceed immediately.
+The minimum to load, edit, and export a UI design. Complete across §1.1–1.21.
 
 ### 1.1 Description Format
 
@@ -98,8 +96,8 @@ The serializable UI tree that is the source of truth for every design.
   - [x] `Menu` — popup menu with items, sections, separators, keyboard shortcuts. Context menus, action menus on buttons.
   - [x] `MenuBar` — horizontal menu bar with dropdown menus. App-level navigation for desktop UIs.
 - [x] **Node states**: `states: BTreeMap<String, WidgetNode>` on `WidgetNode` — named visual variants that replace the node's subtree at runtime based on application state. The node itself is the default state; named states are complete alternate subtrees (e.g., "loading", "error", "empty"). Empty by default, `serde(skip_serializing_if = "BTreeMap::is_empty")`. See §1.16 for the full design.
-- [ ] **Repeater binding**: `repeater: RepeaterBinding` on container nodes — marks the container as iterating over a named collection (see §1.13). `serde(skip_serializing_if)` when unset.
-- [ ] **Property binding**: `PropertyValue` enum — `Static(value)` or `Bound(item_path)` — allows widget properties inside a repeater template to reference fields on the loop variable (e.g., `item.name`, `item.value`)
+- [x] **Repeater binding**: `repeater: RepeaterBinding` on container nodes — marks the container as iterating over a named collection (see §1.13). `serde(skip_serializing_if)` when unset.
+- [x] **Property binding**: `PropertyValue` enum — `Static(value)` or `Bound(item_path)` — allows widget properties inside a repeater template to reference fields on the loop variable (e.g., `item.name`, `item.value`)
 
 #### Screens & Navigation
 
@@ -197,25 +195,25 @@ Template-based Rust code generation.
 
 > **Navigation and presentation are lumina-ui primitives, not generated code.** The exported app uses `NavigationStack<Screen>` for page history and the `.sheet()/.drawer()/.fullscreen_cover()/.modal()` presentation modifiers for overlays — both defined in lumina-ui (`../lumina-ui/docs/completed/NAVIGATION_PLAN.md`). The builder generates *calls* into these primitives and never synthesizes a stack, backdrop, transition, or dismiss-gesture implementation itself. This is the same rule as everywhere else: a behavior every lumina-ui app needs belongs in the engine, not special-cased in builder output. The detailed navigation-core codegen design — route enum, screen dispatch, `EventAction` lowering, and the `app.rs`/`main.rs` scaffold — is in `docs/completed/export-navigation-codegen.md`.
 
-- [ ] Generate `ui.rs`:
+- [x] Generate `ui.rs`:
   - A `Screen` enum (the route type) with one variant per screen in the project
   - A top-level `view(state: &AppState) -> View` that returns a `NavigationStack::new(&state.nav).destination(|route, _scope| …).build()` — the destination closure is `Fn(&Screen, &EntryScope) -> View` (the builder's screens are stateless, so the `EntryScope` is ignored, hence `_scope`); it matches the route and dispatches to per-screen view functions — with one presentation modifier chained per overlay screen
   - A per-screen `{name}_view(state: &AppState) -> View` function for each screen, constructing its widget tree
   - Event lowering inside each `{name}_view`: every wired event lowers in place — navigation to a direct `state.nav.push`/`replace_top`/`set_root` call (per `NavMode`) or `nav.back()`; a named event to a call to its user-owned handler `crate::app::{handler}(&state)`; overlay present/dismiss to a direct `state.<screen>_visible.set(..)`. There is **no `Message` enum and no `update()` reducer** — the generated code is signal-native, like every lumina-ui app (handlers mutate signals; the view rebuilds reactively). See `docs/completed/export-navigation-codegen.md` and `../lumina-ui/examples/navigation_demo.rs`.
-- [ ] Generate `app.rs` (first export only): scaffold with `AppState` holding `nav: NavPath<Screen>` initialized to the start screen and one `Signal<bool>` visibility cell per overlay-presentable screen (the presentation primitive + overlay z-ordering own stacking — no manual `overlay_stack: Vec<Screen>`), plus a stub `pub fn {handler}(state: &AppState)` per named event for the user to fill in (mutating signals). **No `update()` and no dispatch** — navigation and overlay present/dismiss are wired directly at the widget closures (`nav.push`/`replace_top`/`set_root` per `NavMode`; `nav.back()`; `state.<s>_visible.set(true/false)`); a handler can also call `state.nav.*()` for logic-driven navigation. The generated `main.rs` wires Escape→`nav.system_back()` **explicitly** (it is *not* automatic: `NavigationStack` owns the back gesture/animation, the app owns the key binding).
+- [x] Generate `app.rs` (first export only): scaffold with `AppState` holding `nav: NavPath<Screen>` initialized to the start screen and one `Signal<bool>` visibility cell per overlay-presentable screen (the presentation primitive + overlay z-ordering own stacking — no manual `overlay_stack: Vec<Screen>`), plus a stub `pub fn {handler}(state: &AppState)` per named event for the user to fill in (mutating signals). **No `update()` and no dispatch** — navigation and overlay present/dismiss are wired directly at the widget closures (`nav.push`/`replace_top`/`set_root` per `NavMode`; `nav.back()`; `state.<s>_visible.set(true/false)`); a handler can also call `state.nav.*()` for logic-driven navigation. The generated `main.rs` wires Escape→`nav.system_back()` **explicitly** (it is *not* automatic: `NavigationStack` owns the back gesture/animation, the app owns the key binding).
 - [x] **Widget-tree, style, and typography export**: each `{name}_view` emits its real `WidgetNode` tree as the builder calls the canvas makes, with `NodeStyle` overrides as `.with_style(..)` and a node's `text_tier` as `.tier(TextTier::..)` (labels) or the resolved `text_style` size and weight (controls). All 37 `Widget` variants lower; gaps resolve back to the named `Space` step that produced them. Stateful widgets keep their value in a generated `UiState` (the reactions design's struct, brought forward), and generated `main.rs` installs the project's `AppTheme` so tiers and steps resolve as the canvas showed them. Deferred with their own slices: images, icons, custom widgets (labelled placeholders today), repeaters, and theme-token colors. See `docs/completed/export-widget-tree-codegen.md`.
-- [ ] On re-export: regenerate `ui.rs` and `main.rs`, detect new/removed named events and screens, and **report** the `app.rs` changes needed (add/remove handler fns, stale start-screen seed) — never edit user code
-- [ ] **Custom widget export**: manifested widgets export as builder-pattern calls with configured properties; slots export as `slots::name(state)` calls to a user-owned `slots.rs` (see §1.12)
-- [ ] **Repeater export**: containers with `RepeaterBinding` export as `for` loops over the bound collection. Bound properties resolve to `item.field` expressions. Named events inside repeaters pass the item identity to their handler (see §1.13)
+- [x] On re-export: regenerate `ui.rs` and `main.rs`, detect new/removed named events and screens, and **report** the `app.rs` changes needed (add/remove handler fns, stale start-screen seed) — never edit user code
+- [x] **Custom widget export**: manifested widgets export as builder-pattern calls with configured properties; slots export as `slots::name(state)` calls to a user-owned `slots.rs` (see §1.12)
+- [x] **Repeater export**: containers with `RepeaterBinding` export as `for` loops over the bound collection. Bound properties resolve to `item.field` expressions. Named events inside repeaters pass the item identity to their handler (see §1.13)
 - [x] **Node state export**: nodes with states export as `match` expressions on a generated state enum (`pub enum <Node>State` with `Default` first) driven by `Signal<<Node>State>` in `UiState`. Each state variant renders the alternate subtree designed for that state; user handlers transition states via `state.ui.<node>_state.set(..)`, and re-export diffs report added/removed/changed state enums (see §1.16).
-- [x] **Reaction export (toasts, guards, shortcuts)**: a named event with a reaction lowers to a generated per-event wrapper `fire_<event>` that composes the reaction around the handler call, so it fires everywhere the event is wired. Reaction state (guard visibility signals, the toast host) lives in a **generated** `UiState` embedded in `AppState` as `state.ui` — *not* a `ToastManager`/`DialogManager` in user-owned `app.rs`. See §1.17/§1.18/§1.19 and `docs/implementation_plans/export-reactions-codegen.md`.
-  - Toast: the wrapper calls `state.ui.toasts.show(..)` after the handler — **blocked on a `ToastHost` lumina-ui primitive** (not yet built)
+- [x] **Reaction export (toasts, guards, shortcuts)**: a named event with a reaction lowers to a generated per-event wrapper `fire_<event>` that composes the reaction around the handler call, so it fires everywhere the event is wired. Reaction state (guard visibility signals, the toast host) lives in a **generated** `UiState` embedded in `AppState` as `state.ui` — *not* a `ToastManager`/`DialogManager` in user-owned `app.rs`. See §1.17/§1.18/§1.19 and `docs/completed/export-reactions-codegen.md`.
+  - Toast: the wrapper calls `state.ui.toasts.show(..)` after the handler via `lumina-ui`'s `ToastHost` primitive
   - Confirmation guard: the wrapper opens a declarative `.modal(&state.ui.<event>_guard, || confirm_dialog(..))`; confirm runs the handler, cancel does nothing (presentation is declarative — no interceptor)
   - Keyboard shortcut: each combo lowers to one `.shortcut(..)` call in `main.rs` routing through `fire_<event>`, so it inherits the event's guard/toast for free
 - [x] **Tooltip export**: widgets with tooltips export wrapped in `Tooltip::new("text")` with optional `.shortcut("⌘S")` and non-default `.placement(Alignment::…)` (see §1.20)
 - [x] **Validation export**: input widgets with validation rules export with `.validation(state.ui.validation.result(…))`, `.on_change`/`.on_blur` trigger wiring, `ValidationState` in `UiState`, per-field `FieldRule` helpers, and screen-level `validate_<screen>()` (see §1.21)
-- [ ] Generated code must be idiomatic, readable, and `cargo fmt`-clean
-- [ ] `include_bytes!` embedding for project assets
+- [x] Generated code must be idiomatic, readable, and `cargo fmt`-clean
+- [x] `include_bytes!` embedding for project assets
 
 ### 1.6 Workspace Shell
 
@@ -277,9 +275,9 @@ Persistent settings that survive across sessions. The builder should feel like y
 
 #### Keyboard Shortcuts
 
-- [ ] Rebindable shortcuts stored in `keybindings.json` alongside `settings.json`
-- [ ] Ship sensible defaults that match common design tools (Figma/Sketch muscle memory where possible)
-- [ ] Conflict detection: warn if a new binding collides with an existing one
+- [x] Rebindable shortcuts stored in `keybindings.json` alongside `settings.json` (and browser `localStorage` on web) — see [`../completed/custom-keybindings.md`](../completed/custom-keybindings.md)
+- [x] Ship sensible defaults that match common design tools (Figma/Sketch muscle memory where possible)
+- [x] Conflict detection: warn if a new binding collides with an existing one (with Swap/Cancel, OS-reserved denial, text-editing shadow warning, and modifier-subset hints)
 
 #### Preferences UI
 
@@ -288,7 +286,7 @@ Persistent settings that survive across sessions. The builder should feel like y
 - [x] Save/Cancel buttons with snapshot-on-open revert; "Reset all to defaults" button
 - [x] Keyboard navigation (arrow keys) and accessibility (Role::Dialog, Tab, TabPanel, Navigation)
 - [x] Per-field "Reset to default" buttons (shown inline whenever a preference differs from its factory default)
-- [ ] Shortcuts category panel (blocked on keybindings implementation)
+- [x] Interactive shortcut customization modal (Help > Keyboard Shortcuts… / Cmd+/, `src/keyboard_directory.rs`, reading/writing the live `ActionRegistry`)
 
 ### 1.8 Design Linting
 
@@ -343,7 +341,7 @@ Package exported projects into distributable artifacts without leaving the build
 
 This phase integrates [cargo-ship](../cargo-ship) (`cargo_ship` crate) as a library dependency. cargo-ship is a framework-agnostic Rust packaging tool that handles the full compile -> icons -> bundle -> sign -> package pipeline. The builder wraps its programmatic API to provide a GUI-driven distribution workflow.
 
-> The as-built design — the on-disk crate scaffold export has to write first, the eight primitives cargo-ship and lumina are missing (streamed and cancellable subprocesses, binary-vs-display name, optional icons, host preflight, the web pipeline, Linux config mapping, reveal-in-file-manager), the threading model, and the sequencing against widget-tree codegen — is in [`build-and-distribute.md`](build-and-distribute.md). Where the sketch below differs, that document is canonical.
+> The as-built design — the on-disk crate scaffold export has to write first, the eight primitives cargo-ship and lumina are missing (streamed and cancellable subprocesses, binary-vs-display name, optional icons, host preflight, the web pipeline, Linux config mapping, reveal-in-file-manager), the threading model, and the sequencing against widget-tree codegen — is in [`../completed/build-and-distribute.md`](../completed/build-and-distribute.md). Where the sketch below differs, that document is canonical.
 
 #### Dependency
 
@@ -463,8 +461,8 @@ fn build_for_distribution(project: &BuilderProject, platform: Platform) -> Resul
 
 #### Prerequisites
 
-- Phase 1.5 (Export) must be complete — and "complete" means writing a crate to disk (`Cargo.toml`, `src/`, `index.html`), which `export::generate` does not do yet: it returns source strings and nothing persists them. That writer is slice A of [`build-and-distribute.md`](build-and-distribute.md)
-- cargo-ship Phase 8 (Library API) provides the `ShipPipeline` interface, and it is real — but four properties the builder needs are not: streamed subprocess output, cancellation, a binary name distinct from the display name, and optional icons. Phase 4.3 (Linux config mapping) is a prerequisite for a usable `.deb`, and Phase 5 (web) does not exist. See [`build-and-distribute.md`](build-and-distribute.md) §3
+- Phase 1.5 (Export) must be complete — on-disk crate export (`Cargo.toml`, `src/`, `index.html`) shipped as Slice A of [`../completed/build-and-distribute.md`](../completed/build-and-distribute.md).
+- cargo-ship Phase 8 (Library API) and all builder primitives (streamed output, cancellation, binary-vs-display name, optional icons, Linux config mapping, and Web/PWA packaging) shipped in [`../completed/build-and-distribute.md`](../completed/build-and-distribute.md) §3.
 
 ### 1.10 Artboards & Device Framing ✅
 
@@ -560,15 +558,15 @@ Manifests live in the project directory (e.g., `widgets/CandlestickChart.json`).
 
 #### Builder Integration
 
-- [ ] **Manifest loader**: scan project `widgets/` directory for `.json` manifests, parse into a custom widget registry
-- [ ] **Palette integration**: custom widgets appear in a "Custom" category in the palette, alongside the 27 built-in types
-- [ ] **Inspector integration**: properties from the manifest get typed editors automatically — `f32` → number_input, `bool` → checkbox, `enum` → select, `String` → text_input. Same editor infrastructure as built-in widgets.
-- [ ] **Canvas preview**: renders the manifest's `preview` image (or a sized placeholder with the widget name if no preview is provided)
-- [ ] **Description format**: `Widget::Custom { type_name, properties: BTreeMap<String, serde_json::Value> }` variant — stores the manifest name and configured property values
+- [x] **Manifest loader**: scan project `widgets/` directory for `.json` manifests, parse into a custom widget registry
+- [x] **Palette integration**: custom widgets appear in a "Custom" category in the palette, alongside the 27 built-in types
+- [x] **Inspector integration**: properties from the manifest get typed editors automatically — `f32` → number_input, `bool` → checkbox, `enum` → select, `String` → text_input. Same editor infrastructure as built-in widgets.
+- [x] **Canvas preview**: renders the manifest's `preview` image (or a sized placeholder with the widget name if no preview is provided)
+- [x] **Description format**: `Widget::Custom { type_name, properties: BTreeMap<String, serde_json::Value> }` variant — stores the manifest name and configured property values
 
 #### Export
 
-- [ ] Custom widgets with manifests export as builder-pattern calls using the declared constructor:
+- [x] Custom widgets with manifests export as builder-pattern calls using the declared constructor:
   ```rust
   my_chart_lib::candlestick(&state.prices)
       .height(300.0)
@@ -576,7 +574,7 @@ Manifests live in the project directory (e.g., `widgets/CandlestickChart.json`).
       .show_volume(true)
       .build()
   ```
-- [ ] Custom widgets without manifests (slots) export as function calls to a `slots` module:
+- [x] Custom widgets without manifests (slots) export as function calls to a `slots` module:
   ```rust
   slots::candlestick_chart(state)
   ```
@@ -613,29 +611,29 @@ vstack(
 
 #### Description Format
 
-- [ ] `RepeaterBinding` struct: `collection: String` (path on AppState, e.g., `state.parameters`), `item_var: String` (loop variable name, default `item`), `key: Option<String>` (unique identity field for efficient diffing, e.g., `id`), `sample_data: Option<Vec<serde_json::Value>>` (design-time preview data), `sample_count: usize` (fallback preview count when no sample data, default 3)
-- [ ] Container nodes gain `repeater: RepeaterBinding` — default is unbound, `serde(skip_serializing_if)` when unset
-- [ ] `PropertyValue` enum on widget properties: `Static(serde_json::Value)` for literal values, `Bound(String)` for item field paths (e.g., `item.name`). Static is the default; bound only available inside repeater templates.
+- [x] `RepeaterBinding` struct: `collection: String` (path on AppState, e.g., `state.parameters`), `item_var: String` (loop variable name, default `item`), `key: Option<String>` (unique identity field for efficient diffing, e.g., `id`), `sample_data: Option<Vec<serde_json::Value>>` (design-time preview data), `sample_count: usize` (fallback preview count when no sample data, default 3)
+- [x] Container nodes gain `repeater: RepeaterBinding` — default is unbound, `serde(skip_serializing_if)` when unset
+- [x] `PropertyValue` enum on widget properties: `Static(serde_json::Value)` for literal values, `Bound(String)` for item field paths (e.g., `item.name`). Static is the default; bound only available inside repeater templates.
 
 #### Canvas
 
-- [ ] **Template preview**: when a container has a `RepeaterBinding`, the canvas renders its children N times using sample data. If `sample_data` is provided, each instance resolves bound properties from the corresponding sample item. If not, uses `sample_count` copies with placeholder text (e.g., "Item 1", "Item 2").
-- [ ] **Visual indicator**: repeater containers show a subtle loop icon or "×N" badge on their selection frame so the designer knows which containers are data-driven vs static.
-- [ ] **Template boundary**: the first instance renders normally; subsequent instances render with reduced opacity (e.g., 60%) to visually distinguish "this is the template" from "these are previews." Clicking any instance selects the template.
+- [x] **Template preview**: when a container has a `RepeaterBinding`, the canvas renders its children N times using sample data. If `sample_data` is provided, each instance resolves bound properties from the corresponding sample item. If not, uses `sample_count` copies with placeholder text (e.g., "Item 1", "Item 2").
+- [x] **Visual indicator**: repeater containers show a subtle loop icon or "×N" badge on their selection frame so the designer knows which containers are data-driven vs static.
+- [x] **Template boundary**: the first instance renders normally; subsequent instances render with reduced opacity (e.g., 60%) to visually distinguish "this is the template" from "these are previews." Clicking any instance selects the template.
 
 #### Inspector
 
-- [ ] **Repeater toggle**: when a container is selected, a "Repeats over collection" toggle appears. Enabling it reveals: `text_input` for collection path, `text_input` for item variable name, `number_input` for preview count.
-- [ ] **Sample data editor**: collapsible JSON editor for providing realistic preview data. Optional — placeholder data is generated if empty.
-- [ ] **Bound property mode**: inside a repeater template, each property editor gains a bind toggle (chain-link icon). When bound, the field switches from a value editor to a path editor (e.g., type `item.name` instead of `"Volume"`). Bound fields show a distinct visual treatment in the inspector.
-- [ ] **Item-identity events**: when wiring events inside a repeater template, the event editor shows an "Include from item" option — the user picks which item fields to pass to the event's handler as arguments (e.g., the handler is called `parameter_changed(state, item.id, value)`). This extends `EventAction::Handler` with optional payload bindings.
+- [x] **Repeater toggle**: when a container is selected, a "Repeats over collection" toggle appears. Enabling it reveals: `text_input` for collection path, `text_input` for item variable name, `number_input` for preview count.
+- [x] **Sample data editor**: collapsible JSON editor for providing realistic preview data. Optional — placeholder data is generated if empty.
+- [x] **Bound property mode**: inside a repeater template, each property editor gains a bind toggle (chain-link icon). When bound, the field switches from a value editor to a path editor (e.g., type `item.name` instead of `"Volume"`). Bound fields show a distinct visual treatment in the inspector.
+- [x] **Item-identity events**: when wiring events inside a repeater template, the event editor shows an "Include from item" option — the user picks which item fields to pass to the event's handler as arguments (e.g., the handler is called `parameter_changed(state, item.id, value)`). This extends `EventAction::Handler` with optional payload bindings.
 
 #### Export
 
-- [ ] Repeater containers export as `.iter().map(|var| { ... }).collect()` wrapped in the container's layout builder
-- [ ] Bound properties resolve to `var.field` expressions in the generated code
-- [ ] Named events inside repeaters pass the item-identity bindings to their handler as arguments
-- [ ] Static children outside the repeater template export normally (no loop)
+- [x] Repeater containers export as `.iter().map(|var| { ... }).collect()` wrapped in the container's layout builder
+- [x] Bound properties resolve to `var.field` expressions in the generated code
+- [x] Named events inside repeaters pass the item-identity bindings to their handler as arguments
+- [x] Static children outside the repeater template export normally (no loop)
 
 #### Interactions with Other Sections
 
@@ -895,7 +893,7 @@ This is deliberately general. Loading/loaded/error is the motivating case, but t
 
 Toasts are ephemeral, fire-and-forget notifications — "Document saved", "Connection lost", "Item deleted (Undo)". They float above all content, auto-dismiss, and have no spatial relationship to the widget tree. A toast is not a widget you place on a canvas; it's a **reaction to a named event firing**.
 
-> **Signal-native re-derivation — resolved.** This subsystem was originally designed on the message/`update()` bus, which §1.5 replaced with direct handler calls. The codegen mechanism is now settled in [`docs/implementation_plans/export-reactions-codegen.md`](export-reactions-codegen.md): toast reactions, confirmation guards (§1.18), and keyboard shortcuts (§1.19) share **one model** — a configured reaction composes into a generated per-event wrapper `fire_<event>` (the "generated wrapper" fork, chosen over "handler-invokes-API"), keyed to the **named event**, the build-time seam. The `toast_for_message(&Message)` / `ToastManager`-checked-after-`update()` mechanics below are **superseded** (the Export subsection is rewritten accordingly); the inspector, linting, and preview intent is unchanged. **The toast slice is blocked on a `ToastHost` lumina-ui primitive** (that doc §11) — guards and shortcuts are not.
+> **Signal-native re-derivation — resolved.** This subsystem was originally designed on the message/`update()` bus, which §1.5 replaced with direct handler calls. The codegen mechanism is settled and implemented in [`docs/completed/export-reactions-codegen.md`](../completed/export-reactions-codegen.md): toast reactions, confirmation guards (§1.18), and keyboard shortcuts (§1.19) share **one model** — a configured reaction composes into a generated per-event wrapper `fire_<event>` (the "generated wrapper" fork, chosen over "handler-invokes-API"), keyed to the **named event**, the build-time seam. The `toast_for_message(&Message)` / `ToastManager`-checked-after-`update()` mechanics below are **superseded** (the Export subsection is rewritten accordingly); the inspector, linting, and preview intent is unchanged. All three slices have landed, including `lumina-ui`'s `ToastHost` primitive.
 
 #### Core Concept
 
@@ -922,7 +920,7 @@ Toast reactions are configured at the **project level**, keyed to **named events
       pub event: String,                        // Named event to fire when tapped
   }
   ```
-  (Canonical, signal-native field shapes — including the `message` → `event` rename — are in [`export-reactions-codegen.md`](export-reactions-codegen.md) §6.)
+  (Canonical, signal-native field shapes — including the `message` → `event` rename — are in [`../completed/export-reactions-codegen.md`](../completed/export-reactions-codegen.md) §6.)
 - [x] `ToastVariant` already exists in the description format and is reused as-is.
 - [x] **`Widget::Toast` is already absent** from the Widget enum (it was never added), so nothing needs removing — a toast is not a canvas widget. The lumina-ui `toast()` function (wrapped by the `ToastHost` primitive) is what generated code calls; the builder never places one in a layout tree.
 
@@ -937,7 +935,7 @@ Toast reactions are configured at the **project level**, keyed to **named events
 - [x] **Inline toast preview**: the inspector renders a live preview of the configured toast below the configuration fields, using the actual lumina-ui `toast()` widget with the app theme. The user sees exactly what it will look like without it appearing on the canvas.
 - [x] **Project-level toast list**: a "Toast Reactions" section in the Screen/Project inspector shows all configured toast reactions across the project — useful for auditing which events have toasts, adding/removing them in one place, and catching orphaned reactions.
 
-#### Export (signal-native — see [`export-reactions-codegen.md`](export-reactions-codegen.md))
+#### Export (signal-native — see [`../completed/export-reactions-codegen.md`](../completed/export-reactions-codegen.md))
 
 - [x] **No `toast_for_message(&Message)`** — there is no message enum to match on. A toast composes into the named event's generated wrapper `fire_<event>` in `ui.rs`: after the handler runs (or in a guard's `on_confirm`), the wrapper calls `state.ui.toasts.show(toast("…").variant(…), Duration::from_secs_f32(…))` (or `Duration::ZERO` when sticky). See that doc §4.4/§4.6.
 - [x] **No `ToastManager` in user-owned `app.rs`.** The toast host lives in a **generated** `UiState` struct (in `ui.rs`) embedded in `AppState` as `state.ui` (doc §4.2); the seam is introduced lazily and reported once on re-export (`ExportChange::ReactionStateIntroduced`, §4.3, §8). The user's `app.rs` handler bodies stay clean.
@@ -960,7 +958,7 @@ Toast reactions are configured at the **project level**, keyed to **named events
 
 - **§1.1 Description Format**: toast reactions extend `Project` with the `toast_reactions` field. `ToastVariant` is reused; `Widget::Toast` was never present (nothing to remove).
 - **§1.3 Inspector**: the toast section follows the same collapsible pattern as events and style overrides.
-- **§1.5 Export**: a toast lowers into the event's generated `fire_<event>` wrapper (no `toast_for_message`); the toast host lives in the generated `UiState` (`state.ui.toasts`). Blocked on a `ToastHost` primitive — `export-reactions-codegen.md` §11.
+- **§1.5 Export**: a toast lowers into the event's generated `fire_<event>` wrapper (no `toast_for_message`); the toast host lives in the generated `UiState` (`state.ui.toasts`) using `lumina-ui`'s `ToastHost` primitive — `../completed/export-reactions-codegen.md` §11.
 - **§1.11 Live Preview**: preview mode uses configured toast reactions for visual feedback, falling back to debug notifications for unconfigured messages.
 - **§1.13 Repeaters**: message events inside repeaters include item-identity payloads — toast reactions on those messages can use the same text regardless of which item triggered them (the toast is about the action, not the item).
 - **§1.16 Node States**: state transitions in preview mode can trigger toast reactions if the transition is message-driven.
@@ -976,7 +974,7 @@ Toast reactions are configured at the **project level**, keyed to **named events
 
 Standard confirm/alert dialogs have the same problem as toasts (§1.17): they're ephemeral, event-driven UI that doesn't belong on a canvas. A "Delete this item?" confirmation appears in response to an action and either proceeds or cancels — it has no persistent layout position. `Widget::Dialog` is removed from the Widget enum; standard dialogs become **reactions to named events**.
 
-> **Signal-native re-derivation — resolved.** Like §1.17, this was designed on the message/`update()` bus that §1.5 replaced. The mechanism is settled in [`docs/implementation_plans/export-reactions-codegen.md`](export-reactions-codegen.md): a guard composes into the named event's generated wrapper `fire_<event>`, which presents a `confirm_dialog`/`alert_dialog` **declaratively** via `.modal(&state.ui.<event>_guard, …)` (the as-built lumina-ui overlay model — `navigation_demo.rs` already hand-writes exactly this guard). On confirm the dialog runs `crate::app::<handler>` (and any toast-after); on cancel it does nothing. The `guard_for_message(&Message)` / `DialogManager`-intercepts-messages mechanics below are **superseded** (Export subsection rewritten); inspector/linting/preview intent is unchanged. **Guards need no new primitive and are independent of §1.14** (doc §12).
+> **Signal-native re-derivation — resolved.** Like §1.17, this was designed on the message/`update()` bus that §1.5 replaced. The mechanism is settled and implemented in [`docs/completed/export-reactions-codegen.md`](../completed/export-reactions-codegen.md): a guard composes into the named event's generated wrapper `fire_<event>`, which presents a `confirm_dialog`/`alert_dialog` **declaratively** via `.modal(&state.ui.<event>_guard, …)` (the as-built lumina-ui overlay model — `navigation_demo.rs` already hand-writes exactly this guard). On confirm the dialog runs `crate::app::<handler>` (and any toast-after); on cancel it does nothing. The `guard_for_message(&Message)` / `DialogManager`-intercepts-messages mechanics below are **superseded** (Export subsection rewritten); inspector/linting/preview intent is unchanged. **Guards need no new primitive and are independent of §1.14** (doc §12).
 
 #### Core Concept
 
@@ -1009,7 +1007,7 @@ Custom-content modals (a settings form, a multi-step wizard, a media viewer) are
       Alert,      // OK only — handler already ran, dialog is informational
   }
   ```
-  (Canonical signal-native shapes — including `cancel_message` → `cancel_event` — are in [`export-reactions-codegen.md`](export-reactions-codegen.md) §6.)
+  (Canonical signal-native shapes — including `cancel_message` → `cancel_event` — are in [`../completed/export-reactions-codegen.md`](../completed/export-reactions-codegen.md) §6.)
 - [x] **`Widget::Dialog` is already absent** from the Widget enum (never added), so nothing needs removing; `GuardVariant` is net-new. Generated code calls lumina-ui's `confirm_dialog()`/`alert_dialog()` (both exist today).
 
 #### Inspector
@@ -1026,7 +1024,7 @@ Custom-content modals (a settings form, a multi-step wizard, a media viewer) are
 - [x] **Inline dialog preview**: the inspector renders a miniature preview of the configured dialog below the configuration fields, using the actual lumina-ui `confirm_dialog()`/`alert_dialog()` widget with the app theme.
 - [x] **Project-level guard list**: a "Confirmation Guards" section in the Screen/Project inspector shows all configured guards, flags orphaned guards, and offers one-click "Add Guard" suggestions for unguarded destructive events.
 
-#### Export (signal-native — see [`export-reactions-codegen.md`](export-reactions-codegen.md))
+#### Export (signal-native — see [`../completed/export-reactions-codegen.md`](../completed/export-reactions-codegen.md))
 
 - [x] **No `guard_for_message(&Message)`** — no message enum to match. A guarded event's wrapper `fire_<event>` simply opens the dialog: `state.ui.<event>_guard.set(true)`. The dialog itself is attached **declaratively** in `view()`: `.modal(&state.ui.<event>_guard, || confirm_dialog(title, body).danger(destructive).on_confirm(run handler + toast, then close).on_cancel(close).build())`. Doc §4.5.
 - [x] **No `DialogManager` interceptor.** Presentation is declarative (lumina-ui has no imperative present/intercept API); the guard's `Signal<bool>` visibility cell lives in the generated `UiState` (`state.ui.<event>_guard`, doc §4.2), not in user-owned `app.rs`. Confirm runs `crate::app::<handler>`; cancel does nothing (or fires `cancel_event`). Backdrop-tap and Escape auto-close (silent cancel).
@@ -1048,7 +1046,7 @@ Custom-content modals (a settings form, a multi-step wizard, a media viewer) are
 
 - **§1.1 Description Format**: confirmation guards extend `Project` with the `confirmation_guards` field. `Widget::Dialog` was never present (nothing to remove); `GuardVariant` is net-new.
 - **§1.3 Inspector**: the guard section follows the same collapsible pattern as toast reactions.
-- **§1.5 Export**: a guard lowers into the event's generated `fire_<event>` wrapper, presenting a declarative `.modal` dialog (no `guard_for_message`, no `DialogManager`); visibility lives in the generated `UiState`. `export-reactions-codegen.md` §4.5.
+- **§1.5 Export**: a guard lowers into the event's generated `fire_<event>` wrapper, presenting a declarative `.modal` dialog (no `guard_for_message`, no `DialogManager`); visibility lives in the generated `UiState`. `../completed/export-reactions-codegen.md` §4.5.
 - **§1.11 Live Preview**: preview mode shows actual configured dialogs for guarded messages.
 - **§1.14 Overlay Screens**: overlay screens are for custom-content modals; confirmation guards are for standard chrome confirm/alert dialogs.
 - **§1.17 Toast Reactions**: a message can have both a guard and a toast. The guard fires first; the toast shows after confirmation.
@@ -1064,7 +1062,7 @@ Custom-content modals (a settings form, a multi-step wizard, a media viewer) are
 
 The builder has its own keybindings (§1.7), but there's no way for users to configure keyboard shortcuts in their exported app. Real desktop applications have extensive shortcut systems — Cmd+S to save, Cmd+Z to undo, Escape to cancel, arrow keys to navigate. These are **app-level key bindings that fire named events**, not widget events. Like toast reactions and confirmation guards, they're project-level metadata keyed to named events.
 
-> **Signal-native re-derivation — resolved.** Like §1.17/§1.18, this was designed on the message/dispatch bus that §1.5 replaced. The mechanism is settled in [`docs/implementation_plans/export-reactions-codegen.md`](export-reactions-codegen.md): each shortcut lowers to one `.shortcut(Shortcut::…, "…", move || fire_<event>(&state))` call in the generated `main.rs` (or `crate::app::<handler>` if the event has no reactions), so a shortcut **inherits the event's guard and toast automatically** — Cmd+Delete opens the same dialog the button does. The `app.shortcut(.., || Message::…)` registration mechanics below are **superseded** (Export subsection rewritten); inspector/linting/preview intent is unchanged. **Shortcuts need no new primitive** (lumina's `Shortcut`/`Key`/`Modifier` + `AppBuilder::shortcut` all exist).
+> **Signal-native re-derivation — resolved.** Like §1.17/§1.18, this was designed on the message/dispatch bus that §1.5 replaced. The mechanism is settled and implemented in [`docs/completed/export-reactions-codegen.md`](../completed/export-reactions-codegen.md): each shortcut lowers to one `.shortcut(Shortcut::…, "…", move || fire_<event>(&state))` call in the generated `main.rs` (or `crate::app::<handler>` if the event has no reactions), so a shortcut **inherits the event's guard and toast automatically** — Cmd+Delete opens the same dialog the button does. The `app.shortcut(.., || Message::…)` registration mechanics below are **superseded** (Export subsection rewritten); inspector/linting/preview intent is unchanged. **Shortcuts need no new primitive** (lumina's `Shortcut`/`Key`/`Modifier` + `AppBuilder::shortcut` all exist).
 
 #### Core Concept
 
@@ -1088,7 +1086,7 @@ A keyboard shortcut maps a key combination to a named event. When the user press
       Ctrl,   // Always Ctrl, even on macOS (rare, for terminal-style bindings)
   }
   ```
-  (Canonical signal-native shapes — including `message` → `event` and the `ShortcutModifier` name — are in [`export-reactions-codegen.md`](export-reactions-codegen.md) §6.)
+  (Canonical signal-native shapes — including `message` → `event` and the `ShortcutModifier` name — are in [`../completed/export-reactions-codegen.md`](../completed/export-reactions-codegen.md) §6.)
 - [x] `ShortcutModifier` is a small serializable description type mapped to lumina's `Modifier` at codegen: `Cmd → Modifier::Primary` (platform-mapped — Cmd on macOS, Ctrl elsewhere, matching "Cmd+S" = "the primary modifier + S"), `Ctrl → Modifier::Ctrl`, `Shift → Shift`, `Alt → Alt`. The format does not depend on lumina's `Modifier` being serializable (mirrors how `NavMode` maps to `NavPath` calls).
 
 #### Inspector
@@ -1097,7 +1095,7 @@ A keyboard shortcut maps a key combination to a named event. When the user press
 - [x] **Shortcut conflict detection**: if the recorded combo conflicts with an existing shortcut in the project (or an OS-reserved shortcut), show an inline warning naming the conflict.
 - [x] **Project-level shortcut list**: a "Keyboard Shortcuts" section in the Screen/Project inspector shows all configured shortcuts — key combo (click to re-record), event name, which widget(s) also fire that event, filterable and editable.
 
-#### Export (signal-native — see [`export-reactions-codegen.md`](export-reactions-codegen.md))
+#### Export (signal-native — see [`../completed/export-reactions-codegen.md`](../completed/export-reactions-codegen.md))
 
 - [x] **No `Message`-producing registration.** Each `KeyboardShortcut` lowers to one `.shortcut(..)` call in the generated `main.rs` glue (after the existing Escape→back `global_shortcut`, before `.build`), routing through the same trigger path as widgets:
   ```rust
@@ -1442,7 +1440,7 @@ All available features have Studio theme overrides implemented. Shared element t
 | Phase | Name | Key Deliverable | Status |
 |-------|------|----------------|--------|
 | 0 | Prerequisites | lumina-ui widgets + lumina drag-and-drop | ✅ Complete |
-| 1 | Core Builder | Description format, canvas, inspector, palette, export, workspace shell, editing operations, user preferences, design linting, build & distribute, artboards, repeaters & data binding, overlay screens, material editor, toast reactions, confirmation guards, keyboard shortcuts, tooltips, form validation | In progress |
+| 1 | Core Builder | Description format, canvas, inspector, palette, export, workspace shell, editing operations, user preferences, design linting, build & distribute, artboards, repeaters & data binding, overlay screens, material editor, toast reactions, confirmation guards, keyboard shortcuts, tooltips, form validation | ✅ Complete |
 | 2 | Assets | Image/icon management, project asset sidebar | ✅ Complete |
 | 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens | ✅ Complete |
 | 4 | Accessibility | Live auditing overlay, simulation modes, audit reports & headless CI (§4.1–4.4 complete; §4.5 AI assistant deferred) | ✅ §4.1–4.4 Complete |

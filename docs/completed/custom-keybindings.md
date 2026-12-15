@@ -2,7 +2,7 @@
 
 Design for user-remappable keyboard shortcuts in Lumina Builder.
 
-**Status:** Proposed
+**Status:** Implemented — `src/keybindings.rs` (`ActionRegistry`, `keybindings.json` / `localStorage` override persistence, conflict detection) and interactive remapping in `src/keyboard_directory.rs` (Help > Keyboard Shortcuts… / Cmd+/).
 **Depends on:** Keyboard directory modal (done — `src/keyboard_directory.rs`, Help > Keyboard Shortcuts… / Cmd+/)
 
 ---

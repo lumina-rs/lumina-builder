@@ -1,6 +1,6 @@
 //! User-remappable keyboard bindings, persistence, and conflict validation.
 //!
-//! Design of record: `docs/implementation_plans/custom-keybindings.md`.
+//! Design of record: `docs/completed/custom-keybindings.md`.
 //!
 //! Only user overrides (bindings differing from factory defaults) are persisted
 //! to `keybindings.json` (native) or `localStorage` (web). New actions added in

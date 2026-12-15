@@ -4,7 +4,7 @@
 spanning **Toast Reactions (§1.17)**, **Confirmation Guards (§1.18)**, and
 **Keyboard Shortcuts (§1.19)** — three features that attach behavior to a *named
 event* regardless of which widget (or shortcut) fired it. This extends the
-signal-native export established in [`export-navigation-codegen.md`](../completed/export-navigation-codegen.md)
+signal-native export established in [`export-navigation-codegen.md`](export-navigation-codegen.md)
 (commits `2b68ee6`, `d457670`).
 
 This design is grounded on the *as-built* lumina-ui runtime: the overlay
@@ -241,7 +241,7 @@ smaller cost.
 ### 4.3 The seam is introduced lazily
 
 > **Built already.** Widget-tree codegen
-> ([`export-widget-tree-codegen.md`](../completed/export-widget-tree-codegen.md)
+> ([`export-widget-tree-codegen.md`](export-widget-tree-codegen.md)
 > §9) brought `UiState` forward: a stateful widget needs the same home a guard
 > signal does, and splitting them would have made the second one a migration.
 > The struct, the `ui` field, and the lazy rule below all exist; this design adds
@@ -777,7 +777,7 @@ proves the guard pattern), and the `ToastHost` lines (`UiState.toasts`,
 ## 10. Scope boundaries & deferred
 
 - **Per-widget codegen attaches `fire_<h>` to the real event.** Landed
-  ([`export-widget-tree-codegen.md`](../completed/export-widget-tree-codegen.md)):
+  ([`export-widget-tree-codegen.md`](export-widget-tree-codegen.md)):
   each wired event now lowers onto the widget's own callback, so this design's
   only change there is substituting `fire_<h>` for `crate::app::<h>` at those
   call sites.

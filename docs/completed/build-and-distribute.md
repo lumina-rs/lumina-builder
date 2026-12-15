@@ -8,7 +8,7 @@ installable application without leaving the builder — writing the exported cra
 to disk, then driving [`cargo_ship`](../../../cargo-ship) over it and reporting
 the result. This is the claim the product is built on ("design it, ship it"), so
 the plan is written against what both codebases *actually do today*, not against
-the API sketch in [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) §1.9 — that
+the API sketch in [`IMPLEMENTATION_PLAN.md`](../implementation_plans/IMPLEMENTATION_PLAN.md) §1.9 — that
 sketch assumes several things neither side has.
 
 ---
@@ -25,7 +25,7 @@ standalone, compilable Cargo crate (`Cargo.toml` with `[workspace]` + direct
 sibling `lumina`/`lumina-ui` deps, `index.html`, `.gitignore`,
 `.lumina-export-manifest.json`, `src/{ui,main,app}.rs`), preserves user-owned
 files on re-export, and persists `Project.export.directory`. Screen bodies are
-real ([`export-widget-tree-codegen.md`](../completed/export-widget-tree-codegen.md),
+real ([`export-widget-tree-codegen.md`](export-widget-tree-codegen.md),
 landed). Reading back a user-edited `Cargo.toml` for renamed bin/version moves
 into Slice B's `ship/config.rs`.
 
@@ -296,7 +296,7 @@ ShipConfig`, unit-testable without touching the filesystem.
 ## 7. Sequencing
 
 1. ~~**Widget-tree codegen**~~ — **done**
-   ([`export-widget-tree-codegen.md`](../completed/export-widget-tree-codegen.md)).
+   ([`export-widget-tree-codegen.md`](export-widget-tree-codegen.md)).
 2. ~~**Slice A**~~ — **done** (`42aa237`): writer, `Cargo.toml`/`index.html`/
    `.gitignore` emitters, `Export…` enabled, re-export report.
 3. ~~**Upstream P7**~~ — **done** (`cargo-ship` Phase 4.3).
