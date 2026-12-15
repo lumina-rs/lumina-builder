@@ -159,6 +159,7 @@ impl CanvasState {
             );
             let content = if let Some((_, shell)) = wrap_shell {
                 let shell_ctx = RenderContext {
+                    artboard_idx: 1000 + i,
                     theme: &*app_theme,
                     tokens: &resolved_tokens,
                     theme_transition,

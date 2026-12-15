@@ -1,6 +1,7 @@
 //! Individual widget rendering, repeater previews, and common `NodeStyle` application.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use lumina::{
     AlignItems, Color, Dimension, EventResult, FontWeight, JustifyContent, Overflow, Signal,
@@ -204,12 +205,32 @@ pub(super) fn wrapper_layout_style(
             }
             s.flex_shrink = 0.0;
         }
-        Widget::ProgressBar { .. } | Widget::Slider { .. } | Widget::Table { .. } => {
+        Widget::ProgressBar { .. }
+        | Widget::Slider { .. }
+        | Widget::Table { .. }
+        | Widget::ColorPicker => {
             s.width = Dimension::Percent(100.0);
         }
         Widget::ScrollView => {
+            s.width = Dimension::Percent(100.0);
+            s.min_width = Dimension::Px(0.0);
             s.min_height = Dimension::Px(0.0);
             s.overflow = Overflow::Hidden;
+            if !is_root && style.height.is_none() {
+                s.flex_grow = 1.0;
+                s.flex_shrink = 1.0;
+                s.flex_basis = Dimension::Px(0.0);
+            }
+        }
+        Widget::SplitView { .. } => {
+            s.width = Dimension::Percent(100.0);
+            s.height = Dimension::Percent(100.0);
+            s.min_width = Dimension::Px(0.0);
+            s.min_height = Dimension::Px(0.0);
+        }
+        Widget::Toolbar | Widget::StatusBar => {
+            s.width = Dimension::Percent(100.0);
+            s.flex_shrink = 0.0;
         }
         _ => {}
     }
@@ -325,10 +346,11 @@ pub(super) fn render_widget(
     children: Vec<View>,
     ctx: &RenderContext<'_>,
 ) -> View {
-    render_widget_with_validation(widget, style, children, ctx, None, None, false)
+    render_widget_with_validation(widget, style, children, ctx, None, None, false, None)
 }
 
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_widget_with_validation(
     widget: &Widget,
     style: &NodeStyle,
@@ -337,6 +359,7 @@ pub(super) fn render_widget_with_validation(
     validation: Option<lumina_ui::ValidationResult>,
     shortcut_hint: Option<lumina::Shortcut>,
     is_active_route: bool,
+    scroll_key_prefix: Option<&str>,
 ) -> View {
     let theme = ctx.theme;
     let resolved_material = style
@@ -361,6 +384,7 @@ pub(super) fn render_widget_with_validation(
             theme,
             ctx.tokens,
             resolved_material.as_ref(),
+            scroll_key_prefix,
         ),
 
         Widget::Button { .. }
@@ -433,6 +457,8 @@ pub(super) fn render_widget_with_validation(
     })
 }
 
+static FALLBACK_SCROLL_SEQ: AtomicU64 = AtomicU64::new(1);
+
 #[inline(never)]
 fn render_layout_widget(
     widget: &Widget,
@@ -441,6 +467,7 @@ fn render_layout_widget(
     theme: &dyn Theme,
     tokens: &crate::tokens::ResolvedTokens,
     material: Option<&lumina::Material>,
+    scroll_key_prefix: Option<&str>,
 ) -> View {
     match widget {
         Widget::VStack { gap } => {
@@ -504,29 +531,40 @@ fn render_layout_widget(
             if let Some(t) = thickness {
                 d = d.thickness(*t);
             }
-            if let Some(c) = color.as_ref().and_then(|cv| cv.resolve(tokens)) {
-                d = d.color(c);
-            }
-            d.build()
+            let resolved_color = color
+                .as_ref()
+                .and_then(|cv| cv.resolve(tokens))
+                .unwrap_or(theme.colors().divider);
+            d.color(resolved_color).build()
         }
         Widget::ScrollView => {
-            // Render as a clipped vstack (full scroll_view needs runtime state)
-            vstack(children)
+            let prefix = scroll_key_prefix.map(str::to_owned).unwrap_or_else(|| {
+                let seq = FALLBACK_SCROLL_SEQ.fetch_add(1, Ordering::Relaxed);
+                format!("canvas-sv-tmp-{seq}")
+            });
+            widgets::scroll_view(vstack(children).build())
+                .theme(theme)
+                .key_prefix(prefix)
+                .cache_content(false)
                 .build()
-                .role(lumina::Role::ScrollView)
-                .with_style(|mut s| {
-                    s.overflow = Overflow::Hidden;
-                    s.min_height = Dimension::Px(0.0);
-                    s
-                })
         }
-        Widget::SplitView { ratio: _, vertical } => {
-            // Simplified: layout children side-by-side or stacked
+        Widget::SplitView { ratio, vertical } => {
+            let mut panes = children.into_iter();
+            let first = panes.next().unwrap_or_default();
+            let mut rest: Vec<View> = panes.collect();
+            let second = match rest.len() {
+                0 => View::new(),
+                1 => rest.remove(0),
+                _ => vstack(rest).build(),
+            };
+            let mut sv = widgets::split_view(first, second)
+                .initial_ratio(*ratio)
+                .resizable(false)
+                .theme(theme);
             if *vertical {
-                vstack(children).build()
-            } else {
-                hstack(children).build()
+                sv = sv.vertical();
             }
+            sv.build()
         }
         Widget::Panel { glass } => {
             let mut p = widgets::panel().theme(theme);
@@ -537,8 +575,14 @@ fn render_layout_widget(
             }
             p.build(children)
         }
-        Widget::Toolbar => hstack(children).gap(Space::Sm).build(),
-        Widget::StatusBar => hstack(children).gap(Space::Md).build(),
+        Widget::Toolbar => {
+            let items = children
+                .into_iter()
+                .map(widgets::ToolbarItem::custom)
+                .collect();
+            widgets::toolbar(items).theme(theme).build()
+        }
+        Widget::StatusBar => widgets::status_bar().left(children).theme(theme).build(),
         _ => unreachable!("dispatched by category"),
     }
 }
@@ -705,15 +749,9 @@ fn render_input_widget(
             }
             ni.build()
         }
-        Widget::ColorPicker => {
-            // Simplified: show a color swatch placeholder
-            View::new().style(
-                Style::new()
-                    .size(32.0, 32.0)
-                    .background(Color::hex(0xFF6600))
-                    .corner_radius(Radius::Px(4.0)),
-            )
-        }
+        Widget::ColorPicker => widgets::color_picker_static(Color::WHITE)
+            .theme(theme)
+            .build(),
         Widget::Select {
             options,
             selected,

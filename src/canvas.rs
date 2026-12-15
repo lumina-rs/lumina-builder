@@ -1037,6 +1037,7 @@ impl CanvasState {
         #[cfg(not(target_arch = "wasm32"))]
         let proj_dir = self.project_dir();
         let ctx = RenderContext {
+            artboard_idx: 0,
             theme: &*app_theme,
             tokens: &resolved_tokens,
             theme_transition: lumina::Transition::INSTANT,

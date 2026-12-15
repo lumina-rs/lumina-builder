@@ -5,7 +5,7 @@ real widget tree from its `WidgetNode`s — the widget calls, the `NodeStyle`
 overrides on them, and the typography a node names through the type ramp.
 This is the "per-widget-tree codegen" that
 [`export-navigation-codegen.md`](export-navigation-codegen.md) §10
-and [`export-reactions-codegen.md`](../implementation_plans/export-reactions-codegen.md) §10 both defer;
+and [`export-reactions-codegen.md`](export-reactions-codegen.md) §10 both defer;
 neither mentions that *styling* is part of it, and until this lands a design's
 sizes, colors, spacing, and text tiers reach the canvas and the saved `.lumina`
 file but never the exported crate.
@@ -204,11 +204,10 @@ Return inserts a newline and a number input commits through `on_change` — so
 guards a design saved before that.
 
 **Where the canvas is not yet the spec.** The design treats `render_widget` as
-the executable reference, and it mostly is. These arms are simplified there and
-lower properly here, so the exported app is *better* than the preview until the
-canvas catches up — each is a canvas follow-up, not an export one:
+the executable reference, and it mostly is. At initial ship, these arms were
+simplified there and lowered properly in export:
 
-| Widget | Canvas | Export |
+| Widget | Canvas (initial ship) | Export |
 |---|---|---|
 | `ScrollView` | a plain `vstack` | `scroll_view(..).scroll(&state.ui.*)` |
 | `SplitView` | a `vstack`/`hstack` of all children | `split_view(first, second).initial_ratio(..)` |
@@ -216,6 +215,12 @@ canvas catches up — each is a canvas follow-up, not an export one:
 | `Divider` | `vertical`, `thickness`, `color` dropped | all three emitted |
 | `ColorPicker` | a fixed orange swatch | `color_picker(&state.ui.*)` |
 | a disabled control | half opacity | the widget's own `.disabled(true)` |
+
+> **Update (2026-12-14):** `ScrollView`, `SplitView`, `Toolbar`, `StatusBar`,
+> `Divider`, and `ColorPicker` now render the real `lumina-ui` widgets in
+> `src/canvas/widgets.rs` (`scroll_view`, `split_view` with `initial_ratio` and
+> `resizable(false)`, `toolbar`, `status_bar`, themed `Divider`, and
+> `color_picker_static(Color::WHITE)`), matching export layout and theme chrome.
 
 `Image`, `Icon`, and `Custom` go the other way: neither the canvas nor the
 exporter can draw them, so both show a labelled placeholder and the generated

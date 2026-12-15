@@ -298,6 +298,7 @@ fn render_widget_label() {
     let mats = BTreeMap::new();
     let assets = RefCell::new(crate::assets::AssetStore::new());
     let ctx = RenderContext {
+        artboard_idx: 0,
         theme: &theme,
         tokens: &tokens,
         theme_transition: lumina::Transition::INSTANT,
@@ -333,6 +334,7 @@ fn render_widget_vstack_with_children() {
     let mats = BTreeMap::new();
     let assets = RefCell::new(crate::assets::AssetStore::new());
     let ctx = RenderContext {
+        artboard_idx: 0,
         theme: &theme,
         tokens: &tokens,
         theme_transition: lumina::Transition::INSTANT,
@@ -2777,5 +2779,396 @@ fn lint_overlay_hides_when_lint_badges_visible_is_disabled() {
     assert!(
         tree.overlay(LINT_OVERLAY_KEY).is_some(),
         "lint overlay must restore when lint_badges_visible is re-enabled"
+    );
+}
+
+#[test]
+fn canvas_split_view_preview_matches_export_ratio_and_selection() {
+    use lumina::{InteractionContext, PointerEvent, PointerEventKind, ViewTree};
+    use lumina_ui::theme::ObsidianTheme;
+
+    let first = WidgetNode::new(Widget::Panel { glass: None })
+        .with_style(NodeStyle {
+            width: Some(Dimension::Percent(100.0)),
+            height: Some(Dimension::Percent(100.0)),
+            ..Default::default()
+        })
+        .with_child(WidgetNode::new(Widget::Label {
+            text: "Sidebar".into(),
+        }));
+    let first_id = first.id.0.clone();
+    let second = WidgetNode::new(Widget::Panel { glass: None })
+        .with_style(NodeStyle {
+            width: Some(Dimension::Percent(100.0)),
+            height: Some(Dimension::Percent(100.0)),
+            ..Default::default()
+        })
+        .with_child(WidgetNode::new(Widget::Label {
+            text: "Detail".into(),
+        }));
+    let second_id = second.id.0.clone();
+    let split = WidgetNode::new(Widget::SplitView {
+        ratio: 0.3,
+        vertical: false,
+    })
+    .with_child(first)
+    .with_child(second);
+    let split_id = split.id.0.clone();
+
+    let canvas = test_canvas();
+    let theme = ObsidianTheme::new();
+    let view = View::new()
+        .style(Style::new().width(900.0).height(500.0).column())
+        .child(canvas.build(&split, 800.0, 400.0, &theme));
+    let mut tree = ViewTree::new(view).expect("tree");
+    tree.compute_layout(900.0, 500.0).expect("layout");
+
+    let split_bounds = tree
+        .get_rendered_bounds(
+            tree.find_view_by_key(&canvas_node_key(&split_id))
+                .expect("split node"),
+        )
+        .expect("split bounds");
+    let first_bounds = tree
+        .get_rendered_bounds(
+            tree.find_view_by_key(&canvas_node_key(&first_id))
+                .expect("first node"),
+        )
+        .expect("first bounds");
+    let second_bounds = tree
+        .get_rendered_bounds(
+            tree.find_view_by_key(&canvas_node_key(&second_id))
+                .expect("second node"),
+        )
+        .expect("second bounds");
+
+    assert!(
+        (split_bounds.width - 798.0).abs() < 1.0 && (split_bounds.height - 398.0).abs() < 1.0,
+        "root SplitView should fill artboard inner bounds (1px border inset): {split_bounds:?}"
+    );
+    let gap = second_bounds.x - (first_bounds.x + first_bounds.width);
+    assert!(
+        gap >= 1.0,
+        "SplitView divider must sit between panes: first={first_bounds:?}, second={second_bounds:?}"
+    );
+    let actual_ratio = first_bounds.width / (first_bounds.width + second_bounds.width);
+    assert!(
+        (actual_ratio - 0.3).abs() < 0.03,
+        "SplitView first pane should honor ratio 0.3: actual={actual_ratio:.3}, first={first_bounds:?}, second={second_bounds:?}"
+    );
+
+    // Clicking the divider selects the SplitView (not eaten by drag resize);
+    // clicking inside the first pane selects the first child.
+    let mut ctx = InteractionContext::new();
+    let divider_x = first_bounds.x + first_bounds.width + gap * 0.5;
+    let mid_y = split_bounds.y + split_bounds.height * 0.5;
+    let divider_ev = PointerEvent::new(divider_x, mid_y);
+    tree.handle_pointer_event(&mut ctx, divider_ev, PointerEventKind::Down);
+    tree.handle_pointer_event(&mut ctx, divider_ev, PointerEventKind::Up);
+    assert!(
+        canvas.selection.get_untracked().contains(&split_id),
+        "clicking SplitView divider should select SplitView"
+    );
+
+    let pane_ev = PointerEvent::new(first_bounds.x + 10.0, first_bounds.y + 8.0);
+    tree.handle_pointer_event(&mut ctx, pane_ev, PointerEventKind::Down);
+    tree.handle_pointer_event(&mut ctx, pane_ev, PointerEventKind::Up);
+    assert!(
+        canvas.selection.get_untracked().contains(&first_id),
+        "clicking first pane child should select child"
+    );
+}
+
+#[test]
+fn canvas_split_view_vertical_honors_ratio_and_stacks_extra_children() {
+    use lumina::ViewTree;
+    use lumina_ui::theme::ObsidianTheme;
+
+    let top = WidgetNode::new(Widget::Label { text: "Top".into() });
+    let top_id = top.id.0.clone();
+    let mid = WidgetNode::new(Widget::Label { text: "Mid".into() });
+    let mid_id = mid.id.0.clone();
+    let bot = WidgetNode::new(Widget::Label { text: "Bot".into() });
+    let bot_id = bot.id.0.clone();
+    let split = WidgetNode::new(Widget::SplitView {
+        ratio: 0.4,
+        vertical: true,
+    })
+    .with_child(top)
+    .with_child(mid)
+    .with_child(bot);
+
+    let canvas = test_canvas();
+    let theme = ObsidianTheme::new();
+    let view = canvas.build(&split, 400.0, 500.0, &theme);
+    let mut tree = ViewTree::new(view).expect("tree");
+    tree.compute_layout(600.0, 600.0).expect("layout");
+
+    let top_b = tree
+        .get_bounds(
+            tree.find_view_by_key(&canvas_node_key(&top_id))
+                .expect("top"),
+        )
+        .expect("top bounds");
+    let mid_b = tree
+        .get_bounds(
+            tree.find_view_by_key(&canvas_node_key(&mid_id))
+                .expect("mid"),
+        )
+        .expect("mid bounds");
+    let bot_b = tree
+        .get_bounds(
+            tree.find_view_by_key(&canvas_node_key(&bot_id))
+                .expect("bot"),
+        )
+        .expect("bot bounds");
+
+    assert!(
+        mid_b.y > top_b.y + 150.0,
+        "second pane should start near 40% height (~200px): top={top_b:?}, mid={mid_b:?}"
+    );
+    assert!(
+        bot_b.y >= mid_b.y + mid_b.height,
+        "extra SplitView children should stack vertically in second pane like export: mid={mid_b:?}, bot={bot_b:?}"
+    );
+}
+
+#[test]
+fn canvas_toolbar_and_status_bar_match_theme_chrome_heights() {
+    use lumina::{Role, ViewTree};
+    use lumina_ui::theme::{ObsidianTheme, Theme};
+
+    let tb_btn = WidgetNode::new(Widget::Button {
+        text: "Run".into(),
+        variant: crate::description::ButtonVariant::Primary,
+        icon: None,
+    });
+    let tb = WidgetNode::new(Widget::Toolbar).with_child(tb_btn);
+    let tb_id = tb.id.0.clone();
+
+    let sb_lbl = WidgetNode::new(Widget::Label {
+        text: "Ready".into(),
+    });
+    let sb = WidgetNode::new(Widget::StatusBar).with_child(sb_lbl);
+    let sb_id = sb.id.0.clone();
+
+    let body = WidgetNode::new(Widget::Spacer { min_size: None });
+    let root = WidgetNode::new(Widget::VStack { gap: Some(0.0) })
+        .with_child(tb)
+        .with_child(body)
+        .with_child(sb);
+
+    let canvas = test_canvas();
+    let theme = ObsidianTheme::new();
+    let view = canvas.build(&root, 800.0, 500.0, &theme);
+    let mut tree = ViewTree::new(view).expect("tree");
+    tree.compute_layout(900.0, 600.0).expect("layout");
+
+    let tb_b = tree
+        .get_bounds(tree.find_view_by_key(&canvas_node_key(&tb_id)).expect("tb"))
+        .expect("tb bounds");
+    let sb_b = tree
+        .get_bounds(tree.find_view_by_key(&canvas_node_key(&sb_id)).expect("sb"))
+        .expect("sb bounds");
+
+    assert!(
+        (tb_b.height - theme.toolbar().height).abs() < 1.0,
+        "Toolbar height should match theme.toolbar().height ({}): got {tb_b:?}",
+        theme.toolbar().height
+    );
+    assert!(
+        (tb_b.width - 798.0).abs() < 1.0,
+        "Toolbar should span artboard inner width (1px border inset): {tb_b:?}"
+    );
+    assert!(
+        (sb_b.height - theme.status_bar().height).abs() < 1.0,
+        "StatusBar height should match theme.status_bar().height ({}): got {sb_b:?}",
+        theme.status_bar().height
+    );
+    assert!(
+        (sb_b.width - 798.0).abs() < 1.0,
+        "StatusBar should span artboard inner width (1px border inset): {sb_b:?}"
+    );
+
+    let mut saw_toolbar_role = false;
+    tree.for_each_view(|v| {
+        if v.a11y().role == Role::Toolbar {
+            saw_toolbar_role = true;
+        }
+    });
+    assert!(
+        saw_toolbar_role,
+        "Toolbar preview should expose Role::Toolbar"
+    );
+}
+
+#[test]
+fn canvas_divider_uses_app_theme_color_and_explicit_overrides() {
+    use lumina_ui::theme::{FrostedTheme, HighContrastTheme, Theme};
+
+    let mut proj = Project::new("Divider Theme");
+    let default_div = WidgetNode::new(Widget::Divider {
+        vertical: false,
+        thickness: Some(3.0),
+        color: None,
+    });
+    let explicit_div = WidgetNode::new(Widget::Divider {
+        vertical: true,
+        thickness: Some(4.0),
+        color: Some(crate::description::ColorValue("#FF0000".into())),
+    });
+    proj.screens[0].root = WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+        .with_child(default_div.clone())
+        .with_child(explicit_div.clone());
+
+    let theme = HighContrastTheme::dark();
+    let other_theme = FrostedTheme::new();
+    assert_ne!(theme.colors().divider, other_theme.colors().divider);
+
+    let tokens = crate::tokens::ResolvedTokens::from_project_with_theme(
+        &proj,
+        &theme,
+        crate::theme_editor::ThemePole::Dark,
+    );
+    let assets = RefCell::new(crate::assets::AssetStore::new());
+    let ctx = RenderContext {
+        artboard_idx: 0,
+        theme: &theme,
+        tokens: &tokens,
+        theme_transition: lumina::Transition::INSTANT,
+        materials: &proj.materials,
+        keyboard_shortcuts: &[],
+        active_route_name: None,
+        scheme: ColorScheme::Dark,
+        size_class: ResponsiveSizeClass::Regular,
+        font_scale: 1.0,
+        error_preview: None,
+        assets: &assets,
+        custom_widgets: None,
+        #[cfg(not(target_arch = "wasm32"))]
+        project_dir: None,
+    };
+
+    let v_default = render_widget(&default_div.widget, &default_div.style, vec![], &ctx);
+    let _ = v_default.with_style(|s| {
+        assert_eq!(
+            s.background,
+            theme.colors().divider,
+            "Divider without explicit color must resolve from app theme, not ambient Studio theme"
+        );
+        assert_eq!(s.height, Dimension::Px(3.0));
+        s
+    });
+
+    let v_explicit = render_widget(&explicit_div.widget, &explicit_div.style, vec![], &ctx);
+    let _ = v_explicit.with_style(|s| {
+        assert_eq!(s.background, Color::hex(0xFF0000));
+        assert_eq!(s.width, Dimension::Px(4.0));
+        s
+    });
+}
+
+#[test]
+fn canvas_color_picker_renders_full_picker_matching_export() {
+    use lumina::ViewTree;
+    use lumina_ui::theme::ObsidianTheme;
+
+    let picker = WidgetNode::new(Widget::ColorPicker);
+    let picker_id = picker.id.0.clone();
+    let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(picker);
+
+    let canvas = test_canvas();
+    let theme = ObsidianTheme::new();
+    let view = canvas.build(&root, 320.0, 400.0, &theme);
+    let mut tree = ViewTree::new(view).expect("tree");
+    tree.compute_layout(500.0, 500.0).expect("layout");
+
+    let bounds = tree
+        .get_bounds(
+            tree.find_view_by_key(&canvas_node_key(&picker_id))
+                .expect("picker"),
+        )
+        .expect("picker bounds");
+    assert!(
+        bounds.width > 200.0 && bounds.height > 150.0,
+        "ColorPicker preview must render the full picker (SV area + hue bar + swatch), not a 32x32 placeholder: {bounds:?}"
+    );
+    let mut saw_hex = false;
+    tree.for_each_view(|v| {
+        if v.text_content().is_some_and(|tc| tc.text == "#FFFFFF") {
+            saw_hex = true;
+        }
+    });
+    assert!(
+        saw_hex,
+        "ColorPicker preview should open on #FFFFFF to match exported Hsv::new(0.0, 0.0, 1.0)"
+    );
+}
+
+#[test]
+fn canvas_scroll_view_reserves_gutter_and_preserves_overflow_height() {
+    use lumina::{Role, ViewTree};
+    use lumina_ui::theme::ObsidianTheme;
+    use lumina_ui::widgets::ScrollbarConfig;
+
+    let tall = WidgetNode::new(Widget::Panel { glass: None }).with_style(NodeStyle {
+        width: Some(Dimension::Percent(100.0)),
+        height: Some(Dimension::Px(420.0)),
+        ..Default::default()
+    });
+    let tall_id = tall.id.0.clone();
+
+    let sv1 = WidgetNode::new(Widget::ScrollView).with_child(tall);
+    let sv1_id = sv1.id.0.clone();
+    let sv2 = WidgetNode::new(Widget::ScrollView).with_child(WidgetNode::new(Widget::Label {
+        text: "Second scroller".into(),
+    }));
+    let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) })
+        .with_child(sv1)
+        .with_child(sv2);
+
+    let canvas = test_canvas();
+    let theme = ObsidianTheme::new();
+    let view = canvas.build(&root, 400.0, 300.0, &theme);
+    let mut tree = ViewTree::new(view).expect("tree");
+    tree.compute_layout(600.0, 500.0).expect("layout");
+
+    let sv_bounds = tree
+        .get_bounds(
+            tree.find_view_by_key(&canvas_node_key(&sv1_id))
+                .expect("sv1"),
+        )
+        .expect("sv1 bounds");
+    let tall_bounds = tree
+        .get_bounds(
+            tree.find_view_by_key(&canvas_node_key(&tall_id))
+                .expect("tall"),
+        )
+        .expect("tall bounds");
+
+    let sb_cfg = ScrollbarConfig::from_theme(&theme);
+    let expected_gutter = sb_cfg.width + sb_cfg.padding * 2.0;
+    assert!(
+        sv_bounds.height > 100.0 && sv_bounds.height < 200.0,
+        "two sibling ScrollViews should split vertical height evenly: {sv_bounds:?}"
+    );
+    assert!(
+        (tall_bounds.height - 420.0).abs() < 1.0,
+        "ScrollView must preserve child's natural overflowing height instead of squishing it: {tall_bounds:?}"
+    );
+    assert!(
+        ((sv_bounds.width - tall_bounds.width) - expected_gutter).abs() < 1.5,
+        "ScrollView must reserve the themed scrollbar gutter ({expected_gutter}px): sv={sv_bounds:?}, child={tall_bounds:?}"
+    );
+
+    let mut scroll_roles = 0usize;
+    tree.for_each_view(|v| {
+        if v.a11y().role == Role::ScrollView {
+            scroll_roles += 1;
+        }
+    });
+    assert!(
+        scroll_roles >= 2,
+        "both ScrollView previews must build distinct Role::ScrollView viewports (got {scroll_roles})"
     );
 }

@@ -96,6 +96,7 @@ impl CanvasState {
                 }
             });
         let ctx = RenderContext {
+            artboard_idx,
             theme: app_theme,
             tokens: &resolved_tokens,
             theme_transition,
@@ -222,6 +223,7 @@ impl CanvasState {
         #[cfg(not(target_arch = "wasm32"))]
         let proj_dir = self.project_dir();
         let ctx = RenderContext {
+            artboard_idx: 0,
             theme: app_theme,
             tokens: &resolved_tokens,
             theme_transition: lumina::Transition::INSTANT,
@@ -700,6 +702,7 @@ impl CanvasState {
 
 /// Shared project context needed while rendering canvas widgets.
 pub(super) struct RenderContext<'a> {
+    pub(super) artboard_idx: usize,
     pub(super) theme: &'a dyn Theme,
     pub(super) tokens: &'a crate::tokens::ResolvedTokens,
     pub(super) theme_transition: lumina::Transition,
@@ -767,6 +770,7 @@ pub(super) fn render_screen_with_theme_at_class(
     let resolved_tokens =
         crate::tokens::ResolvedTokens::from_project_with_theme(project, theme, pole);
     let ctx = RenderContext {
+        artboard_idx: 0,
         theme,
         tokens: &resolved_tokens,
         theme_transition: lumina::Transition::INSTANT,
@@ -901,6 +905,14 @@ pub(super) fn build_node_widget(
     let mut widget_view = if eff_widget.is_container() && node.children.is_empty() {
         build_empty_container_placeholder(eff_widget.type_name(), is_root, ctx.theme)
     } else {
+        let scroll_key_prefix =
+            matches!(eff_widget, Widget::ScrollView).then(|| match repeater_ctx {
+                Some(rctx) => format!(
+                    "canvas-sv-{}-{}-r{}",
+                    ctx.artboard_idx, node.id.0, rctx.copy_index
+                ),
+                None => format!("canvas-sv-{}-{}", ctx.artboard_idx, node.id.0),
+            });
         render_widget_with_validation(
             eff_widget,
             &eff_style,
@@ -909,6 +921,7 @@ pub(super) fn build_node_widget(
             preview_validation,
             inline_shortcut,
             is_active_route,
+            scroll_key_prefix.as_deref(),
         )
     };
 
