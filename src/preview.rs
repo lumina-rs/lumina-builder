@@ -1981,7 +1981,7 @@ impl PreviewState {
         let border_col = app_theme.colors().border;
 
         let reduced_motion = self.simulation.get_untracked().reduced_motion;
-        let mut layer_views = Vec::with_capacity(overlays.len());
+        let mut host_children = Vec::with_capacity(overlays.len() * 2);
         for (stack_idx, ov) in overlays.iter().enumerate() {
             let Some(screen) = proj.screens.get(ov.screen_idx) else {
                 continue;
@@ -1989,9 +1989,13 @@ impl PreviewState {
             let body =
                 self.render_interactive_node(&screen.root, true, proj, app_theme, app_scheme);
             let ov_id = ov.id;
+            let base_z = (stack_idx as f32) * 20.0;
             let dismiss_on_backdrop = ov.dismiss_on_backdrop;
             let scrim_alpha = ov.presentation.backdrop_scrim_alpha();
 
+            // Scrim and dialog layer are direct siblings of `preview-overlay-host`
+            // (the `animate_children` container) so the scrim cross-fades in place
+            // while each presentation style drives its own card/sheet/drawer motion.
             let scrim = View::new()
                 .key(format!("preview-ov-scrim-{ov_id}"))
                 .style(
@@ -2001,9 +2005,11 @@ impl PreviewState {
                         .top(0.0)
                         .width_percent(100.0)
                         .height_percent(100.0)
-                        .z_index(1.0)
+                        .z_index(base_z + 1.0)
                         .background(Color::BLACK.with_alpha(scrim_alpha)),
                 )
+                .transition_in(ViewTransition::fade())
+                .transition_out(ViewTransition::fade())
                 .on_click_event({
                     let st = self.clone();
                     move |_| {
@@ -2014,118 +2020,218 @@ impl PreviewState {
                     }
                 });
 
-            let presented_card: View = match &ov.presentation {
-                ScreenPresentation::Modal {
-                    max_width,
-                    max_height,
-                } => {
-                    let mw = max_width
-                        .map(|w| w.min(artboard_w))
-                        .unwrap_or_else(|| (artboard_w - 48.0).clamp(160.0, 420.0).min(artboard_w));
-                    let mh = max_height
-                        .map(|h| h.min(artboard_h))
-                        .unwrap_or_else(|| (artboard_h - 48.0).max(80.0));
-                    let mut card = View::new()
-                        .key(format!("preview-ov-card-{ov_id}"))
-                        .style(
-                            Style::new()
-                                .column()
-                                .width(mw)
-                                .max_width(artboard_w)
-                                .max_height(mh)
-                                .background(surface_bg)
-                                .corner_radius(Radius::Px(12.0))
-                                .border(1.0, border_col)
-                                .overflow(Overflow::Hidden)
-                                .pointer_events(true),
-                        )
-                        .child(body);
-                    if !reduced_motion {
-                        card = card
-                            .transition_in(ViewTransition::scale_and_fade(0.95))
-                            .transition_out(ViewTransition::scale_and_fade(0.95));
-                    }
-                    View::new()
-                        .style(
+            let (layer_style, presented_card, card_transition): (Style, View, ViewTransition) =
+                match &ov.presentation {
+                    ScreenPresentation::Modal {
+                        max_width,
+                        max_height,
+                    } => {
+                        let mw = max_width.map(|w| w.min(artboard_w)).unwrap_or_else(|| {
+                            (artboard_w - 48.0).clamp(160.0, 420.0).min(artboard_w)
+                        });
+                        let mh = max_height
+                            .map(|h| h.min(artboard_h))
+                            .unwrap_or_else(|| (artboard_h - 48.0).max(80.0));
+                        let card = View::new()
+                            .key(format!("preview-ov-card-{ov_id}"))
+                            .style(
+                                Style::new()
+                                    .column()
+                                    .width(mw)
+                                    .max_width(artboard_w)
+                                    .max_height(mh)
+                                    .background(surface_bg)
+                                    .corner_radius(Radius::Px(12.0))
+                                    .border(1.0, border_col)
+                                    .overflow(Overflow::Hidden)
+                                    .pointer_events(true),
+                            )
+                            .child(body);
+                        (
                             Style::new()
                                 .absolute()
                                 .left(0.0)
                                 .top(0.0)
                                 .width_percent(100.0)
                                 .height_percent(100.0)
+                                .z_index(base_z + 2.0)
                                 .center()
                                 .pointer_events_none(),
+                            card,
+                            ViewTransition::scale_and_fade(0.95),
                         )
-                        .child(card)
-                }
+                    }
 
-                ScreenPresentation::Sheet { detent, grabber } => {
-                    let sheet_h = detent
-                        .map(|d| d.resolve(artboard_h))
-                        .unwrap_or(0.5 * artboard_h)
-                        .clamp(80.0, artboard_h);
-                    let mut children = Vec::with_capacity(2);
-                    if *grabber {
-                        let pill = View::new().style(
-                            Style::new()
-                                .width(36.0)
-                                .height(4.0)
-                                .corner_radius(Radius::Px(2.0))
-                                .background(border_col),
-                        );
+                    ScreenPresentation::Sheet { detent, grabber } => {
+                        let sheet_h = detent
+                            .map(|d| d.resolve(artboard_h))
+                            .unwrap_or(0.5 * artboard_h)
+                            .clamp(80.0, artboard_h);
+                        let mut children = Vec::with_capacity(2);
+                        if *grabber {
+                            let pill = View::new().style(
+                                Style::new()
+                                    .width(36.0)
+                                    .height(4.0)
+                                    .corner_radius(Radius::Px(2.0))
+                                    .background(border_col),
+                            );
+                            children.push(
+                                View::new()
+                                    .style(
+                                        Style::new()
+                                            .width_percent(100.0)
+                                            .height(20.0)
+                                            .flex_shrink(0.0)
+                                            .center(),
+                                    )
+                                    .child(pill),
+                            );
+                        }
                         children.push(
                             View::new()
                                 .style(
                                     Style::new()
+                                        .column()
                                         .width_percent(100.0)
-                                        .height(20.0)
-                                        .flex_shrink(0.0)
-                                        .center(),
+                                        .flex_grow(1.0)
+                                        .min_height(0.0),
                                 )
-                                .child(pill),
+                                .child(body),
                         );
-                    }
-                    children.push(
-                        View::new()
-                            .style(
-                                Style::new()
-                                    .column()
-                                    .width_percent(100.0)
-                                    .flex_grow(1.0)
-                                    .min_height(0.0),
-                            )
-                            .child(body),
-                    );
-                    let sheet_style = Style::new()
-                        .absolute()
-                        .left(0.0)
-                        .bottom(0.0)
-                        .width_percent(100.0)
-                        .height(sheet_h)
-                        .column()
-                        .background(surface_bg)
-                        .corner_radii([
-                            Radius::Px(14.0),
-                            Radius::Px(14.0),
-                            Radius::None,
-                            Radius::None,
-                        ])
-                        .border(1.0, border_col)
-                        .overflow(Overflow::Hidden);
+                        let sheet_style = Style::new()
+                            .absolute()
+                            .left(0.0)
+                            .bottom(0.0)
+                            .width_percent(100.0)
+                            .height(sheet_h)
+                            .column()
+                            .background(surface_bg)
+                            .corner_radii([
+                                Radius::Px(14.0),
+                                Radius::Px(14.0),
+                                Radius::None,
+                                Radius::None,
+                            ])
+                            .border(1.0, border_col)
+                            .overflow(Overflow::Hidden)
+                            .pointer_events(true);
 
-                    let st_swipe = self.clone();
-                    let mut sheet = View::new()
-                        .key(format!("preview-ov-card-{ov_id}"))
-                        .style(sheet_style)
-                        .on_pan(
-                            PanGesture::new(PanAxis::Vertical),
-                            move |phase| match phase {
+                        let st_swipe = self.clone();
+                        let sheet = View::new()
+                            .key(format!("preview-ov-card-{ov_id}"))
+                            .style(sheet_style)
+                            .on_pan(
+                                PanGesture::new(PanAxis::Vertical),
+                                move |phase| match phase {
+                                    PanPhase::End {
+                                        translation_y,
+                                        velocity_y,
+                                        ..
+                                    } => {
+                                        if translation_y > 60.0 || velocity_y > 400.0 {
+                                            st_swipe.dismiss_overlay_by_id(ov_id);
+                                        }
+                                        EventResult::Release
+                                    }
+                                    PanPhase::Begin { .. } | PanPhase::Update { .. } => {
+                                        EventResult::Consume
+                                    }
+                                    PanPhase::Cancel => EventResult::Release,
+                                },
+                            )
+                            .children(children);
+                        (
+                            Style::new()
+                                .absolute()
+                                .left(0.0)
+                                .top(0.0)
+                                .width_percent(100.0)
+                                .height_percent(100.0)
+                                .z_index(base_z + 2.0)
+                                .pointer_events_none(),
+                            sheet,
+                            ViewTransition::offset(0.0, sheet_h),
+                        )
+                    }
+
+                    ScreenPresentation::Drawer { edge, size } => {
+                        let axis_len = if edge.is_horizontal() {
+                            artboard_w
+                        } else {
+                            artboard_h
+                        };
+                        let clamped = size.clamp(120.0, axis_len);
+                        let (mut style, slide, pan_axis, dismiss_sign) = match edge {
+                            DrawerEdgeKind::Leading => (
+                                Style::new()
+                                    .absolute()
+                                    .left(0.0)
+                                    .top(0.0)
+                                    .width(clamped)
+                                    .height_percent(100.0),
+                                ViewTransition::offset(-clamped, 0.0),
+                                PanAxis::Horizontal,
+                                -1.0_f32,
+                            ),
+                            DrawerEdgeKind::Trailing => (
+                                Style::new()
+                                    .absolute()
+                                    .right(0.0)
+                                    .top(0.0)
+                                    .width(clamped)
+                                    .height_percent(100.0),
+                                ViewTransition::offset(clamped, 0.0),
+                                PanAxis::Horizontal,
+                                1.0_f32,
+                            ),
+                            DrawerEdgeKind::Top => (
+                                Style::new()
+                                    .absolute()
+                                    .left(0.0)
+                                    .top(0.0)
+                                    .width_percent(100.0)
+                                    .height(clamped),
+                                ViewTransition::offset(0.0, -clamped),
+                                PanAxis::Vertical,
+                                -1.0_f32,
+                            ),
+                            DrawerEdgeKind::Bottom => (
+                                Style::new()
+                                    .absolute()
+                                    .left(0.0)
+                                    .bottom(0.0)
+                                    .width_percent(100.0)
+                                    .height(clamped),
+                                ViewTransition::offset(0.0, clamped),
+                                PanAxis::Vertical,
+                                1.0_f32,
+                            ),
+                        };
+                        style = style
+                            .column()
+                            .background(surface_bg)
+                            .border(1.0, border_col)
+                            .overflow(Overflow::Hidden)
+                            .pointer_events(true);
+
+                        let st_swipe = self.clone();
+                        let drawer = View::new()
+                            .key(format!("preview-ov-card-{ov_id}"))
+                            .style(style)
+                            .on_pan(PanGesture::new(pan_axis), move |phase| match phase {
                                 PanPhase::End {
+                                    translation_x,
                                     translation_y,
+                                    velocity_x,
                                     velocity_y,
                                     ..
                                 } => {
-                                    if translation_y > 60.0 || velocity_y > 400.0 {
+                                    let (t, v) = match pan_axis {
+                                        PanAxis::Horizontal => (translation_x, velocity_x),
+                                        PanAxis::Vertical => (translation_y, velocity_y),
+                                    };
+                                    if t * dismiss_sign > 60.0 || v * dismiss_sign > 400.0 {
                                         st_swipe.dismiss_overlay_by_id(ov_id);
                                     }
                                     EventResult::Release
@@ -2134,152 +2240,69 @@ impl PreviewState {
                                     EventResult::Consume
                                 }
                                 PanPhase::Cancel => EventResult::Release,
-                            },
+                            })
+                            .child(body);
+                        (
+                            Style::new()
+                                .absolute()
+                                .left(0.0)
+                                .top(0.0)
+                                .width_percent(100.0)
+                                .height_percent(100.0)
+                                .z_index(base_z + 2.0)
+                                .pointer_events_none(),
+                            drawer,
+                            slide,
                         )
-                        .children(children);
-                    if !reduced_motion {
-                        sheet = sheet
-                            .transition_in(ViewTransition::offset(0.0, sheet_h))
-                            .transition_out(ViewTransition::offset(0.0, sheet_h));
                     }
-                    sheet
-                }
 
-                ScreenPresentation::Drawer { edge, size } => {
-                    let axis_len = if edge.is_horizontal() {
-                        artboard_w
-                    } else {
-                        artboard_h
-                    };
-                    let clamped = size.clamp(120.0, axis_len);
-                    let (mut style, slide, pan_axis, dismiss_sign) = match edge {
-                        DrawerEdgeKind::Leading => (
-                            Style::new()
-                                .absolute()
-                                .left(0.0)
-                                .top(0.0)
-                                .width(clamped)
-                                .height_percent(100.0),
-                            ViewTransition::offset(-clamped, 0.0),
-                            PanAxis::Horizontal,
-                            -1.0_f32,
-                        ),
-                        DrawerEdgeKind::Trailing => (
-                            Style::new()
-                                .absolute()
-                                .right(0.0)
-                                .top(0.0)
-                                .width(clamped)
-                                .height_percent(100.0),
-                            ViewTransition::offset(clamped, 0.0),
-                            PanAxis::Horizontal,
-                            1.0_f32,
-                        ),
-                        DrawerEdgeKind::Top => (
-                            Style::new()
-                                .absolute()
-                                .left(0.0)
-                                .top(0.0)
-                                .width_percent(100.0)
-                                .height(clamped),
-                            ViewTransition::offset(0.0, -clamped),
-                            PanAxis::Vertical,
-                            -1.0_f32,
-                        ),
-                        DrawerEdgeKind::Bottom => (
-                            Style::new()
-                                .absolute()
-                                .left(0.0)
-                                .bottom(0.0)
-                                .width_percent(100.0)
-                                .height(clamped),
-                            ViewTransition::offset(0.0, clamped),
-                            PanAxis::Vertical,
-                            1.0_f32,
-                        ),
-                    };
-                    style = style
-                        .column()
-                        .background(surface_bg)
-                        .border(1.0, border_col)
-                        .overflow(Overflow::Hidden);
-
-                    let st_swipe = self.clone();
-                    let mut drawer = View::new()
-                        .key(format!("preview-ov-card-{ov_id}"))
-                        .style(style)
-                        .on_pan(PanGesture::new(pan_axis), move |phase| match phase {
-                            PanPhase::End {
-                                translation_x,
-                                translation_y,
-                                velocity_x,
-                                velocity_y,
-                                ..
-                            } => {
-                                let (t, v) = match pan_axis {
-                                    PanAxis::Horizontal => (translation_x, velocity_x),
-                                    PanAxis::Vertical => (translation_y, velocity_y),
-                                };
-                                if t * dismiss_sign > 60.0 || v * dismiss_sign > 400.0 {
-                                    st_swipe.dismiss_overlay_by_id(ov_id);
-                                }
-                                EventResult::Release
-                            }
-                            PanPhase::Begin { .. } | PanPhase::Update { .. } => {
-                                EventResult::Consume
-                            }
-                            PanPhase::Cancel => EventResult::Release,
-                        })
-                        .child(body);
-                    if !reduced_motion {
-                        drawer = drawer.transition_in(slide.clone()).transition_out(slide);
-                    }
-                    drawer
-                }
-
-                ScreenPresentation::Fullscreen | ScreenPresentation::Replace => View::new()
-                    .key(format!("preview-ov-card-{ov_id}"))
-                    .style(
+                    ScreenPresentation::Fullscreen | ScreenPresentation::Replace => (
                         Style::new()
                             .absolute()
                             .left(0.0)
                             .top(0.0)
                             .width_percent(100.0)
                             .height_percent(100.0)
-                            .column()
-                            .background(app_theme.colors().background)
-                            .overflow(Overflow::Hidden),
-                    )
-                    .transition_in(ViewTransition::fade())
-                    .transition_out(ViewTransition::fade())
-                    .child(body),
-            };
-
-            let presented_card = presented_card.with_style(|s| s.z_index(2.0));
+                            .z_index(base_z + 2.0),
+                        View::new()
+                            .key(format!("preview-ov-card-{ov_id}"))
+                            .style(
+                                Style::new()
+                                    .absolute()
+                                    .left(0.0)
+                                    .top(0.0)
+                                    .width_percent(100.0)
+                                    .height_percent(100.0)
+                                    .column()
+                                    .background(app_theme.colors().background)
+                                    .overflow(Overflow::Hidden)
+                                    .pointer_events(true),
+                            )
+                            .child(body),
+                        ViewTransition::fade(),
+                    ),
+                };
 
             let layer = View::new()
                 .key(format!("preview-ov-{ov_id}"))
-                .style(
-                    Style::new()
-                        .absolute()
-                        .left(0.0)
-                        .top(0.0)
-                        .width_percent(100.0)
-                        .height_percent(100.0)
-                        .z_index((stack_idx as f32) * 20.0)
-                        .overflow(Overflow::Hidden),
-                )
+                .style(layer_style)
+                .transition_in(card_transition.clone())
+                .transition_out(card_transition)
                 .role(Role::Dialog)
                 .label(&screen.name)
-                .children(vec![scrim, presented_card]);
-            layer_views.push(layer);
+                .child(presented_card);
+            host_children.push(scrim);
+            host_children.push(layer);
         }
 
-        View::new()
+        let mut host = View::new()
             .key("preview-overlay-host")
             .style(host_style)
-            .animate_children(ChildAnimation::new())
-            .children(layer_views)
+            .children(host_children);
+        if !reduced_motion {
+            host = host.animate_children(ChildAnimation::new().layout(false));
+        }
+        host
     }
 
     /// Fires a named event with optional formatted item-identity arguments
@@ -4919,5 +4942,195 @@ mod tests {
         preview.nav.set_root_with_transition(2, NavTransition::None);
         let mobile_settings_tree = lumina::ViewTree::new(preview.build()).expect("mobile settings");
         assert_eq!(checked_buttons(&mobile_settings_tree), vec!["Settings"]);
+    }
+
+    #[test]
+    fn preview_overlay_transitions_drive_scrim_and_card_independently() {
+        const DT: f32 = 1.0 / 60.0;
+        let mut proj = Project::new("OverlayMotion");
+        proj.screens = vec![
+            Screen::new("Home"),
+            Screen::new_overlay("ConfirmModal", ScreenPresentation::modal()),
+            Screen::new_overlay("FilterSheet", ScreenPresentation::sheet()),
+            Screen::new_overlay(
+                "NavDrawer",
+                ScreenPresentation::drawer(DrawerEdgeKind::Leading, 260.0),
+            ),
+        ];
+
+        let preview = PreviewState::new(Signal::new(proj));
+        preview.open_at(Some(0));
+
+        // 1. Modal: scrim fades without scaling; dialog layer scales + fades.
+        preview.fire_action(&EventAction::present_overlay("ConfirmModal"));
+        let mut tree = ViewTree::new(preview.build()).expect("modal tree");
+        tree.compute_layout(900.0, 800.0).expect("modal layout");
+        let mut ctx = lumina::InteractionContext::new();
+        ctx.update_presence_animations(&mut tree, DT);
+
+        let scrim_id = tree.find_view_by_key("preview-ov-scrim-1").expect("scrim");
+        let modal_id = tree.find_view_by_key("preview-ov-1").expect("modal layer");
+        let scrim_nt = tree
+            .get_node_transform(scrim_id)
+            .expect("scrim fades on enter");
+        let modal_nt = tree
+            .get_node_transform(modal_id)
+            .expect("modal scales+fades on enter");
+        assert!(scrim_nt.opacity < 1.0, "scrim should fade in");
+        assert!(
+            (scrim_nt.scale - 1.0).abs() < 1e-4,
+            "scrim must not scale: {}",
+            scrim_nt.scale
+        );
+        assert!(modal_nt.opacity < 1.0, "modal should fade in");
+        assert!(
+            modal_nt.scale < 0.999,
+            "modal layer must apply scale_and_fade(0.95): {}",
+            modal_nt.scale
+        );
+
+        // Backdrop outside the modal card still hits the scrim; the card itself
+        // stays hittable through the pointer_events_none dialog wrapper.
+        let scrim_bounds = tree.get_bounds(scrim_id).expect("scrim bounds");
+        assert_eq!(
+            tree.node_at(scrim_bounds.x + 8.0, scrim_bounds.y + 8.0),
+            Some(scrim_id)
+        );
+
+        // 2. Sheet: slides vertically while its scrim stays stationary and fades.
+        preview.fire_action(&EventAction::dismiss_overlay());
+        preview.fire_action(&EventAction::present_overlay("FilterSheet"));
+        tree.set_root(preview.build()).expect("sheet root");
+        tree.compute_layout(900.0, 800.0).expect("sheet layout");
+        ctx.update_presence_animations(&mut tree, DT);
+
+        let sheet_scrim_id = tree
+            .find_view_by_key("preview-ov-scrim-2")
+            .expect("sheet scrim");
+        let sheet_id = tree.find_view_by_key("preview-ov-2").expect("sheet layer");
+        let sheet_card_id = tree
+            .find_view_by_key("preview-ov-card-2")
+            .expect("sheet card");
+        let sheet_scrim_nt = tree
+            .get_node_transform(sheet_scrim_id)
+            .expect("sheet scrim fades");
+        let sheet_nt = tree.get_node_transform(sheet_id).expect("sheet slides");
+        assert!(
+            sheet_scrim_nt.offset.1.abs() < 1e-3,
+            "sheet scrim must not slide: {:?}",
+            sheet_scrim_nt.offset
+        );
+        assert!(
+            sheet_nt.offset.1 > 10.0,
+            "sheet must slide up from bottom: {:?}",
+            sheet_nt.offset
+        );
+        // Settle the slide-in so the sheet rests at its layout bounds before
+        // hit-testing its center (mid-slide hit-testing follows the rendered offset).
+        while ctx.update_presence_animations(&mut tree, DT) {}
+        let sheet_card_bounds = tree.get_bounds(sheet_card_id).expect("sheet card bounds");
+        let sheet_hit = tree
+            .node_at(
+                sheet_card_bounds.x + sheet_card_bounds.width * 0.5,
+                sheet_card_bounds.y + sheet_card_bounds.height * 0.5,
+            )
+            .expect("sheet card must be hittable");
+        assert!(
+            std::iter::successors(Some(sheet_hit), |&id| tree.find_parent(id))
+                .any(|id| id == sheet_card_id),
+            "hit on sheet surface must land inside preview-ov-card-2"
+        );
+
+        // 3. Leading Drawer: slides in horizontally from the left edge.
+        preview.fire_action(&EventAction::dismiss_overlay());
+        preview.fire_action(&EventAction::present_overlay("NavDrawer"));
+        tree.set_root(preview.build()).expect("drawer root");
+        tree.compute_layout(900.0, 800.0).expect("drawer layout");
+        ctx.update_presence_animations(&mut tree, DT);
+
+        let drawer_id = tree.find_view_by_key("preview-ov-3").expect("drawer layer");
+        let drawer_nt = tree.get_node_transform(drawer_id).expect("drawer slides");
+        assert!(
+            drawer_nt.offset.0 < -10.0,
+            "leading drawer must slide in from the left: {:?}",
+            drawer_nt.offset
+        );
+
+        // 4. Simulated reduced motion disables overlay presence animations.
+        preview.fire_action(&EventAction::dismiss_overlay());
+        let mut sim = preview.simulation.get_untracked();
+        sim.reduced_motion = true;
+        preview.set_simulation(sim);
+        preview.fire_action(&EventAction::present_overlay("ConfirmModal"));
+
+        let mut rm_tree = ViewTree::new(preview.build()).expect("reduced-motion tree");
+        rm_tree.compute_layout(900.0, 800.0).expect("rm layout");
+        let mut rm_ctx = lumina::InteractionContext::new();
+        rm_ctx.update_presence_animations(&mut rm_tree, DT);
+        let rm_scrim_id = rm_tree
+            .find_view_by_key("preview-ov-scrim-4")
+            .expect("rm scrim");
+        let rm_modal_id = rm_tree
+            .find_view_by_key("preview-ov-4")
+            .expect("rm modal layer");
+        assert!(
+            rm_tree.get_node_transform(rm_scrim_id).is_none(),
+            "reduced-motion preview scrim must snap without animating"
+        );
+        assert!(
+            rm_tree.get_node_transform(rm_modal_id).is_none(),
+            "reduced-motion preview modal must snap without animating"
+        );
+    }
+
+    #[test]
+    fn preview_new_task_modal_fades_out_on_cancel() {
+        use lumina_ui::component::{self, process_partial_updates, sync_components};
+        const DT: f32 = 1.0 / 60.0;
+
+        let proj = crate::workspace::sample_project();
+        let preview = PreviewState::new(Signal::new(proj));
+        preview.open_at(Some(0));
+
+        let preview_for_comp = preview.clone();
+        let root =
+            component::component("live_preview_modal_exit", move || preview_for_comp.build());
+        let mut tree = ViewTree::new(root).expect("preview tree");
+        tree.compute_layout(1280.0, 900.0).expect("initial layout");
+        sync_components(&tree);
+
+        let mut ctx = lumina::InteractionContext::new();
+        // Open TaskFlow's New Task modal via the component patch path.
+        preview.fire_action(&EventAction::present_overlay("New Task"));
+        assert!(
+            process_partial_updates(&mut tree, |k, e| panic!("open patch {k} failed: {e}")) >= 1
+        );
+        tree.compute_layout(1280.0, 900.0).expect("open layout");
+        while ctx.update_presence_animations(&mut tree, DT) {}
+        // Render one frame so scene_cache holds the modal's and scrim's fragments.
+        let _ = tree.generate_clipped_scene(&ctx, 1.0);
+
+        // Cancel dismisses the overlay via patch_subtree; exit ghosts must keep
+        // animating for multiple frames before idling.
+        preview.fire_action(&EventAction::dismiss_overlay());
+        assert!(
+            process_partial_updates(&mut tree, |k, e| panic!("cancel patch {k} failed: {e}")) >= 1
+        );
+        tree.compute_layout(1280.0, 900.0).expect("cancel layout");
+
+        assert!(
+            tree.has_active_presence(&ctx),
+            "cancelling New Task modal must start an exit animation instead of snapping"
+        );
+        let mut exit_frames = 0;
+        while ctx.update_presence_animations(&mut tree, DT) {
+            exit_frames += 1;
+            assert!(exit_frames < 600, "modal exit did not settle in 10s");
+        }
+        assert!(
+            exit_frames >= 2,
+            "modal exit should animate over multiple frames, got {exit_frames}"
+        );
+        assert!(!tree.has_active_presence(&ctx));
     }
 }
