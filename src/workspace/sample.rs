@@ -1,6 +1,6 @@
 //! Built-in Taskflow sample project shown on first launch and via File -> Open Sample.
 
-use lumina::{BackdropConfig, Color, Material};
+use lumina::{Color, Material, Shadow};
 
 use crate::description::{
     AlignItems, AppTheme, AppearanceMode, BadgeVariant, ButtonVariant, ConfirmationGuard,
@@ -33,15 +33,32 @@ pub fn sample_project() -> Project {
     project.app_theme = AppTheme::Frosted;
     project.dark_app_theme = Some(AppTheme::Obsidian);
 
-    // Reusable scheme-neutral frosted surface referenced by Taskflow panels.
-    let surface_glass = Material::new()
-        .backdrop_blur(BackdropConfig::default().blur_radius(18.0).vibrancy(1.15))
-        .border(1.0, Color::srgba(0.50, 0.56, 0.68, 0.22));
+    // Reusable scheme-neutral card surface referenced by Taskflow list panels.
+    // Opaque (no backdrop blur or fill gradient) so Panel::material preserves
+    // the active light/dark theme surface without spending backdrop passes.
+    let surface_card = Material::new()
+        .border(1.0, Color::srgba(0.50, 0.56, 0.68, 0.20))
+        .box_shadow(vec![
+            Shadow {
+                offset: [0.0, 1.0],
+                blur: 3.0,
+                spread: 0.0,
+                color: Color::BLACK.with_alpha(0.10),
+                inset: false,
+            },
+            Shadow {
+                offset: [0.0, 8.0],
+                blur: 20.0,
+                spread: 0.0,
+                color: Color::BLACK.with_alpha(0.12),
+                inset: false,
+            },
+        ]);
     project.materials.insert(
-        "Surface Glass".into(),
+        "Surface Card".into(),
         MaterialDef {
-            config: surface_glass.to_config(),
-            base_preset: Some(MaterialPreset::GlassClear),
+            config: surface_card.to_config(),
+            base_preset: Some(MaterialPreset::ElevatedCard),
         },
     );
 
@@ -468,7 +485,7 @@ fn dashboard_screen() -> WidgetNode {
                                             width: Some(Dimension::Percent(100.0)),
                                             padding: Some(Edges::Uniform(14.0)),
                                             material: Some(MaterialRef::Named(
-                                                "Surface Glass".into(),
+                                                "Surface Card".into(),
                                             )),
                                             ..Default::default()
                                         })
@@ -558,7 +575,7 @@ fn tasks_empty_state() -> WidgetNode {
             flex_grow: Some(1.0),
             min_height: Some(Dimension::Px(0.0)),
             padding: Some(Edges::Uniform(24.0)),
-            material: Some(MaterialRef::Named("Surface Glass".into())),
+            material: Some(MaterialRef::Named("Surface Card".into())),
             ..Default::default()
         })
         .with_child(
@@ -808,7 +825,7 @@ fn tasks_screen() -> WidgetNode {
                     flex_grow: Some(1.0),
                     min_height: Some(Dimension::Px(0.0)),
                     padding: Some(Edges::Uniform(14.0)),
-                    material: Some(MaterialRef::Named("Surface Glass".into())),
+                    material: Some(MaterialRef::Named("Surface Card".into())),
                     ..Default::default()
                 })
                 .with_state("Empty", tasks_empty_state())
@@ -1726,7 +1743,6 @@ fn app_shell_screen() -> WidgetNode {
             flex_shrink: Some(0.0),
             padding: Some(Edges::Uniform(12.0)),
             corner_radius: Some(0.0),
-            material: Some(MaterialRef::Named("Surface Glass".into())),
             ..Default::default()
         })
         .with_responsive(ResponsiveSizeClass::Compact, compact_hidden())
@@ -1845,7 +1861,6 @@ fn app_shell_screen() -> WidgetNode {
                 left: 12.0,
             }),
             corner_radius: Some(0.0),
-            material: Some(MaterialRef::Named("Surface Glass".into())),
             ..Default::default()
         })
         .with_responsive(ResponsiveSizeClass::Compact, compact_visible())

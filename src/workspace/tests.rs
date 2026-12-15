@@ -560,7 +560,42 @@ fn sample_project_exports_cleanly_with_navigation_and_handlers() {
     assert_eq!(project.appearance_mode, AppearanceMode::Adaptive);
     assert_eq!(project.app_theme, AppTheme::Frosted);
     assert_eq!(project.dark_app_theme, Some(AppTheme::Obsidian));
-    assert!(project.materials.contains_key("Surface Glass"));
+    assert!(project.materials.contains_key("Surface Card"));
+    assert!(
+        project
+            .materials
+            .values()
+            .all(|m| m.config.backdrop.is_none()),
+        "Taskflow's plain-background sample should not define backdrop-blur materials"
+    );
+    fn assert_no_backdrop_blur(node: &WidgetNode, project: &Project) {
+        assert!(
+            !matches!(node.widget, Widget::Panel { glass: Some(_) }),
+            "Taskflow node {:?} should not enable Panel glass blur",
+            node.name
+        );
+        if let Some(mat_ref) = &node.style.material {
+            for scheme in [lumina::ColorScheme::Light, lumina::ColorScheme::Dark] {
+                let cfg = mat_ref
+                    .resolve_config(&project.materials, scheme)
+                    .expect("Taskflow material reference must resolve");
+                assert!(
+                    cfg.backdrop.is_none(),
+                    "Taskflow node {:?} should not use a backdrop-blur material",
+                    node.name
+                );
+            }
+        }
+        for child in &node.children {
+            assert_no_backdrop_blur(child, project);
+        }
+        for variant in node.states.values() {
+            assert_no_backdrop_blur(variant, project);
+        }
+    }
+    for screen in &project.screens {
+        assert_no_backdrop_blur(&screen.root, &project);
+    }
     assert!(project.toast_reactions.contains_key("create_task"));
     assert!(project.toast_reactions.contains_key("save_settings"));
     assert!(
