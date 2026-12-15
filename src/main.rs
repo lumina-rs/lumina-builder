@@ -26,6 +26,8 @@ mod inspector;
 mod keybindings;
 mod keyboard_directory;
 mod lint_panel;
+#[cfg(not(target_arch = "wasm32"))]
+mod live_connect;
 mod materials;
 mod materials_view;
 mod palette;
@@ -1236,6 +1238,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // per-edit rebuilds are handled by individual panel components.
                 let _ = ws.file_revision.get();
                 cx.set_title(&ws.window_title());
+
+                #[cfg(not(target_arch = "wasm32"))]
+                ws.live_connect
+                    .install_main_thread_sender(cx.main_thread_sender());
 
                 ws.build()
             }

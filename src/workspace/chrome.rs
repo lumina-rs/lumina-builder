@@ -401,26 +401,31 @@ impl Workspace {
                 let ws_distribute = self.clone();
                 let ws_preview = self.clone();
                 let active_mode = self.mode.get();
-                let not_screens = active_mode != WorkspaceMode::Screens;
-                vec![
+                #[cfg(not(target_arch = "wasm32"))]
+                let live_active = self.live_connect.view_active.get();
+                #[cfg(target_arch = "wasm32")]
+                let live_active = false;
+                let not_screens = live_active || active_mode != WorkspaceMode::Screens;
+                #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+                let mut view_items = vec![
                     menu_item("Screens Workspace")
-                        .disabled(active_mode == WorkspaceMode::Screens)
+                        .disabled(!live_active && active_mode == WorkspaceMode::Screens)
                         .action(move || ws_screens.switch_mode(WorkspaceMode::Screens))
                         .into(),
                     menu_item("Flow Workspace")
-                        .disabled(active_mode == WorkspaceMode::Flow)
+                        .disabled(!live_active && active_mode == WorkspaceMode::Flow)
                         .action(move || ws_flow.switch_mode(WorkspaceMode::Flow))
                         .into(),
                     menu_item("Theme Workspace")
-                        .disabled(active_mode == WorkspaceMode::Theme)
+                        .disabled(!live_active && active_mode == WorkspaceMode::Theme)
                         .action(move || ws_theme.switch_mode(WorkspaceMode::Theme))
                         .into(),
                     menu_item("Materials Workspace")
-                        .disabled(active_mode == WorkspaceMode::Materials)
+                        .disabled(!live_active && active_mode == WorkspaceMode::Materials)
                         .action(move || ws_materials.switch_mode(WorkspaceMode::Materials))
                         .into(),
                     menu_item("Distribute Workspace")
-                        .disabled(active_mode == WorkspaceMode::Distribute)
+                        .disabled(!live_active && active_mode == WorkspaceMode::Distribute)
                         .action(move || ws_distribute.switch_mode(WorkspaceMode::Distribute))
                         .into(),
                     menu_separator(),
@@ -568,7 +573,19 @@ impl Workspace {
                             move || c.fit_active_artboard_to_content()
                         })
                         .into(),
-                ]
+                ];
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let lc = self.live_connect.clone();
+                    let lc_label = if lc.is_connected() {
+                        "Live Connect (Connected)\u{2026}"
+                    } else {
+                        "Live Connect\u{2026}"
+                    };
+                    view_items.push(menu_separator());
+                    view_items.push(menu_item(lc_label).action(move || lc.open_dialog()).into());
+                }
+                view_items
             }),
             menu_bar_item("Help", {
                 let kbd = self.keyboard_directory.clone();
@@ -940,8 +957,12 @@ impl Workspace {
         );
 
         let active_ws_mode = self.mode.get();
+        #[cfg(not(target_arch = "wasm32"))]
+        let live_active = self.live_connect.view_active.get();
+        #[cfg(target_arch = "wasm32")]
+        let live_active = false;
         let mode_pill = |lbl: &str, tip: &str, target: WorkspaceMode| -> View {
-            let is_on = active_ws_mode == target;
+            let is_on = !live_active && active_ws_mode == target;
             let bg = if is_on {
                 active_bg
             } else {
@@ -1071,15 +1092,30 @@ impl Workspace {
                 .build(),
         );
 
+        #[cfg(not(target_arch = "wasm32"))]
+        let live_btn =
+            self.build_live_connect_toolbar_button(btn_size, btn_radius, active_bg, &*theme);
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if live_active {
+            return toolbar(vec![mode_switcher, ToolbarItem::Spacer, live_btn]).build();
+        }
+
         if active_ws_mode != WorkspaceMode::Screens {
-            return toolbar(vec![
+            #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+            let mut items = vec![
                 mode_switcher,
                 ToolbarItem::Spacer,
                 guide_btn,
                 ToolbarItem::Separator,
                 preview_btn,
-            ])
-            .build();
+            ];
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                items.push(ToolbarItem::Separator);
+                items.push(live_btn);
+            }
+            return toolbar(items).build();
         }
 
         // ── Zoom controls ───────────────────────────────────────────────
@@ -1294,8 +1330,134 @@ impl Workspace {
         items.push(guide_btn);
         items.push(ToolbarItem::Separator);
         items.push(preview_btn);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            items.push(ToolbarItem::Separator);
+            items.push(live_btn);
+        }
 
         toolbar(items).build()
+    }
+
+    /// Builds the toolbar Live Connect trigger / connected status pill.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn build_live_connect_toolbar_button(
+        &self,
+        btn_size: f32,
+        btn_radius: f32,
+        active_bg: lumina::Color,
+        theme: &dyn lumina_ui::theme::Theme,
+    ) -> ToolbarItem {
+        use crate::live_connect::ConnectionStatus;
+
+        let tc = theme.colors();
+        let focus = theme.focus_ring();
+        let caption = theme.text_style(TextTier::Caption);
+        let status = self.live_connect.status.get();
+        let live_active = self.live_connect.view_active.get();
+
+        match status {
+            ConnectionStatus::Connected { .. } => {
+                let pill_text = format!("Live \u{00B7} {}", status.pill_label());
+                let bg = if live_active {
+                    active_bg
+                } else {
+                    tc.success.with_alpha(0.14)
+                };
+                let hover_bg = if live_active {
+                    active_bg
+                } else {
+                    tc.success.with_alpha(0.22)
+                };
+                let dot = View::new().style(
+                    Style::new()
+                        .width(7.0)
+                        .height(7.0)
+                        .corner_radius(Radius::Full)
+                        .background(tc.success)
+                        .flex_shrink(0.0),
+                );
+                let text = label(&pill_text)
+                    .typography(caption)
+                    .color(if live_active { tc.text } else { tc.success })
+                    .weight(lumina::FontWeight::SemiBold)
+                    .build();
+                let lc = self.live_connect.clone();
+                let pill = View::new()
+                    .key("tb-live-connect-pill")
+                    .style(
+                        Style::new()
+                            .height(btn_size)
+                            .padding_edges(Space::Px(0.0), Space::Sm, Space::Px(0.0), Space::Sm)
+                            .row()
+                            .align(AlignItems::Center)
+                            .gap(Space::Xs)
+                            .corner_radius(Radius::Px(btn_radius))
+                            .background(bg)
+                            .cursor(CursorStyle::Pointer),
+                    )
+                    .hover_style(StyleOverride::new().background(hover_bg))
+                    .focused_style(
+                        StyleOverride::new()
+                            .outline(focus.width, tc.focus_ring)
+                            .outline_offset(focus.offset),
+                    )
+                    .children(vec![dot, text])
+                    .role(Role::Button)
+                    .label(if live_active {
+                        "Live Connect settings"
+                    } else {
+                        "Open Live Connect view"
+                    })
+                    .on_click(move || {
+                        if live_active {
+                            lc.open_dialog();
+                        } else {
+                            lc.view_active.set(true);
+                        }
+                    });
+                let tip = if live_active {
+                    "Connected — click to reconnect or disconnect"
+                } else {
+                    "Return to Live Connect inspector"
+                };
+                ToolbarItem::custom(
+                    Tooltip::new(tip)
+                        .key("tb-live-connect-tip")
+                        .trigger(pill)
+                        .placement(OverlayAlignment::Bottom)
+                        .build(),
+                )
+            }
+            ConnectionStatus::Connecting { .. } => {
+                let lc = self.live_connect.clone();
+                ToolbarItem::custom(
+                    widgets::button("Connecting\u{2026}")
+                        .variant(widgets::ButtonVariant::Secondary)
+                        .size(widgets::ControlSize::Small)
+                        .build()
+                        .key("tb-live-connect-btn")
+                        .on_click(move || lc.open_dialog()),
+                )
+            }
+            ConnectionStatus::Disconnected | ConnectionStatus::Error { .. } => {
+                let lc = self.live_connect.clone();
+                ToolbarItem::custom(
+                    Tooltip::new("Inspect a running Lumina app over WebSocket")
+                        .key("tb-live-connect-tip")
+                        .trigger(
+                            widgets::button("Connect")
+                                .variant(widgets::ButtonVariant::Secondary)
+                                .size(widgets::ControlSize::Small)
+                                .build()
+                                .key("tb-live-connect-btn")
+                                .on_click(move || lc.open_dialog()),
+                        )
+                        .placement(OverlayAlignment::Bottom)
+                        .build(),
+                )
+            }
+        }
     }
 
     /// Builds the toolbar Accessibility & Color Vision simulation popover button.
@@ -1523,6 +1685,11 @@ impl Workspace {
         let tc = theme.colors();
         let small = theme.text_style(TextTier::Caption);
 
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.live_connect.view_active.get() {
+            return self.build_live_connect_status_bar(tc, small);
+        }
+
         let zoom_pct = (self.canvas.zoom.get() * 100.0) as u32;
         let sel_count = self.canvas.selection.get().len();
         let proj = self.project.get();
@@ -1673,6 +1840,30 @@ impl Workspace {
                     );
                 }
                 _ => {}
+            }
+
+            let lc_status = self.live_connect.status.get();
+            if matches!(
+                lc_status,
+                crate::live_connect::ConnectionStatus::Connected { .. }
+            ) {
+                let lc = self.live_connect.clone();
+                let live_pill = label(format!("\u{25CF} Live \u{00B7} {}", lc_status.pill_label()))
+                    .typography(small)
+                    .color(tc.success)
+                    .weight(lumina::FontWeight::SemiBold)
+                    .build()
+                    .with_style(|s| {
+                        s.padding_vh(Space::Px(1.0), Space::Px(6.0))
+                            .background(tc.success.with_alpha(0.14))
+                            .corner_radius(Radius::Px(4.0))
+                            .cursor(CursorStyle::Pointer)
+                    })
+                    .hover_style(StyleOverride::new().background(tc.success.with_alpha(0.22)))
+                    .role(Role::Button)
+                    .label("Return to Live Connect")
+                    .on_click(move || lc.view_active.set(true));
+                center_items.push(live_pill);
             }
         }
 
@@ -1942,6 +2133,78 @@ impl Workspace {
             );
         }
         left_items.push(label(&sel_text).typography(small).build());
+
+        status_bar()
+            .left(left_items)
+            .center(center_items)
+            .right(right_items)
+            .build()
+    }
+
+    /// Status bar rendered while the 3-pane Live Connect inspector is active.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn build_live_connect_status_bar(
+        &self,
+        tc: &lumina_ui::theme::ThemeColors,
+        small: lumina_ui::theme::TextMetrics,
+    ) -> View {
+        let status = self.live_connect.status.get();
+        let snapshot = self.live_connect.snapshot.get();
+        let selected_id = self.live_connect.selected_id.get();
+
+        let addr = status.short_address().unwrap_or("Disconnected").to_string();
+
+        let left_items = vec![
+            label(format!("\u{25CF} Live: {addr}"))
+                .typography(small)
+                .color(tc.success)
+                .weight(lumina::FontWeight::SemiBold)
+                .build(),
+        ];
+
+        let center_text = match snapshot.as_ref() {
+            Some(root) => format!(
+                "{} widgets \u{00B7} {:.0}\u{00D7}{:.0}",
+                crate::live_connect::count_nodes(root),
+                root.bounds[2],
+                root.bounds[3]
+            ),
+            None => "Waiting for snapshot\u{2026}".to_string(),
+        };
+        let center_items = vec![
+            label(center_text)
+                .typography(small)
+                .color(tc.text_secondary)
+                .build(),
+        ];
+
+        let mut right_items = Vec::new();
+        if let Some(id) = selected_id {
+            right_items.push(
+                label(format!("Selected #{id}"))
+                    .typography(small)
+                    .color(tc.text_secondary)
+                    .build(),
+            );
+        }
+        let lc_disconnect = self.live_connect.clone();
+        right_items.push(
+            label("Disconnect")
+                .typography(small)
+                .color(tc.error)
+                .weight(lumina::FontWeight::SemiBold)
+                .build()
+                .with_style(|s| {
+                    s.padding_vh(Space::Px(1.0), Space::Px(6.0))
+                        .background(tc.error.with_alpha(0.12))
+                        .corner_radius(Radius::Px(4.0))
+                        .cursor(CursorStyle::Pointer)
+                })
+                .hover_style(StyleOverride::new().background(tc.error.with_alpha(0.20)))
+                .role(Role::Button)
+                .label("Disconnect Live Connect")
+                .on_click(move || lc_disconnect.disconnect()),
+        );
 
         status_bar()
             .left(left_items)
