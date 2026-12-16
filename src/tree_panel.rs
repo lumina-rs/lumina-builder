@@ -1434,4 +1434,95 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn clicking_open_parent_layer_selects_without_closing_it() {
+        use lumina::{InteractionContext, PointerEvent, PointerEventKind, ViewTree};
+
+        struct FlatMeasurer;
+        impl lumina::TextMeasurer for FlatMeasurer {
+            fn measure_text(
+                &mut self,
+                text: &str,
+                font_size: f32,
+                line_height: f32,
+                _: Option<f32>,
+                _: Option<u16>,
+                _: Option<&str>,
+            ) -> (f32, f32) {
+                (text.chars().count() as f32 * font_size * 0.6, line_height)
+            }
+        }
+
+        let state = test_panel();
+        let mut child = WidgetNode::new(Widget::Label {
+            text: "Title".into(),
+        });
+        child.name = Some("Title".into());
+        let child_id = child.id.0.clone();
+
+        let mut card = WidgetNode::new(Widget::HStack { gap: Some(8.0) }).with_child(child);
+        card.name = Some("Card".into());
+        let card_id = card.id.0.clone();
+        let card_hash = hash_id(&card_id);
+
+        let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(card);
+        let root_hash = hash_id(&root.id.0);
+
+        state.canvas.project.update(|p| p.screens[0].root = root);
+        state
+            .expanded
+            .set([root_hash, card_hash].into_iter().collect());
+        state.canvas.selection.set(HashSet::from([child_id]));
+
+        let view = View::new()
+            .style(Style::new().width(280.0).height(400.0))
+            .child(state.build());
+        let mut tree = ViewTree::new(view).expect("tree panel");
+        tree.compute_layout_with_text(280.0, 400.0, &mut FlatMeasurer)
+            .expect("layout");
+
+        let mut card_row = None;
+        let mut card_toggle = None;
+        tree.for_each_view(|v| {
+            let a11y = v.a11y();
+            if a11y.role == Role::TreeItem && a11y.label.as_deref() == Some("Card") {
+                card_row = Some(v.id());
+            } else if a11y.role == Role::Button && a11y.label.as_deref() == Some("Collapse Card") {
+                card_toggle = Some(v.id());
+            }
+        });
+
+        let click = |tree: &mut ViewTree, id: lumina::ViewId| {
+            let b = tree.get_bounds(id).expect("view bounds");
+            let (x, y) = (b.x + b.width / 2.0, b.y + b.height / 2.0);
+            let mut ctx = InteractionContext::new();
+            tree.handle_pointer_event(&mut ctx, PointerEvent::new(x, y), PointerEventKind::Down);
+            tree.handle_pointer_event(&mut ctx, PointerEvent::new(x, y), PointerEventKind::Up);
+        };
+
+        // Clicking the open parent row selects it and keeps it open.
+        click(&mut tree, card_row.expect("Card row"));
+        assert_eq!(
+            state.canvas.selection.get_untracked(),
+            HashSet::from([card_id.clone()]),
+            "clicking the parent row must select it"
+        );
+        assert!(
+            state.expanded.get_untracked().contains(&card_hash),
+            "selecting an open parent layer must not close it"
+        );
+
+        // Clicking its disclosure chevron closes it while preserving selection.
+        click(&mut tree, card_toggle.expect("Collapse Card chevron"));
+        assert!(
+            !state.expanded.get_untracked().contains(&card_hash),
+            "clicking the disclosure chevron must close the parent layer"
+        );
+        assert_eq!(
+            state.canvas.selection.get_untracked(),
+            HashSet::from([card_id]),
+            "clicking the disclosure chevron must keep the current selection"
+        );
+    }
 }
