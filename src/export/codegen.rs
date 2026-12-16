@@ -54,6 +54,9 @@ pub(super) struct RenderedFiles {
     pub(super) dark_theme_file: Option<(String, String)>,
     /// Deduplicated embedded asset files (`("assets/...", bytes)`).
     pub(super) assets: Vec<(String, Vec<u8>)>,
+    /// Sorted `lumina-ui` features required by the emitted crate (used both to
+    /// generate `Cargo.toml` and to patch preserved manifests on re-export).
+    pub(super) required_ui_features: Vec<&'static str>,
     pub(super) has_ui_state: bool,
     pub(super) node_state_fields: std::collections::HashMap<String, String>,
 }
@@ -98,11 +101,13 @@ pub(super) fn render(
         .iter()
         .map(|a| (a.rel_path.clone(), a.bytes.clone()))
         .collect();
+    let required_ui_features =
+        required_ui_features(&resolved, &ui_rs_src, &assets, theme_file.is_some());
     let node_state_fields = resolved.node_state_fields;
     let has_slots = !idents.slots().is_empty();
     let slots_rs_src = has_slots.then(|| slots_rs(idents));
     Ok(RenderedFiles {
-        cargo_toml: cargo_toml(project, &crate_name),
+        cargo_toml: cargo_toml(project, &crate_name, &required_ui_features),
         index_html: index_html(project, &crate_name),
         gitignore: gitignore(),
         crate_name,
@@ -118,6 +123,7 @@ pub(super) fn render(
         theme_file,
         dark_theme_file,
         assets,
+        required_ui_features,
         has_ui_state,
         node_state_fields,
     })
@@ -2398,11 +2404,76 @@ fn sanitize_semver(raw: &str) -> &str {
     s
 }
 
+/// Computes the minimal sorted `lumina-ui` feature set required by the
+/// exported crate. Engine features (`a11y`, `clipboard`, `default-fonts`,
+/// `svg`, `raster-images`, `raster-images-extra`, `serde`) flow through
+/// `lumina-ui` via Cargo feature unification so `lumina` only needs
+/// `default-features = false`.
+fn required_ui_features(
+    resolved: &ResolvedProject,
+    ui_rs_src: &str,
+    assets: &[(String, Vec<u8>)],
+    has_custom_theme: bool,
+) -> Vec<&'static str> {
+    let mut features = vec!["a11y", "app-runner", "clipboard", "default-fonts"];
+
+    let has_toast = resolved.toast_host_field.is_some();
+    let uses_overlay_widgets = [
+        "select(",
+        "select_",
+        "menu_bar(",
+        "menu_button(",
+        "toolbar(",
+        "sidebar_layout(",
+        "color_swatch(",
+        "tooltip(",
+        ".modal(",
+        ".drawer(",
+        ".popover(",
+        ".dropdown(",
+        ".present_with(",
+    ]
+    .iter()
+    .any(|needle| ui_rs_src.contains(needle));
+
+    if !resolved.overlays.is_empty() || has_toast || uses_overlay_widgets {
+        features.push("overlays");
+    }
+    if has_toast {
+        features.push("toast");
+    }
+    if ui_rs_src.contains("IconSource::Svg") || ui_rs_src.contains(".svg_image(") {
+        features.push("svg");
+    }
+    if ui_rs_src.contains("image_bytes(") || ui_rs_src.contains(".raster_image(") {
+        let needs_extra = assets.iter().any(|(rel, _)| {
+            let ext = rel
+                .rsplit_once('.')
+                .map(|(_, e)| e.to_ascii_lowercase())
+                .unwrap_or_default();
+            !matches!(ext.as_str(), "" | "svg" | "png" | "jpg" | "jpeg" | "webp")
+        });
+        features.push(if needs_extra {
+            "raster-images-extra"
+        } else {
+            "raster-images"
+        });
+    }
+    if has_custom_theme {
+        features.push("serde");
+    }
+
+    features.sort_unstable();
+    features.dedup();
+    features
+}
+
 /// Emits `Cargo.toml` for the exported standalone crate (scaffolded once, then
 /// user-owned). Declares both `lumina` (`lumina-engine`) and `lumina-ui` as
 /// direct dependencies because `ui.rs` imports core types not re-exported by
-/// `lumina_ui::prelude`.
-fn cargo_toml(project: &Project, crate_name: &str) -> String {
+/// `lumina_ui::prelude`, with `default-features = false` and only the exact
+/// `lumina-ui` capabilities this project uses.
+fn cargo_toml(project: &Project, crate_name: &str, ui_features: &[&str]) -> String {
     let version = sanitize_semver(&project.metadata.app_version);
     let mut out = String::new();
     out.push_str("[package]\n");
@@ -2439,12 +2510,18 @@ fn cargo_toml(project: &Project, crate_name: &str) -> String {
     out.push_str("# to sit beside the `lumina` and `lumina-ui` checkouts. Adjust these paths if\n");
     out.push_str("# you exported elsewhere, or switch to version strings once published.\n");
     out.push_str("[dependencies]\n");
-    out.push_str("lumina = { package = \"lumina-engine\", path = \"../lumina\" }\n");
-    if project.app_theme == AppTheme::Custom && project.custom_theme.is_some() {
-        out.push_str("lumina-ui = { path = \"../lumina-ui\", features = [\"serde\"] }\n");
-    } else {
-        out.push_str("lumina-ui = { path = \"../lumina-ui\" }\n");
-    }
+    out.push_str(
+        "lumina = { package = \"lumina-engine\", path = \"../lumina\", default-features = false }\n",
+    );
+    let feat_list = ui_features
+        .iter()
+        .map(|f| format!("\"{f}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let _ = writeln!(
+        out,
+        "lumina-ui = {{ path = \"../lumina-ui\", default-features = false, features = [{feat_list}] }}"
+    );
 
     out.push('\n');
     out.push_str(
@@ -2452,7 +2529,7 @@ fn cargo_toml(project: &Project, crate_name: &str) -> String {
     );
     out.push_str("# own flags for lean native and WebAssembly release bundles.\n");
     out.push_str("[profile.release]\n");
-    out.push_str("opt-level = \"s\"\n");
+    out.push_str("opt-level = \"z\"\n");
     out.push_str("lto = \"fat\"\n");
     out.push_str("codegen-units = 1\n");
     out.push_str("panic = \"abort\"\n");
@@ -2869,14 +2946,23 @@ mod tests {
         project.metadata.description = "Tracks \"all\" orders".to_string();
         project.metadata.authors = vec!["Ada <ada@example.com>".to_string()];
 
-        let toml = cargo_toml(&project, "order-history");
+        let toml = cargo_toml(
+            &project,
+            "order-history",
+            &["a11y", "app-runner", "clipboard", "default-fonts"],
+        );
         assert!(toml.contains("name = \"order-history\""));
         assert!(toml.contains("version = \"1.4.2\""));
         assert!(toml.contains("description = \"Tracks \\\"all\\\" orders\""));
         assert!(toml.contains("authors = [\"Ada <ada@example.com>\"]"));
         assert!(toml.contains("[workspace]"));
-        assert!(toml.contains("lumina = { package = \"lumina-engine\", path = \"../lumina\" }"));
-        assert!(toml.contains("lumina-ui = { path = \"../lumina-ui\" }"));
+        assert!(toml.contains(
+            "lumina = { package = \"lumina-engine\", path = \"../lumina\", default-features = false }"
+        ));
+        assert!(toml.contains(
+            "lumina-ui = { path = \"../lumina-ui\", default-features = false, features = [\"a11y\", \"app-runner\", \"clipboard\", \"default-fonts\"] }"
+        ));
+        assert!(toml.contains("opt-level = \"z\""));
     }
 
     #[test]

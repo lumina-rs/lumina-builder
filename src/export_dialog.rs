@@ -31,7 +31,7 @@ use lumina_ui::{Radius, ScrollState};
 use crate::description::Project;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::export::{
-    ExportChange, ExportWriteReport, crate_slug, diff, ensure_custom_theme_serde_feature,
+    ExportChange, ExportWriteReport, crate_slug, diff, ensure_required_lumina_ui_features,
     needs_overwrite_confirmation, read_manifest, write_to_dir,
 };
 use crate::export::{GeneratedProject, generate_with_assets};
@@ -58,7 +58,7 @@ pub struct ExportDialogState {
     /// Whether the last export enabled `lumina-ui`'s `serde` feature in a
     /// preserved `Cargo.toml` for a custom theme.
     #[cfg(not(target_arch = "wasm32"))]
-    last_cargo_serde_added: Signal<bool>,
+    last_cargo_features_added: Signal<Vec<&'static str>>,
     /// Last filesystem I/O error, if writing failed.
     #[cfg(not(target_arch = "wasm32"))]
     last_io_error: Signal<Option<String>>,
@@ -84,7 +84,7 @@ impl ExportDialogState {
             #[cfg(not(target_arch = "wasm32"))]
             last_report: Signal::new(None),
             #[cfg(not(target_arch = "wasm32"))]
-            last_cargo_serde_added: Signal::new(false),
+            last_cargo_features_added: Signal::new(Vec::new()),
             #[cfg(not(target_arch = "wasm32"))]
             last_io_error: Signal::new(None),
             #[cfg(not(target_arch = "wasm32"))]
@@ -107,7 +107,7 @@ impl ExportDialogState {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.last_report.set(None);
-            self.last_cargo_serde_added.set(false);
+            self.last_cargo_features_added.set(Vec::new());
             self.last_io_error.set(None);
             self.last_saved_project_file.set(None);
             self.last_lint_summary.set(None);
@@ -124,7 +124,7 @@ impl ExportDialogState {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.last_report.set(None);
-            self.last_cargo_serde_added.set(false);
+            self.last_cargo_features_added.set(Vec::new());
             self.last_io_error.set(None);
             self.save_project_in_crate.set(true);
             self.last_saved_project_file.set(None);
@@ -499,7 +499,7 @@ fn build_dialog(
                     body_items.push(build_report_banner(
                         &report,
                         &generated.crate_name,
-                        state.last_cargo_serde_added.get(),
+                        &state.last_cargo_features_added.get(),
                         state.last_saved_project_file.get().as_deref(),
                         state.last_lint_summary.get().as_ref(),
                         tc,
@@ -572,7 +572,7 @@ fn build_dialog(
                 [
                     state.output_dir => output_dir,
                     state.last_report => last_report,
-                    state.last_cargo_serde_added => last_cargo_serde_added,
+                    state.last_cargo_features_added => last_cargo_features_added,
                     state.last_io_error => last_io_error,
                     state.last_saved_project_file => last_saved_project_file,
                     state.save_project_in_crate => save_project_in_crate,
@@ -611,19 +611,19 @@ fn build_dialog(
                     }
                     match write_to_dir(&dir, &generated) {
                         Ok(report) => {
-                            let serde_added =
-                                ensure_custom_theme_serde_feature(&dir, &generated)
-                                    .unwrap_or(false);
+                            let features_added =
+                                ensure_required_lumina_ui_features(&dir, &generated)
+                                    .unwrap_or_default();
                             let saved_project = on_exported(&dir.to_string_lossy(), save_lumina);
                             last_io_error.set(None);
-                            last_cargo_serde_added.set(serde_added);
+                            last_cargo_features_added.set(features_added);
                             last_saved_project_file.set(saved_project);
                             last_lint_summary.set(Some(export_lint.clone()));
                             last_report.set(Some(report));
                         }
                         Err(e) => {
                             last_report.set(None);
-                            last_cargo_serde_added.set(false);
+                            last_cargo_features_added.set(Vec::new());
                             last_saved_project_file.set(None);
                             last_lint_summary.set(None);
                             last_io_error.set(Some(e.to_string()));
@@ -773,7 +773,7 @@ fn build_lint_gate_card(
 fn build_report_banner(
     report: &ExportWriteReport,
     crate_name: &str,
-    cargo_serde_added: bool,
+    cargo_features_added: &[&'static str],
     saved_project_file: Option<&std::path::Path>,
     lint_summary: Option<&crate::design_lint::ExportLintSummary>,
     tc: &ThemeColors,
@@ -823,11 +823,19 @@ fn build_report_banner(
             .build(),
         );
     }
-    if cargo_serde_added {
+    if !cargo_features_added.is_empty() {
         rows.push(
-            label("\u{2022} Enabled lumina-ui `serde` feature in Cargo.toml for custom theme.")
-                .caption()
-                .build(),
+            label(format!(
+                "\u{2022} Enabled lumina-ui feature{} in Cargo.toml: {}.",
+                if cargo_features_added.len() == 1 {
+                    ""
+                } else {
+                    "s"
+                },
+                cargo_features_added.join(", ")
+            ))
+            .caption()
+            .build(),
         );
     }
     if let Some(ls) = lint_summary {
@@ -1395,7 +1403,7 @@ mod tests {
         state.last_saved_project_file.set(Some(PathBuf::from(
             "/tmp/lumina-export-colocate/taskflow.lumina",
         )));
-        state.last_cargo_serde_added.set(true);
+        state.last_cargo_features_added.set(vec!["serde"]);
         state.last_report.set(Some(ExportWriteReport {
             output_dir: PathBuf::from("/tmp/lumina-export-colocate"),
             files: Vec::new(),
