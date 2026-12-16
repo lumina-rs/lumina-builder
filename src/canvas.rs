@@ -769,6 +769,11 @@ pub struct CanvasState {
     /// are unchanged.
     bounds_sync_key: Rc<RefCell<Option<BoundsSyncKey>>>,
 
+    /// `(pan_x, pan_y, zoom)` baked into `"canvas-surface"` during the last
+    /// canvas build so subsequent pan/zoom updates apply as a delta
+    /// `NodeTransform` without rebuilding the artboard tree.
+    baked_surface_pose: Rc<std::cell::Cell<(f32, f32, f32)>>,
+
     /// Cached per-screen Design Lint badge map keyed by
     /// `(project_version, active_screen, layout_bounds_revision)` so
     /// `sync_lint_overlay` does not re-run `evaluate_project` every frame.
@@ -847,6 +852,7 @@ impl CanvasState {
             lint_badges_visible: Signal::new(true),
             lint_overlay_cache: Rc::new(RefCell::new(None)),
             bounds_sync_key: Rc::new(RefCell::new(None)),
+            baked_surface_pose: Rc::new(std::cell::Cell::new((0.0, 0.0, 1.0))),
             lint_badges_cache: Rc::new(RefCell::new(None)),
             on_lint_badge_click: None,
             a11y_simulation: Signal::new(crate::a11y_audit::AccessibilitySimulation::default()),

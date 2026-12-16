@@ -58,6 +58,23 @@ impl CanvasState {
         let zoom = self.zoom.get_untracked().max(0.05);
         let pan_x = self.pan_x.get_untracked();
         let pan_y = self.pan_y.get_untracked();
+
+        // Apply pan/zoom as a render-time delta NodeTransform relative to the
+        // pose baked into `"canvas-surface"` at build time so hit-testing,
+        // rendered bounds, and rendering track pan/zoom without rebuilding or
+        // re-laying out the canvas subtree.
+        let (base_pan_x, base_pan_y, base_zoom) = self.baked_surface_pose.get();
+        let base_zoom = base_zoom.max(0.05);
+        let surface_transform = lumina::NodeTransform {
+            offset: (pan_x - base_pan_x, pan_y - base_pan_y),
+            scale: zoom / base_zoom,
+            opacity: 1.0,
+        };
+        if surface_transform.is_identity() {
+            tree.clear_node_transform_by_key("canvas-surface");
+        } else {
+            tree.set_node_transform_by_key("canvas-surface", surface_transform);
+        }
         let sync_key = BoundsSyncKey {
             project_version,
             screen_idx,

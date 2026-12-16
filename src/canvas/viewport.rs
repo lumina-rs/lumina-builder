@@ -103,9 +103,13 @@ impl CanvasState {
         bounds_height: f32,
         pasteboard: Color,
     ) -> View {
-        let zoom = self.zoom.get();
-        let pan_x = self.pan_x.get();
-        let pan_y = self.pan_y.get();
+        // Read pan/zoom untracked so interactive pan and zoom apply as a
+        // render-time NodeTransform delta in `sync_selection_overlay` without
+        // rebuilding the artboard widget tree or re-running Taffy layout.
+        let zoom = self.zoom.get_untracked().max(0.05);
+        let pan_x = self.pan_x.get_untracked();
+        let pan_y = self.pan_y.get_untracked();
+        self.baked_surface_pose.set((pan_x, pan_y, zoom));
 
         // Compose: artboard(s), marquee, zoom transform, scroll/pan, context menu
         #[cfg(feature = "profiler")]
@@ -628,24 +632,29 @@ impl CanvasState {
 
     #[inline(never)]
     fn build_marquee_overlay(&self) -> View {
-        let marquee_state = self.marquee.get();
-        if marquee_state.active {
-            let [mx, my, mw, mh] = marquee_state.rect();
-            View::new().key("marquee-rect").style(
-                Style::new()
-                    .absolute()
-                    .left(mx)
-                    .top(my)
-                    .width(mw)
-                    .height(mh)
-                    .border(1.5, SELECTION_COLOR.with_alpha(0.6))
-                    .pointer_events_none(),
-            )
-        } else {
-            View::new()
-                .key("marquee-rect")
-                .style(Style::new().size(0.0, 0.0))
-        }
+        lumina_ui::component(
+            "marquee-rect",
+            clone!([self.marquee => marquee], move || {
+                let marquee_state = marquee.get();
+                if marquee_state.active {
+                    let [mx, my, mw, mh] = marquee_state.rect();
+                    View::new().key("marquee-rect").style(
+                        Style::new()
+                            .absolute()
+                            .left(mx)
+                            .top(my)
+                            .width(mw)
+                            .height(mh)
+                            .border(1.5, SELECTION_COLOR.with_alpha(0.6))
+                            .pointer_events_none(),
+                    )
+                } else {
+                    View::new()
+                        .key("marquee-rect")
+                        .style(Style::new().size(0.0, 0.0))
+                }
+            }),
+        )
     }
 
     #[inline(never)]
