@@ -13,7 +13,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use lumina::{
-    AlignItems, Color, CursorStyle, EventResult, Key, KeyEvent, Role, Signal, Style, View, clone,
+    AlignItems, Color, CursorStyle, EventResult, Key, KeyEvent, Role, Signal, Style, StyleOverride,
+    View, clone,
 };
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::label;
@@ -312,6 +313,7 @@ impl TreePanelState {
         // check membership without re-reading the signal per row.
         let rename_target = self.rename_target.get();
         let selected_text = theme.list().selected_text.unwrap_or(Color::WHITE);
+        let item_radius = theme.list().item_radius;
 
         // Build the tree_view.
         let mut tv = tree_view(
@@ -498,20 +500,25 @@ impl TreePanelState {
                     },
                 );
 
-                let wrap_action = |glyph: View| {
+                let wrap_action = |key: String, glyph: View| {
                     View::new()
+                        .key(key)
                         .style(
                             Style::new()
                                 .width(ACTION_HIT_SIZE)
                                 .height(ACTION_HIT_SIZE)
+                                .corner_radius(Radius::Px(item_radius))
                                 .center()
                                 .flex_shrink(0.0)
                                 .cursor(CursorStyle::Pointer),
                         )
+                        .hover_style(StyleOverride::new().background(tc.hover_overlay))
+                        .pressed_style(StyleOverride::new().background(tc.press_overlay))
+                        .animate_style_changes()
                         .child(glyph.with_style(|s| s.pointer_events(false)))
                 };
 
-                let eye_btn = wrap_action(eye_icon)
+                let eye_btn = wrap_action(format!("layer-eye-{}", data.node_id), eye_icon)
                     .on_click_event(clone!([canvas, data.node_id => id], move |_| {
                         canvas.toggle_hide(&id);
                         EventResult::Consume
@@ -519,7 +526,7 @@ impl TreePanelState {
                     .role(Role::Button)
                     .label(if data.hidden { "Show" } else { "Hide" });
 
-                let lock_btn = wrap_action(lock_icon)
+                let lock_btn = wrap_action(format!("layer-lock-{}", data.node_id), lock_icon)
                     .on_click_event(clone!([canvas, data.node_id => id], move |_| {
                         canvas.toggle_lock(&id);
                         EventResult::Consume
