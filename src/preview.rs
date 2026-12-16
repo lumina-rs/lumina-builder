@@ -2570,7 +2570,14 @@ impl PreviewState {
         } else {
             resolved_material
         };
-        let view = apply_node_style(view, &eff_style, apply_material, &resolved_tokens);
+        let apply_padding = !matches!(eff_widget.as_ref(), Widget::ScrollView);
+        let view = apply_node_style(
+            view,
+            &eff_style,
+            apply_material,
+            apply_padding,
+            &resolved_tokens,
+        );
         let mut view = widget_render::apply_outer_layout_style(
             view,
             &eff_widget,
@@ -2754,7 +2761,16 @@ impl PreviewState {
             Widget::ScrollView => {
                 let ctrl = self.widget_state.scroll(id, format!("preview-{id}"));
                 let inner = vstack(children).build();
-                scroll_view(inner).controller(&ctrl).build()
+                let mut sv = scroll_view(inner).controller(&ctrl);
+                if let Some([top, right, bottom, left]) = tokens.effective_padding(style) {
+                    sv = sv.content_padding_edges(
+                        Space::Px(top),
+                        Space::Px(right),
+                        Space::Px(bottom),
+                        Space::Px(left),
+                    );
+                }
+                sv.build()
             }
             Widget::SplitView { ratio, vertical } => {
                 widget_render::render_split_view(children, *ratio, *vertical, true, theme)

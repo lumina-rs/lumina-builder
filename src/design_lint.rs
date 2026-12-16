@@ -104,6 +104,7 @@ pub enum LintRuleId {
     ThemeContrast,
     TouchTargetTooSmall,
     TextClipped,
+    ShadowClipped,
     OverlappingWidgets,
     ValidationErrorClipped,
     ExpensiveMaterialStack,
@@ -138,6 +139,7 @@ impl LintRuleId {
             Self::ThemeContrast => "contrast.theme",
             Self::TouchTargetTooSmall => "layout.touch_target",
             Self::TextClipped => "layout.text_clipped",
+            Self::ShadowClipped => "layout.shadow_clipped",
             Self::OverlappingWidgets => "layout.overlapping_widgets",
             Self::ValidationErrorClipped => "layout.validation_error_clipped",
             Self::ExpensiveMaterialStack => "layout.expensive_material_stack",
@@ -1080,6 +1082,7 @@ fn evaluate_project_inner<'a>(
             None,
             None,
             None,
+            None,
             &mut ctx,
         );
 
@@ -1397,6 +1400,22 @@ struct WalkContext<'a> {
     issues: &'a mut Vec<LintIssue>,
 }
 
+/// Nearest enclosing `Widget::ScrollView` tracked while walking a screen tree
+/// so shadowed descendants can check whether their outer shadow clips against
+/// the scroll viewport.
+#[derive(Clone)]
+struct ScrollClipAncestor {
+    scroll_id: String,
+    scroll_name: String,
+    /// Accumulated `[top, right, bottom, left]` clearance from the scroll view's
+    /// content padding and intermediate containers' padding/margins (used when
+    /// live layout `bounds` are unavailable).
+    inset: [f32; 4],
+    flush_left: bool,
+    flush_right: bool,
+    flush_top: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn walk_node(
     node: &WidgetNode,
@@ -1407,6 +1426,7 @@ fn walk_node(
     active_repeater: Option<&RepeaterBinding>,
     parent_explicit_height: Option<f32>,
     adjacent_label: Option<&str>,
+    scroll_ancestor: Option<&ScrollClipAncestor>,
     ctx: &mut WalkContext<'_>,
 ) {
     if node.hidden {
@@ -1488,6 +1508,11 @@ fn walk_node(
     // ── Text clipping (§1.8) ────────────────────────────────────────────
     check_text_clipping(node, &node_name, state_name, child_repeater, ctx);
 
+    // ── Outer drop-shadow clipping against enclosing ScrollView ─────────
+    if let Some(anc) = scroll_ancestor {
+        check_shadow_clipping(node, &node_name, state_name, anc, ctx);
+    }
+
     // ── Readability hints (§1.8) ────────────────────────────────────────
     check_readability(node, &node_name, state_name, child_repeater, ctx);
 
@@ -1542,8 +1567,62 @@ fn walk_node(
         Some(Dimension::Px(h)) => Some(h),
         _ => None,
     };
+    let own_padding = lint_resolve_edges(
+        node.style.padding.as_ref(),
+        node.style.tokens.padding.as_deref(),
+        ctx.project,
+        ctx.poles.first().map(|(_, cfg)| cfg),
+    );
+    let visible_indices: Vec<usize> = node
+        .children
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| !c.hidden)
+        .map(|(i, _)| i)
+        .collect();
+    let first_visible = visible_indices.first().copied();
+    let last_visible = visible_indices.last().copied();
+    let child_scroll_base: Option<ScrollClipAncestor> = if matches!(node.widget, Widget::ScrollView)
+    {
+        Some(ScrollClipAncestor {
+            scroll_id: node.id.0.clone(),
+            scroll_name: node_name.clone(),
+            inset: own_padding,
+            flush_left: true,
+            flush_right: true,
+            flush_top: true,
+        })
+    } else {
+        scroll_ancestor.map(|anc| {
+            let mut next = anc.clone();
+            let own_margin = lint_resolve_edges(
+                node.style.margin.as_ref(),
+                node.style.tokens.margin.as_deref(),
+                ctx.project,
+                ctx.poles.first().map(|(_, cfg)| cfg),
+            );
+            for i in 0..4 {
+                next.inset[i] += own_padding[i] + own_margin[i];
+            }
+            next
+        })
+    };
     for (child_idx, child) in node.children.iter().enumerate() {
         let adj = infer_adjacent_label(&node.children, child_idx);
+        let child_anc = child_scroll_base.as_ref().map(|base| {
+            let mut a = base.clone();
+            match node.widget {
+                Widget::HStack { .. } => {
+                    a.flush_left &= Some(child_idx) == first_visible;
+                    a.flush_right &= Some(child_idx) == last_visible;
+                }
+                Widget::VStack { .. } => {
+                    a.flush_top &= Some(child_idx) == first_visible;
+                }
+                _ => {}
+            }
+            a
+        });
         walk_node(
             child,
             &node_bgs,
@@ -1553,6 +1632,7 @@ fn walk_node(
             child_repeater,
             my_explicit_h,
             adj.as_deref(),
+            child_anc.as_ref(),
             ctx,
         );
     }
@@ -1568,6 +1648,7 @@ fn walk_node(
             active_repeater,
             parent_explicit_height,
             adjacent_label,
+            scroll_ancestor,
             ctx,
         );
     }
@@ -3050,6 +3131,214 @@ fn explicit_widget_size(node: &WidgetNode) -> Option<(f32, f32)> {
     }
 }
 
+fn check_shadow_clipping(
+    node: &WidgetNode,
+    node_name: &str,
+    state_name: Option<&str>,
+    anc: &ScrollClipAncestor,
+    ctx: &mut WalkContext<'_>,
+) {
+    let [reach_top, reach_right, _reach_bottom, reach_left] =
+        node_outer_shadow_visible_reach(node, ctx.project, ctx.poles);
+    if reach_top <= 0.5 && reach_right <= 0.5 && reach_left <= 0.5 {
+        return;
+    }
+
+    let (clip_left, clip_right, clip_top) = if let Some(bounds) = ctx.bounds
+        && let (Some(node_rect), Some(scroll_rect)) =
+            (bounds.get(&node.id.0), bounds.get(&anc.scroll_id))
+    {
+        // `ScrollView` defaults to `ScrollbarGutter::Stable`, reserving the
+        // themed scrollbar lane on the right side outside the viewport clip rect.
+        let right_gutter = ctx
+            .poles
+            .first()
+            .map(|(_, cfg)| {
+                cfg.scroll_view.scrollbar_width
+                    + lumina_ui::widgets::ScrollbarConfig::default().padding * 2.0
+            })
+            .unwrap_or(0.0);
+        let clear_left = node_rect.x - scroll_rect.x;
+        let clear_right =
+            (scroll_rect.x + scroll_rect.width - right_gutter) - (node_rect.x + node_rect.width);
+        let clear_top = node_rect.y - scroll_rect.y;
+        let top_in_view =
+            node_rect.y >= scroll_rect.y - 0.5 && node_rect.y < scroll_rect.y + scroll_rect.height;
+        (
+            reach_left > 0.5 && clear_left + 0.5 < reach_left,
+            reach_right > 0.5 && clear_right + 0.5 < reach_right,
+            top_in_view && reach_top > 0.5 && clear_top + 0.5 < reach_top,
+        )
+    } else {
+        let own_margin = lint_resolve_edges(
+            node.style.margin.as_ref(),
+            node.style.tokens.margin.as_deref(),
+            ctx.project,
+            ctx.poles.first().map(|(_, cfg)| cfg),
+        );
+        let clear_left = anc.inset[3] + own_margin[3];
+        let clear_right = anc.inset[1] + own_margin[1];
+        let clear_top = anc.inset[0] + own_margin[0];
+        (
+            anc.flush_left && reach_left > 0.5 && clear_left + 0.5 < reach_left,
+            anc.flush_right && reach_right > 0.5 && clear_right + 0.5 < reach_right,
+            anc.flush_top && reach_top > 0.5 && clear_top + 0.5 < reach_top,
+        )
+    };
+
+    if !(clip_left || clip_right || clip_top) {
+        return;
+    }
+
+    let mut edges = Vec::new();
+    let mut needed = 0.0_f32;
+    if clip_left {
+        edges.push("left");
+        needed = needed.max(reach_left);
+    }
+    if clip_right {
+        edges.push("right");
+        needed = needed.max(reach_right);
+    }
+    if clip_top {
+        edges.push("top");
+        needed = needed.max(reach_top);
+    }
+    let edge_desc = match edges.as_slice() {
+        [a] => (*a).to_string(),
+        [a, b] => format!("{a} and {b}"),
+        [a, b, c] => format!("{a}, {b}, and {c}"),
+        _ => String::new(),
+    };
+    let suggested = ((needed / 4.0).ceil() * 4.0).clamp(8.0, 24.0);
+
+    let fix = state_name.is_none().then(|| LintFix::SetContainerPadding {
+        screen_idx: ctx.screen_idx,
+        node_id: anc.scroll_id.clone(),
+        padding: suggested,
+    });
+
+    push_issue(
+        ctx.project,
+        ctx.issues,
+        LintRuleId::ShadowClipped,
+        LintSeverity::Warning,
+        LintCategory::Layout,
+        node_target(ctx, node, node_name, state_name),
+        format!(
+            "{}::scroll-shadow-clip::{}",
+            node_key(ctx.screen_idx, &node.id.0, state_name),
+            anc.scroll_id
+        ),
+        format!(
+            "Shadow on \"{node_name}\" clips at the {edge_desc} of \"{}\"",
+            anc.scroll_name
+        ),
+        format!(
+            "\"{node_name}\" casts an outer shadow that extends past the {edge_desc} clip edge of \"{}\". Add at least {suggested:.0}px padding to \"{}\" (or move screen padding inside it) so shadows have room inside the scroll viewport.",
+            anc.scroll_name, anc.scroll_name
+        ),
+        fix,
+    );
+}
+
+/// Visible outer drop-shadow reach `[top, right, bottom, left]` in logical px
+/// across active theme poles (`1.5σ = 0.75 * blur + spread` shifted by offset,
+/// matching where a hard clip creates a visibly abrupt edge cut).
+fn node_outer_shadow_visible_reach(
+    node: &WidgetNode,
+    project: &Project,
+    poles: &[(ThemePole, ThemeConfig)],
+) -> [f32; 4] {
+    let mut reach = [0.0_f32; 4];
+    let mut include = |blur: f32, spread: f32, offset: [f32; 2], alpha: f32| {
+        if alpha <= 0.01 || (blur <= 0.0 && spread <= 0.0) {
+            return;
+        }
+        let r = 0.75 * blur.max(0.0) + spread.max(0.0);
+        reach[0] = reach[0].max((r - offset[1]).max(0.0));
+        reach[1] = reach[1].max((r + offset[0]).max(0.0));
+        reach[2] = reach[2].max((r + offset[1]).max(0.0));
+        reach[3] = reach[3].max((r - offset[0]).max(0.0));
+    };
+
+    if let Some(mat_ref) = &node.style.material {
+        for (pole, _) in poles {
+            let scheme = match pole {
+                ThemePole::Light => ColorScheme::Light,
+                ThemePole::Dark => ColorScheme::Dark,
+            };
+            if let Some(mcfg) = mat_ref.resolve_config(&project.materials, scheme) {
+                for s in &mcfg.shadows {
+                    if !s.inset {
+                        include(s.blur, s.spread, s.offset, s.color.a);
+                    }
+                }
+            }
+        }
+        return reach;
+    }
+
+    if let Some(lvl) = node.style.shadow {
+        if lvl == crate::description::ShadowToken::None {
+            return reach;
+        }
+        for (_, cfg) in poles {
+            let p = match lvl {
+                crate::description::ShadowToken::None => cfg.shadows.none,
+                crate::description::ShadowToken::Xs => cfg.shadows.xs,
+                crate::description::ShadowToken::Sm => cfg.shadows.sm,
+                crate::description::ShadowToken::Md => cfg.shadows.md,
+                crate::description::ShadowToken::Lg => cfg.shadows.lg,
+                crate::description::ShadowToken::Xl => cfg.shadows.xl,
+            };
+            include(p.softness, 0.0, p.offset, p.color.a);
+        }
+        return reach;
+    }
+
+    if matches!(node.widget, Widget::Panel { glass: None }) {
+        for (_, cfg) in poles {
+            if matches!(
+                cfg.elevation_style,
+                lumina_ui::theme::ElevationStyle::Shadow
+            ) && cfg.panel.shadow > 0.0
+            {
+                let alpha = cfg.panel.shadow_color.map_or(0.1, |c| c.a);
+                include(cfg.panel.shadow, 0.0, [0.0, cfg.panel.shadow / 4.0], alpha);
+            }
+        }
+    }
+
+    reach
+}
+
+fn lint_resolve_edges(
+    edges: Option<&Edges>,
+    token: Option<&str>,
+    project: &Project,
+    cfg: Option<&ThemeConfig>,
+) -> [f32; 4] {
+    if let Some(tok) = token {
+        if let Some(&px) = project.tokens.spacing.get(tok) {
+            return [px; 4];
+        }
+        if let Some(slot) = crate::tokens::SpacingTokenSlot::parse(tok) {
+            let sp = cfg.map(|c| c.spacing).unwrap_or_default();
+            let px = match slot {
+                crate::tokens::SpacingTokenSlot::Xs => sp.xs,
+                crate::tokens::SpacingTokenSlot::Sm => sp.sm,
+                crate::tokens::SpacingTokenSlot::Md => sp.md,
+                crate::tokens::SpacingTokenSlot::Lg => sp.lg,
+                crate::tokens::SpacingTokenSlot::Xl => sp.xl,
+                crate::tokens::SpacingTokenSlot::Xxl => sp.xxl,
+            };
+            return [px; 4];
+        }
+    }
+    edges.map_or([0.0; 4], Edges::to_array)
+}
+
 fn node_has_backdrop_blur(node: &WidgetNode, project: &Project) -> bool {
     if matches!(node.widget, Widget::Panel { glass: Some(r) } if r > 0.0) {
         return true;
@@ -3688,5 +3977,99 @@ mod tests {
             }),
             "upward focus jump should emit FocusOrderBacktrack"
         );
+    }
+
+    #[test]
+    fn shadow_clipped_flags_flush_card_in_scroll_view_and_fix_resolves_it() {
+        use crate::materials::{MaterialPreset, MaterialRef};
+
+        let mut project = Project::new("ShadowClip");
+        let card = WidgetNode::new(Widget::Panel { glass: None })
+            .with_name("Task Card")
+            .with_style(NodeStyle {
+                width: Some(Dimension::Percent(100.0)),
+                height: Some(Dimension::Px(120.0)),
+                material: Some(MaterialRef::Preset(MaterialPreset::ElevatedCard)),
+                ..Default::default()
+            });
+        let card_id = card.id.0.clone();
+
+        let scroll = WidgetNode::new(Widget::ScrollView)
+            .with_name("Body Scroll")
+            .with_style(NodeStyle {
+                width: Some(Dimension::Percent(100.0)),
+                flex_grow: Some(1.0),
+                ..Default::default()
+            })
+            .with_child(card);
+        let scroll_id = scroll.id.0.clone();
+
+        project.screens[0].root = WidgetNode::new(Widget::VStack { gap: Some(0.0) })
+            .with_style(NodeStyle {
+                width: Some(Dimension::Percent(100.0)),
+                height: Some(Dimension::Percent(100.0)),
+                ..Default::default()
+            })
+            .with_child(scroll);
+
+        let report = evaluate_project(&project, None);
+        let issue = report
+            .active_issues()
+            .find(|i| i.rule == LintRuleId::ShadowClipped && i.target.node_id() == Some(&card_id))
+            .expect("flush ElevatedCard inside unpadded ScrollView must trigger ShadowClipped");
+
+        let fix = issue
+            .fix
+            .as_ref()
+            .expect("ShadowClipped should offer SetContainerPadding on the enclosing ScrollView");
+        assert!(
+            matches!(fix, LintFix::SetContainerPadding { node_id, padding, .. } if node_id == &scroll_id && *padding >= 16.0),
+            "unexpected fix: {fix:?}"
+        );
+
+        assert!(fix.apply(&mut project), "applying fix must modify project");
+        let after = evaluate_project(&project, None);
+        assert!(
+            !after
+                .active_issues()
+                .any(|i| i.rule == LintRuleId::ShadowClipped),
+            "ShadowClipped must clear after applying SetContainerPadding: {:?}",
+            after.active_issues().collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn sample_taskflow_has_no_clipped_shadows_with_measured_bounds() {
+        let project = crate::workspace::sample_project();
+        let static_report = evaluate_project(&project, None);
+        let static_clips: Vec<_> = static_report
+            .active_issues()
+            .filter(|i| i.rule == LintRuleId::ShadowClipped)
+            .collect();
+        assert!(
+            static_clips.is_empty(),
+            "Taskflow sample should have no static ShadowClipped warnings: {static_clips:#?}"
+        );
+
+        for screen_idx in 0..project.screens.len() {
+            let bounds = crate::canvas::measure_screen_bounds_headless(&project, screen_idx);
+            let report = evaluate_project(
+                &project,
+                Some(LayoutGeometry {
+                    active_screen: screen_idx,
+                    design_bounds: &bounds,
+                }),
+            );
+            let clips: Vec<_> = report
+                .active_issues()
+                .filter(|i| i.rule == LintRuleId::ShadowClipped)
+                .collect();
+            assert!(
+                clips.is_empty(),
+                "Taskflow screen {} ({}) should have no measured ShadowClipped warnings: {clips:#?}",
+                screen_idx,
+                project.screens[screen_idx].name
+            );
+        }
     }
 }

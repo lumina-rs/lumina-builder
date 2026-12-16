@@ -384,13 +384,15 @@ fn render_widget_with_validation_inner(
         Widget::ListView { items } => render_list_view_widget(items, theme),
     };
 
-    // Panel already received `resolved_material` via `Panel::material(..)`.
+    // Panel already received `resolved_material` via `Panel::material(..)`;
+    // ScrollView already received `padding` via `content_padding_edges(..)`.
     let apply_material = if matches!(widget, Widget::Panel { .. }) {
         None
     } else {
         resolved_material
     };
-    let mut view = apply_node_style(view, style, apply_material, ctx.tokens);
+    let apply_padding = !matches!(widget, Widget::ScrollView);
+    let mut view = apply_node_style(view, style, apply_material, apply_padding, ctx.tokens);
     if is_active_route && !matches!(widget, Widget::Button { .. } | Widget::IconButton { .. }) {
         let active_bg = theme.colors().primary.with_alpha(0.14);
         view = view.with_style(move |s| s.background(active_bg));
@@ -452,11 +454,19 @@ fn render_layout_widget(
                 let seq = FALLBACK_SCROLL_SEQ.fetch_add(1, Ordering::Relaxed);
                 format!("canvas-sv-tmp-{seq}")
             });
-            widgets::scroll_view(vstack(children).build())
+            let mut sv = widgets::scroll_view(vstack(children).build())
                 .theme(theme)
                 .key_prefix(prefix)
-                .cache_content(false)
-                .build()
+                .cache_content(false);
+            if let Some([top, right, bottom, left]) = tokens.effective_padding(style) {
+                sv = sv.content_padding_edges(
+                    Space::Px(top),
+                    Space::Px(right),
+                    Space::Px(bottom),
+                    Space::Px(left),
+                );
+            }
+            sv.build()
         }
         Widget::SplitView { ratio, vertical } => {
             widget_render::render_split_view(children, *ratio, *vertical, false, theme)
@@ -823,6 +833,7 @@ pub(crate) fn apply_node_style(
     view: View,
     style: &NodeStyle,
     material: Option<lumina::Material>,
+    apply_padding: bool,
     tokens: &crate::tokens::ResolvedTokens,
 ) -> View {
     if style.is_empty() && material.is_none() {
@@ -849,7 +860,11 @@ pub(crate) fn apply_node_style(
     let text_color = style.text_color.as_ref().and_then(|c| c.resolve(tokens));
 
     // Spacing: [top, right, bottom, left] or None.
-    let padding = tokens.effective_padding(style);
+    let padding = if apply_padding {
+        tokens.effective_padding(style)
+    } else {
+        None
+    };
 
     // Alignment — lumina's types used directly.
     let align_items = style.align_items;

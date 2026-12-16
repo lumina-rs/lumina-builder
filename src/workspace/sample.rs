@@ -310,25 +310,13 @@ fn dashboard_task_row(
 }
 
 fn dashboard_screen() -> WidgetNode {
-    WidgetNode::new(Widget::VStack { gap: Some(16.0) })
+    WidgetNode::new(Widget::VStack { gap: Some(0.0) })
         .with_name("Dashboard")
         .with_style(NodeStyle {
             width: Some(Dimension::Percent(100.0)),
             height: Some(Dimension::Percent(100.0)),
-            padding: Some(Edges::Uniform(24.0)),
             ..Default::default()
         })
-        .with_responsive(
-            ResponsiveSizeClass::Compact,
-            ResponsiveOverride {
-                gap: Some(12.0),
-                style: NodeStyle {
-                    padding: Some(Edges::Uniform(16.0)),
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-        )
         // ── Header ──────────────────────────────────────────────
         .with_child(
             WidgetNode::new(Widget::HStack { gap: Some(10.0) })
@@ -336,8 +324,29 @@ fn dashboard_screen() -> WidgetNode {
                 .with_style(NodeStyle {
                     width: Some(Dimension::Percent(100.0)),
                     align_items: Some(AlignItems::Center),
+                    padding: Some(Edges::Individual {
+                        top: 24.0,
+                        right: 24.0,
+                        bottom: 4.0,
+                        left: 24.0,
+                    }),
                     ..Default::default()
                 })
+                .with_responsive(
+                    ResponsiveSizeClass::Compact,
+                    ResponsiveOverride {
+                        style: NodeStyle {
+                            padding: Some(Edges::Individual {
+                                top: 16.0,
+                                right: 16.0,
+                                bottom: 4.0,
+                                left: 16.0,
+                            }),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                )
                 .with_child(
                     WidgetNode::new(Widget::Label {
                         text: "Taskflow".into(),
@@ -386,8 +395,29 @@ fn dashboard_screen() -> WidgetNode {
                     width: Some(Dimension::Percent(100.0)),
                     flex_grow: Some(1.0),
                     min_height: Some(Dimension::Px(0.0)),
+                    padding: Some(Edges::Individual {
+                        top: 12.0,
+                        right: 24.0,
+                        bottom: 24.0,
+                        left: 24.0,
+                    }),
                     ..Default::default()
                 })
+                .with_responsive(
+                    ResponsiveSizeClass::Compact,
+                    ResponsiveOverride {
+                        style: NodeStyle {
+                            padding: Some(Edges::Individual {
+                                top: 8.0,
+                                right: 16.0,
+                                bottom: 16.0,
+                                left: 16.0,
+                            }),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                )
                 .with_child(
                     WidgetNode::new(Widget::VStack { gap: Some(16.0) })
                         .with_name("Dashboard Body")
@@ -537,8 +567,29 @@ fn dashboard_screen() -> WidgetNode {
                 .with_style(NodeStyle {
                     width: Some(Dimension::Percent(100.0)),
                     align_items: Some(AlignItems::Center),
+                    padding: Some(Edges::Individual {
+                        top: 12.0,
+                        right: 24.0,
+                        bottom: 24.0,
+                        left: 24.0,
+                    }),
                     ..Default::default()
                 })
+                .with_responsive(
+                    ResponsiveSizeClass::Compact,
+                    ResponsiveOverride {
+                        style: NodeStyle {
+                            padding: Some(Edges::Individual {
+                                top: 8.0,
+                                right: 16.0,
+                                bottom: 16.0,
+                                left: 16.0,
+                            }),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                )
                 .with_child(
                     with_overlay(
                         WidgetNode::new(Widget::Button {
@@ -1010,25 +1061,13 @@ fn tasks_screen() -> WidgetNode {
 }
 
 fn settings_screen() -> WidgetNode {
-    WidgetNode::new(Widget::VStack { gap: Some(16.0) })
+    WidgetNode::new(Widget::VStack { gap: Some(0.0) })
         .with_name("Settings")
         .with_style(NodeStyle {
             width: Some(Dimension::Percent(100.0)),
             height: Some(Dimension::Percent(100.0)),
-            padding: Some(Edges::Uniform(24.0)),
             ..Default::default()
         })
-        .with_responsive(
-            ResponsiveSizeClass::Compact,
-            ResponsiveOverride {
-                gap: Some(12.0),
-                style: NodeStyle {
-                    padding: Some(Edges::Uniform(16.0)),
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-        )
         // ── Header ──────────────────────────────────────────────
         .with_child(
             WidgetNode::new(Widget::HStack { gap: Some(10.0) })
@@ -1036,8 +1075,29 @@ fn settings_screen() -> WidgetNode {
                 .with_style(NodeStyle {
                     width: Some(Dimension::Percent(100.0)),
                     align_items: Some(AlignItems::Center),
+                    padding: Some(Edges::Individual {
+                        top: 24.0,
+                        right: 24.0,
+                        bottom: 4.0,
+                        left: 24.0,
+                    }),
                     ..Default::default()
                 })
+                .with_responsive(
+                    ResponsiveSizeClass::Compact,
+                    ResponsiveOverride {
+                        style: NodeStyle {
+                            padding: Some(Edges::Individual {
+                                top: 16.0,
+                                right: 16.0,
+                                bottom: 4.0,
+                                left: 16.0,
+                            }),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                )
                 .with_child(
                     with_nav(
                         WidgetNode::new(Widget::IconButton {
@@ -1087,8 +1147,29 @@ fn settings_screen() -> WidgetNode {
                     width: Some(Dimension::Percent(100.0)),
                     flex_grow: Some(1.0),
                     min_height: Some(Dimension::Px(0.0)),
+                    padding: Some(Edges::Individual {
+                        top: 12.0,
+                        right: 24.0,
+                        bottom: 24.0,
+                        left: 24.0,
+                    }),
                     ..Default::default()
                 })
+                .with_responsive(
+                    ResponsiveSizeClass::Compact,
+                    ResponsiveOverride {
+                        style: NodeStyle {
+                            padding: Some(Edges::Individual {
+                                top: 8.0,
+                                right: 16.0,
+                                bottom: 16.0,
+                                left: 16.0,
+                            }),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                )
                 .with_child(
                     WidgetNode::new(Widget::HStack { gap: Some(16.0) })
                         .with_name("Settings Columns")
@@ -1418,8 +1499,29 @@ fn settings_screen() -> WidgetNode {
                 .with_style(NodeStyle {
                     width: Some(Dimension::Percent(100.0)),
                     align_items: Some(AlignItems::Center),
+                    padding: Some(Edges::Individual {
+                        top: 12.0,
+                        right: 24.0,
+                        bottom: 24.0,
+                        left: 24.0,
+                    }),
                     ..Default::default()
                 })
+                .with_responsive(
+                    ResponsiveSizeClass::Compact,
+                    ResponsiveOverride {
+                        style: NodeStyle {
+                            padding: Some(Edges::Individual {
+                                top: 8.0,
+                                right: 16.0,
+                                bottom: 16.0,
+                                left: 16.0,
+                            }),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                )
                 .with_child(
                     WidgetNode::new(Widget::Button {
                         text: "Reset".into(),

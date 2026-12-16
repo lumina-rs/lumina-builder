@@ -811,12 +811,13 @@ impl<'a> Lowerer<'a> {
                     "Signal<ScrollState>",
                     "Signal::new(ScrollState::new())",
                 );
-                Expr::call(
+                let sv = Expr::call(
                     "scroll_view",
                     vec![Expr::call("vstack", vec![Expr::atom("children")]).method0("build")],
                 )
-                .method("scroll", vec![Expr::atom(format!("&{field}"))])
-                .method0("build")
+                .method("scroll", vec![Expr::atom(format!("&{field}"))]);
+                self.apply_scroll_content_padding(sv, &node.style)
+                    .method0("build")
             }
             Widget::Panel { glass } => {
                 let mut e = Expr::call0("panel");
@@ -1004,6 +1005,30 @@ impl<'a> Lowerer<'a> {
             return Ok(responsive_match_expr(build_arm));
         }
 
+        if matches!(node.widget, Widget::ScrollView) {
+            if !hoisted_children {
+                prelude.push(BlockStmt::Let {
+                    name: "children".to_string(),
+                    value: Expr::Vector(children),
+                });
+            }
+            let field = self.claim(
+                node,
+                ctx,
+                "Signal<ScrollState>",
+                "Signal::new(ScrollState::new())",
+            );
+            let build_arm = |class: ResponsiveSizeClass| -> Expr {
+                let eff_style = node.effective_style(class);
+                let content = Expr::call("vstack", vec![Expr::atom("children")]).method0("build");
+                let sv = Expr::call("scroll_view", vec![content])
+                    .method("scroll", vec![Expr::atom(format!("&{field}"))]);
+                self.apply_scroll_content_padding(sv, &eff_style)
+                    .method0("build")
+            };
+            return Ok(responsive_match_expr(build_arm));
+        }
+
         // Non-container leaf widget (Label, Button, etc.): lower per size class
         // with its merged style and group identical arms.
         let mut arms_by_class: Vec<(ResponsiveSizeClass, Expr)> = Vec::with_capacity(3);
@@ -1145,8 +1170,9 @@ impl<'a> Lowerer<'a> {
                     "Signal::new(ScrollState::new())",
                 );
                 let content = Expr::call("vstack", vec![children.into_vec_expr()]).method0("build");
-                Expr::call("scroll_view", vec![content])
-                    .method("scroll", vec![Expr::atom(format!("&{field}"))])
+                let sv = Expr::call("scroll_view", vec![content])
+                    .method("scroll", vec![Expr::atom(format!("&{field}"))]);
+                self.apply_scroll_content_padding(sv, &node.style)
                     .method0("build")
             }
             Widget::SplitView { ratio, vertical } => {
@@ -2102,6 +2128,33 @@ impl<'a> Lowerer<'a> {
             .unwrap_or_else(|| format!("Radius::Px({})", float(px)))
     }
 
+    /// Attaches `.content_padding(...)` / `.content_padding_edges(...)` onto a
+    /// `scroll_view(...)` builder expression so padding lives inside the scroll
+    /// viewport rather than shrinking the outer wrapper clip rect.
+    fn apply_scroll_content_padding(&mut self, expr: Expr, style: &NodeStyle) -> Expr {
+        if let Some(ref tok) = style.tokens.padding
+            && let Some(space_expr) = self.space_token_expr(tok)
+        {
+            return expr.method("content_padding", vec![Expr::atom(space_expr)]);
+        }
+        if let Some(edges) = &style.padding {
+            let [top, right, bottom, left] = edges.to_array();
+            if top == right && right == bottom && bottom == left {
+                return expr.method("content_padding", vec![Expr::atom(self.space(top))]);
+            }
+            return expr.method(
+                "content_padding_edges",
+                vec![
+                    Expr::atom(self.space(top)),
+                    Expr::atom(self.space(right)),
+                    Expr::atom(self.space(bottom)),
+                    Expr::atom(self.space(left)),
+                ],
+            );
+        }
+        expr
+    }
+
     /// The padding statement for four edges: one step when they agree.
     fn padding_stmt(&self, edges: &Edges) -> String {
         let [top, right, bottom, left] = edges.to_array();
@@ -2180,12 +2233,14 @@ impl<'a> Lowerer<'a> {
                 out.push(format!("s.{field} = {};", dimension(dim)));
             }
         }
-        if let Some(ref tok) = style.tokens.padding
-            && let Some(expr) = self.space_token_expr(tok)
-        {
-            out.push(format!("s = s.padding({expr});"));
-        } else if let Some(edges) = &style.padding {
-            out.push(self.padding_stmt(edges));
+        if !matches!(node.widget, Widget::ScrollView) {
+            if let Some(ref tok) = style.tokens.padding
+                && let Some(expr) = self.space_token_expr(tok)
+            {
+                out.push(format!("s = s.padding({expr});"));
+            } else if let Some(edges) = &style.padding {
+                out.push(self.padding_stmt(edges));
+            }
         }
         if let Some(ref tok) = style.tokens.margin {
             if let Some(slot) = crate::tokens::SpacingTokenSlot::parse(tok) {
@@ -2729,6 +2784,8 @@ fn responsive_touches_widget_builder(node: &WidgetNode) -> bool {
             || (matches!(node.widget, Widget::Label { .. }) && s.text_color.is_some())
             || (takes_disabled(&node.widget) && s.disabled.is_some())
             || (matches!(node.widget, Widget::Panel { .. }) && s.material.is_some())
+            || (matches!(node.widget, Widget::ScrollView)
+                && (s.padding.is_some() || s.tokens.padding.is_some()))
     })
 }
 
@@ -3642,5 +3699,77 @@ mod tests {
             .find("crate::app::agreed(&state)")
             .expect("the handler runs");
         assert!(flip < call, "the handler must see the new value: {body}");
+    }
+
+    #[test]
+    fn scroll_view_padding_lowers_to_content_padding_not_outer_with_style() {
+        use crate::description::{Edges, ResponsiveOverride, ResponsiveSizeClass};
+
+        let uniform = WidgetNode::new(Widget::ScrollView)
+            .with_name("Feed")
+            .with_style(NodeStyle {
+                padding: Some(Edges::Uniform(24.0)),
+                ..Default::default()
+            })
+            .with_child(WidgetNode::new(Widget::Label { text: "Row".into() }));
+        let (body, _) = lower(vec![uniform]);
+        assert!(
+            body.contains(".content_padding(Space::Xl)"),
+            "uniform ScrollView padding must use content_padding: {body}"
+        );
+        assert!(
+            !body.contains("s.padding(") && !body.contains("s.padding_edges("),
+            "ScrollView padding must never leak onto outer with_style: {body}"
+        );
+
+        let responsive = WidgetNode::new(Widget::ScrollView)
+            .with_name("Body")
+            .with_style(NodeStyle {
+                padding: Some(Edges::Individual {
+                    top: 8.0,
+                    right: 24.0,
+                    bottom: 24.0,
+                    left: 24.0,
+                }),
+                ..Default::default()
+            })
+            .with_responsive(
+                ResponsiveSizeClass::Compact,
+                ResponsiveOverride {
+                    style: NodeStyle {
+                        padding: Some(Edges::Individual {
+                            top: 8.0,
+                            right: 16.0,
+                            bottom: 16.0,
+                            left: 16.0,
+                        }),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )
+            .with_child(WidgetNode::new(Widget::Label {
+                text: "Card".into(),
+            }));
+        let (resp_body, fields) = lower(vec![responsive]);
+        assert_eq!(
+            fields.len(),
+            1,
+            "responsive ScrollView must claim a single ScrollState field: {fields:?}"
+        );
+        assert!(
+            resp_body
+                .contains(".content_padding_edges(Space::Md, Space::Xl, Space::Xl, Space::Xl)"),
+            "base ScrollView per-edge padding must lower to content_padding_edges: {resp_body}"
+        );
+        assert!(
+            resp_body
+                .contains(".content_padding_edges(Space::Md, Space::Lg, Space::Lg, Space::Lg)"),
+            "Compact override must lower to compact content_padding_edges: {resp_body}"
+        );
+        assert!(
+            !resp_body.contains("s.padding(") && !resp_body.contains("s.padding_edges("),
+            "responsive ScrollView padding must not leak onto outer with_style: {resp_body}"
+        );
     }
 }
