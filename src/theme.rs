@@ -1239,6 +1239,10 @@ impl StudioTheme {
                 shadow_color: Some(shadow_sm.color),
                 glass_blur: 0.0,
                 material: None,
+                clear_material: None,
+                elevated_material: None,
+                content_background: None,
+                content_border_width: None,
             },
 
             list: ListTheme {
@@ -1339,6 +1343,8 @@ impl StudioTheme {
                     Scheme::TrueBlack => Color::hex(0x22100C),    // #22100C
                     Scheme::HighContrast => Color::hex(0x441A1A), // #441A1A
                 }),
+                border_width: 1.0,
+                material: None,
             },
 
             menu: MenuTheme {
@@ -1480,6 +1486,7 @@ impl StudioTheme {
                 item_radius: 4.0,
                 active_background: None,
                 active_text: None,
+                material: None,
             },
 
             breadcrumb: BreadcrumbTheme {
@@ -1497,6 +1504,7 @@ impl StudioTheme {
                 padding_horizontal: m.item_padding,
                 text: TextTier::Caption,
                 item_gap: m.item_padding,
+                material: None,
             },
 
             tooltip: TooltipTheme {
@@ -1566,6 +1574,7 @@ impl StudioTheme {
                 body_color: Some(pal!(TEXT_SECONDARY)),
                 border_color: Some(pal!(BORDER)),
                 border_width: 1.0,
+                material: None,
             },
             widget_icons: None,
         }
