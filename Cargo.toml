@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Visual UI builder for Lumina"
 license = "MIT OR Apache-2.0"
+homepage = "https://lumina-rs.org"
 repository = "https://github.com/lumina-rs/lumina-builder"
 keywords = ["ui", "gui", "lumina", "builder", "visual-editor"]
 categories = ["gui", "graphics", "development-tools"]
