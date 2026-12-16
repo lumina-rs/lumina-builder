@@ -7,10 +7,10 @@ use std::rc::Rc;
 use lumina::{
     AlignItems as LuminaAlignItems, EventResult, FontWeight, Role, Signal, Style, View, clone,
 };
-use lumina_ui::Radius;
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{self, SelectOption, select_items_with_state, select_option, text_input};
+use lumina_ui::{Radius, StateStore};
 
 use crate::canvas::resolve_project_theme;
 use crate::description::{
@@ -25,7 +25,7 @@ use super::reactions::{
 use super::responsive::{
     build_artboards_manager_section, build_breakpoints_section, build_presentation_section,
 };
-use super::{DocRef, EditorCache, InspectorState, section_disclosure};
+use super::{DocRef, InspectorState, section_disclosure};
 
 // =============================================================================
 // Screen Inspector (shown when no widget is selected)
@@ -35,7 +35,7 @@ use super::{DocRef, EditorCache, InspectorState, section_disclosure};
 pub(super) fn build_screen_inspector(
     inspector: &InspectorState,
     doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
+    cache: &StateStore,
     screen_idx: usize,
     screen: &Screen,
     proj: &Project,
@@ -139,9 +139,7 @@ pub(super) fn build_screen_inspector(
         .with_style(|s| s.align(LuminaAlignItems::Center));
 
     // Screen Name (commits on Enter or blur so navigation references update atomically)
-    let name_state = cache
-        .borrow_mut()
-        .text_state("__screen_name__", &screen.name);
+    let name_state = cache.text("__screen_name__", &screen.name);
     let commit_name = clone!([doc, name_state => state], move || {
         let trimmed = state.get_untracked().trim().to_string();
         let (old_name, taken) = {
@@ -217,12 +215,8 @@ pub(super) fn build_screen_inspector(
     .fill_width();
 
     // Side-by-side Width & Height inputs (targets active artboard; mirrors artboard 0 / single mode onto screen)
-    let w_num = cache
-        .borrow_mut()
-        .number_state("__screen_width__", active_ab.width);
-    let h_num = cache
-        .borrow_mut()
-        .number_state("__screen_height__", active_ab.height);
+    let w_num = cache.number("__screen_width__", active_ab.width);
+    let h_num = cache.number("__screen_height__", active_ab.height);
 
     let width_col = vstack(vec![
         label("Width").caption().build(),
@@ -444,9 +438,7 @@ pub(super) fn build_screen_inspector(
             }
         )));
     }
-    let dev_state = cache
-        .borrow_mut()
-        .select_state("__device_preset_select__", matched_idx);
+    let dev_state = cache.select_index("__device_preset_select__", matched_idx);
     let device_picker = vstack(vec![
         label("Device Preset").caption().build(),
         select_items_with_state(&device_opts, &dev_state)
@@ -508,9 +500,7 @@ pub(super) fn build_screen_inspector(
 
     // Device bezel chrome toggle
     let show_bezel = active_ab.show_bezel;
-    let bezel_sig = cache
-        .borrow_mut()
-        .synced_bool("__screen_bezel__", show_bezel);
+    let bezel_sig = cache.synced_bool("__screen_bezel__", show_bezel);
     let bezel_toggle = widgets::toggle(&bezel_sig, "Device bezel frame")
         .theme(theme)
         .on_change(clone!([doc], move |next: bool| {
@@ -524,9 +514,7 @@ pub(super) fn build_screen_inspector(
         .build();
 
     // Save current dimensions as a project custom preset
-    let cp_name_state = cache
-        .borrow_mut()
-        .draft_text_state("__custom_preset_name__", "");
+    let cp_name_state = cache.text_draft("__custom_preset_name__", "");
     let cw = active_ab.width;
     let ch = active_ab.height;
     let save_custom_preset = clone!([doc, cp_name_state => cp_state], move || {
@@ -610,9 +598,7 @@ pub(super) fn build_screen_inspector(
     let is_start = screen.is_start;
     let is_shell = screen.is_shell;
     let is_overlay = screen.is_overlay();
-    let start_sig = cache
-        .borrow_mut()
-        .synced_bool("__screen_is_start__", is_start);
+    let start_sig = cache.synced_bool("__screen_is_start__", is_start);
     let start_toggle = widgets::toggle(&start_sig, "Start screen")
         .theme(theme)
         .disabled(is_overlay || is_shell)
@@ -634,7 +620,7 @@ pub(super) fn build_screen_inspector(
 
     // Shared layout shell controls (§1.1)
     if is_shell {
-        let shell_sig = cache.borrow_mut().synced_bool("__screen_is_shell__", true);
+        let shell_sig = cache.synced_bool("__screen_is_shell__", true);
         identity_items.push(
             widgets::toggle(&shell_sig, "Shared layout shell")
                 .theme(theme)
@@ -686,9 +672,7 @@ pub(super) fn build_screen_inspector(
         if let Some(shell_idx) = proj.shell_screen_index()
             && let Some(shell) = proj.screens.get(shell_idx)
         {
-            let use_shell_sig = cache
-                .borrow_mut()
-                .synced_bool("__screen_use_shell__", screen.use_shell);
+            let use_shell_sig = cache.synced_bool("__screen_use_shell__", screen.use_shell);
             let edit_shell_btn = widgets::button("Edit")
                 .key("inspector-edit-shell-screen")
                 .variant(widgets::ButtonVariant::Ghost)
@@ -722,7 +706,7 @@ pub(super) fn build_screen_inspector(
                 .fill_width(),
             );
         } else if proj.screens.len() >= 2 {
-            let shell_sig = cache.borrow_mut().synced_bool("__screen_is_shell__", false);
+            let shell_sig = cache.synced_bool("__screen_is_shell__", false);
             identity_items.push(
                 widgets::toggle(&shell_sig, "Use as shared layout shell")
                     .theme(theme)
@@ -773,7 +757,7 @@ pub(super) fn build_screen_inspector(
     let identity = vstack(identity_items).gap(Space::Sm).build().fill_width();
 
     // Project-wide default screen transition + connection counts
-    let def_tr_state = cache.borrow_mut().select_state(
+    let def_tr_state = cache.select_index(
         "__project_default_transition__",
         proj.default_transition.index(),
     );

@@ -5,7 +5,7 @@
 //! `NavTransition` animations clipped cleanly inside the artboard frame.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use lumina::{
@@ -16,12 +16,11 @@ use lumina::{
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier, Theme, ThemeContext};
 use lumina_ui::widgets::{
-    self, ButtonVariant as UiButtonVariant, ControlSize, NumberInputState, SelectOption,
-    TextFieldState, ToastHost, alert_dialog, confirm_dialog, scroll_view, select_items,
-    select_option, shortcut_overlay, with_control_size,
+    self, ButtonVariant as UiButtonVariant, ControlSize, SelectOption, ToastHost, alert_dialog,
+    confirm_dialog, scroll_view, select_items, select_option, shortcut_overlay, with_control_size,
 };
 use lumina_ui::{
-    FieldRule, NavPath, NavTransition, NavigationStack, PresentExt, Radius, ScrollController,
+    FieldRule, NavPath, NavTransition, NavigationStack, PresentExt, Radius, StateStore,
     ToastLayerExt, Tooltip, ValidationState,
 };
 
@@ -51,88 +50,6 @@ struct EdgeReplay {
     transition: NavTransitionKind,
 }
 
-#[derive(Default)]
-struct PreviewWidgetState {
-    bools: HashMap<String, Signal<bool>>,
-    indices: HashMap<String, Signal<usize>>,
-    opt_indices: HashMap<String, Signal<Option<usize>>>,
-    floats: HashMap<String, Signal<f32>>,
-    colors: HashMap<String, Signal<widgets::Hsv>>,
-    texts: HashMap<String, TextFieldState>,
-    numbers: HashMap<String, NumberInputState>,
-    scrolls: HashMap<String, ScrollController>,
-}
-
-impl PreviewWidgetState {
-    fn clear(&mut self) {
-        self.bools.clear();
-        self.indices.clear();
-        self.opt_indices.clear();
-        self.floats.clear();
-        self.colors.clear();
-        self.texts.clear();
-        self.numbers.clear();
-        self.scrolls.clear();
-    }
-
-    fn bool_sig(&mut self, key: &str, initial: bool) -> Signal<bool> {
-        self.bools
-            .entry(key.to_string())
-            .or_insert_with(|| Signal::new(initial))
-            .clone()
-    }
-
-    fn index_sig(&mut self, key: &str, initial: usize) -> Signal<usize> {
-        self.indices
-            .entry(key.to_string())
-            .or_insert_with(|| Signal::new(initial))
-            .clone()
-    }
-
-    fn opt_index_sig(&mut self, key: &str, initial: Option<usize>) -> Signal<Option<usize>> {
-        self.opt_indices
-            .entry(key.to_string())
-            .or_insert_with(|| Signal::new(initial))
-            .clone()
-    }
-
-    fn float_sig(&mut self, key: &str, initial: f32) -> Signal<f32> {
-        self.floats
-            .entry(key.to_string())
-            .or_insert_with(|| Signal::new(initial))
-            .clone()
-    }
-
-    fn hsv_sig(&mut self, key: &str) -> Signal<widgets::Hsv> {
-        self.colors
-            .entry(key.to_string())
-            .or_insert_with(|| Signal::new(widgets::Hsv::new(0.0, 0.0, 1.0)))
-            .clone()
-    }
-
-    fn text_state(&mut self, key: &str, initial: &str) -> TextFieldState {
-        self.texts
-            .entry(key.to_string())
-            .or_insert_with(|| TextFieldState::new(initial))
-            .clone()
-    }
-
-    fn number_state(&mut self, key: &str, initial: f32) -> NumberInputState {
-        self.numbers
-            .entry(key.to_string())
-            .or_insert_with(|| NumberInputState::new(initial))
-            .clone()
-    }
-
-    fn scroll_controller(&mut self, key: &str) -> ScrollController {
-        let prefix = format!("preview-{key}");
-        self.scrolls
-            .entry(key.to_string())
-            .or_insert_with(|| ScrollController::new(0.0, 0.0).key_prefix(prefix))
-            .clone()
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 struct ActivePreviewOverlay {
     id: u64,
@@ -157,7 +74,7 @@ pub struct PreviewState {
     initial_overlay: Rc<Cell<Option<usize>>>,
     edge_replay: Rc<RefCell<Option<EdgeReplay>>>,
     pending_edge_fire: Rc<Cell<bool>>,
-    widget_state: Rc<RefCell<PreviewWidgetState>>,
+    widget_state: StateStore,
     validation: ValidationState,
     dark_mode: Signal<bool>,
     toasts: ToastHost,
@@ -218,7 +135,7 @@ impl PreviewState {
             initial_overlay: Rc::new(Cell::new(None)),
             edge_replay: Rc::new(RefCell::new(None)),
             pending_edge_fire: Rc::new(Cell::new(false)),
-            widget_state: Rc::new(RefCell::new(PreviewWidgetState::default())),
+            widget_state: StateStore::new(),
             validation: ValidationState::new(),
             dark_mode: Signal::new(false),
             toasts: ToastHost::new(),
@@ -452,7 +369,7 @@ impl PreviewState {
         };
         *self.edge_replay.borrow_mut() = None;
         self.pending_edge_fire.set(false);
-        self.widget_state.borrow_mut().clear();
+        self.widget_state.clear();
         self.validation.clear();
         self.reset_overlays();
         self.dark_mode
@@ -507,7 +424,7 @@ impl PreviewState {
             transition,
         });
         self.pending_edge_fire.set(true);
-        self.widget_state.borrow_mut().clear();
+        self.widget_state.clear();
         self.validation.clear();
         self.reset_overlays();
         self.dark_mode
@@ -528,7 +445,7 @@ impl PreviewState {
         let Some(replay) = *self.edge_replay.borrow() else {
             return;
         };
-        self.widget_state.borrow_mut().clear();
+        self.widget_state.clear();
         self.validation.clear();
         self.reset_overlays();
         self.pending_edge_fire.set(true);
@@ -538,7 +455,7 @@ impl PreviewState {
 
     /// Resets widget runtime state and returns to the initial preview screen.
     pub fn restart(&self) {
-        self.widget_state.borrow_mut().clear();
+        self.widget_state.clear();
         self.validation.clear();
         self.reset_overlays();
         self.pending_edge_fire.set(false);
@@ -744,10 +661,7 @@ impl PreviewState {
         // Toggle stateful controls directly so keyboard-only simulation feels live.
         match &node.widget {
             Widget::Checkbox { checked, .. } => {
-                let sig = self
-                    .widget_state
-                    .borrow_mut()
-                    .bool_sig(&node.id.0, *checked);
+                let sig = self.widget_state.bool(&node.id.0, *checked);
                 let next = !sig.get_untracked();
                 sig.set(next);
                 self.sr_push_log(format!(
@@ -760,7 +674,7 @@ impl PreviewState {
                 return true;
             }
             Widget::Toggle { on, .. } => {
-                let sig = self.widget_state.borrow_mut().bool_sig(&node.id.0, *on);
+                let sig = self.widget_state.bool(&node.id.0, *on);
                 let next = !sig.get_untracked();
                 sig.set(next);
                 self.sr_push_log(format!(
@@ -2433,29 +2347,19 @@ impl PreviewState {
     }
 
     fn current_input_value(&self, node: &WidgetNode, id: &str) -> String {
-        let ws = self.widget_state.borrow();
         match &node.widget {
-            Widget::TextInput { value, .. } | Widget::TextArea { value, .. } => ws
-                .texts
-                .get(id)
-                .map(|s| s.get_untracked())
-                .unwrap_or_else(|| value.clone()),
-            Widget::NumberInput { value, .. } => {
-                let v = ws
-                    .numbers
-                    .get(id)
-                    .map(|s| s.get_untracked())
-                    .unwrap_or(*value);
-                v.to_string()
+            Widget::TextInput { value, .. } | Widget::TextArea { value, .. } => {
+                self.widget_state.text_draft(id, value).get_untracked()
             }
+            Widget::NumberInput { value, .. } => self
+                .widget_state
+                .number_draft(id, *value)
+                .get_untracked()
+                .to_string(),
             Widget::Select {
                 options, selected, ..
             } => {
-                let idx = ws
-                    .opt_indices
-                    .get(id)
-                    .map(|s| s.get_untracked())
-                    .unwrap_or(*selected);
+                let idx = self.widget_state.opt_usize(id, *selected).get_untracked();
                 idx.and_then(|i| options.get(i))
                     .cloned()
                     .unwrap_or_default()
@@ -2844,7 +2748,7 @@ impl PreviewState {
                 widget_render::render_divider(*vertical, *thickness, color.as_ref(), theme, tokens)
             }
             Widget::ScrollView => {
-                let ctrl = self.widget_state.borrow_mut().scroll_controller(id);
+                let ctrl = self.widget_state.scroll(id, format!("preview-{id}"));
                 let inner = vstack(children).build();
                 scroll_view(inner).controller(&ctrl).build()
             }
@@ -2934,7 +2838,7 @@ impl PreviewState {
                 label: lbl,
                 checked,
             } => {
-                let sig = self.widget_state.borrow_mut().bool_sig(id, *checked);
+                let sig = self.widget_state.bool(id, *checked);
                 let is_checked = sig.get();
                 let cb = self.make_event_callback(node, "on_change", item_ctx);
                 widgets::checkbox(is_checked, lbl)
@@ -2949,7 +2853,7 @@ impl PreviewState {
                     })
             }
             Widget::Toggle { label: lbl, on } => {
-                let sig = self.widget_state.borrow_mut().bool_sig(id, *on);
+                let sig = self.widget_state.bool(id, *on);
                 let cb = self.make_event_callback(node, "on_change", item_ctx);
                 let mut t = widgets::toggle(&sig, lbl).theme(theme);
                 if let Some(f) = cb {
@@ -2958,7 +2862,7 @@ impl PreviewState {
                 t.build()
             }
             Widget::RadioGroup { options, selected } => {
-                let sig = self.widget_state.borrow_mut().index_sig(id, *selected);
+                let sig = self.widget_state.usize(id, *selected);
                 let cb = self.make_event_callback(node, "on_change", item_ctx);
                 let refs: Vec<&str> = options.iter().map(|s| s.as_str()).collect();
                 let mut rg = widgets::radio_group(&refs, &sig).theme(theme);
@@ -2973,7 +2877,7 @@ impl PreviewState {
                 value,
                 step,
             } => {
-                let sig = self.widget_state.borrow_mut().float_sig(id, *value);
+                let sig = self.widget_state.f32(id, *value);
                 let cb = self.make_event_callback(node, "on_change", item_ctx);
                 let mut s = widgets::slider(&sig).range(*min, *max).theme(theme);
                 if let Some(st) = step {
@@ -2985,7 +2889,7 @@ impl PreviewState {
                 s.build()
             }
             Widget::TextInput { placeholder, value } => {
-                let state = self.widget_state.borrow_mut().text_state(id, value);
+                let state = self.widget_state.text_draft(id, value);
                 let mut ti = widgets::text_input(&state).theme(theme);
                 if !placeholder.is_empty() {
                     ti = ti.placeholder(placeholder);
@@ -3047,7 +2951,7 @@ impl PreviewState {
                 value,
                 rows,
             } => {
-                let state = self.widget_state.borrow_mut().text_state(id, value);
+                let state = self.widget_state.text_draft(id, value);
                 let mut ta = widgets::text_area(&state).theme(theme);
                 if !placeholder.is_empty() {
                     ta = ta.placeholder(placeholder);
@@ -3098,7 +3002,7 @@ impl PreviewState {
                 step,
                 precision,
             } => {
-                let state = self.widget_state.borrow_mut().number_state(id, *value);
+                let state = self.widget_state.number_draft(id, *value);
                 let mut ni = widgets::number_input(&state).theme(theme);
                 if let (Some(lo), Some(hi)) = (min, max) {
                     ni = ni.range(*lo, *hi);
@@ -3150,11 +3054,8 @@ impl PreviewState {
                 selected,
                 placeholder,
             } => {
-                let sig = self.widget_state.borrow_mut().opt_index_sig(id, *selected);
-                let open = self
-                    .widget_state
-                    .borrow_mut()
-                    .bool_sig(&format!("{id}:open"), false);
+                let sig = self.widget_state.opt_usize(id, *selected);
+                let open = self.widget_state.bool(&format!("{id}:open"), false);
                 let cb = self.make_event_callback(node, "on_change", item_ctx);
                 let has_val = node.has_validation();
                 let rules: Rc<Vec<FieldRule>> = Rc::new(
@@ -3204,7 +3105,7 @@ impl PreviewState {
                 sel.build()
             }
             Widget::Tabs { labels, active } => {
-                let sig = self.widget_state.borrow_mut().index_sig(id, *active);
+                let sig = self.widget_state.usize(id, *active);
                 let cb = self.make_event_callback(node, "on_change", item_ctx);
                 let refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
                 let mut t = widgets::tabs(&refs, &sig).theme(theme);
@@ -3280,7 +3181,7 @@ impl PreviewState {
                 widget_render::render_icon(name, *size, color.as_ref(), &shared)
             }
             Widget::ColorPicker => {
-                let sig = self.widget_state.borrow_mut().hsv_sig(id);
+                let sig = self.widget_state.hsv(id, widgets::Hsv::new(0.0, 0.0, 1.0));
                 let cb = self.make_event_callback(node, "on_change", item_ctx);
                 widget_render::render_color_picker(Some(&sig), cb, theme)
             }
@@ -3899,8 +3800,7 @@ mod tests {
         // Fixing the field value and re-validating clears the error.
         preview
             .widget_state
-            .borrow_mut()
-            .text_state(&email_id, "")
+            .text_draft(&email_id, "")
             .set("alice@example.com");
         let (ok2, count2) = preview.validate_current_screen();
         assert!(ok2);
@@ -4380,13 +4280,11 @@ mod tests {
             "Email digests",
         )
         .expect("Email digests node");
-        let toggle_sig = preview
-            .widget_state
-            .borrow()
-            .bools
-            .get(&email_id)
-            .expect("Email digests bool signal")
-            .clone();
+        let toggle_sig = preview.widget_state.bool(&email_id, false);
+        assert!(
+            toggle_sig.get_untracked(),
+            "Email digests bool signal should already be seeded as true"
+        );
         toggle_sig.set(false);
 
         let toggle_patched = process_partial_updates(&mut tree, |k, e| {

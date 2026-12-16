@@ -1,4 +1,4 @@
-use lumina::Role;
+use lumina::{Color, Role};
 use lumina_ui::BUILTIN_THEME_NAMES;
 use lumina_ui::theme::Theme;
 
@@ -670,8 +670,8 @@ fn dark_mode_toggle_moves_knob_independently_of_auto_harmonize_toggle() {
         "sibling inspector toggles must not collide on knob key"
     );
 
-    let initial_dark = st.controls.is_dark.get_untracked();
-    let initial_harm = st.controls.auto_harmonize.get_untracked();
+    let initial_dark = st.controls.bool("is_dark", false).get_untracked();
+    let initial_harm = st.controls.bool("auto_harmonize", false).get_untracked();
     lumina_ui::run_post_build(&mut ctx);
     assert_eq!(
         ctx.is_selected(&dark_knob_key),
@@ -689,7 +689,7 @@ fn dark_mode_toggle_moves_knob_independently_of_auto_harmonize_toggle() {
     let mut tree = lumina::ViewTree::new(initial_view).expect("tree");
     tree.dispatch_click(dark_id);
     assert_eq!(
-        st.controls.is_dark.get_untracked(),
+        st.controls.bool("is_dark", false).get_untracked(),
         !initial_dark,
         "clicking Dark surface flips signal"
     );

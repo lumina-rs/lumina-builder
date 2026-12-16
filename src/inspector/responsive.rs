@@ -1,16 +1,14 @@
 //! Responsive layout editors: multi-artboard management, breakpoints, responsive scope overrides, and screen presentation.
 
-use std::cell::RefCell;
 use std::collections::HashSet;
-use std::rc::Rc;
 
 use lumina::{Color, CursorStyle, EventResult, FontWeight, Role, Signal, View, clone};
-use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::Space;
 use lumina_ui::widgets::{
     self, AlertVariant, SelectOption, alert, select_items_with_state, select_option,
 };
+use lumina_ui::{Radius, StateStore};
 
 use crate::description::{
     Artboard, DEFAULT_ARTBOARD_GAP, DEFAULT_DRAWER_SIZE, DrawerEdgeKind, Project,
@@ -21,7 +19,7 @@ use crate::validation::{DETENT_FRACTION, NON_NEGATIVE, SCREEN_SIZE};
 
 use super::helpers::close_icon_btn;
 use super::style::collapsible_style_section;
-use super::{DocRef, EditorCache, InspectorState, NodeEditorCtx};
+use super::{DocRef, InspectorState, NodeEditorCtx};
 
 /// Multi-artboard management section: list side-by-side artboards, focus, add from presets,
 /// duplicate, remove, configure gap, and reset auto-arrangement (§1.10).
@@ -29,7 +27,7 @@ use super::{DocRef, EditorCache, InspectorState, NodeEditorCtx};
 pub(super) fn build_artboards_manager_section(
     inspector: &InspectorState,
     doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
+    cache: &StateStore,
     screen_idx: usize,
     proj: &Project,
     effective_abs: &[Artboard],
@@ -185,9 +183,7 @@ pub(super) fn build_artboards_manager_section(
     items.push(hstack(add_buttons).gap(Space::Xs).build().fill_width());
 
     if effective_abs.len() > 1 {
-        let gap_num = cache
-            .borrow_mut()
-            .number_state("__artboard_gap__", proj.artboard_gap);
+        let gap_num = cache.number("__artboard_gap__", proj.artboard_gap);
         let any_manual_pos = proj.artboards.iter().any(|a| a.position.is_some());
         let mut layout_row = vec![
             label("Gap").caption().build(),
@@ -234,16 +230,12 @@ pub(super) fn build_artboards_manager_section(
 /// exported minimum window size section (§1.10).
 pub(super) fn build_breakpoints_section(
     doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
+    cache: &StateStore,
     proj: &Project,
 ) -> Vec<View> {
     let bp = proj.breakpoints;
-    let compact_num = cache
-        .borrow_mut()
-        .number_state("__bp_compact__", bp.compact);
-    let expanded_num = cache
-        .borrow_mut()
-        .number_state("__bp_expanded__", bp.expanded);
+    let compact_num = cache.number("__bp_compact__", bp.compact);
+    let expanded_num = cache.number("__bp_expanded__", bp.expanded);
 
     let compact_col = vstack(vec![
         label("Compact <").body().secondary().build(),
@@ -327,8 +319,8 @@ pub(super) fn build_breakpoints_section(
             })),
     );
     if let Some([mw, mh]) = proj.min_window_size {
-        let mw_num = cache.borrow_mut().number_state("__min_win_w__", mw);
-        let mh_num = cache.borrow_mut().number_state("__min_win_h__", mh);
+        let mw_num = cache.number("__min_win_w__", mw);
+        let mh_num = cache.number("__min_win_h__", mh);
         let mw_col = vstack(vec![
             label("Min W").caption().build(),
             widgets::number_input(&mw_num)
@@ -679,7 +671,7 @@ pub(super) fn build_responsive_scope_controls(
 /// Builds the Presentation section controls for the Screen Inspector (§1.14).
 pub(super) fn build_presentation_section(
     doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
+    cache: &StateStore,
     screen_idx: usize,
     screen: &Screen,
     proj: &Project,
@@ -688,7 +680,7 @@ pub(super) fn build_presentation_section(
     let mut items: Vec<View> = Vec::new();
 
     // Style selector: Page (Replace) / Modal / Sheet / Drawer / Fullscreen
-    let style_state = cache.borrow_mut().select_state(
+    let style_state = cache.select_index(
         "__screen_presentation_style__",
         screen.presentation.style_index(),
     );
@@ -762,9 +754,7 @@ pub(super) fn build_presentation_section(
                 }));
             items.push(mw_toggle);
             if let Some(mw) = cur_mw {
-                let mw_state = cache
-                    .borrow_mut()
-                    .number_state("__screen_modal_max_w__", mw);
+                let mw_state = cache.number("__screen_modal_max_w__", mw);
                 items.push(
                     widgets::number_input(&mw_state)
                         .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
@@ -804,9 +794,7 @@ pub(super) fn build_presentation_section(
                 }));
             items.push(mh_toggle);
             if let Some(mh) = cur_mh {
-                let mh_state = cache
-                    .borrow_mut()
-                    .number_state("__screen_modal_max_h__", mh);
+                let mh_state = cache.number("__screen_modal_max_h__", mh);
                 items.push(
                     widgets::number_input(&mh_state)
                         .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
@@ -834,9 +822,7 @@ pub(super) fn build_presentation_section(
                 Some(SheetDetent::Fraction(_)) => 1,
                 Some(SheetDetent::Height(_)) => 2,
             };
-            let mode_state = cache
-                .borrow_mut()
-                .select_state("__screen_sheet_detent_mode__", detent_mode);
+            let mode_state = cache.select_index("__screen_sheet_detent_mode__", detent_mode);
             let default_px = (screen.height * 0.5).round().clamp(120.0, screen.height);
             let mode_opts = vec![
                 select_option("Default (50% / 92%)").on_select(clone!([doc], move || {
@@ -883,7 +869,7 @@ pub(super) fn build_presentation_section(
 
             match cur_detent {
                 Some(SheetDetent::Fraction(f)) => {
-                    let frac_state = cache.borrow_mut().number_state("__screen_sheet_frac__", f);
+                    let frac_state = cache.number("__screen_sheet_frac__", f);
                     items.push(
                         vstack(vec![
                             label("Height Fraction").caption().build(),
@@ -911,9 +897,7 @@ pub(super) fn build_presentation_section(
                     );
                 }
                 Some(SheetDetent::Height(h)) => {
-                    let h_state = cache
-                        .borrow_mut()
-                        .number_state("__screen_sheet_height__", h);
+                    let h_state = cache.number("__screen_sheet_height__", h);
                     items.push(
                         vstack(vec![
                             label("Height (px)").caption().build(),
@@ -959,9 +943,7 @@ pub(super) fn build_presentation_section(
         ScreenPresentation::Drawer { edge, size } => {
             let cur_edge = *edge;
             let cur_size = *size;
-            let edge_state = cache
-                .borrow_mut()
-                .select_state("__screen_drawer_edge__", cur_edge.index());
+            let edge_state = cache.select_index("__screen_drawer_edge__", cur_edge.index());
             let edge_opts: Vec<SelectOption> = DrawerEdgeKind::ALL
                 .iter()
                 .copied()
@@ -994,9 +976,7 @@ pub(super) fn build_presentation_section(
             } else {
                 "Height (px)"
             };
-            let size_state = cache
-                .borrow_mut()
-                .number_state("__screen_drawer_size__", cur_size);
+            let size_state = cache.number("__screen_drawer_size__", cur_size);
             items.push(
                 vstack(vec![
                     label(size_label).body().secondary().build(),
@@ -1068,9 +1048,7 @@ pub(super) fn build_presentation_section(
                 .map(|i| i + 1)
                 .unwrap_or(0),
         };
-        let under_state = cache
-            .borrow_mut()
-            .select_state("__screen_preview_underneath__", under_idx);
+        let under_state = cache.select_index("__screen_preview_underneath__", under_idx);
 
         let mut under_opts =
             vec![

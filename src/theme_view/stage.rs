@@ -494,7 +494,8 @@ impl ThemeViewState {
                 .background(tc.background)
         });
 
-        let diff_target_select = select_with_state(DiffTarget::LABELS, &self.controls.diff_target)
+        let diff_target_state = self.controls.select("diff_target", target.to_index());
+        let diff_target_select = select_with_state(DiffTarget::LABELS, &diff_target_state)
             .size(ControlSize::Small)
             .on_change(clone!([self.diff_target => diff_sig], move |idx, _| {
                 diff_sig.set(DiffTarget::from_index(idx));
@@ -1171,20 +1172,27 @@ impl ThemeViewState {
         );
 
         // ── Zone C: Dense Form, Data & Feedback Cluster ─────────────────────
+        let spec_input = self.controls.text_draft("spec_input", "Quarterly forecast");
+        let spec_checked = self.controls.bool("spec_checked", true);
+        let spec_toggle_on = self.controls.bool("spec_toggle_on", true);
+        let spec_toggle_off = self.controls.bool("spec_toggle_off", false);
+        let spec_tab = self.controls.usize("spec_tab", 0);
+        let spec_slider = self.controls.f32("spec_slider", 0.65);
+
         let input_and_toggles = if compact {
             vstack([
-                text_input(&self.controls.spec_input)
+                text_input(&spec_input)
                     .placeholder("Search or filter\u{2026}")
                     .build()
                     .with_style(|s| s.width_percent(100.0).min_width(0.0)),
                 hstack([
-                    checkbox(self.controls.spec_checked.get(), "Auto-sync")
-                        .build()
-                        .on_click(clone!([self.controls.spec_checked => sig], move || {
+                    checkbox(spec_checked.get(), "Auto-sync").build().on_click(
+                        clone!([spec_checked => sig], move || {
                             sig.set(!sig.get_untracked())
-                        })),
-                    toggle(&self.controls.spec_toggle_on, "Live").build(),
-                    toggle(&self.controls.spec_toggle_off, "Muted").build(),
+                        }),
+                    ),
+                    toggle(&spec_toggle_on, "Live").build(),
+                    toggle(&spec_toggle_off, "Muted").build(),
                 ])
                 .gap(Space::Sm)
                 .build(),
@@ -1193,17 +1201,17 @@ impl ThemeViewState {
             .build()
         } else {
             hstack([
-                text_input(&self.controls.spec_input)
+                text_input(&spec_input)
                     .placeholder("Search or filter\u{2026}")
                     .build()
                     .flex_fill(),
-                checkbox(self.controls.spec_checked.get(), "Auto-sync")
-                    .build()
-                    .on_click(clone!([self.controls.spec_checked => sig], move || {
+                checkbox(spec_checked.get(), "Auto-sync").build().on_click(
+                    clone!([spec_checked => sig], move || {
                         sig.set(!sig.get_untracked())
-                    })),
-                toggle(&self.controls.spec_toggle_on, "Live").build(),
-                toggle(&self.controls.spec_toggle_off, "Muted").build(),
+                    }),
+                ),
+                toggle(&spec_toggle_on, "Live").build(),
+                toggle(&spec_toggle_off, "Muted").build(),
             ])
             .gap(Space::Md)
             .build()
@@ -1245,14 +1253,11 @@ impl ThemeViewState {
         };
 
         let form_controls = vstack([
-            tabs(&["General", "Access", "Tokens"], &self.controls.spec_tab).build(),
+            tabs(&["General", "Access", "Tokens"], &spec_tab).build(),
             input_and_toggles,
             hstack([
-                slider(&self.controls.spec_slider)
-                    .range(0.0, 1.0)
-                    .build()
-                    .flex_fill(),
-                progress_bar(self.controls.spec_slider.get())
+                slider(&spec_slider).range(0.0, 1.0).build().flex_fill(),
+                progress_bar(spec_slider.get())
                     .build()
                     .with_style(move |s| s.width(if compact { 88.0 } else { 120.0 })),
             ])

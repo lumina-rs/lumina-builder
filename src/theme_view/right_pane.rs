@@ -10,11 +10,12 @@ use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::{TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    self, BadgeVariant, ButtonVariant, ControlSize, IconSource, NumberInputState, badge,
-    collapsible, color_swatch, disclosure_group, icon, scroll_view, tabs, text_input,
-    with_control_size,
+    self, BadgeVariant, ButtonVariant, ControlSize, IconSource, badge, collapsible, color_swatch,
+    disclosure_group, icon, scroll_view, tabs, text_input, with_control_size,
 };
-use lumina_ui::{MotionProfile, Oklch, ThemeColorRole, ThemeConfig, ThemePolarity, contrast_ratio};
+use lumina_ui::{
+    MotionProfile, Oklch, ThemeColorRole, ThemeConfig, ThemePolarity, ThemeSeed, contrast_ratio,
+};
 
 use crate::description::{Project, ThemeFileFormat};
 use crate::theme_editor::{
@@ -24,8 +25,10 @@ use crate::theme_editor::{
 use crate::validation::{Bounds, NON_NEGATIVE, SPRING_BOUNCE};
 
 use super::helpers::{
+    button_order_to_idx, control_shape_to_idx, density_to_idx, elevation_to_idx, feedback_to_idx,
     idx_to_button_order, idx_to_control_shape, idx_to_density, idx_to_elevation, idx_to_feedback,
-    idx_to_separator, idx_to_text_field, select_row, slider_num_row, swatch_row, toggle_row,
+    idx_to_separator, idx_to_text_field, select_row, separator_to_idx, slider_num_row, swatch_row,
+    text_field_to_idx, toggle_row,
 };
 use super::{ThemeCtxTarget, ThemeViewState};
 
@@ -332,11 +335,16 @@ impl ThemeViewState {
 
     fn build_dna_tab(
         &self,
-        _doc: &ThemeDocument,
+        doc: &ThemeDocument,
         resolved: &ThemeConfig,
         is_adaptive: bool,
         active_pole: ThemePole,
     ) -> View {
+        let effective_seed = doc
+            .seed
+            .clone()
+            .unwrap_or_else(|| ThemeSeed::from_theme(&resolved.to_theme()));
+        let font_family = doc.font_family.clone().unwrap_or_default();
         let mut sections: Vec<View> = Vec::new();
 
         // 1. Polarity & Neutrals
@@ -345,8 +353,8 @@ impl ThemeViewState {
             disclosure_group(
                 "Polarity & Neutrals",
                 &self.sec_polarity,
-                clone!([self => st], move || {
-                    st.build_polarity_controls(accent_hue, is_adaptive, active_pole)
+                clone!([self => st, effective_seed => seed], move || {
+                    st.build_polarity_controls(&seed, accent_hue, is_adaptive, active_pole)
                 }),
             )
             .build(),
@@ -357,7 +365,9 @@ impl ThemeViewState {
             disclosure_group(
                 "Accent & Semantics",
                 &self.sec_accent,
-                clone!([self => st], move || st.build_accent_controls()),
+                clone!([self => st, effective_seed => seed, resolved], move || {
+                    st.build_accent_controls(&seed, &resolved)
+                }),
             )
             .build(),
         );
@@ -367,7 +377,9 @@ impl ThemeViewState {
             disclosure_group(
                 "Geometry",
                 &self.sec_geometry,
-                clone!([self => st], move || st.build_geometry_controls()),
+                clone!([self => st, effective_seed => seed, resolved], move || {
+                    st.build_geometry_controls(&seed, &resolved)
+                }),
             )
             .build(),
         );
@@ -377,7 +389,9 @@ impl ThemeViewState {
             disclosure_group(
                 "Rhythm & Typography",
                 &self.sec_rhythm,
-                clone!([self => st], move || st.build_rhythm_controls()),
+                clone!([self => st, effective_seed => seed, resolved], move || {
+                    st.build_rhythm_controls(&font_family, &seed, &resolved)
+                }),
             )
             .build(),
         );
@@ -387,7 +401,9 @@ impl ThemeViewState {
             disclosure_group(
                 "Tactile & Motion",
                 &self.sec_tactile,
-                clone!([self => st], move || st.build_tactile_controls()),
+                clone!([self => st, resolved], move || {
+                    st.build_tactile_controls(&resolved)
+                }),
             )
             .build(),
         );
@@ -401,6 +417,7 @@ impl ThemeViewState {
 
     fn build_polarity_controls(
         &self,
+        seed: &ThemeSeed,
         accent_hue: f32,
         is_adaptive: bool,
         active_pole: ThemePole,
@@ -427,9 +444,12 @@ impl ThemeViewState {
             .gap(Space::Px(2.0))
             .build()
         } else {
+            let is_dark = self
+                .controls
+                .synced_bool("is_dark", seed.polarity.is_dark());
             toggle_row(
                 "Dark surface",
-                &self.controls.is_dark,
+                &is_dark,
                 clone!([self => st], move |dark| {
                     st.edit_doc(|doc, res| {
                         let seed = doc.ensure_seed(res);
@@ -470,9 +490,10 @@ impl ThemeViewState {
         .gap(Space::Sm)
         .build();
 
+        let neutral_hue = self.controls.number("neutral_hue", seed.neutral_hue);
         let hue_row = slider_num_row(
             "Neutral Hue (\u{00B0})",
-            &self.controls.neutral_hue,
+            &neutral_hue,
             (0.0, 360.0),
             Bounds::new(0.0, 360.0),
             5.0,
@@ -484,9 +505,10 @@ impl ThemeViewState {
             }),
         );
 
+        let neutral_chroma = self.controls.number("neutral_chroma", seed.neutral_chroma);
         let chroma_row = slider_num_row(
             "Neutral Chroma",
-            &self.controls.neutral_chroma,
+            &neutral_chroma,
             (0.0, 0.04),
             Bounds::new(0.0, 0.04),
             0.001,
@@ -498,9 +520,12 @@ impl ThemeViewState {
             }),
         );
 
+        let surface_contrast = self
+            .controls
+            .number("surface_contrast", seed.surface_contrast);
         let depth_row = slider_num_row(
             "Surface Depth",
-            &self.controls.surface_contrast,
+            &surface_contrast,
             (0.5, 2.0),
             Bounds::new(0.5, 2.0),
             0.05,
@@ -517,13 +542,16 @@ impl ThemeViewState {
             .build()
     }
 
-    fn build_accent_controls(&self) -> View {
+    fn build_accent_controls(&self, seed: &ThemeSeed, resolved: &ThemeConfig) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
 
+        let swatch_accent = self
+            .controls
+            .swatch("swatch_accent", resolved.colors.primary);
         let accent_row = swatch_row(
             "Primary Accent",
-            &self.controls.swatch_accent,
+            &swatch_accent,
             clone!([self => st], move |c| {
                 st.edit_doc(|doc, res| {
                     doc.ensure_seed(res).accent = c;
@@ -565,9 +593,13 @@ impl ThemeViewState {
             })
             .collect();
 
+        let auto_harmonize = self.controls.synced_bool(
+            "auto_harmonize",
+            seed.success.is_none() && seed.warning.is_none() && seed.error.is_none(),
+        );
         let auto_harm = toggle_row(
             "Auto-harmonize semantics",
-            &self.controls.auto_harmonize,
+            &auto_harmonize,
             clone!([self => st], move |auto_on| {
                 st.edit_doc(|doc, res| {
                     let seed = doc.ensure_seed(res);
@@ -587,9 +619,12 @@ impl ThemeViewState {
             }),
         );
 
+        let swatch_success = self
+            .controls
+            .swatch("swatch_success", resolved.colors.success);
         let succ_row = swatch_row(
             "Success",
-            &self.controls.swatch_success,
+            &swatch_success,
             clone!([self => st], move |c| {
                 st.edit_doc(|doc, res| {
                     doc.ensure_seed(res).success = Some(c);
@@ -598,9 +633,12 @@ impl ThemeViewState {
             }),
         );
 
+        let swatch_warning = self
+            .controls
+            .swatch("swatch_warning", resolved.colors.warning);
         let warn_row = swatch_row(
             "Warning",
-            &self.controls.swatch_warning,
+            &swatch_warning,
             clone!([self => st], move |c| {
                 st.edit_doc(|doc, res| {
                     doc.ensure_seed(res).warning = Some(c);
@@ -609,9 +647,10 @@ impl ThemeViewState {
             }),
         );
 
+        let swatch_error = self.controls.swatch("swatch_error", resolved.colors.error);
         let err_row = swatch_row(
             "Error",
-            &self.controls.swatch_error,
+            &swatch_error,
             clone!([self => st], move |c| {
                 st.edit_doc(|doc, res| {
                     doc.ensure_seed(res).error = Some(c);
@@ -637,11 +676,15 @@ impl ThemeViewState {
         .build()
     }
 
-    fn build_geometry_controls(&self) -> View {
+    fn build_geometry_controls(&self, seed: &ThemeSeed, resolved: &ThemeConfig) -> View {
+        let control_shape = self.controls.select_index(
+            "control_shape",
+            control_shape_to_idx(resolved.control_shape),
+        );
         let shape_row = select_row(
             "Control Shape",
             &["Rounded", "Pill", "Sharp", "Squircle"],
-            &self.controls.control_shape,
+            &control_shape,
             clone!([self => st], move |idx| {
                 let shape = idx_to_control_shape(idx);
                 if let Ok(val) = serde_json::to_value(shape) {
@@ -650,9 +693,10 @@ impl ThemeViewState {
             }),
         );
 
+        let radius_scale = self.controls.number("radius_scale", seed.radius_scale);
         let radius_row = slider_num_row(
             "Corner Radius Scale",
-            &self.controls.radius_scale,
+            &radius_scale,
             (0.0, 2.5),
             Bounds::new(0.0, 2.5),
             0.05,
@@ -667,10 +711,16 @@ impl ThemeViewState {
         vstack([shape_row, radius_row]).gap(Space::Sm).build()
     }
 
-    fn build_rhythm_controls(&self) -> View {
+    fn build_rhythm_controls(
+        &self,
+        font_family: &str,
+        seed: &ThemeSeed,
+        resolved: &ThemeConfig,
+    ) -> View {
+        let font_family_state = self.controls.text("font_family", font_family);
         let font_block = vstack([
             label("Font Family (empty = Inter)").caption().build(),
-            text_input(&self.controls.font_family)
+            text_input(&font_family_state)
                 .placeholder("System (Inter)")
                 .on_change(clone!([self => st], move |text| {
                     let trimmed = text.trim().to_string();
@@ -688,10 +738,13 @@ impl ThemeViewState {
         .gap(Space::Px(2.0))
         .build();
 
+        let density = self
+            .controls
+            .select_index("density", density_to_idx(resolved.density));
         let density_row = select_row(
             "Density",
             &["Compact", "Standard", "Comfortable"],
-            &self.controls.density,
+            &density,
             clone!([self => st], move |idx| {
                 let density = idx_to_density(idx);
                 if let Ok(val) = serde_json::to_value(density) {
@@ -700,9 +753,10 @@ impl ThemeViewState {
             }),
         );
 
+        let spacing_scale = self.controls.number("spacing_scale", seed.spacing_scale);
         let spacing_row = slider_num_row(
             "Spacing Scale",
-            &self.controls.spacing_scale,
+            &spacing_scale,
             (0.75, 1.5),
             Bounds::new(0.75, 1.5),
             0.02,
@@ -714,9 +768,12 @@ impl ThemeViewState {
             }),
         );
 
+        let type_scale_factor = self
+            .controls
+            .number("type_scale_factor", seed.type_scale_factor);
         let type_row = slider_num_row(
             "Type Scale",
-            &self.controls.type_scale_factor,
+            &type_scale_factor,
             (0.8, 1.35),
             Bounds::new(0.8, 1.35),
             0.02,
@@ -733,11 +790,14 @@ impl ThemeViewState {
             .build()
     }
 
-    fn build_tactile_controls(&self) -> View {
+    fn build_tactile_controls(&self, resolved: &ThemeConfig) -> View {
+        let elevation = self
+            .controls
+            .select_index("elevation", elevation_to_idx(resolved.elevation_style));
         let elev_row = select_row(
             "Elevation",
             &["Shadow", "Tonal", "Blur", "Flat"],
-            &self.controls.elevation,
+            &elevation,
             clone!([self => st], move |idx| {
                 if let Ok(val) = serde_json::to_value(idx_to_elevation(idx)) {
                     st.edit_doc(|doc, _| doc.set_top_field("elevation_style", val));
@@ -745,10 +805,13 @@ impl ThemeViewState {
             }),
         );
 
+        let feedback = self
+            .controls
+            .select_index("feedback", feedback_to_idx(resolved.interaction_feedback));
         let feedback_row = select_row(
             "Interaction Feedback",
             &["Tint", "Scale", "None"],
-            &self.controls.feedback,
+            &feedback,
             clone!([self => st], move |idx| {
                 if let Ok(val) = serde_json::to_value(idx_to_feedback(idx)) {
                     st.edit_doc(|doc, _| doc.set_top_field("interaction_feedback", val));
@@ -756,10 +819,13 @@ impl ThemeViewState {
             }),
         );
 
+        let separator = self
+            .controls
+            .select_index("separator", separator_to_idx(resolved.separator_style));
         let sep_row = select_row(
             "Separator Style",
             &["Full", "Inset", "None"],
-            &self.controls.separator,
+            &separator,
             clone!([self => st], move |idx| {
                 if let Ok(val) = serde_json::to_value(idx_to_separator(idx)) {
                     st.edit_doc(|doc, _| doc.set_top_field("separator_style", val));
@@ -767,10 +833,13 @@ impl ThemeViewState {
             }),
         );
 
+        let text_field = self
+            .controls
+            .select_index("text_field", text_field_to_idx(resolved.text_field_variant));
         let field_row = select_row(
             "Text Field",
             &["Outlined", "Filled", "Underlined"],
-            &self.controls.text_field,
+            &text_field,
             clone!([self => st], move |idx| {
                 if let Ok(val) = serde_json::to_value(idx_to_text_field(idx)) {
                     st.edit_doc(|doc, _| doc.set_top_field("text_field_variant", val));
@@ -778,10 +847,13 @@ impl ThemeViewState {
             }),
         );
 
+        let button_order = self
+            .controls
+            .select_index("button_order", button_order_to_idx(resolved.button_order));
         let order_row = select_row(
             "Dialog Button Order",
             &["Primary Trailing", "Primary Leading"],
-            &self.controls.button_order,
+            &button_order,
             clone!([self => st], move |idx| {
                 if let Ok(val) = serde_json::to_value(idx_to_button_order(idx)) {
                     st.edit_doc(|doc, _| doc.set_top_field("button_order", val));
@@ -789,9 +861,13 @@ impl ThemeViewState {
             }),
         );
 
+        let spring_duration = self.controls.number(
+            "spring_duration",
+            resolved.motion_profile.spring_duration.as_millis() as f32,
+        );
         let dur_row = slider_num_row(
             "Spring Duration (ms)",
-            &self.controls.spring_duration,
+            &spring_duration,
             (80.0, 600.0),
             NON_NEGATIVE,
             10.0,
@@ -807,9 +883,12 @@ impl ThemeViewState {
             }),
         );
 
+        let spring_bounce = self
+            .controls
+            .number("spring_bounce", resolved.motion_profile.spring_bounce);
         let bounce_row = slider_num_row(
             "Spring Bounce",
-            &self.controls.spring_bounce,
+            &spring_bounce,
             (0.0, 0.6),
             SPRING_BOUNCE,
             0.02,
@@ -902,13 +981,15 @@ impl ThemeViewState {
             disclosure_group(
                 "Radii & Spacing Scales",
                 &self.sec_scales,
-                clone!([self => st], move || st.build_scale_tokens()),
+                clone!([self => st, resolved], move || st.build_scale_tokens(&resolved)),
             )
             .build(),
             disclosure_group(
                 "Focus Ring & Timing",
                 &self.sec_focus_timing,
-                clone!([self => st], move || st.build_focus_timing_tokens()),
+                clone!([self => st, resolved], move || {
+                    st.build_focus_timing_tokens(&resolved)
+                }),
             )
             .build(),
         ])
@@ -1074,7 +1155,10 @@ impl ThemeViewState {
         .build()
         .flex_fill();
 
-        let swatch = color_swatch(&self.controls.role_swatches[role_idx])
+        let role_swatch = self
+            .controls
+            .swatch(&format!("role:{role:?}"), role.get(&resolved.colors));
+        let swatch = color_swatch(&role_swatch)
             .label(role.label())
             .on_change(clone!([self => st], move |color| {
                 st.edit_doc(|d, _| d.set_color_override(role, color));
@@ -1148,15 +1232,17 @@ impl ThemeViewState {
             }))
     }
 
-    fn build_scale_tokens(&self) -> View {
+    fn build_scale_tokens(&self, resolved: &ThemeConfig) -> View {
         let num_field = |title: &str,
                          section: &'static str,
                          field: &'static str,
-                         state: &NumberInputState,
+                         key: &str,
+                         value: f32,
                          max: f32| {
+            let state = self.controls.number(key, value);
             slider_num_row(
                 title,
-                state,
+                &state,
                 (0.0, max),
                 NON_NEGATIVE,
                 1.0,
@@ -1170,21 +1256,85 @@ impl ThemeViewState {
         };
 
         vstack([
-            num_field("Radius SM", "radii", "sm", &self.controls.radius_sm, 24.0),
-            num_field("Radius MD", "radii", "md", &self.controls.radius_md, 32.0),
-            num_field("Radius LG", "radii", "lg", &self.controls.radius_lg, 40.0),
-            num_field("Radius XL", "radii", "xl", &self.controls.radius_xl, 48.0),
+            num_field(
+                "Radius SM",
+                "radii",
+                "sm",
+                "radius_sm",
+                resolved.radii.sm,
+                24.0,
+            ),
+            num_field(
+                "Radius MD",
+                "radii",
+                "md",
+                "radius_md",
+                resolved.radii.md,
+                32.0,
+            ),
+            num_field(
+                "Radius LG",
+                "radii",
+                "lg",
+                "radius_lg",
+                resolved.radii.lg,
+                40.0,
+            ),
+            num_field(
+                "Radius XL",
+                "radii",
+                "xl",
+                "radius_xl",
+                resolved.radii.xl,
+                48.0,
+            ),
             divider().build(),
-            num_field("Space XS", "spacing", "xs", &self.controls.space_xs, 16.0),
-            num_field("Space SM", "spacing", "sm", &self.controls.space_sm, 24.0),
-            num_field("Space MD", "spacing", "md", &self.controls.space_md, 32.0),
-            num_field("Space LG", "spacing", "lg", &self.controls.space_lg, 48.0),
-            num_field("Space XL", "spacing", "xl", &self.controls.space_xl, 64.0),
+            num_field(
+                "Space XS",
+                "spacing",
+                "xs",
+                "space_xs",
+                resolved.spacing.xs,
+                16.0,
+            ),
+            num_field(
+                "Space SM",
+                "spacing",
+                "sm",
+                "space_sm",
+                resolved.spacing.sm,
+                24.0,
+            ),
+            num_field(
+                "Space MD",
+                "spacing",
+                "md",
+                "space_md",
+                resolved.spacing.md,
+                32.0,
+            ),
+            num_field(
+                "Space LG",
+                "spacing",
+                "lg",
+                "space_lg",
+                resolved.spacing.lg,
+                48.0,
+            ),
+            num_field(
+                "Space XL",
+                "spacing",
+                "xl",
+                "space_xl",
+                resolved.spacing.xl,
+                64.0,
+            ),
             num_field(
                 "Space XXL",
                 "spacing",
                 "xxl",
-                &self.controls.space_xxl,
+                "space_xxl",
+                resolved.spacing.xxl,
                 80.0,
             ),
         ])
@@ -1192,10 +1342,13 @@ impl ThemeViewState {
         .build()
     }
 
-    fn build_focus_timing_tokens(&self) -> View {
+    fn build_focus_timing_tokens(&self, resolved: &ThemeConfig) -> View {
+        let focus_width = self
+            .controls
+            .number("focus_width", resolved.focus_ring.width);
         let fw = slider_num_row(
             "Focus Ring Width",
-            &self.controls.focus_width,
+            &focus_width,
             (1.0, 5.0),
             NON_NEGATIVE,
             0.5,
@@ -1206,9 +1359,12 @@ impl ThemeViewState {
                 });
             }),
         );
+        let focus_offset = self
+            .controls
+            .number("focus_offset", resolved.focus_ring.offset);
         let fo = slider_num_row(
             "Focus Ring Offset",
-            &self.controls.focus_offset,
+            &focus_offset,
             (0.0, 6.0),
             NON_NEGATIVE,
             0.5,
@@ -1219,9 +1375,12 @@ impl ThemeViewState {
                 });
             }),
         );
+        let timing_fast = self
+            .controls
+            .number("timing_fast", resolved.timing.fast.as_millis() as f32);
         let tf = slider_num_row(
             "Fast Timing (ms)",
-            &self.controls.timing_fast,
+            &timing_fast,
             (20.0, 300.0),
             NON_NEGATIVE,
             10.0,
@@ -1232,9 +1391,12 @@ impl ThemeViewState {
                 });
             }),
         );
+        let timing_normal = self
+            .controls
+            .number("timing_normal", resolved.timing.normal.as_millis() as f32);
         let tn = slider_num_row(
             "Normal Timing (ms)",
-            &self.controls.timing_normal,
+            &timing_normal,
             (50.0, 600.0),
             NON_NEGATIVE,
             10.0,
@@ -1249,9 +1411,13 @@ impl ThemeViewState {
                 });
             }),
         );
+        let timing_tooltip = self.controls.number(
+            "timing_tooltip",
+            resolved.timing.tooltip_delay.as_millis() as f32,
+        );
         let tt = slider_num_row(
             "Tooltip Delay (ms)",
-            &self.controls.timing_tooltip,
+            &timing_tooltip,
             (0.0, 1500.0),
             NON_NEGATIVE,
             50.0,
@@ -1288,10 +1454,13 @@ impl ThemeViewState {
         let section_labels: Vec<&str> = WidgetSection::ALL.iter().map(|s| s.label()).collect();
         let section_overrides = doc.section_override_count(section);
 
+        let widget_section_state = self
+            .controls
+            .select_index("widget_section", section.index());
         let picker = select_row(
             "Widget Sub-Theme",
             &section_labels,
-            &self.controls.widget_section,
+            &widget_section_state,
             clone!([self.selected_widget => sig], move |idx| {
                 sig.set(WidgetSection::from_index(idx))
             }),
@@ -1337,11 +1506,16 @@ impl ThemeViewState {
             mat_options.extend(mat_names.iter().cloned());
             let mat_opt_refs: Vec<&str> = mat_options.iter().map(String::as_str).collect();
             let bound_name = doc.bound_widget_material(section).map(str::to_string);
+            let mat_idx = bound_name
+                .as_deref()
+                .and_then(|bound| mat_names.iter().position(|n| n == bound))
+                .map_or(0, |i| i + 1);
+            let widget_material_state = self.controls.select_index("widget_material", mat_idx);
 
             let mat_picker = select_row(
                 "Optical Material ($materials)",
                 &mat_opt_refs,
-                &self.controls.widget_material,
+                &widget_material_state,
                 clone!(
                     [self => st, mat_names => names, project.materials => proj_mats],
                     move |idx| {
@@ -1380,8 +1554,6 @@ impl ThemeViewState {
 
         // Editable color & numeric sub-theme fields
         let specs = widget_section_specs(section, resolved);
-        let mut color_slot = 0usize;
-        let mut num_slot = 0usize;
         let mut rendered_any = false;
 
         for spec in specs {
@@ -1389,14 +1561,12 @@ impl ThemeViewState {
             let overridden = doc.has_widget_field(section, field);
             match spec.kind {
                 WidgetFieldKind::Color(col) => {
-                    let slot_idx = color_slot;
-                    color_slot += 1;
                     if modified_only && !overridden {
                         continue;
                     }
-                    let Some(swatch_state) = self.controls.widget_swatches.get(slot_idx) else {
-                        continue;
-                    };
+                    let swatch_state = self
+                        .controls
+                        .swatch(&format!("widget_color:{section:?}:{field}"), col);
                     rendered_any = true;
                     let mut title_parts = vec![
                         label(spec.label)
@@ -1428,7 +1598,7 @@ impl ThemeViewState {
                     .build()
                     .flex_fill();
 
-                    let sw = color_swatch(swatch_state)
+                    let sw = color_swatch(&swatch_state)
                         .label(spec.label)
                         .on_change(clone!([self => st], move |c| {
                             st.edit_doc(|d, _| d.set_widget_color(section, field, c));
@@ -1449,25 +1619,23 @@ impl ThemeViewState {
                     rows.push(hstack(row_items).gap(Space::Xs).build());
                 }
                 WidgetFieldKind::Number {
+                    value,
                     min,
                     max,
                     bounds,
                     step,
                     precision,
-                    ..
                 } => {
-                    let slot_idx = num_slot;
-                    num_slot += 1;
                     if modified_only && !overridden {
                         continue;
                     }
-                    let Some(num_state) = self.controls.widget_nums.get(slot_idx) else {
-                        continue;
-                    };
+                    let num_state = self
+                        .controls
+                        .number(&format!("widget_num:{section:?}:{field}"), value);
                     rendered_any = true;
                     let control = slider_num_row(
                         spec.label,
-                        num_state,
+                        &num_state,
                         (min, max),
                         bounds,
                         step,

@@ -5,8 +5,6 @@
 //! [`LiveStyleSnapshot`], per-field/node/app override reset actions, "Copy Rust"
 //! snippet export, and accessibility metadata.
 
-use std::collections::HashMap;
-
 use lumina::{
     AlignItems, Color, CursorStyle, Dimension, EventResult, FlexDirection, FontWeight,
     JustifyContent, Overflow, Role, Signal, Style, View, clone,
@@ -19,105 +17,12 @@ use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::overlay::{Alignment as OverlayAlignment, Tooltip};
 use lumina_ui::theme::{Space, TextTier, Theme, ThemeColors, ThemeContext};
 use lumina_ui::widgets::{
-    self, ButtonVariant, ColorSwatchState, ControlSize, NumberInputState, ScrollAxis, SelectOption,
-    SelectState, TextFieldState, panel, scroll_view, select_items_with_state, select_option,
-    text_input,
+    self, ButtonVariant, ControlSize, ScrollAxis, SelectOption, panel, scroll_view,
+    select_items_with_state, select_option, text_input,
 };
 
 use super::snippet::{format_srgba_hex, parse_hex_srgba};
 use super::{LiveConnectState, breadcrumb_for_id, find_node_by_id, node_short_name};
-
-// =============================================================================
-// Per-Node Editor State Cache
-// =============================================================================
-
-/// Preserves interactive editor widget state (`NumberInputState`,
-/// `TextFieldState`, `ColorSwatchState`, dropdown open flags, section
-/// disclosures) across reactive rebuilds and `ViewId` churn on the same node.
-#[derive(Default)]
-pub(super) struct LiveEditorCache {
-    owner_key: Option<String>,
-    numbers: HashMap<String, NumberInputState>,
-    texts: HashMap<String, TextFieldState>,
-    text_synced: HashMap<String, String>,
-    selects: HashMap<String, SelectState>,
-    bools: HashMap<String, Signal<bool>>,
-    swatches: HashMap<String, ColorSwatchState>,
-}
-
-impl LiveEditorCache {
-    fn ensure_for(&mut self, owner_key: &str) {
-        if self.owner_key.as_deref() != Some(owner_key) {
-            self.clear();
-            self.owner_key = Some(owner_key.to_string());
-        }
-    }
-
-    pub(super) fn clear(&mut self) {
-        self.owner_key = None;
-        self.numbers.clear();
-        self.texts.clear();
-        self.text_synced.clear();
-        self.selects.clear();
-        self.bools.clear();
-        self.swatches.clear();
-    }
-
-    fn number_state(&mut self, key: &str, value: f32) -> NumberInputState {
-        let state = self
-            .numbers
-            .entry(key.to_string())
-            .or_insert_with(|| NumberInputState::new(value));
-        if !state.is_editing() && !state.is_scrubbing() {
-            state.sync(value);
-        }
-        state.clone()
-    }
-
-    /// Returns a cached `TextFieldState` synced to `value` only when the
-    /// external value actually changes, so in-progress user drafts (e.g.
-    /// partial hex strings like `#ff0`) are never clobbered mid-keystroke.
-    fn text_state(&mut self, key: &str, value: &str) -> TextFieldState {
-        let state = self
-            .texts
-            .entry(key.to_string())
-            .or_insert_with(|| TextFieldState::new(value));
-        let changed_externally = self
-            .text_synced
-            .get(key)
-            .is_none_or(|prev| prev.as_str() != value);
-        if changed_externally {
-            self.text_synced.insert(key.to_string(), value.to_string());
-            state.sync(value);
-        }
-        state.clone()
-    }
-
-    fn select_state(&mut self, key: &str, value: usize) -> SelectState {
-        let state = self
-            .selects
-            .entry(key.to_string())
-            .or_insert_with(|| SelectState::new(Some(value)));
-        state.sync(Some(value));
-        state.clone()
-    }
-
-    fn persistent_bool(&mut self, key: &str, initial: bool) -> Signal<bool> {
-        self.bools
-            .entry(key.to_string())
-            .or_insert_with(|| Signal::new(initial))
-            .clone()
-    }
-
-    fn swatch_state(&mut self, key: &str, color: Color) -> ColorSwatchState {
-        let state = self
-            .swatches
-            .entry(key.to_string())
-            .or_insert_with(|| ColorSwatchState::new(color));
-        state.seed(color);
-        state.clone()
-    }
-}
 
 // =============================================================================
 // Top-Level Live Inspector Pane
@@ -210,7 +115,7 @@ pub(super) fn build_live_inspector_pane(state: &LiveConnectState) -> View {
             ),
         Some((root, node)) => {
             let cache_key = state.selected_cache_key(node.id);
-            state.editor_cache.borrow_mut().ensure_for(&cache_key);
+            state.editor_cache.scope(&cache_key);
 
             let mut sections = Vec::new();
             sections.push(build_identity_section(
@@ -458,10 +363,7 @@ fn build_box_model_section(
     node: &WidgetSnapshot,
     tc: &ThemeColors,
 ) -> View {
-    let open = state
-        .editor_cache
-        .borrow_mut()
-        .persistent_bool("__sec_box_model__", true);
+    let open = state.editor_cache.bool("__sec_box_model__", true);
     let [bx, by, bw, bh] = node.bounds;
     collapsible_card(
         "Computed Box",
@@ -496,10 +398,7 @@ fn build_spacing_section(
     theme: &dyn Theme,
 ) -> View {
     let tc = theme.colors();
-    let open = state
-        .editor_cache
-        .borrow_mut()
-        .persistent_bool("__sec_spacing__", true);
+    let open = state.editor_cache.bool("__sec_spacing__", true);
     let override_count = count_overrides(
         style,
         &[
@@ -566,10 +465,7 @@ fn build_layout_section(
     theme: &dyn Theme,
 ) -> View {
     let tc = theme.colors();
-    let open = state
-        .editor_cache
-        .borrow_mut()
-        .persistent_bool("__sec_layout__", true);
+    let open = state.editor_cache.bool("__sec_layout__", true);
     let override_count = count_overrides(
         style,
         &[
@@ -749,8 +645,7 @@ fn build_layout_section(
     ) > 0;
     let constraints_open = state
         .editor_cache
-        .borrow_mut()
-        .persistent_bool("__sec_constraints__", any_constraints);
+        .bool("__sec_constraints__", any_constraints);
     let constraints_is_open = constraints_open.get();
 
     let chevron = widgets::icon(if constraints_is_open {
@@ -844,10 +739,7 @@ fn build_appearance_section(
     theme: &dyn Theme,
 ) -> View {
     let tc = theme.colors();
-    let open = state
-        .editor_cache
-        .borrow_mut()
-        .persistent_bool("__sec_appearance__", true);
+    let open = state.editor_cache.bool("__sec_appearance__", true);
     let override_count = count_overrides(
         style,
         &[
@@ -923,10 +815,7 @@ fn build_leaf_text_section(
     theme: &dyn Theme,
 ) -> View {
     let tc = theme.colors();
-    let open = state
-        .editor_cache
-        .borrow_mut()
-        .persistent_bool("__sec_leaf_text__", true);
+    let open = state.editor_cache.bool("__sec_leaf_text__", true);
     let override_count = count_overrides(
         style,
         &[
@@ -942,8 +831,7 @@ fn build_leaf_text_section(
         let is_overridden = style.overridden_fields.contains(&LivePropertyField::Text);
         let text_state = state
             .editor_cache
-            .borrow_mut()
-            .text_state("__live_text__", current_text);
+            .text_on_external_change("__live_text__", current_text);
         let header = field_header(
             state,
             style.id,
@@ -1000,10 +888,7 @@ fn build_leaf_text_section(
 // =============================================================================
 
 fn build_a11y_section(state: &LiveConnectState, node: &WidgetSnapshot, tc: &ThemeColors) -> View {
-    let open = state
-        .editor_cache
-        .borrow_mut()
-        .persistent_bool("__sec_a11y__", true);
+    let open = state.editor_cache.bool("__sec_a11y__", true);
     let mut a11y_rows = Vec::new();
     if let Some(ref role) = node.role {
         a11y_rows.push(prop_row("Role", role, tc.text_secondary, tc.text));
@@ -1152,8 +1037,7 @@ fn scalar_number_editor(
     let is_overridden = style.overridden_fields.contains(&field);
     let num_state = state
         .editor_cache
-        .borrow_mut()
-        .number_state(&format!("__num_{label_text}__"), value);
+        .number(&format!("__num_{label_text}__"), value);
     let header = field_header(
         state,
         style.id,
@@ -1197,8 +1081,7 @@ fn quad_edges_editor(
         && (values[2] - values[3]).abs() < 1e-3;
     let indiv_sig = state
         .editor_cache
-        .borrow_mut()
-        .persistent_bool(&format!("__quad_indiv_{label_text}__"), !is_uniform);
+        .bool(&format!("__quad_indiv_{label_text}__"), !is_uniform);
     let is_individual = indiv_sig.get();
 
     let id = style.id;
@@ -1229,8 +1112,7 @@ fn quad_edges_editor(
         for (idx, (&name, &val)) in corner_names.iter().zip(values.iter()).enumerate() {
             let num = state
                 .editor_cache
-                .borrow_mut()
-                .number_state(&format!("__quad_{label_text}_{idx}__"), val);
+                .number(&format!("__quad_{label_text}_{idx}__"), val);
             let ni = widgets::number_input(&num)
                 .size(ControlSize::Small)
                 .range(min, max)
@@ -1278,8 +1160,7 @@ fn quad_edges_editor(
     } else {
         let num = state
             .editor_cache
-            .borrow_mut()
-            .number_state(&format!("__quad_{label_text}_uniform__"), values[0]);
+            .number(&format!("__quad_{label_text}_uniform__"), values[0]);
         let ni = widgets::number_input(&num)
             .size(ControlSize::Small)
             .range(min, max)
@@ -1312,13 +1193,12 @@ fn dimension_editor(
         Dimension::Percent(v) => (2, v),
     };
 
-    let (mode_state, val_num) = {
-        let mut cache = state.editor_cache.borrow_mut();
-        (
-            cache.select_state(&format!("__dim_mode_{label_text}__"), mode_idx),
-            cache.number_state(&format!("__dim_val_{label_text}__"), num_val),
-        )
-    };
+    let mode_state = state
+        .editor_cache
+        .select_index(&format!("__dim_mode_{label_text}__"), mode_idx);
+    let val_num = state
+        .editor_cache
+        .number(&format!("__dim_val_{label_text}__"), num_val);
     let val_sig = val_num.signal();
 
     let header = field_header(
@@ -1394,8 +1274,7 @@ fn enum_editor(
     let is_overridden = style.overridden_fields.contains(&field);
     let sel_state = state
         .editor_cache
-        .borrow_mut()
-        .select_state(&format!("__enum_sel_{label_text}__"), selected_idx);
+        .select_index(&format!("__enum_sel_{label_text}__"), selected_idx);
 
     let header = field_header(
         state,
@@ -1440,13 +1319,10 @@ fn color_hex_editor(
     let color = Color::srgba(srgba[0], srgba[1], srgba[2], srgba[3]);
     let hex_str = format_srgba_hex(srgba);
     let swatch_key = format!("__live_swatch_{label_text}__");
-    let (swatch_state, hex_state) = {
-        let mut cache = state.editor_cache.borrow_mut();
-        (
-            cache.swatch_state(&swatch_key, color),
-            cache.text_state(&format!("__live_hex_{label_text}__"), &hex_str),
-        )
-    };
+    let swatch_state = state.editor_cache.swatch(&swatch_key, color);
+    let hex_state = state
+        .editor_cache
+        .text_on_external_change(&format!("__live_hex_{label_text}__"), &hex_str);
 
     let header = field_header(
         state,
@@ -1491,10 +1367,7 @@ fn opacity_editor(state: &LiveConnectState, style: &LiveStyleSnapshot, theme: &d
     let is_overridden = style
         .overridden_fields
         .contains(&LivePropertyField::Opacity);
-    let num = state
-        .editor_cache
-        .borrow_mut()
-        .number_state("__live_opacity__", style.opacity);
+    let num = state.editor_cache.number("__live_opacity__", style.opacity);
     let sig = num.signal();
 
     let header = field_header(

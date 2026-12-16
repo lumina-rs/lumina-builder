@@ -1,6 +1,6 @@
 //! Left pane of the Theme Editor: active theme header, appearance mode, and built-in theme bases.
 
-use lumina::{EventResult, FontWeight, PointerEvent, Radius, Space, Style, View, clone};
+use lumina::{Color, EventResult, FontWeight, PointerEvent, Radius, Space, Style, View, clone};
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
@@ -199,8 +199,9 @@ impl ThemeViewState {
         ];
 
         if is_custom {
+            let theme_name = self.controls.text("theme_name", &doc.name);
             active_rows.push(
-                text_input(&self.controls.theme_name)
+                text_input(&theme_name)
                     .placeholder("Theme name")
                     .on_change(clone!([self => st], move |text| {
                         let trimmed = text.trim().to_string();
@@ -396,14 +397,12 @@ impl ThemeViewState {
                 .with_style(|s| s.padding_edges(Space::Md, Space::Md, Space::Xs, Space::Md)),
         );
 
-        for (i, (pal_name, &pal_color)) in doc
-            .palette
-            .iter()
-            .take(self.controls.palette_swatches.len())
-            .enumerate()
-        {
+        for (pal_name, &pal_color) in &doc.palette {
+            let pal_swatch = self
+                .controls
+                .swatch(&format!("palette:{pal_name}"), pal_color);
             let pal_row = hstack([
-                color_swatch(&self.controls.palette_swatches[i])
+                color_swatch(&pal_swatch)
                     .label(format!("${pal_name}"))
                     .on_change(clone!([self => st, pal_name => k], move |c| {
                         st.edit_doc(|d, _| {
@@ -450,23 +449,30 @@ impl ThemeViewState {
         }
 
         // Add new $palette entry row (Enter or "+" adds the swatch)
-        let add_palette_entry = clone!([self => st], move || {
-            let raw = st.controls.new_palette_name.get_untracked();
-            let col = st.controls.new_palette_swatch.color();
-            if !raw.trim().is_empty() {
-                st.edit_doc(|d, _| {
-                    d.set_palette_entry(&raw, col);
-                });
-                st.controls.new_palette_name.set("");
+        let new_palette_name = self.controls.text_draft("new_palette_name", "");
+        let new_palette_swatch = self
+            .controls
+            .swatch_draft("new_palette_swatch", Color::hex(0xF1CF88));
+        let add_palette_entry = clone!(
+            [self => st, new_palette_name => name_state, new_palette_swatch => swatch_state],
+            move || {
+                let raw = name_state.get_untracked();
+                let col = swatch_state.color();
+                if !raw.trim().is_empty() {
+                    st.edit_doc(|d, _| {
+                        d.set_palette_entry(&raw, col);
+                    });
+                    name_state.set("");
+                }
             }
-        });
+        );
         let add_pal_row = hstack([
-            text_input(&self.controls.new_palette_name)
+            text_input(&new_palette_name)
                 .placeholder("brand_gold")
                 .on_submit(clone!([add_palette_entry => add], move |_| add()))
                 .build()
                 .flex_fill(),
-            color_swatch(&self.controls.new_palette_swatch)
+            color_swatch(&new_palette_swatch)
                 .label("New palette color")
                 .build(),
             widgets::button("+")

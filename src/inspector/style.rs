@@ -318,11 +318,8 @@ pub(super) fn edges_editor(
         .on_click_event(clone!([ctx.cache => cache_ref], move |_| {
             if is_individual {
                 let v = cache_ref
-                    .borrow()
-                    .numbers
-                    .get(&format!("__edges_{label_t}_0__"))
-                    .map(|s| s.get_untracked())
-                    .unwrap_or(0.0);
+                    .number_draft(&format!("__edges_{label_t}_0__"), 0.0)
+                    .get_untracked();
                 handle_mode.update_style(move |style| {
                     token_updater(style, None);
                     updater(
@@ -396,28 +393,18 @@ pub(super) fn edges_editor(
                 .range(NUMBER.min, NUMBER.max)
                 .step(1.0)
                 .on_change(clone!([ctx.cache => cache_ref], move |_val: f32| {
-                    let c = cache_ref.borrow();
-                    let t = c
-                        .numbers
-                        .get(&format!("__edges_{label_t}_0__"))
-                        .map(|s| s.get_untracked())
-                        .unwrap_or(0.0);
-                    let r = c
-                        .numbers
-                        .get(&format!("__edges_{label_t}_1__"))
-                        .map(|s| s.get_untracked())
-                        .unwrap_or(0.0);
-                    let b = c
-                        .numbers
-                        .get(&format!("__edges_{label_t}_2__"))
-                        .map(|s| s.get_untracked())
-                        .unwrap_or(0.0);
-                    let l = c
-                        .numbers
-                        .get(&format!("__edges_{label_t}_3__"))
-                        .map(|s| s.get_untracked())
-                        .unwrap_or(0.0);
-                    drop(c);
+                    let t = cache_ref
+                        .number_draft(&format!("__edges_{label_t}_0__"), 0.0)
+                        .get_untracked();
+                    let r = cache_ref
+                        .number_draft(&format!("__edges_{label_t}_1__"), 0.0)
+                        .get_untracked();
+                    let b = cache_ref
+                        .number_draft(&format!("__edges_{label_t}_2__"), 0.0)
+                        .get_untracked();
+                    let l = cache_ref
+                        .number_draft(&format!("__edges_{label_t}_3__"), 0.0)
+                        .get_untracked();
                     handle.update_style(move |style| {
                         updater(
                             style,

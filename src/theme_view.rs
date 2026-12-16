@@ -11,13 +11,12 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use lumina::{Color, Signal, Style, View, clone};
+use lumina::{Signal, Style, View, clone};
 use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::widgets::{
-    ColorSwatchState, MenuEntry, NumberInputState, ScrollController, SelectState, TextFieldState,
-    ToastHost, menu, menu_item, menu_separator, split_view,
+    MenuEntry, ScrollController, ToastHost, menu, menu_item, menu_separator, split_view,
 };
-use lumina_ui::{ThemeColorRole, ThemeConfig, ThemeSeed};
+use lumina_ui::{StateStore, ThemeColorRole, ThemeConfig};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::description::ThemeFileFormat;
@@ -25,8 +24,8 @@ use crate::description::{AppTheme, AppearanceMode, Project};
 use crate::edit;
 use crate::preferences::{BuilderTheme, LiveAppearance, Settings};
 use crate::theme_editor::{
-    ContrastAudit, DiffTarget, ThemeDocument, ThemePole, WidgetFieldKind, WidgetSection,
-    base_name_to_app_theme, builtin_display_name, format_color_hex, widget_section_specs,
+    ContrastAudit, DiffTarget, ThemeDocument, ThemePole, WidgetSection, base_name_to_app_theme,
+    builtin_display_name, format_color_hex,
 };
 use crate::undo::UndoStack;
 
@@ -37,10 +36,7 @@ mod stage;
 #[cfg(test)]
 mod tests;
 
-use helpers::{
-    button_order_to_idx, control_shape_to_idx, copy_text_to_clipboard, density_to_idx,
-    elevation_to_idx, feedback_to_idx, separator_to_idx, text_field_to_idx,
-};
+use helpers::copy_text_to_clipboard;
 
 // =============================================================================
 // Stage Mode & Right-Rail Tab
@@ -70,259 +66,6 @@ pub enum SplitDiffLayout {
     /// Two side-by-side panes separated by a resizable `split_view`, using a
     /// compact specimen layout and synchronized scrolling.
     SideBySide,
-}
-
-// =============================================================================
-// Persistent Control Signals
-// =============================================================================
-
-#[derive(Clone)]
-struct ThemeControlSignals {
-    // Metadata
-    theme_name: TextFieldState,
-    font_family: TextFieldState,
-
-    // DNA macro controls
-    is_dark: Signal<bool>,
-    auto_harmonize: Signal<bool>,
-    neutral_hue: NumberInputState,
-    neutral_chroma: NumberInputState,
-    surface_contrast: NumberInputState,
-    radius_scale: NumberInputState,
-    spacing_scale: NumberInputState,
-    type_scale_factor: NumberInputState,
-    spring_duration: NumberInputState,
-    spring_bounce: NumberInputState,
-    swatch_accent: ColorSwatchState,
-    swatch_success: ColorSwatchState,
-    swatch_warning: ColorSwatchState,
-    swatch_error: ColorSwatchState,
-
-    // DNA platform dropdowns
-    control_shape: SelectState,
-    elevation: SelectState,
-    feedback: SelectState,
-    density: SelectState,
-    separator: SelectState,
-    text_field: SelectState,
-    button_order: SelectState,
-
-    // Semantic token swatches (indexed in ThemeColorRole::ALL order)
-    role_swatches: [ColorSwatchState; 19],
-
-    // Token scale controls
-    radius_sm: NumberInputState,
-    radius_md: NumberInputState,
-    radius_lg: NumberInputState,
-    radius_xl: NumberInputState,
-    space_xs: NumberInputState,
-    space_sm: NumberInputState,
-    space_md: NumberInputState,
-    space_lg: NumberInputState,
-    space_xl: NumberInputState,
-    space_xxl: NumberInputState,
-    focus_width: NumberInputState,
-    focus_offset: NumberInputState,
-    timing_fast: NumberInputState,
-    timing_normal: NumberInputState,
-    timing_tooltip: NumberInputState,
-
-    // Interactive Specimen widget signals
-    spec_checked: Signal<bool>,
-    spec_toggle_on: Signal<bool>,
-    spec_toggle_off: Signal<bool>,
-    spec_slider: Signal<f32>,
-    spec_tab: Signal<usize>,
-    spec_input: TextFieldState,
-
-    // Slice 2: Named $palette manager, Split Diff, and Widgets override pool
-    new_palette_name: TextFieldState,
-    new_palette_swatch: ColorSwatchState,
-    palette_swatches: [ColorSwatchState; 32],
-    diff_target: SelectState,
-    widget_section: SelectState,
-    widget_material: SelectState,
-    widget_swatches: [ColorSwatchState; 12],
-    widget_nums: [NumberInputState; 8],
-}
-
-impl ThemeControlSignals {
-    fn new() -> Self {
-        Self {
-            theme_name: TextFieldState::new("Custom Theme"),
-            font_family: TextFieldState::new(""),
-            is_dark: Signal::new(true),
-            auto_harmonize: Signal::new(true),
-            neutral_hue: NumberInputState::new(240.0),
-            neutral_chroma: NumberInputState::new(0.01),
-            surface_contrast: NumberInputState::new(1.0),
-            radius_scale: NumberInputState::new(1.0),
-            spacing_scale: NumberInputState::new(1.0),
-            type_scale_factor: NumberInputState::new(1.0),
-            spring_duration: NumberInputState::new(250.0),
-            spring_bounce: NumberInputState::new(0.15),
-            swatch_accent: ColorSwatchState::new(Color::hex(0x0A74E6)),
-            swatch_success: ColorSwatchState::new(Color::hex(0x30D158)),
-            swatch_warning: ColorSwatchState::new(Color::hex(0xFF9F0A)),
-            swatch_error: ColorSwatchState::new(Color::hex(0xFF453A)),
-            control_shape: SelectState::new(Some(0)),
-            elevation: SelectState::new(Some(0)),
-            feedback: SelectState::new(Some(0)),
-            density: SelectState::new(Some(1)),
-            separator: SelectState::new(Some(0)),
-            text_field: SelectState::new(Some(0)),
-            button_order: SelectState::new(Some(0)),
-            role_swatches: std::array::from_fn(|_| ColorSwatchState::new(Color::WHITE)),
-            radius_sm: NumberInputState::new(4.0),
-            radius_md: NumberInputState::new(6.0),
-            radius_lg: NumberInputState::new(8.0),
-            radius_xl: NumberInputState::new(12.0),
-            space_xs: NumberInputState::new(2.0),
-            space_sm: NumberInputState::new(4.0),
-            space_md: NumberInputState::new(8.0),
-            space_lg: NumberInputState::new(16.0),
-            space_xl: NumberInputState::new(24.0),
-            space_xxl: NumberInputState::new(32.0),
-            focus_width: NumberInputState::new(2.0),
-            focus_offset: NumberInputState::new(2.0),
-            timing_fast: NumberInputState::new(100.0),
-            timing_normal: NumberInputState::new(200.0),
-            timing_tooltip: NumberInputState::new(500.0),
-            spec_checked: Signal::new(true),
-            spec_toggle_on: Signal::new(true),
-            spec_toggle_off: Signal::new(false),
-            spec_slider: Signal::new(0.65),
-            spec_tab: Signal::new(0),
-            spec_input: TextFieldState::new("Quarterly forecast"),
-            new_palette_name: TextFieldState::new(""),
-            new_palette_swatch: ColorSwatchState::new(Color::hex(0xF1CF88)),
-            palette_swatches: std::array::from_fn(|_| ColorSwatchState::new(Color::WHITE)),
-            diff_target: SelectState::new(Some(0)),
-            widget_section: SelectState::new(Some(0)),
-            widget_material: SelectState::new(Some(0)),
-            widget_swatches: std::array::from_fn(|_| ColorSwatchState::new(Color::WHITE)),
-            widget_nums: std::array::from_fn(|_| NumberInputState::new(0.0)),
-        }
-    }
-
-    fn sync_from(
-        &self,
-        doc: &ThemeDocument,
-        resolved: &ThemeConfig,
-        selected_widget: WidgetSection,
-        project_material_names: &[String],
-    ) {
-        self.theme_name.sync(&doc.name);
-        let family_str = doc.font_family.as_deref().unwrap_or("");
-        self.font_family.sync(family_str);
-
-        let effective_seed = doc
-            .seed
-            .clone()
-            .unwrap_or_else(|| ThemeSeed::from_theme(&resolved.to_theme()));
-
-        let new_dark = effective_seed.polarity.is_dark();
-        if self.is_dark.get_untracked() != new_dark {
-            self.is_dark.set(new_dark);
-        }
-        let new_harm = effective_seed.success.is_none()
-            && effective_seed.warning.is_none()
-            && effective_seed.error.is_none();
-        if self.auto_harmonize.get_untracked() != new_harm {
-            self.auto_harmonize.set(new_harm);
-        }
-        self.neutral_hue.sync(effective_seed.neutral_hue);
-        self.neutral_chroma.sync(effective_seed.neutral_chroma);
-        self.surface_contrast.sync(effective_seed.surface_contrast);
-        self.radius_scale.sync(effective_seed.radius_scale);
-        self.spacing_scale.sync(effective_seed.spacing_scale);
-        self.type_scale_factor
-            .sync(effective_seed.type_scale_factor);
-        self.spring_duration
-            .sync(resolved.motion_profile.spring_duration.as_millis() as f32);
-        self.spring_bounce
-            .sync(resolved.motion_profile.spring_bounce);
-
-        self.swatch_accent.seed(resolved.colors.primary);
-        self.swatch_success.seed(resolved.colors.success);
-        self.swatch_warning.seed(resolved.colors.warning);
-        self.swatch_error.seed(resolved.colors.error);
-
-        self.control_shape
-            .sync(Some(control_shape_to_idx(resolved.control_shape)));
-        self.elevation
-            .sync(Some(elevation_to_idx(resolved.elevation_style)));
-        self.feedback
-            .sync(Some(feedback_to_idx(resolved.interaction_feedback)));
-        self.density.sync(Some(density_to_idx(resolved.density)));
-        self.separator
-            .sync(Some(separator_to_idx(resolved.separator_style)));
-        self.text_field
-            .sync(Some(text_field_to_idx(resolved.text_field_variant)));
-        self.button_order
-            .sync(Some(button_order_to_idx(resolved.button_order)));
-
-        for (i, &role) in ThemeColorRole::ALL.iter().enumerate() {
-            self.role_swatches[i].seed(role.get(&resolved.colors));
-        }
-
-        self.radius_sm.sync(resolved.radii.sm);
-        self.radius_md.sync(resolved.radii.md);
-        self.radius_lg.sync(resolved.radii.lg);
-        self.radius_xl.sync(resolved.radii.xl);
-        self.space_xs.sync(resolved.spacing.xs);
-        self.space_sm.sync(resolved.spacing.sm);
-        self.space_md.sync(resolved.spacing.md);
-        self.space_lg.sync(resolved.spacing.lg);
-        self.space_xl.sync(resolved.spacing.xl);
-        self.space_xxl.sync(resolved.spacing.xxl);
-        self.focus_width.sync(resolved.focus_ring.width);
-        self.focus_offset.sync(resolved.focus_ring.offset);
-        self.timing_fast
-            .sync(resolved.timing.fast.as_millis() as f32);
-        self.timing_normal
-            .sync(resolved.timing.normal.as_millis() as f32);
-        self.timing_tooltip
-            .sync(resolved.timing.tooltip_delay.as_millis() as f32);
-
-        // Sync named $palette swatches
-        for (i, (_, &col)) in doc
-            .palette
-            .iter()
-            .take(self.palette_swatches.len())
-            .enumerate()
-        {
-            self.palette_swatches[i].seed(col);
-        }
-
-        // Sync Widgets tab section selector, material binding, and control pool
-        self.widget_section.sync(Some(selected_widget.index()));
-        let mat_idx = doc
-            .bound_widget_material(selected_widget)
-            .and_then(|bound| project_material_names.iter().position(|n| n == bound))
-            .map_or(0, |i| i + 1);
-        self.widget_material.sync(Some(mat_idx));
-
-        let specs = widget_section_specs(selected_widget, resolved);
-        let mut color_slot = 0usize;
-        let mut num_slot = 0usize;
-        for spec in specs {
-            match spec.kind {
-                WidgetFieldKind::Color(c) => {
-                    if let Some(sw) = self.widget_swatches.get(color_slot) {
-                        sw.seed(c);
-                    }
-                    color_slot += 1;
-                }
-                WidgetFieldKind::Number { value, .. } => {
-                    if let Some(ni) = self.widget_nums.get(num_slot) {
-                        ni.sync(value);
-                    }
-                    num_slot += 1;
-                }
-            }
-        }
-    }
 }
 
 /// Target item for the Theme workspace context menu.
@@ -402,7 +145,7 @@ pub struct ThemeViewState {
     sec_scales: Signal<bool>,
     sec_focus_timing: Signal<bool>,
 
-    controls: ThemeControlSignals,
+    controls: StateStore,
 
     // Context menu state
     ctx_visible: Signal<bool>,
@@ -471,7 +214,7 @@ impl ThemeViewState {
             sec_interactive: Signal::new(true),
             sec_scales: Signal::new(false),
             sec_focus_timing: Signal::new(false),
-            controls: ThemeControlSignals::new(),
+            controls: StateStore::new(),
             ctx_visible: Signal::new(false),
             ctx_position: Signal::new((0.0, 0.0)),
             ctx_target: Signal::new(None),
@@ -938,7 +681,7 @@ impl ThemeViewState {
     /// Switches to Split Diff comparing the active theme against `slug`.
     fn compare_in_split_diff(&self, slug: &str) {
         let target = DiffTarget::Builtin(slug.to_string());
-        self.controls.diff_target.sync(target.to_index());
+        let _ = self.controls.select("diff_target", target.to_index());
         self.diff_target.set(target);
         self.set_stage_mode(ThemeStageMode::SplitDiff);
     }
@@ -1150,10 +893,6 @@ impl ThemeViewState {
             None
         };
         let audit = ContrastAudit::evaluate(&resolved);
-        let selected_widget = self.selected_widget.get();
-        let mat_names: Vec<String> = project.materials.keys().cloned().collect();
-        self.controls
-            .sync_from(&doc, &resolved, selected_widget, &mat_names);
 
         let show_left = self.show_left_pane.get();
         let show_right = self.show_right_pane.get();

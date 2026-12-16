@@ -23,7 +23,7 @@ use lumina_devtools::{
     WidgetSnapshot,
 };
 use lumina_ui::widgets::{TextFieldState, ToastHost};
-use lumina_ui::{MainThreadSender, ScrollController};
+use lumina_ui::{MainThreadSender, ScrollController, StateStore};
 use tungstenite::{Error as WsError, Message};
 
 mod dialog;
@@ -34,7 +34,6 @@ mod view;
 #[cfg(test)]
 mod tests;
 
-use inspector::LiveEditorCache;
 pub use snippet::format_live_overrides_rust;
 
 /// Default address pre-filled in the Connect dialog.
@@ -209,7 +208,7 @@ pub struct LiveConnectState {
     /// Width of the right Live Inspector split pane.
     pub right_width: Signal<f32>,
     /// Per-selected-node UI editor state cache (inputs, popovers, disclosures).
-    editor_cache: Rc<RefCell<LiveEditorCache>>,
+    editor_cache: StateStore,
     /// Toast host used for clipboard feedback ("Copy Rust").
     toasts: ToastHost,
     /// Shared queue populated by the WebSocket worker thread.
@@ -237,7 +236,7 @@ impl LiveConnectState {
             inspector_scroll: ScrollController::new(0.0, 0.0).key_prefix("live-inspector"),
             left_width: Signal::new(280.0),
             right_width: Signal::new(320.0),
-            editor_cache: Rc::new(RefCell::new(LiveEditorCache::default())),
+            editor_cache: StateStore::new(),
             toasts: ToastHost::new(),
             events: Arc::new(Mutex::new(EventQueue::default())),
             runtime: Rc::new(RefCell::new(ClientRuntime::default())),
@@ -330,7 +329,7 @@ impl LiveConnectState {
         self.hovered_id.set(None);
         self.node_style.set(None);
         self.total_override_count.set(0);
-        self.editor_cache.borrow_mut().clear();
+        self.editor_cache.clear();
         self.expanded_paths.set(HashSet::new());
         self.status.set(ConnectionStatus::Connecting {
             address: url.clone(),
@@ -374,7 +373,7 @@ impl LiveConnectState {
         self.hovered_id.set(None);
         self.node_style.set(None);
         self.total_override_count.set(0);
-        self.editor_cache.borrow_mut().clear();
+        self.editor_cache.clear();
         self.view_active.set(false);
     }
 
@@ -638,7 +637,7 @@ impl LiveConnectState {
                     self.hovered_id.set(None);
                     self.node_style.set(None);
                     self.total_override_count.set(0);
-                    self.editor_cache.borrow_mut().clear();
+                    self.editor_cache.clear();
                 }
                 LiveEvent::Error {
                     session,

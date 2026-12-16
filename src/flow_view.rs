@@ -18,10 +18,10 @@ use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    self, ButtonVariant, ControlSize, MenuEntry, SelectOption, SelectState, menu, menu_item,
-    menu_separator, scroll_view, select_items_with_state, select_option, with_control_size,
+    self, ButtonVariant, ControlSize, MenuEntry, SelectOption, menu, menu_item, menu_separator,
+    scroll_view, select_items_with_state, select_option, with_control_size,
 };
-use lumina_ui::{Radius, ScrollController, ScrollState};
+use lumina_ui::{Radius, ScrollController, ScrollState, StateStore};
 
 use crate::description::{
     EventAction, NavEdge, NavMode, NavTransitionKind, Project, Screen, WidgetNode,
@@ -119,30 +119,6 @@ struct PanDrag {
     start_pan: (f32, f32),
 }
 
-#[derive(Default)]
-struct FlowEditorCache {
-    selection_key: Option<String>,
-    selects: HashMap<String, SelectState>,
-}
-
-impl FlowEditorCache {
-    fn ensure_for(&mut self, key: &str) {
-        if self.selection_key.as_deref() != Some(key) {
-            self.selection_key = Some(key.to_string());
-            self.selects.clear();
-        }
-    }
-
-    fn select_state(&mut self, key: &str, value: Option<usize>) -> SelectState {
-        let state = self
-            .selects
-            .entry(key.to_string())
-            .or_insert_with(|| SelectState::new(value));
-        state.sync(value);
-        state.clone()
-    }
-}
-
 // =============================================================================
 // FlowViewState
 // =============================================================================
@@ -162,7 +138,7 @@ pub struct FlowViewState {
     panning: Rc<RefCell<Option<PanDrag>>>,
     last_click: Rc<RefCell<Option<(usize, web_time::Instant)>>>,
     inspector_scroll: ScrollController,
-    cache: Rc<RefCell<FlowEditorCache>>,
+    cache: StateStore,
     ctx_visible: Signal<bool>,
     ctx_position: Signal<(f32, f32)>,
     ctx_target: Signal<Option<FlowCtxTarget>>,
@@ -186,7 +162,7 @@ impl FlowViewState {
             panning: Rc::new(RefCell::new(None)),
             last_click: Rc::new(RefCell::new(None)),
             inspector_scroll: ScrollController::new(0.0, 0.0).key_prefix("flow-inspector"),
-            cache: Rc::new(RefCell::new(FlowEditorCache::default())),
+            cache: StateStore::new(),
             ctx_visible: Signal::new(false),
             ctx_position: Signal::new((0.0, 0.0)),
             ctx_target: Signal::new(None),
@@ -1461,7 +1437,7 @@ impl FlowViewState {
                 event_name,
             } => format!("edge:{source_screen_idx}:{source_node_id}:{event_name}"),
         };
-        self.cache.borrow_mut().ensure_for(&cache_key);
+        self.cache.scope(&cache_key);
 
         let mut items: Vec<View> = Vec::new();
 
@@ -1554,8 +1530,7 @@ impl FlowViewState {
     ) -> View {
         let sel_state = self
             .cache
-            .borrow_mut()
-            .select_state("proj_default_tr", Some(proj.default_transition.index()));
+            .select_index("proj_default_tr", proj.default_transition.index());
         let options: Vec<SelectOption> = NavTransitionKind::ALL
             .iter()
             .copied()
@@ -1770,10 +1745,7 @@ impl FlowViewState {
         items.push(divider().build());
 
         // Target Screen picker
-        let target_state = self
-            .cache
-            .borrow_mut()
-            .select_state("edge_target", edge.target_screen_idx);
+        let target_state = self.cache.select("edge_target", edge.target_screen_idx);
         let target_options: Vec<SelectOption> = proj
             .screens
             .iter()
@@ -1818,10 +1790,7 @@ impl FlowViewState {
             NavMode::Replace => 1,
             NavMode::Reset => 2,
         };
-        let mode_state = self
-            .cache
-            .borrow_mut()
-            .select_state("edge_mode", Some(mode_idx));
+        let mode_state = self.cache.select_index("edge_mode", mode_idx);
         let make_mode = |lbl: &str, nav_mode: NavMode| -> SelectOption {
             select_option(lbl).on_select(clone!(
                 [self => st, current_target => target, node_id => id, ev_name => ev],
@@ -1863,10 +1832,7 @@ impl FlowViewState {
             Some(NavTransitionKind::Fade) => 2,
             Some(NavTransitionKind::None) => 3,
         };
-        let tr_state = self
-            .cache
-            .borrow_mut()
-            .select_state("edge_tr", Some(tr_idx));
+        let tr_state = self.cache.select_index("edge_tr", tr_idx);
         let make_tr = |lbl: String, tr_ov: Option<NavTransitionKind>| -> SelectOption {
             select_option(lbl).on_select(clone!(
                 [self => st, current_target => target, node_id => id, ev_name => ev],

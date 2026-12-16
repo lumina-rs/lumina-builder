@@ -5,7 +5,7 @@
 //! to the document signal and the canvas updates in real time.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
 #[cfg(feature = "profiler")]
@@ -20,7 +20,7 @@ use lumina_ui::widgets::{
     SelectState, TextFieldState, ToastHost, button, confirm_dialog, disclosure_group, panel,
     scroll_view, with_control_size,
 };
-use lumina_ui::{PresentExt, Radius, ScrollController, ScrollState};
+use lumina_ui::{PresentExt, Radius, ScrollController, ScrollState, StateStore};
 
 use crate::canvas::resolve_project_theme;
 use crate::description::{
@@ -53,128 +53,6 @@ use sections::{
 use style::{build_style_editors, initial_expanded_style_sections};
 
 // =============================================================================
-// Per-Selection State Cache
-// =============================================================================
-
-/// Caches interactive widget state (TextFieldState, Signals) across rebuilds.
-/// Invalidated when the inspected node changes.
-#[derive(Clone, Default)]
-struct EditorCache {
-    /// The node ID this cache was built for.
-    node_id: Option<String>,
-    /// Cached TextFieldStates keyed by property name.
-    text: HashMap<String, TextFieldState>,
-    /// Cached NumberInputState keyed by property name.
-    numbers: HashMap<String, NumberInputState>,
-    /// Cached select dropdown states keyed by property name.
-    selects: HashMap<String, SelectState>,
-    /// Document-synced boolean signals (e.g. screen toggles) keyed by property name.
-    synced_bools: HashMap<String, Signal<bool>>,
-    /// Ephemeral UI booleans (disclosures, etc.) preserved across rebuilds.
-    persistent_bools: HashMap<String, Signal<bool>>,
-    /// Persistent error/status string signals (e.g. Sample Data JSON parse error).
-    errors: HashMap<String, Signal<Option<String>>>,
-    /// Cached color-swatch states (popover open flag + picker HSV) keyed by
-    /// property name. Persisted so the picker's hue survives rebuilds.
-    swatches: HashMap<String, ColorSwatchState>,
-}
-
-impl EditorCache {
-    /// Ensure the cache is for the given node. Clears if the node changed.
-    fn ensure_for(&mut self, node_id: &str) {
-        if self.node_id.as_deref() != Some(node_id) {
-            self.node_id = Some(node_id.to_string());
-            self.text.clear();
-            self.numbers.clear();
-            self.selects.clear();
-            self.synced_bools.clear();
-            self.persistent_bools.clear();
-            self.errors.clear();
-            self.swatches.clear();
-        }
-    }
-
-    fn text_state(&mut self, key: &str, value: &str) -> TextFieldState {
-        let state = self
-            .text
-            .entry(key.to_string())
-            .or_insert_with(|| TextFieldState::new(value));
-        state.sync(value);
-        state.clone()
-    }
-
-    /// Returns a cached TextFieldState seeded once on creation without
-    /// clobbering in-progress edits on rebuild (used for draft JSON editing).
-    fn draft_text_state(&mut self, key: &str, initial: &str) -> TextFieldState {
-        self.text
-            .entry(key.to_string())
-            .or_insert_with(|| TextFieldState::new(initial))
-            .clone()
-    }
-
-    fn persistent_bool(&mut self, key: &str, initial: bool) -> Signal<bool> {
-        self.persistent_bools
-            .entry(key.to_string())
-            .or_insert_with(|| Signal::new(initial))
-            .clone()
-    }
-
-    fn error_signal(&mut self, key: &str) -> Signal<Option<String>> {
-        self.errors
-            .entry(key.to_string())
-            .or_insert_with(|| Signal::new(None))
-            .clone()
-    }
-
-    fn number_state(&mut self, key: &str, value: f32) -> NumberInputState {
-        let state = self
-            .numbers
-            .entry(key.to_string())
-            .or_insert_with(|| NumberInputState::new(value));
-        state.sync(value);
-        state.clone()
-    }
-
-    fn select_state(&mut self, key: &str, value: usize) -> SelectState {
-        self.opt_select_state(key, Some(value))
-    }
-
-    fn opt_select_state(&mut self, key: &str, value: Option<usize>) -> SelectState {
-        let state = self
-            .selects
-            .entry(key.to_string())
-            .or_insert_with(|| SelectState::new(value));
-        state.sync(value);
-        state.clone()
-    }
-
-    /// Document-backed boolean signal that stays synced to `value` on rebuild
-    /// (for toggles whose source of truth lives in `Project`).
-    fn synced_bool(&mut self, key: &str, value: bool) -> Signal<bool> {
-        let sig = self
-            .synced_bools
-            .entry(key.to_string())
-            .or_insert_with(|| Signal::new(value));
-        if sig.get_untracked() != value {
-            sig.set(value);
-        }
-        sig.clone()
-    }
-
-    /// Returns the persistent swatch state for a color property, syncing it
-    /// with the document color. `ColorSwatchState::seed` preserves hue when the
-    /// 8-bit RGB/alpha matches, so calling it on rebuild won't snap hue on gray.
-    fn swatch_state(&mut self, key: &str, color: Color) -> ColorSwatchState {
-        let state = self
-            .swatches
-            .entry(key.to_string())
-            .or_insert_with(|| ColorSwatchState::new(color));
-        state.seed(color);
-        state.clone()
-    }
-}
-
-// =============================================================================
 // Inspector State
 // =============================================================================
 
@@ -204,7 +82,11 @@ pub struct InspectorState {
     selection: Signal<HashSet<String>>,
     undo: Rc<RefCell<UndoStack>>,
     toasts: ToastHost,
-    cache: Rc<RefCell<EditorCache>>,
+    cache: StateStore,
+    /// Last scope key passed to `cache.scope(...)`, tracked separately so
+    /// scroll resets and disclosure auto-expansion know when selection or
+    /// responsive scope changed.
+    last_scope_key: Rc<RefCell<Option<String>>>,
     /// Which collapsible style subsections are currently expanded.
     expanded_style_sections: Signal<HashSet<&'static str>>,
     /// Open/closed states for top-level Inspector disclosure groups.
@@ -286,7 +168,8 @@ impl InspectorState {
             selection,
             undo,
             toasts,
-            cache: Rc::new(RefCell::new(EditorCache::default())),
+            cache: StateStore::new(),
+            last_scope_key: Rc::new(RefCell::new(None)),
             expanded_style_sections: Signal::new(HashSet::new()),
             sec_properties: Signal::new(true),
             sec_repeater: Signal::new(false),
@@ -705,13 +588,12 @@ impl InspectorState {
             let screen_prefix = format!("__screen_{idx}_");
             let screen_key = format!("{screen_prefix}ab_{ab_idx}__");
             {
-                let mut cache = self.cache.borrow_mut();
-                let same_screen = cache
-                    .node_id
+                let prev = self.last_scope_key.borrow_mut().replace(screen_key.clone());
+                let same_screen = prev
                     .as_deref()
-                    .is_some_and(|prev| prev.starts_with(&screen_prefix));
-                let changed = cache.node_id.as_deref() != Some(screen_key.as_str());
-                cache.ensure_for(&screen_key);
+                    .is_some_and(|p| p.starts_with(&screen_prefix));
+                let changed = prev.as_deref() != Some(screen_key.as_str());
+                self.cache.scope(&screen_key);
                 // Switching artboards on the same screen should keep the user's
                 // scroll position instead of yanking back to the top.
                 if changed && !same_screen {
@@ -742,9 +624,9 @@ impl InspectorState {
         if sel.len() > 1 {
             let multi_key = format!("__multi_{}__", sel.len());
             {
-                let mut cache = self.cache.borrow_mut();
-                let changed = cache.node_id.as_deref() != Some(multi_key.as_str());
-                cache.ensure_for(&multi_key);
+                let prev = self.last_scope_key.borrow_mut().replace(multi_key.clone());
+                let changed = prev.as_deref() != Some(multi_key.as_str());
+                self.cache.scope(&multi_key);
                 if changed {
                     self.scroll.scroll_signal().set(ScrollState::new());
                 }
@@ -813,15 +695,11 @@ impl InspectorState {
         };
 
         {
-            let mut cache = self.cache.borrow_mut();
-            let node_changed = cache.node_id.as_deref() != Some(cache_key.as_str());
-            let prev_base_id = cache
-                .node_id
-                .as_deref()
-                .and_then(|k| k.split("::").next())
-                .map(str::to_string);
-            let same_node_scope_switch = prev_base_id.as_deref() == Some(id.as_str());
-            cache.ensure_for(&cache_key);
+            let prev = self.last_scope_key.borrow_mut().replace(cache_key.clone());
+            let node_changed = prev.as_deref() != Some(cache_key.as_str());
+            let prev_base_id = prev.as_deref().and_then(|k| k.split("::").next());
+            let same_node_scope_switch = prev_base_id == Some(id.as_str());
+            self.cache.scope(&cache_key);
             if node_changed && !same_node_scope_switch {
                 self.scroll.scroll_signal().set(ScrollState::new());
                 let mut extra = initial_expanded_style_sections(&inspected_style);
@@ -1301,7 +1179,7 @@ impl DocRef {
 #[derive(Clone, Copy)]
 struct NodeEditorCtx<'a> {
     doc: &'a DocRef,
-    cache: &'a Rc<RefCell<EditorCache>>,
+    cache: &'a StateStore,
     node_id: &'a str,
     theme: &'a dyn lumina_ui::theme::Theme,
 }
@@ -1332,7 +1210,7 @@ impl NodeHandle {
 impl<'a> NodeEditorCtx<'a> {
     fn new(
         doc: &'a DocRef,
-        cache: &'a Rc<RefCell<EditorCache>>,
+        cache: &'a StateStore,
         node_id: &'a str,
         theme: &'a dyn lumina_ui::theme::Theme,
     ) -> Self {
@@ -1353,34 +1231,34 @@ impl<'a> NodeEditorCtx<'a> {
     }
 
     fn text_state(self, key: &str, value: &str) -> TextFieldState {
-        self.cache.borrow_mut().text_state(key, value)
+        self.cache.text(key, value)
     }
 
     fn draft_text_state(self, key: &str, initial: &str) -> TextFieldState {
-        self.cache.borrow_mut().draft_text_state(key, initial)
+        self.cache.text_draft(key, initial)
     }
 
     fn number_state(self, key: &str, value: f32) -> NumberInputState {
-        self.cache.borrow_mut().number_state(key, value)
+        self.cache.number(key, value)
     }
 
     fn select_state(self, key: &str, value: usize) -> SelectState {
-        self.cache.borrow_mut().select_state(key, value)
+        self.cache.select_index(key, value)
     }
 
     fn opt_select_state(self, key: &str, value: Option<usize>) -> SelectState {
-        self.cache.borrow_mut().opt_select_state(key, value)
+        self.cache.select(key, value)
     }
 
     fn persistent_bool(self, key: &str, initial: bool) -> Signal<bool> {
-        self.cache.borrow_mut().persistent_bool(key, initial)
+        self.cache.bool(key, initial)
     }
 
     fn error_signal(self, key: &str) -> Signal<Option<String>> {
-        self.cache.borrow_mut().error_signal(key)
+        self.cache.opt_string(key)
     }
 
     fn swatch_state(self, key: &str, color: Color) -> ColorSwatchState {
-        self.cache.borrow_mut().swatch_state(key, color)
+        self.cache.swatch(key, color)
     }
 }

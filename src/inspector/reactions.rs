@@ -1,16 +1,13 @@
 //! Per-event and project-level toast reactions, confirmation guards, and keyboard shortcut editors.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use lumina::{EventResult, FontWeight, KeyEvent, Overflow, Style, View, clone};
-use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, TextTier};
 use lumina_ui::widgets::{
     self, ButtonVariant as UiButtonVariant, SelectOption, alert_dialog, button, confirm_dialog,
     select_items_with_state, select_option, text_input,
 };
+use lumina_ui::{Radius, StateStore};
 
 use crate::description::{
     ConfirmationGuard, GuardVariant, Project, ToastActionConfig, ToastReaction, ToastVariant,
@@ -19,7 +16,7 @@ use crate::description::{
 use crate::validation::NON_NEGATIVE;
 
 use super::helpers::close_icon_btn;
-use super::{DocRef, EditorCache, InspectorState, ShortcutRecordTarget};
+use super::{DocRef, InspectorState, ShortcutRecordTarget};
 
 // =============================================================================
 // Per-Event Reactions & Shortcuts Editors (§1.17, §1.18, §1.19)
@@ -160,7 +157,7 @@ pub(super) fn build_event_shortcut_row(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_event_toast_section(
     doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
+    cache: &StateStore,
     proj: &Project,
     slot_key: &str,
     handler_name: &str,
@@ -201,7 +198,7 @@ pub(super) fn build_event_toast_section(
     let mut fields: Vec<View> = Vec::new();
 
     // Toast message text
-    let text_state = cache.borrow_mut().text_state(
+    let text_state = cache.text(
         &format!("__toast_text_{slot_key}_{handler_name}__"),
         &toast_cfg.text,
     );
@@ -229,9 +226,8 @@ pub(super) fn build_event_toast_section(
         .iter()
         .position(|v| *v == toast_cfg.variant)
         .unwrap_or(0);
-    let var_state = cache
-        .borrow_mut()
-        .select_state(&format!("__toast_var_{slot_key}_{handler_name}__"), var_idx);
+    let var_state =
+        cache.select_index(&format!("__toast_var_{slot_key}_{handler_name}__"), var_idx);
     let var_opts: Vec<SelectOption> = ToastVariant::ALL
         .iter()
         .copied()
@@ -276,7 +272,7 @@ pub(super) fn build_event_toast_section(
             })),
     );
     if !is_sticky {
-        let dur_num = cache.borrow_mut().number_state(
+        let dur_num = cache.number(
             &format!("__toast_dur_{slot_key}_{handler_name}__"),
             toast_cfg.duration_secs,
         );
@@ -325,11 +321,11 @@ pub(super) fn build_event_toast_section(
             })),
     );
     if let Some(ref action) = toast_cfg.action {
-        let lbl_state = cache.borrow_mut().text_state(
+        let lbl_state = cache.text(
             &format!("__toast_act_lbl_{slot_key}_{handler_name}__"),
             &action.label,
         );
-        let ev_state = cache.borrow_mut().text_state(
+        let ev_state = cache.text(
             &format!("__toast_act_ev_{slot_key}_{handler_name}__"),
             &action.event,
         );
@@ -423,7 +419,7 @@ pub(super) fn build_event_toast_section(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_event_guard_section(
     doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
+    cache: &StateStore,
     proj: &Project,
     slot_key: &str,
     handler_name: &str,
@@ -471,9 +467,8 @@ pub(super) fn build_event_guard_section(
         .iter()
         .position(|v| *v == guard_cfg.variant)
         .unwrap_or(0);
-    let var_state = cache
-        .borrow_mut()
-        .select_state(&format!("__guard_var_{slot_key}_{handler_name}__"), var_idx);
+    let var_state =
+        cache.select_index(&format!("__guard_var_{slot_key}_{handler_name}__"), var_idx);
     let var_opts: Vec<SelectOption> = GuardVariant::ALL
         .iter()
         .copied()
@@ -500,7 +495,7 @@ pub(super) fn build_event_guard_section(
     );
 
     // Title
-    let title_state = cache.borrow_mut().text_state(
+    let title_state = cache.text(
         &format!("__guard_title_{slot_key}_{handler_name}__"),
         &guard_cfg.title,
     );
@@ -524,7 +519,7 @@ pub(super) fn build_event_guard_section(
     );
 
     // Message
-    let msg_state = cache.borrow_mut().text_state(
+    let msg_state = cache.text(
         &format!("__guard_msg_{slot_key}_{handler_name}__"),
         &guard_cfg.message,
     );
@@ -548,7 +543,7 @@ pub(super) fn build_event_guard_section(
     );
 
     // Confirm / OK button label (+ Cancel label for Confirm)
-    let confirm_state = cache.borrow_mut().text_state(
+    let confirm_state = cache.text(
         &format!("__guard_confirm_lbl_{slot_key}_{handler_name}__"),
         guard_cfg.confirm_label.as_deref().unwrap_or(""),
     );
@@ -557,7 +552,7 @@ pub(super) fn build_event_guard_section(
         GuardVariant::Alert => "OK",
     };
     if guard_cfg.variant == GuardVariant::Confirm {
-        let cancel_state = cache.borrow_mut().text_state(
+        let cancel_state = cache.text(
             &format!("__guard_cancel_lbl_{slot_key}_{handler_name}__"),
             guard_cfg.cancel_label.as_deref().unwrap_or(""),
         );
@@ -616,7 +611,7 @@ pub(super) fn build_event_guard_section(
                 })),
         );
 
-        let cancel_ev_state = cache.borrow_mut().text_state(
+        let cancel_ev_state = cache.text(
             &format!("__guard_cancel_ev_{slot_key}_{handler_name}__"),
             guard_cfg.cancel_event.as_deref().unwrap_or(""),
         );
@@ -722,7 +717,7 @@ pub(super) fn build_event_guard_section(
 
 pub(super) fn build_project_toast_list(
     doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
+    cache: &StateStore,
     proj: &Project,
     theme: &dyn lumina_ui::theme::Theme,
     app_theme: &dyn lumina_ui::theme::Theme,
@@ -809,9 +804,7 @@ pub(super) fn build_project_toast_list(
     }
 
     // Add new project-level toast reaction
-    let add_ev = cache
-        .borrow_mut()
-        .draft_text_state("__proj_add_toast_ev__", "");
+    let add_ev = cache.text_draft("__proj_add_toast_ev__", "");
     let commit_add_toast = clone!([doc, add_ev], move || {
         let name = add_ev.get_untracked().trim().to_string();
         if name.is_empty() {
@@ -846,7 +839,7 @@ pub(super) fn build_project_toast_list(
 
 pub(super) fn build_project_guard_list(
     doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
+    cache: &StateStore,
     proj: &Project,
     theme: &dyn lumina_ui::theme::Theme,
     _app_theme: &dyn lumina_ui::theme::Theme,
@@ -956,9 +949,7 @@ pub(super) fn build_project_guard_list(
         }
     }
 
-    let add_ev = cache
-        .borrow_mut()
-        .draft_text_state("__proj_add_guard_ev__", "");
+    let add_ev = cache.text_draft("__proj_add_guard_ev__", "");
     let commit_add_guard = clone!([doc, add_ev], move || {
         let name = add_ev.get_untracked().trim().to_string();
         if name.is_empty() {
@@ -999,7 +990,7 @@ pub(super) fn build_project_guard_list(
 pub(super) fn build_project_shortcut_list(
     inspector: &InspectorState,
     doc: &DocRef,
-    cache: &Rc<RefCell<EditorCache>>,
+    cache: &StateStore,
     proj: &Project,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
@@ -1008,9 +999,7 @@ pub(super) fn build_project_shortcut_list(
     let active_rec = inspector.recording_shortcut.get();
 
     // Filter input when multiple shortcuts exist
-    let filter_state = cache
-        .borrow_mut()
-        .draft_text_state("__proj_sc_filter__", "");
+    let filter_state = cache.text_draft("__proj_sc_filter__", "");
     let filter_query = filter_state.get().trim().to_ascii_lowercase();
     if proj.keyboard_shortcuts.len() > 2 || !filter_query.is_empty() {
         items.push(
@@ -1171,9 +1160,7 @@ pub(super) fn build_project_shortcut_list(
     }
 
     // Add new shortcut by event name and immediately start recording
-    let add_ev = cache
-        .borrow_mut()
-        .draft_text_state("__proj_add_sc_ev__", "");
+    let add_ev = cache.text_draft("__proj_add_sc_ev__", "");
     let start_recording_new = clone!([inspector.recording_shortcut => rec_sig, add_ev], move || {
         let name = add_ev.get_untracked().trim().to_string();
         if name.is_empty() {
