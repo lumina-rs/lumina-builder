@@ -10,6 +10,9 @@
 //! re-exports show exact `src/app.rs` action items without overwriting
 //! user-owned files.
 
+use std::cell::{Cell, RefCell};
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::HashSet;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -24,7 +27,8 @@ use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::ThemeColors;
 use lumina_ui::theme::{Space, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    self, AlertVariant, ButtonVariant, TextFieldState, alert, dialog_shell, scroll_view,
+    self, AlertVariant, ButtonVariant, ListItem, RowExtent, TextFieldState, VirtualListState,
+    alert, dialog_shell, virtual_list,
 };
 use lumina_ui::{Radius, ScrollState};
 
@@ -40,6 +44,165 @@ use crate::export::{GeneratedProject, generate_with_assets};
 // State
 // =============================================================================
 
+struct PreviewFile {
+    name: String,
+    source: Rc<str>,
+    line_count: usize,
+    lines: Rc<[ListItem<String>]>,
+}
+
+struct ExportSnapshot {
+    open_epoch: u64,
+    project_name: String,
+    appearance_summary: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    is_unsaved_project: bool,
+    generation: Result<Rc<GeneratedProject>, String>,
+    lint_report: Rc<crate::design_lint::LintReport>,
+    preview_files: Vec<PreviewFile>,
+}
+
+impl ExportSnapshot {
+    fn compute(
+        open_epoch: u64,
+        project: &Project,
+        #[cfg(not(target_arch = "wasm32"))] project_dir: Option<&std::path::Path>,
+    ) -> Self {
+        let generation = generate_with_assets(
+            project,
+            #[cfg(not(target_arch = "wasm32"))]
+            project_dir,
+        )
+        .map(Rc::new)
+        .map_err(|e| e.to_string());
+        let lint_report = Rc::new(crate::design_lint::evaluate_project(project, None));
+        let preview_files = match &generation {
+            Ok(gen_proj) => build_preview_files(gen_proj),
+            Err(_) => Vec::new(),
+        };
+        Self {
+            open_epoch,
+            project_name: project.metadata.name.clone(),
+            appearance_summary: project.appearance_summary(),
+            #[cfg(not(target_arch = "wasm32"))]
+            is_unsaved_project: project_dir.is_none(),
+            generation,
+            lint_report,
+            preview_files,
+        }
+    }
+}
+
+fn build_preview_files(generated: &GeneratedProject) -> Vec<PreviewFile> {
+    let mut raw: Vec<(&str, &str)> = vec![
+        ("src/ui.rs", generated.ui_rs.as_str()),
+        ("src/app.rs", generated.app_rs.as_str()),
+    ];
+    if let Some(ref slots_src) = generated.slots_rs {
+        raw.push(("src/slots.rs", slots_src.as_str()));
+    }
+    raw.push(("src/main.rs", generated.main_rs.as_str()));
+    if let Some((rel, content)) = &generated.theme_file {
+        raw.push((rel.as_str(), content.as_str()));
+    }
+    if let Some((rel, content)) = &generated.dark_theme_file {
+        raw.push((rel.as_str(), content.as_str()));
+    }
+    if let Some((rel, content)) = &generated.hc_theme_file {
+        raw.push((rel.as_str(), content.as_str()));
+    }
+    if let Some((rel, content)) = &generated.hc_dark_theme_file {
+        raw.push((rel.as_str(), content.as_str()));
+    }
+    raw.extend([
+        ("Cargo.toml", generated.cargo_toml.as_str()),
+        ("index.html", generated.index_html.as_str()),
+        (".gitignore", generated.gitignore.as_str()),
+    ]);
+
+    raw.into_iter()
+        .enumerate()
+        .map(|(tab_idx, (name, content))| {
+            let lines: Rc<[ListItem<String>]> = content
+                .lines()
+                .enumerate()
+                .map(|(line_idx, line)| {
+                    let id = ((tab_idx as u64) << 32) | (line_idx as u64);
+                    ListItem::new(id, line.to_string())
+                })
+                .collect();
+            let line_count = lines.len();
+            PreviewFile {
+                name: name.to_string(),
+                source: Rc::from(content),
+                line_count,
+                lines,
+            }
+        })
+        .collect()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct CachedDirPreflight {
+    open_epoch: u64,
+    export_epoch: u64,
+    raw_dir: String,
+    existing_files: HashSet<String>,
+    changes: Vec<ExportChange>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn compute_dir_preflight(
+    open_epoch: u64,
+    export_epoch: u64,
+    raw_dir: &str,
+    generated: &GeneratedProject,
+) -> CachedDirPreflight {
+    let mut existing_files = HashSet::new();
+    let mut changes = Vec::new();
+    if !raw_dir.trim().is_empty() {
+        let target_dir = expand_tilde_path(raw_dir);
+        let mut candidates: Vec<&str> = vec![
+            "src/ui.rs",
+            "src/main.rs",
+            "src/app.rs",
+            "Cargo.toml",
+            "index.html",
+            ".gitignore",
+        ];
+        if generated.slots_rs.is_some() {
+            candidates.push("src/slots.rs");
+        }
+        if let Some((rel, _)) = &generated.theme_file {
+            candidates.push(rel.as_str());
+        }
+        if let Some((rel, _)) = &generated.dark_theme_file {
+            candidates.push(rel.as_str());
+        }
+        if let Some((rel, _)) = &generated.hc_theme_file {
+            candidates.push(rel.as_str());
+        }
+        if let Some((rel, _)) = &generated.hc_dark_theme_file {
+            candidates.push(rel.as_str());
+        }
+        for rel in candidates {
+            if target_dir.join(rel).exists() {
+                existing_files.insert(rel.to_string());
+            }
+        }
+        if let Some(prev) = read_manifest(&target_dir) {
+            changes = diff(&prev, &generated.manifest);
+        }
+    }
+    CachedDirPreflight {
+        open_epoch,
+        export_epoch,
+        raw_dir: raw_dir.to_string(),
+        existing_files,
+        changes,
+    }
+}
+
 /// Reactive state for the Export to Rust dialog.
 #[derive(Clone)]
 pub struct ExportDialogState {
@@ -50,8 +213,22 @@ pub struct ExportDialogState {
     /// Active code preview tab (0 = src/ui.rs, 1 = src/app.rs, 2 = src/main.rs,
     /// 3 = Cargo.toml, 4 = index.html, 5 = .gitignore).
     preview_tab: Signal<usize>,
-    /// Scroll state for the generated code preview pane.
-    code_scroll: Signal<ScrollState>,
+    /// Virtualized list scroll state for the generated code preview pane.
+    code_list: VirtualListState,
+    /// Monotonic counter incremented on every `open()` / `reset_for_project()`
+    /// so `cached_snapshot` is computed once per modal open session.
+    open_epoch: Rc<Cell<u64>>,
+    /// Memoized codegen, Design Lint report, and pre-split preview lines for
+    /// the current open session.
+    cached_snapshot: Rc<RefCell<Option<Rc<ExportSnapshot>>>>,
+    /// Incremented after a successful export write so `cached_preflight`
+    /// refreshes file status pills against disk.
+    #[cfg(not(target_arch = "wasm32"))]
+    export_epoch: Rc<Cell<u64>>,
+    /// Memoized directory `stat` and manifest diff keyed by `(open_epoch,
+    /// export_epoch, raw_dir)`.
+    #[cfg(not(target_arch = "wasm32"))]
+    cached_preflight: Rc<RefCell<Option<Rc<CachedDirPreflight>>>>,
     /// Last successful write report (shown inline after clicking Export).
     #[cfg(not(target_arch = "wasm32"))]
     last_report: Signal<Option<ExportWriteReport>>,
@@ -80,7 +257,13 @@ impl ExportDialogState {
             visible: Signal::new(false),
             output_dir: TextFieldState::new(""),
             preview_tab: Signal::new(0),
-            code_scroll: Signal::new(ScrollState::new()),
+            code_list: VirtualListState::new(),
+            open_epoch: Rc::new(Cell::new(0)),
+            cached_snapshot: Rc::new(RefCell::new(None)),
+            #[cfg(not(target_arch = "wasm32"))]
+            export_epoch: Rc::new(Cell::new(0)),
+            #[cfg(not(target_arch = "wasm32"))]
+            cached_preflight: Rc::new(RefCell::new(None)),
             #[cfg(not(target_arch = "wasm32"))]
             last_report: Signal::new(None),
             #[cfg(not(target_arch = "wasm32"))]
@@ -103,7 +286,13 @@ impl ExportDialogState {
         {
             self.output_dir.set(dir);
         }
-        self.code_scroll.set(ScrollState::new());
+        self.open_epoch.set(self.open_epoch.get().wrapping_add(1));
+        *self.cached_snapshot.borrow_mut() = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            *self.cached_preflight.borrow_mut() = None;
+        }
+        self.code_list.scroll_signal().set(ScrollState::new());
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.last_report.set(None);
@@ -118,9 +307,15 @@ impl ExportDialogState {
     /// Clears project-specific export state when the workspace loads or creates
     /// a different project so a previous project's path or report never leaks.
     pub fn reset_for_project(&self) {
+        self.open_epoch.set(self.open_epoch.get().wrapping_add(1));
+        *self.cached_snapshot.borrow_mut() = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            *self.cached_preflight.borrow_mut() = None;
+        }
         self.output_dir.set("");
         self.preview_tab.set(0);
-        self.code_scroll.set(ScrollState::new());
+        self.code_list.scroll_signal().set(ScrollState::new());
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.last_report.set(None);
@@ -130,6 +325,51 @@ impl ExportDialogState {
             self.last_saved_project_file.set(None);
             self.last_lint_summary.set(None);
         }
+    }
+
+    fn snapshot_for_open(
+        &self,
+        get_project: &Rc<dyn Fn() -> Project>,
+        #[cfg(not(target_arch = "wasm32"))] get_project_dir: &Rc<dyn Fn() -> Option<PathBuf>>,
+    ) -> Rc<ExportSnapshot> {
+        let epoch = self.open_epoch.get();
+        if let Some(existing) = self.cached_snapshot.borrow().as_ref()
+            && existing.open_epoch == epoch
+        {
+            return Rc::clone(existing);
+        }
+        let project = get_project();
+        #[cfg(not(target_arch = "wasm32"))]
+        let project_dir = get_project_dir();
+        let snap = Rc::new(ExportSnapshot::compute(
+            epoch,
+            &project,
+            #[cfg(not(target_arch = "wasm32"))]
+            project_dir.as_deref(),
+        ));
+        *self.cached_snapshot.borrow_mut() = Some(Rc::clone(&snap));
+        snap
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn dir_preflight(&self, raw_dir: &str, generated: &GeneratedProject) -> Rc<CachedDirPreflight> {
+        let open_epoch = self.open_epoch.get();
+        let export_epoch = self.export_epoch.get();
+        if let Some(existing) = self.cached_preflight.borrow().as_ref()
+            && existing.open_epoch == open_epoch
+            && existing.export_epoch == export_epoch
+            && existing.raw_dir == raw_dir
+        {
+            return Rc::clone(existing);
+        }
+        let fresh = Rc::new(compute_dir_preflight(
+            open_epoch,
+            export_epoch,
+            raw_dir,
+            generated,
+        ));
+        *self.cached_preflight.borrow_mut() = Some(Rc::clone(&fresh));
+        fresh
     }
 }
 
@@ -153,8 +393,10 @@ pub type OnExportedCallback = Rc<dyn Fn(&str, bool) -> Option<PathBuf>>;
 #[cfg(target_arch = "wasm32")]
 pub type OnExportedCallback = Rc<dyn Fn(&str)>;
 
-/// Builds the Export to Rust modal overlay. Reads the current project live via
-/// `get_project` whenever the modal opens or rebuilds.
+/// Builds the Export to Rust modal overlay. Snapshots the current project via
+/// `get_project` once when the modal opens and reuses the generated crate,
+/// Design Lint report, and pre-split preview lines across tab switches and
+/// directory edits until the modal is reopened.
 pub fn build_export_dialog(
     state: &ExportDialogState,
     get_project: Rc<dyn Fn() -> Project>,
@@ -164,14 +406,14 @@ pub fn build_export_dialog(
 ) -> View {
     crate::editor_ui::builder_modal(&state.visible, "export-modal")
         .content(clone!([state], move || {
-            let project = get_project();
-            #[cfg(not(target_arch = "wasm32"))]
-            let project_dir = get_project_dir();
-            build_dialog(
-                &state,
-                &project,
+            let snapshot = state.snapshot_for_open(
+                &get_project,
                 #[cfg(not(target_arch = "wasm32"))]
-                project_dir.as_deref(),
+                &get_project_dir,
+            );
+            build_dialog_from_snapshot(
+                &state,
+                &snapshot,
                 Rc::clone(&on_exported),
                 Rc::clone(&on_open_lint),
             )
@@ -181,10 +423,26 @@ pub fn build_export_dialog(
         .build()
 }
 
+#[cfg(test)]
 fn build_dialog(
     state: &ExportDialogState,
     project: &Project,
     #[cfg(not(target_arch = "wasm32"))] project_dir: Option<&std::path::Path>,
+    on_exported: OnExportedCallback,
+    on_open_lint: Rc<dyn Fn(bool)>,
+) -> View {
+    let snapshot = ExportSnapshot::compute(
+        state.open_epoch.get(),
+        project,
+        #[cfg(not(target_arch = "wasm32"))]
+        project_dir,
+    );
+    build_dialog_from_snapshot(state, &snapshot, on_exported, on_open_lint)
+}
+
+fn build_dialog_from_snapshot(
+    state: &ExportDialogState,
+    snapshot: &ExportSnapshot,
     #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] on_exported: OnExportedCallback,
     on_open_lint: Rc<dyn Fn(bool)>,
 ) -> View {
@@ -192,15 +450,11 @@ fn build_dialog(
     let tc = theme.colors();
     let density = theme.density().scale;
 
-    let generation = generate_with_assets(
-        project,
-        #[cfg(not(target_arch = "wasm32"))]
-        project_dir,
-    );
-    let lint_report = crate::design_lint::evaluate_project(project, None);
+    let generation = &snapshot.generation;
+    let lint_report = &snapshot.lint_report;
     let has_lint_errors = lint_report.has_blocking_errors();
 
-    let summary_text = match &generation {
+    let summary_text = match generation {
         Ok(gen_proj) => {
             let s = gen_proj.manifest.screens.len();
             let e = gen_proj.manifest.events.len();
@@ -212,7 +466,7 @@ fn build_dialog(
             };
             format!(
                 "{}  \u{00B7}  crate {}  \u{00B7}  {} screen{}  \u{00B7}  {} event handler{}{}",
-                project.metadata.name,
+                snapshot.project_name,
                 gen_proj.crate_name,
                 s,
                 if s == 1 { "" } else { "s" },
@@ -223,7 +477,7 @@ fn build_dialog(
         }
         Err(_) => format!(
             "{}  \u{00B7}  fix export errors before writing crate",
-            project.metadata.name
+            snapshot.project_name
         ),
     };
 
@@ -233,8 +487,6 @@ fn build_dialog(
     // Target crate root directory selector (desktop only)
     #[cfg(not(target_arch = "wasm32"))]
     let raw_dir = state.output_dir.get();
-    #[cfg(not(target_arch = "wasm32"))]
-    let target_dir = expand_tilde_path(&raw_dir);
 
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -291,11 +543,11 @@ fn build_dialog(
             .build()
             .fill_width();
 
-        let dir_footer = if project_dir.is_none() {
+        let dir_footer = if snapshot.is_unsaved_project {
             let slug = generation
                 .as_ref()
                 .map(|g| g.crate_name.clone())
-                .unwrap_or_else(|_| crate_slug(&project.metadata.name));
+                .unwrap_or_else(|_| crate_slug(&snapshot.project_name));
             widgets::checkbox(
                 state.save_project_in_crate.get(),
                 format!("Save {slug}.lumina in crate folder so you can reopen & re-export"),
@@ -321,12 +573,12 @@ fn build_dialog(
         );
     }
 
-    match &generation {
+    match generation {
         Err(err) => {
             body_items.push(
                 alert("Cannot export this project yet")
                     .variant(AlertVariant::Error)
-                    .detail(err.to_string())
+                    .detail(err.clone())
                     .build()
                     .key("export-error-banner")
                     .no_shrink(),
@@ -340,7 +592,7 @@ fn build_dialog(
                     .tertiary()
                     .build()
                     .with_style(|s| s.width(74.0).flex_shrink(0.0)),
-                label(project.appearance_summary())
+                label(&snapshot.appearance_summary)
                     .tier(TextTier::Caption)
                     .weight(FontWeight::Medium)
                     .build(),
@@ -353,7 +605,7 @@ fn build_dialog(
             // Unified Design Lint Export Gate (§1.8): errors block export,
             // warnings inform without blocking.
             body_items.push(build_lint_gate_card(
-                &lint_report,
+                lint_report,
                 &state.visible,
                 Rc::clone(&on_open_lint),
             ));
@@ -361,8 +613,8 @@ fn build_dialog(
             // File plan pills + preflight re-export diff (desktop)
             #[cfg(not(target_arch = "wasm32"))]
             {
-                let has_dir = !raw_dir.trim().is_empty();
-                let exists = |rel: &str| has_dir && target_dir.join(rel).exists();
+                let preflight = state.dir_preflight(&raw_dir, generated);
+                let exists = |rel: &str| preflight.existing_files.contains(rel);
 
                 let mut gen_file_pills = vec![
                     file_status_pill(
@@ -543,20 +795,17 @@ fn build_dialog(
                         state.last_lint_summary.get().as_ref(),
                         tc,
                     ));
-                } else if has_dir && let Some(prev) = read_manifest(&target_dir) {
-                    let changes = diff(&prev, &generated.manifest);
-                    if !changes.is_empty() {
-                        body_items.push(build_changes_box(
-                            "Changes since last export",
-                            &changes,
-                            tc,
-                        ));
-                    }
+                } else if !preflight.changes.is_empty() {
+                    body_items.push(build_changes_box(
+                        "Changes since last export",
+                        &preflight.changes,
+                        tc,
+                    ));
                 }
             }
 
-            // Code preview tabs + scrollable source box
-            body_items.push(build_code_preview(state, generated, &*theme));
+            // Code preview tabs + virtualized source box
+            body_items.push(build_code_preview(state, &snapshot.preview_files, &*theme));
         }
     }
 
@@ -605,7 +854,8 @@ fn build_dialog(
         if let Ok(generated) = generation
             && can_export
         {
-            let is_unsaved_project = project_dir.is_none();
+            let generated = Rc::clone(generated);
+            let is_unsaved_project = snapshot.is_unsaved_project;
             let export_lint = lint_report.export_summary();
             shell = shell.on_confirm(clone!(
                 [
@@ -616,6 +866,8 @@ fn build_dialog(
                     state.last_saved_project_file => last_saved_project_file,
                     state.save_project_in_crate => save_project_in_crate,
                     state.last_lint_summary => last_lint_summary,
+                    state.export_epoch => export_epoch,
+                    state.cached_preflight => cached_preflight,
                 ],
                 move || {
                     let dir = expand_tilde_path(&output_dir.get_untracked());
@@ -654,6 +906,8 @@ fn build_dialog(
                                 ensure_required_lumina_ui_features(&dir, &generated)
                                     .unwrap_or_default();
                             let saved_project = on_exported(&dir.to_string_lossy(), save_lumina);
+                            export_epoch.set(export_epoch.get().wrapping_add(1));
+                            *cached_preflight.borrow_mut() = None;
                             last_io_error.set(None);
                             last_cargo_features_added.set(features_added);
                             last_saved_project_file.set(saved_project);
@@ -986,47 +1240,22 @@ fn build_changes_box(title: &str, changes: &[ExportChange], tc: &ThemeColors) ->
 
 fn build_code_preview(
     state: &ExportDialogState,
-    generated: &GeneratedProject,
+    files: &[PreviewFile],
     theme: &dyn lumina_ui::theme::Theme,
 ) -> View {
     let tc = theme.colors();
     let focus = theme.focus_ring();
-    let mut files: Vec<(&str, &str)> = vec![
-        ("src/ui.rs", generated.ui_rs.as_str()),
-        ("src/app.rs", generated.app_rs.as_str()),
-    ];
-    if let Some(ref slots_src) = generated.slots_rs {
-        files.push(("src/slots.rs", slots_src.as_str()));
-    }
-    files.push(("src/main.rs", generated.main_rs.as_str()));
-    if let Some((rel, content)) = &generated.theme_file {
-        files.push((rel.as_str(), content.as_str()));
-    }
-    if let Some((rel, content)) = &generated.dark_theme_file {
-        files.push((rel.as_str(), content.as_str()));
-    }
-    if let Some((rel, content)) = &generated.hc_theme_file {
-        files.push((rel.as_str(), content.as_str()));
-    }
-    if let Some((rel, content)) = &generated.hc_dark_theme_file {
-        files.push((rel.as_str(), content.as_str()));
-    }
-    files.extend([
-        ("Cargo.toml", generated.cargo_toml.as_str()),
-        ("index.html", generated.index_html.as_str()),
-        (".gitignore", generated.gitignore.as_str()),
-    ]);
-    let active_tab = state.preview_tab.get().min(files.len() - 1);
+    let active_tab = state.preview_tab.get().min(files.len().saturating_sub(1));
 
     let (tab_bg, tab_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
     let tab_buttons: Vec<View> = files
         .iter()
         .enumerate()
-        .map(|(i, (name, _))| {
+        .map(|(i, file)| {
             let active = active_tab == i;
             let text_color = if active { tab_fg } else { tc.text_secondary };
             let bg = if active { tab_bg } else { Color::TRANSPARENT };
-            label(*name)
+            label(&file.name)
                 .caption()
                 .color(text_color)
                 .weight(if active {
@@ -1054,12 +1283,12 @@ fn build_code_preview(
                 )
                 .focusable(true)
                 .role(Role::Tab)
-                .label(*name)
+                .label(file.name.clone())
                 .on_click(clone!(
-                    [state.preview_tab => tab, state.code_scroll => scroll],
+                    [state.preview_tab => tab, state.code_list => code_list],
                     move || {
                         if tab.get_untracked() != i {
-                            scroll.set(ScrollState::new());
+                            code_list.scroll_signal().set(ScrollState::new());
                             tab.set(i);
                         }
                     }
@@ -1067,20 +1296,20 @@ fn build_code_preview(
         })
         .collect();
 
-    let source = files[active_tab].1;
-    let line_count = source.lines().count();
+    let active_file = &files[active_tab];
+    let line_count = active_file.line_count;
     let lines_lbl = label(format!("{line_count} lines"))
         .caption()
         .tertiary()
         .build()
         .no_shrink();
 
-    let source_for_copy = source.to_string();
+    let source_for_copy = Rc::clone(&active_file.source);
     let copy_btn = widgets::button("Copy")
         .variant(widgets::ButtonVariant::Ghost)
         .size(widgets::ControlSize::Small)
         .on_click(move || {
-            crate::editor_ui::copy_to_clipboard_quiet(source_for_copy.as_str());
+            crate::editor_ui::copy_to_clipboard_quiet(source_for_copy.as_ref());
         })
         .build();
 
@@ -1110,16 +1339,44 @@ fn build_code_preview(
         .build()
         .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
 
-    let code_view = label(source)
-        .tier(TextTier::Caption)
-        .font_family("monospace")
-        .build()
-        .with_style(|s| s.width_percent(100.0).padding(Space::Px(12.0)));
+    let line_height = theme
+        .tokens()
+        .text(TextTier::Caption)
+        .line_height
+        .ceil()
+        .max(16.0);
 
-    let scroller = scroll_view(code_view)
-        .scroll(&state.code_scroll)
-        .key_prefix("export-preview")
-        .build();
+    let scroller = virtual_list(
+        &state.code_list,
+        Rc::clone(&active_file.lines),
+        move |_, item| {
+            if item.data.is_empty() {
+                View::new().style(
+                    Style::new()
+                        .width_percent(100.0)
+                        .height(line_height)
+                        .flex_shrink(0.0),
+                )
+            } else {
+                label(&item.data)
+                    .tier(TextTier::Caption)
+                    .font_family("monospace")
+                    .build()
+                    .with_style(move |s| {
+                        s.width_percent(100.0)
+                            .min_width(0.0)
+                            .height(line_height)
+                            .flex_shrink(0.0)
+                    })
+            }
+        },
+    )
+    .key("export-preview")
+    .extent(RowExtent::Fixed(line_height))
+    .overscan(6)
+    .content_padding(Space::Px(12.0))
+    .theme(theme)
+    .build();
 
     let code_box = View::new()
         .style(
@@ -1535,6 +1792,162 @@ mod tests {
         assert!(
             preview.y + preview.height <= footer.y + 0.5,
             "preview overlapped footer with 4 theme files: preview={preview:?}, footer={footer:?}"
+        );
+    }
+
+    #[test]
+    fn export_dialog_memoizes_project_and_virtualizes_large_code_preview() {
+        let state = ExportDialogState::new();
+        let mut project = Project::new("LargeDemo");
+        for i in 0..60 {
+            project.screens[0]
+                .root
+                .children
+                .push(WidgetNode::new(Widget::Button {
+                    text: format!("Action Button {i}"),
+                    variant: Default::default(),
+                    icon: None,
+                }));
+        }
+        let get_project_calls = Rc::new(Cell::new(0usize));
+
+        let modal = build_export_dialog(
+            &state,
+            {
+                let project = project.clone();
+                let calls = Rc::clone(&get_project_calls);
+                Rc::new(move || {
+                    calls.set(calls.get() + 1);
+                    project.clone()
+                })
+            },
+            #[cfg(not(target_arch = "wasm32"))]
+            Rc::new(|| None),
+            noop_on_exported(),
+            Rc::new(|_| {}),
+        );
+
+        let mut tree = ViewTree::new(
+            View::new()
+                .style(Style::new().width(1400.0).height(900.0))
+                .child(modal),
+        )
+        .expect("root");
+        tree.set_overlay_resolver(Some(Box::new(lumina_ui::overlay::StandardResolver::new())));
+        let mut ctx = lumina::InteractionContext::new();
+        struct FixedMeasurer;
+        impl lumina::TextMeasurer for FixedMeasurer {
+            fn measure_text(
+                &mut self,
+                text: &str,
+                font_size: f32,
+                line_height: f32,
+                _max_width: Option<f32>,
+                _font_weight: Option<u16>,
+                _font_family: Option<&str>,
+            ) -> (f32, f32) {
+                (text.len() as f32 * font_size * 0.6, line_height)
+            }
+        }
+        let mut measurer = FixedMeasurer;
+
+        state.open(Some("/tmp/lumina-export-memo"));
+        ctx.layout_frame(&mut tree, 1400.0, 900.0, 0.016, &mut measurer)
+            .expect("open layout");
+        assert_eq!(get_project_calls.get(), 1);
+
+        // Verify the large ui.rs preview is windowed rather than materializing
+        // all lines into the overlay tree.
+        let total_lines = state
+            .cached_snapshot
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .preview_files[0]
+            .line_count;
+        assert!(
+            total_lines > 200,
+            "expected large ui.rs, got {total_lines} lines"
+        );
+        fn count_views(v: &View) -> usize {
+            1 + v.child_views().iter().map(count_views).sum::<usize>()
+        }
+        let ov_tree = &tree.overlay("export-modal").expect("export modal").tree;
+        let preview_vp = ov_tree
+            .id_for_key("export-preview-scroll-viewport")
+            .expect("virtual preview viewport");
+        let built_rows = count_views(ov_tree.view_at(preview_vp).unwrap());
+        assert!(
+            built_rows < total_lines / 2,
+            "expected virtualized preview window (built {built_rows} views vs {total_lines} total lines)"
+        );
+
+        // Simulate the app runner frame loop: sync overlay components, measure
+        // viewport height, scroll deep into the file, and process partial updates.
+        lumina_ui::sync_components(&tree);
+        lumina_ui::apply_measured_sizes(&tree);
+        let patched_after_measure = lumina_ui::process_partial_updates(&mut tree, |k, e| {
+            panic!("measure patch failed for {k}: {e}");
+        });
+        assert!(
+            patched_after_measure >= 1
+                || state.code_list.viewport_size().get_untracked().height < 400.0,
+            "expected measured viewport height < 400, got {:?}",
+            state.code_list.viewport_size().get_untracked()
+        );
+        ctx.layout_frame(&mut tree, 1400.0, 900.0, 0.016, &mut measurer)
+            .expect("post-measure layout");
+        lumina_ui::scroll_registry::drive_overlays(&mut tree);
+        assert!(
+            state.code_list.scroll_to_index(150, false),
+            "scroll_to_index(150) should succeed"
+        );
+        let patched_after_scroll = lumina_ui::process_partial_updates(&mut tree, |k, e| {
+            panic!("scroll patch failed for {k}: {e}");
+        });
+        assert!(
+            patched_after_scroll >= 1,
+            "scrolling export preview must patch its virtual_list component inside the kept modal"
+        );
+        let ov_tree = &tree.overlay("export-modal").expect("export modal").tree;
+        assert!(
+            ov_tree.id_for_key("export-preview-row-0").is_none(),
+            "line 0 should be evicted after scrolling to line 150"
+        );
+        assert!(
+            ov_tree.id_for_key("export-preview-row-150").is_some(),
+            "line 150 should be materialized after scrolling to line 150"
+        );
+
+        // Animating frames, tab switches, and output_dir edits reuse the snapshot.
+        for _ in 0..4 {
+            tree.update_overlay_animations(0.016);
+            ctx.layout_frame(&mut tree, 1400.0, 900.0, 0.016, &mut measurer)
+                .expect("anim frame");
+        }
+        state.preview_tab.set(1);
+        ctx.layout_frame(&mut tree, 1400.0, 900.0, 0.016, &mut measurer)
+            .expect("tab switch");
+        state.output_dir.set("/tmp/lumina-export-memo-2");
+        ctx.layout_frame(&mut tree, 1400.0, 900.0, 0.016, &mut measurer)
+            .expect("dir edit");
+        assert_eq!(
+            get_project_calls.get(),
+            1,
+            "project should be snapshotted once per modal open"
+        );
+
+        // Closing and reopening refreshes the snapshot.
+        state.visible.set(false);
+        ctx.layout_frame(&mut tree, 1400.0, 900.0, 0.016, &mut measurer)
+            .expect("close");
+        state.open(Some("/tmp/lumina-export-memo-2"));
+        ctx.layout_frame(&mut tree, 1400.0, 900.0, 0.016, &mut measurer)
+            .expect("reopen");
+        assert_eq!(
+            get_project_calls.get(),
+            2,
+            "reopening must refresh the project snapshot"
         );
     }
 }
