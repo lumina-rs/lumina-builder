@@ -1174,3 +1174,185 @@ fn theme_context_menu_registers_overlay_and_handles_tokens_bases_and_palette() {
         Some(AppTheme::Obsidian)
     );
 }
+
+#[test]
+fn high_contrast_modes_custom_editing_aaa_audit_preview_and_layout() {
+    use crate::a11y_audit::{AccessibilitySimulation, resolve_simulated_theme};
+    use crate::description::HighContrastMode;
+    use crate::design_lint::{LintFix, LintRuleId, LintTarget, evaluate_project};
+    use crate::theme_editor::{ContrastAudit, ThemeLayer};
+    use lumina::Color;
+
+    let st = test_state();
+    // Default new project uses Built-in WCAG AAA high contrast.
+    assert_eq!(
+        st.project.get_untracked().high_contrast_mode,
+        HighContrastMode::BuiltIn
+    );
+    assert_eq!(st.active_layer.get_untracked(), ThemeLayer::Standard);
+
+    // Switching to Custom initializes a paired WCAG AAA high-contrast theme
+    // and activates the HighContrast editing layer without touching primary app_theme.
+    st.set_high_contrast_mode(HighContrastMode::Custom);
+    let proj = st.project.get_untracked();
+    assert_eq!(proj.high_contrast_mode, HighContrastMode::Custom);
+    assert_eq!(proj.app_theme, AppTheme::Frosted);
+    assert_eq!(st.active_layer.get_untracked(), ThemeLayer::HighContrast);
+    let hc = proj
+        .high_contrast_theme
+        .as_ref()
+        .expect("custom HC initialized");
+    assert!(
+        hc.dark_source.is_some(),
+        "adaptive project seeds both HC poles"
+    );
+
+    // Both initial HC poles pass 8/8 WCAG AAA checks.
+    for pole in [ThemePole::Light, ThemePole::Dark] {
+        let (doc, is_custom, _) =
+            ThemeDocument::from_project_slot(&proj, pole, ThemeLayer::HighContrast);
+        assert!(is_custom);
+        let cfg = doc.resolve().expect("HC resolves");
+        let audit = ContrastAudit::evaluate_high_contrast(&cfg);
+        assert!(
+            audit.all_pass(),
+            "starter HC {pole:?} should pass 8/8 AAA checks: {:?}",
+            audit.checks
+        );
+    }
+
+    // Editing Light HC primary color updates only high_contrast_theme (not app_theme/custom_theme).
+    let hc_light_accent = Color::hex(0x003399);
+    st.active_pole.set(ThemePole::Light);
+    st.edit_doc(|doc, _| {
+        doc.set_color_override(ThemeColorRole::Primary, hc_light_accent);
+    });
+    let after_light = st.project.get_untracked();
+    assert_eq!(after_light.app_theme, AppTheme::Frosted);
+    assert!(after_light.custom_theme.is_none());
+
+    // Editing Dark HC primary color independently preserves Light HC.
+    let hc_dark_accent = Color::hex(0xFFEE44);
+    st.active_pole.set(ThemePole::Dark);
+    st.edit_doc(|doc, _| {
+        doc.set_color_override(ThemeColorRole::Primary, hc_dark_accent);
+    });
+    let after_both = st.project.get_untracked();
+
+    // Preview simulation honors Custom HC per pole.
+    let sim = AccessibilitySimulation {
+        high_contrast: true,
+        ..Default::default()
+    };
+    let sim_light = resolve_simulated_theme(&after_both, false, &sim);
+    let sim_dark = resolve_simulated_theme(&after_both, true, &sim);
+    assert_eq!(
+        format_color_hex(sim_light.colors().primary),
+        format_color_hex(hc_light_accent)
+    );
+    assert_eq!(
+        format_color_hex(sim_dark.colors().primary),
+        format_color_hex(hc_dark_accent)
+    );
+
+    // Deliberately drop Light HC text contrast to ~5:1 (passes AA, fails AAA) -> Design Lint flags & fixes it.
+    st.active_pole.set(ThemePole::Light);
+    st.edit_doc(|doc, _| {
+        doc.set_color_override(ThemeColorRole::Text, Color::hex(0x6E6E6E));
+    });
+    let mut lint_proj = st.project.get_untracked();
+    let report = evaluate_project(&lint_proj, None);
+    let hc_issue = report
+        .issues
+        .iter()
+        .find(|i| {
+            i.rule == LintRuleId::ThemeContrast
+                && matches!(
+                    i.target,
+                    LintTarget::Theme {
+                        pole: ThemePole::Light,
+                        layer: ThemeLayer::HighContrast,
+                        ..
+                    }
+                )
+        })
+        .expect("Design Lint should flag AAA contrast failure on custom HC theme");
+    let fix = hc_issue
+        .fix
+        .clone()
+        .expect("HC contrast issue has Auto-Fix");
+    assert!(matches!(
+        fix,
+        LintFix::AutoFixThemeContrast {
+            layer: ThemeLayer::HighContrast,
+            ..
+        }
+    ));
+    assert!(
+        fix.apply(&mut lint_proj),
+        "Auto-Fix applies cleanly to HC slot"
+    );
+    let (fixed_doc, _, _) =
+        ThemeDocument::from_project_slot(&lint_proj, ThemePole::Light, ThemeLayer::HighContrast);
+    let fixed_audit = ContrastAudit::evaluate_high_contrast(&fixed_doc.resolve().unwrap());
+    assert!(
+        fixed_audit.checks[0].passes,
+        "Auto-Fix should bring Text/Background back to AAA"
+    );
+
+    // Switching to Off keeps standard theme under Preview simulation and preserves custom HC non-destructively.
+    st.set_high_contrast_mode(HighContrastMode::Off);
+    let off_proj = st.project.get_untracked();
+    assert_eq!(st.active_layer.get_untracked(), ThemeLayer::Standard);
+    assert!(off_proj.high_contrast_theme.is_some());
+    let sim_off = resolve_simulated_theme(&off_proj, false, &sim);
+    let std_light = crate::canvas::resolve_project_theme_for_pole(&off_proj, false);
+    assert_eq!(sim_off.colors().background, std_light.colors().background);
+
+    // Switching to BuiltIn uses built-in HighContrastTheme under simulation.
+    st.set_high_contrast_mode(HighContrastMode::BuiltIn);
+    let builtin_proj = st.project.get_untracked();
+    let sim_builtin_dark = resolve_simulated_theme(&builtin_proj, true, &sim);
+    assert_eq!(
+        sim_builtin_dark.colors().background,
+        lumina_ui::theme::HighContrastTheme::dark()
+            .colors()
+            .background
+    );
+
+    // Re-enabling Custom restores previous HC edits without loss.
+    st.set_high_contrast_mode(HighContrastMode::Custom);
+    let restored = st.project.get_untracked();
+    let (r_dark, _, _) =
+        ThemeDocument::from_project_slot(&restored, ThemePole::Dark, ThemeLayer::HighContrast);
+    assert_eq!(
+        format_color_hex(r_dark.resolve().unwrap().colors.primary),
+        format_color_hex(hc_dark_accent)
+    );
+
+    // Headless layout check with Custom HC + Adaptive poles + expanded Contrast Health drawer.
+    st.contrast_expanded.set(true);
+    let root = View::new()
+        .style(Style::new().size(1280.0, 800.0).column())
+        .child(st.build());
+    let mut tree = lumina::ViewTree::new(root).expect("theme view tree");
+    tree.compute_layout(1280.0, 800.0).expect("layout");
+    let (_, hc_card) = tree.view_by_key("theme-hc-card").expect("HC card present");
+    assert!(
+        hc_card.width >= 180.0 && hc_card.height >= 20.0,
+        "HC card collapsed: {hc_card:?}"
+    );
+    for key in [
+        "theme-hc-builtin",
+        "theme-hc-custom",
+        "theme-hc-off",
+        "theme-layer-standard",
+        "theme-layer-hc",
+    ] {
+        let (_, r) = tree.view_by_key(key).expect(key);
+        assert!(r.width > 20.0 && r.height > 0.0, "{key} collapsed: {r:?}");
+    }
+    let (_, left_pane) = tree.view_by_key("theme-left-pane").expect("left pane");
+    let (_, right_pane) = tree.view_by_key("theme-right-pane").expect("right pane");
+    assert!(left_pane.height >= 700.0 && right_pane.height >= 700.0);
+}

@@ -18,14 +18,14 @@ use lumina_ui::widgets::{
 };
 use lumina_ui::{StateStore, ThemeColorRole, ThemeConfig};
 
-#[cfg(not(target_arch = "wasm32"))]
-use crate::description::ThemeFileFormat;
-use crate::description::{AppTheme, AppearanceMode, Project};
+use crate::description::{
+    AppTheme, AppearanceMode, HighContrastMode, Project, ProjectCustomTheme, ThemeFileFormat,
+};
 use crate::edit;
 use crate::preferences::{BuilderTheme, LiveAppearance, Settings};
 use crate::theme_editor::{
-    ContrastAudit, DiffTarget, ThemeDocument, ThemePole, WidgetSection, base_name_to_app_theme,
-    builtin_display_name, format_color_hex,
+    ContrastAudit, DiffTarget, ThemeDocument, ThemeLayer, ThemePole, WidgetSection,
+    base_name_to_app_theme, builtin_display_name, format_color_hex,
 };
 use crate::undo::UndoStack;
 
@@ -123,6 +123,9 @@ pub struct ThemeViewState {
     /// Shared Light/Dark preview & authoring pole (also read by the Design
     /// canvas & status bar when `project.is_adaptive()`).
     pub active_pole: Signal<ThemePole>,
+    /// Whether the Theme Editor is currently authoring the standard theme or
+    /// the project's custom High Contrast companion (`HighContrastMode::Custom`).
+    pub active_layer: Signal<ThemeLayer>,
     diff_target: Signal<DiffTarget>,
     preview_on_builder: Signal<bool>,
     right_tab: Signal<usize>,
@@ -195,6 +198,7 @@ impl ThemeViewState {
             stage_mode: Signal::new(ThemeStageMode::Specimen),
             diff_layout: Signal::new(SplitDiffLayout::Curtain),
             active_pole: Signal::new(ThemePole::Light),
+            active_layer: Signal::new(ThemeLayer::Standard),
             diff_target: Signal::new(DiffTarget::Base),
             preview_on_builder: Signal::new(false),
             right_tab: Signal::new(0),
@@ -284,6 +288,122 @@ impl ThemeViewState {
         self.set_stage_mode(ThemeStageMode::Specimen);
     }
 
+    /// Opens the Contrast Health Header focused on a specific `(pole, layer)`
+    /// (used when jumping from a Design Lint theme contrast issue).
+    pub fn open_contrast_audit_for(&self, pole: ThemePole, layer: ThemeLayer) {
+        let proj = self.project.get_untracked();
+        if proj.is_adaptive() {
+            self.active_pole.set(pole);
+        }
+        if layer == ThemeLayer::HighContrast
+            && proj.high_contrast_mode == HighContrastMode::Custom
+            && proj.high_contrast_theme.is_some()
+        {
+            self.active_layer.set(ThemeLayer::HighContrast);
+        } else {
+            self.active_layer.set(ThemeLayer::Standard);
+        }
+        self.open_contrast_audit();
+    }
+
+    /// Returns the effective contrast layer for `project` without creating a
+    /// reactive dependency. Automatically clamps back to [`ThemeLayer::Standard`]
+    /// if the project is not in [`HighContrastMode::Custom`].
+    fn effective_layer_untracked(&self, project: &Project) -> ThemeLayer {
+        if project.high_contrast_mode == HighContrastMode::Custom
+            && self.active_layer.get_untracked() == ThemeLayer::HighContrast
+        {
+            ThemeLayer::HighContrast
+        } else {
+            ThemeLayer::Standard
+        }
+    }
+
+    /// Switches the project's OS High Contrast policy between
+    /// [`HighContrastMode::BuiltIn`], [`HighContrastMode::Custom`], and
+    /// [`HighContrastMode::Off`].
+    ///
+    /// Transitions are non-destructive: switching away from `Custom` preserves
+    /// `Project::high_contrast_theme` so re-enabling `Custom` restores prior
+    /// edits without loss. Entering `Custom` for the first time seeds a clean
+    /// WCAG AAA theme (or Light/Dark pair in Follow OS mode) inheriting from
+    /// `high_contrast` / `high_contrast_dark` and the project's font family.
+    pub fn set_high_contrast_mode(&self, target: HighContrastMode) {
+        let project = self.project.get_untracked();
+        if project.high_contrast_mode == target {
+            return;
+        }
+
+        match target {
+            HighContrastMode::Custom => {
+                let format = project
+                    .custom_theme
+                    .as_ref()
+                    .map_or(ThemeFileFormat::Toml, |ct| ct.format);
+                let font_family = project.custom_theme.as_ref().and_then(|ct| {
+                    ThemeDocument::from_source(&ct.name, ct.format, &ct.source)
+                        .ok()
+                        .and_then(|d| d.font_family)
+                });
+                let base_name = project
+                    .custom_theme
+                    .as_ref()
+                    .map(|ct| format!("{} High Contrast", ct.name))
+                    .unwrap_or_else(|| "High Contrast".to_string());
+
+                let prepared = match project.high_contrast_theme.clone() {
+                    Some(existing) => {
+                        if project.is_adaptive() && existing.dark_source.is_none() {
+                            ensure_hc_adaptive_pair(existing, font_family.clone())
+                        } else {
+                            Ok(existing)
+                        }
+                    }
+                    None => build_initial_custom_hc(&project, &base_name, format, font_family),
+                };
+
+                let Ok(hc_theme) = prepared else {
+                    self.toasts
+                        .error("Could not initialize custom high-contrast theme");
+                    return;
+                };
+
+                let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
+                    p.high_contrast_theme = Some(hc_theme);
+                    p.high_contrast_mode = HighContrastMode::Custom;
+                });
+                if committed {
+                    self.active_layer.set(ThemeLayer::HighContrast);
+                    self.refresh_chrome_preview();
+                    self.toasts
+                        .success("Enabled Custom High Contrast (editing HC theme)");
+                }
+            }
+            HighContrastMode::BuiltIn => {
+                let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
+                    p.high_contrast_mode = HighContrastMode::BuiltIn;
+                });
+                if committed {
+                    self.active_layer.set(ThemeLayer::Standard);
+                    self.refresh_chrome_preview();
+                    self.toasts
+                        .info("Using built-in WCAG AAA High Contrast on OS High Contrast");
+                }
+            }
+            HighContrastMode::Off => {
+                let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
+                    p.high_contrast_mode = HighContrastMode::Off;
+                });
+                if committed {
+                    self.active_layer.set(ThemeLayer::Standard);
+                    self.refresh_chrome_preview();
+                    self.toasts
+                        .info("Disabled OS High Contrast override (keeps standard theme)");
+                }
+            }
+        }
+    }
+
     /// Switches the project between [`AppearanceMode::Single`] (fixed single
     /// theme) and [`AppearanceMode::Adaptive`] (follows OS Light/Dark).
     ///
@@ -355,10 +475,18 @@ impl ThemeViewState {
                         (updated, ThemePole::Light)
                     };
 
+                    let updated_hc = project
+                        .high_contrast_theme
+                        .clone()
+                        .and_then(|hc| ensure_hc_adaptive_pair(hc, None).ok());
+
                     let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
                         p.custom_theme = Some(new_custom);
                         p.app_theme = AppTheme::Custom;
                         p.appearance_mode = AppearanceMode::Adaptive;
+                        if let Some(hc) = updated_hc {
+                            p.high_contrast_theme = Some(hc);
+                        }
                     });
                     if committed {
                         self.app_theme_idx.set(Some(AppTheme::Custom.index()));
@@ -382,11 +510,18 @@ impl ThemeViewState {
                         };
                         (project.app_theme.clone(), dark, ThemePole::Light)
                     };
+                    let updated_hc = project
+                        .high_contrast_theme
+                        .clone()
+                        .and_then(|hc| ensure_hc_adaptive_pair(hc, None).ok());
                     let light_idx = light_theme.index();
                     let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
                         p.app_theme = light_theme;
                         p.dark_app_theme = Some(dark_theme);
                         p.appearance_mode = AppearanceMode::Adaptive;
+                        if let Some(hc) = updated_hc {
+                            p.high_contrast_theme = Some(hc);
+                        }
                     });
                     if committed {
                         self.app_theme_idx.set(Some(light_idx));
@@ -410,6 +545,13 @@ impl ThemeViewState {
                         {
                             let prev_light = std::mem::replace(&mut ct.source, dark_src);
                             ct.dark_source = Some(prev_light);
+                        }
+                        if keep_dark
+                            && let Some(ref mut hc) = p.high_contrast_theme
+                            && let Some(dark_src) = hc.dark_source.take()
+                        {
+                            let prev_light = std::mem::replace(&mut hc.source, dark_src);
+                            hc.dark_source = Some(prev_light);
                         }
                         p.appearance_mode = AppearanceMode::Single;
                     });
@@ -442,9 +584,18 @@ impl ThemeViewState {
                             "Locked app to Light only (ignores OS appearance)"
                         }
                     };
+                    let keep_hc_dark = current_pole == ThemePole::Dark
+                        || chosen.color_scheme() == lumina::ColorScheme::Dark;
                     let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
                         p.app_theme = chosen;
                         p.appearance_mode = AppearanceMode::Single;
+                        if keep_hc_dark
+                            && let Some(ref mut hc) = p.high_contrast_theme
+                            && let Some(dark_src) = hc.dark_source.take()
+                        {
+                            let prev_light = std::mem::replace(&mut hc.source, dark_src);
+                            hc.dark_source = Some(prev_light);
+                        }
                     });
                     if committed {
                         self.app_theme_idx.set(Some(chosen_idx));
@@ -473,7 +624,8 @@ impl ThemeViewState {
         }
         let project = self.project.get_untracked();
         let pole = self.active_pole.get_untracked();
-        let (mut doc, _, _) = ThemeDocument::from_project_pole(&project, pole);
+        let layer = self.effective_layer_untracked(&project);
+        let (mut doc, _, _) = ThemeDocument::from_project_slot(&project, pole, layer);
         doc.sync_project_materials(&project.materials);
         if let Ok(cfg) = doc.resolve() {
             self.live_appearance
@@ -486,7 +638,8 @@ impl ThemeViewState {
     fn apply_to_builder_chrome(&self) {
         let project = self.project.get_untracked();
         let pole = self.active_pole.get_untracked();
-        let (mut doc, _, _) = ThemeDocument::from_project_pole(&project, pole);
+        let layer = self.effective_layer_untracked(&project);
+        let (mut doc, _, _) = ThemeDocument::from_project_slot(&project, pole, layer);
         doc.sync_project_materials(&project.materials);
         let Ok(src) = doc.to_source() else {
             self.toasts.error("Could not serialize theme");
@@ -562,12 +715,15 @@ impl ThemeViewState {
     // ── Project Mutation Helpers ────────────────────────────────────────────
 
     /// Loads the active [`ThemeDocument`], applies `mutate`, re-serializes to
-    /// sparse TOML/JSON, and commits it onto `Project::custom_theme` (auto-forking
-    /// from any built-in `AppTheme` on first edit).
+    /// sparse TOML/JSON, and commits it onto `Project::custom_theme` (standard
+    /// layer, auto-forking from any built-in `AppTheme` on first edit) or
+    /// `Project::high_contrast_theme` (when editing custom High Contrast).
     fn edit_doc(&self, mutate: impl FnOnce(&mut ThemeDocument, &ThemeConfig)) {
         let project = self.project.get_untracked();
         let pole = self.active_pole.get_untracked();
-        let (mut doc, is_custom, is_paired) = ThemeDocument::from_project_pole(&project, pole);
+        let layer = self.effective_layer_untracked(&project);
+        let (mut doc, is_custom, is_paired) =
+            ThemeDocument::from_project_slot(&project, pole, layer);
         doc.sync_project_materials(&project.materials);
         let resolved = doc.resolve().unwrap_or_default();
         if !is_custom {
@@ -575,45 +731,110 @@ impl ThemeViewState {
         }
         mutate(&mut doc, &resolved);
 
-        let result = if is_paired && pole == ThemePole::Dark {
-            let (mut light_doc, _, _) =
-                ThemeDocument::from_project_pole(&project, ThemePole::Light);
-            light_doc.sync_project_materials(&project.materials);
-            light_doc.name = doc.name.clone();
-            light_doc.format = doc.format;
-            doc.to_source()
-                .and_then(|dark_src| light_doc.to_project_custom_theme_with_dark(Some(dark_src)))
-        } else if is_paired && !is_custom {
-            // Auto-forking a built-in Adaptive theme from the Light pole:
-            // preserve the paired built-in Dark theme as `dark_source` too.
-            let (mut dark_doc, _, _) = ThemeDocument::from_project_pole(&project, ThemePole::Dark);
-            dark_doc.sync_project_materials(&project.materials);
-            dark_doc.name = doc.name.clone();
-            dark_doc.format = doc.format;
-            dark_doc
-                .to_source()
-                .and_then(|dark_src| doc.to_project_custom_theme_with_dark(Some(dark_src)))
-        } else {
-            let existing_dark = project
-                .custom_theme
-                .as_ref()
-                .and_then(|ct| ct.dark_source.clone());
-            doc.to_project_custom_theme_with_dark(existing_dark)
-        };
+        match layer {
+            ThemeLayer::HighContrast => {
+                let result = if is_paired && pole == ThemePole::Dark {
+                    let (mut light_doc, _, _) = ThemeDocument::from_project_slot(
+                        &project,
+                        ThemePole::Light,
+                        ThemeLayer::HighContrast,
+                    );
+                    light_doc.sync_project_materials(&project.materials);
+                    light_doc.name = doc.name.clone();
+                    light_doc.format = doc.format;
+                    doc.to_source().and_then(|dark_src| {
+                        light_doc.to_project_custom_theme_with_dark(Some(dark_src))
+                    })
+                } else if is_paired {
+                    let existing_dark = project
+                        .high_contrast_theme
+                        .as_ref()
+                        .and_then(|hc| hc.dark_source.clone());
+                    let dark_src = match existing_dark {
+                        Some(ds) => Ok(ds),
+                        None => {
+                            let (mut dark_doc, _, _) = ThemeDocument::from_project_slot(
+                                &project,
+                                ThemePole::Dark,
+                                ThemeLayer::HighContrast,
+                            );
+                            dark_doc.sync_project_materials(&project.materials);
+                            dark_doc.name = doc.name.clone();
+                            dark_doc.format = doc.format;
+                            dark_doc.to_source()
+                        }
+                    };
+                    dark_src.and_then(|ds| doc.to_project_custom_theme_with_dark(Some(ds)))
+                } else {
+                    let existing_dark = project
+                        .high_contrast_theme
+                        .as_ref()
+                        .and_then(|hc| hc.dark_source.clone());
+                    doc.to_project_custom_theme_with_dark(existing_dark)
+                };
 
-        match result {
-            Ok(custom) => {
-                let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
-                    p.custom_theme = Some(custom);
-                    p.app_theme = AppTheme::Custom;
-                });
-                if committed {
-                    self.app_theme_idx.set(Some(AppTheme::Custom.index()));
-                    self.refresh_chrome_preview();
+                match result {
+                    Ok(hc_custom) => {
+                        let committed =
+                            edit::commit(&self.project, &self.undo, &self.toasts, |p| {
+                                p.high_contrast_theme = Some(hc_custom);
+                                p.high_contrast_mode = HighContrastMode::Custom;
+                            });
+                        if committed {
+                            self.refresh_chrome_preview();
+                        }
+                    }
+                    Err(err) => {
+                        self.toasts
+                            .error(format!("High-contrast theme update error: {err}"));
+                    }
                 }
             }
-            Err(err) => {
-                self.toasts.error(format!("Theme update error: {err}"));
+            ThemeLayer::Standard => {
+                let result = if is_paired && pole == ThemePole::Dark {
+                    let (mut light_doc, _, _) =
+                        ThemeDocument::from_project_pole(&project, ThemePole::Light);
+                    light_doc.sync_project_materials(&project.materials);
+                    light_doc.name = doc.name.clone();
+                    light_doc.format = doc.format;
+                    doc.to_source().and_then(|dark_src| {
+                        light_doc.to_project_custom_theme_with_dark(Some(dark_src))
+                    })
+                } else if is_paired && !is_custom {
+                    // Auto-forking a built-in Adaptive theme from the Light pole:
+                    // preserve the paired built-in Dark theme as `dark_source` too.
+                    let (mut dark_doc, _, _) =
+                        ThemeDocument::from_project_pole(&project, ThemePole::Dark);
+                    dark_doc.sync_project_materials(&project.materials);
+                    dark_doc.name = doc.name.clone();
+                    dark_doc.format = doc.format;
+                    dark_doc
+                        .to_source()
+                        .and_then(|dark_src| doc.to_project_custom_theme_with_dark(Some(dark_src)))
+                } else {
+                    let existing_dark = project
+                        .custom_theme
+                        .as_ref()
+                        .and_then(|ct| ct.dark_source.clone());
+                    doc.to_project_custom_theme_with_dark(existing_dark)
+                };
+
+                match result {
+                    Ok(custom) => {
+                        let committed =
+                            edit::commit(&self.project, &self.undo, &self.toasts, |p| {
+                                p.custom_theme = Some(custom);
+                                p.app_theme = AppTheme::Custom;
+                            });
+                        if committed {
+                            self.app_theme_idx.set(Some(AppTheme::Custom.index()));
+                            self.refresh_chrome_preview();
+                        }
+                    }
+                    Err(err) => {
+                        self.toasts.error(format!("Theme update error: {err}"));
+                    }
+                }
             }
         }
     }
@@ -769,7 +990,8 @@ impl ThemeViewState {
     fn copy_source(&self) {
         let project = self.project.get_untracked();
         let pole = self.active_pole.get_untracked();
-        let (doc, _, _) = ThemeDocument::from_project_pole(&project, pole);
+        let layer = self.effective_layer_untracked(&project);
+        let (doc, _, _) = ThemeDocument::from_project_slot(&project, pole, layer);
         match doc.to_source() {
             Ok(src) => copy_text_to_clipboard(
                 &src,
@@ -806,7 +1028,42 @@ impl ThemeViewState {
             .unwrap_or("Imported Theme");
         match ThemeDocument::from_source(fallback_name, format, &content) {
             Ok(doc) => {
-                if let Ok(custom) = doc.to_project_custom_theme_with_dark(None) {
+                let project = self.project.get_untracked();
+                let layer = self.effective_layer_untracked(&project);
+                let pole = self.active_pole.get_untracked();
+                if layer == ThemeLayer::HighContrast {
+                    let is_paired = project.is_adaptive();
+                    let result = if is_paired && pole == ThemePole::Dark {
+                        let (light_doc, _, _) = ThemeDocument::from_project_slot(
+                            &project,
+                            ThemePole::Light,
+                            ThemeLayer::HighContrast,
+                        );
+                        doc.to_source().and_then(|dark_src| {
+                            light_doc.to_project_custom_theme_with_dark(Some(dark_src))
+                        })
+                    } else {
+                        let existing_dark = project
+                            .high_contrast_theme
+                            .as_ref()
+                            .and_then(|hc| hc.dark_source.clone());
+                        doc.to_project_custom_theme_with_dark(existing_dark)
+                    };
+                    if let Ok(hc_custom) = result {
+                        let display_name = hc_custom.name.clone();
+                        let committed =
+                            edit::commit(&self.project, &self.undo, &self.toasts, |p| {
+                                p.high_contrast_theme = Some(hc_custom);
+                                p.high_contrast_mode = HighContrastMode::Custom;
+                            });
+                        if committed {
+                            self.refresh_chrome_preview();
+                            self.toasts.success(format!(
+                                "Imported high-contrast theme \u{201C}{display_name}\u{201D}"
+                            ));
+                        }
+                    }
+                } else if let Ok(custom) = doc.to_project_custom_theme_with_dark(None) {
                     let display_name = custom.name.clone();
                     let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
                         p.custom_theme = Some(custom);
@@ -830,7 +1087,8 @@ impl ThemeViewState {
     fn export_file(&self) {
         let project = self.project.get_untracked();
         let pole = self.active_pole.get_untracked();
-        let (mut doc, _, is_adaptive) = ThemeDocument::from_project_pole(&project, pole);
+        let layer = self.effective_layer_untracked(&project);
+        let (mut doc, _, is_adaptive) = ThemeDocument::from_project_slot(&project, pole, layer);
         let slug: String = doc
             .name
             .to_ascii_lowercase()
@@ -839,10 +1097,11 @@ impl ThemeViewState {
             .collect();
         let slug = slug.trim_matches('-');
         let slug = if slug.is_empty() { "theme" } else { slug };
-        let suffix = if is_adaptive && pole == ThemePole::Dark {
-            "-dark"
-        } else {
-            ""
+        let suffix = match (layer, is_adaptive && pole == ThemePole::Dark) {
+            (ThemeLayer::HighContrast, true) => "-hc-dark",
+            (ThemeLayer::HighContrast, false) => "-hc",
+            (ThemeLayer::Standard, true) => "-dark",
+            (ThemeLayer::Standard, false) => "",
         };
         let cfg = lumina::FileDialogConfig::new()
             .title("Export Theme")
@@ -873,7 +1132,16 @@ impl ThemeViewState {
     pub fn build(&self) -> View {
         let project = self.project.get();
         let raw_pole = self.active_pole.get();
-        let (mut doc, is_custom, is_paired) = ThemeDocument::from_project_pole(&project, raw_pole);
+        let raw_layer = self.active_layer.get();
+        let active_layer = if project.high_contrast_mode == HighContrastMode::Custom
+            && raw_layer == ThemeLayer::HighContrast
+        {
+            ThemeLayer::HighContrast
+        } else {
+            ThemeLayer::Standard
+        };
+        let (mut doc, is_custom, is_paired) =
+            ThemeDocument::from_project_slot(&project, raw_pole, active_layer);
         let active_pole = if is_paired {
             raw_pole
         } else {
@@ -886,13 +1154,14 @@ impl ThemeViewState {
                 ThemePole::Light => ThemePole::Dark,
                 ThemePole::Dark => ThemePole::Light,
             };
-            let (mut other_doc, _, _) = ThemeDocument::from_project_pole(&project, other_pole);
+            let (mut other_doc, _, _) =
+                ThemeDocument::from_project_slot(&project, other_pole, active_layer);
             other_doc.sync_project_materials(&project.materials);
             other_doc.resolve().ok()
         } else {
             None
         };
-        let audit = ContrastAudit::evaluate(&resolved);
+        let audit = ContrastAudit::evaluate_for_layer(&resolved, active_layer);
 
         let show_left = self.show_left_pane.get();
         let show_right = self.show_right_pane.get();
@@ -905,9 +1174,23 @@ impl ThemeViewState {
             active_pole,
         );
 
-        let left_pane = self.build_left_pane(&project, &doc, is_custom, is_paired, active_pole);
-        let right_pane =
-            self.build_right_pane(&project, &doc, &resolved, &audit, is_paired, active_pole);
+        let left_pane = self.build_left_pane(
+            &project,
+            &doc,
+            is_custom,
+            is_paired,
+            active_pole,
+            active_layer,
+        );
+        let right_pane = self.build_right_pane(
+            &project,
+            &doc,
+            &resolved,
+            &audit,
+            is_paired,
+            active_pole,
+            active_layer,
+        );
 
         let inner_split = split_view(center_stage, right_pane)
             .second_size(&self.right_width)
@@ -955,7 +1238,9 @@ impl ThemeViewState {
         let target = self.ctx_target.get_untracked();
         let project = self.project.get_untracked();
         let raw_pole = self.active_pole.get_untracked();
-        let (mut doc, is_custom, is_paired) = ThemeDocument::from_project_pole(&project, raw_pole);
+        let active_layer = self.effective_layer_untracked(&project);
+        let (mut doc, is_custom, is_paired) =
+            ThemeDocument::from_project_slot(&project, raw_pole, active_layer);
         doc.sync_project_materials(&project.materials);
         let resolved = doc.resolve().unwrap_or_default();
 
@@ -1098,5 +1383,75 @@ impl ThemeViewState {
         };
 
         menu(items).close_signal(&close_signal).build()
+    }
+}
+
+/// Builds an initial custom high-contrast [`ProjectCustomTheme`] matching
+/// `project`'s appearance mode (`Single` vs `Adaptive`) and polarity.
+fn build_initial_custom_hc(
+    project: &Project,
+    name: &str,
+    format: ThemeFileFormat,
+    font_family: Option<String>,
+) -> Result<ProjectCustomTheme, String> {
+    if project.is_adaptive() {
+        let light = ThemeDocument::starter_high_contrast(name, format, font_family.clone(), false);
+        let dark = ThemeDocument::starter_high_contrast(name, format, font_family, true);
+        let dark_src = dark.to_source()?;
+        light.to_project_custom_theme_with_dark(Some(dark_src))
+    } else {
+        let dark = project.active_color_scheme() == lumina::ColorScheme::Dark;
+        let doc = ThemeDocument::starter_high_contrast(name, format, font_family, dark);
+        doc.to_project_custom_theme_with_dark(None)
+    }
+}
+
+/// Ensures an existing custom high-contrast theme has both Light (`source`)
+/// and Dark (`dark_source`) poles populated when entering `AppearanceMode::Adaptive`.
+fn ensure_hc_adaptive_pair(
+    existing: ProjectCustomTheme,
+    fallback_font: Option<String>,
+) -> Result<ProjectCustomTheme, String> {
+    let primary_scheme = Project::classify_custom_source_scheme(&existing.source, existing.format);
+    let cached_scheme = existing
+        .dark_source
+        .as_deref()
+        .map(|ds| Project::classify_custom_source_scheme(ds, existing.format));
+    let font_family = ThemeDocument::from_source(&existing.name, existing.format, &existing.source)
+        .ok()
+        .and_then(|d| d.font_family)
+        .or(fallback_font);
+
+    if primary_scheme == lumina::ColorScheme::Dark {
+        let light_src = if cached_scheme == Some(lumina::ColorScheme::Light) {
+            existing.dark_source.clone().unwrap_or_default()
+        } else {
+            ThemeDocument::starter_high_contrast(
+                &existing.name,
+                existing.format,
+                font_family,
+                false,
+            )
+            .to_source()?
+        };
+        Ok(ProjectCustomTheme {
+            name: existing.name,
+            format: existing.format,
+            source: light_src,
+            dark_source: Some(existing.source),
+        })
+    } else {
+        let dark_src = if cached_scheme == Some(lumina::ColorScheme::Dark) {
+            existing.dark_source.clone().unwrap_or_default()
+        } else {
+            ThemeDocument::starter_high_contrast(&existing.name, existing.format, font_family, true)
+                .to_source()?
+        };
+        Ok(ProjectCustomTheme {
+            name: existing.name,
+            format: existing.format,
+            source: existing.source,
+            dark_source: Some(dark_src),
+        })
     }
 }

@@ -364,12 +364,7 @@ fn build_dialog(
                 let has_dir = !raw_dir.trim().is_empty();
                 let exists = |rel: &str| has_dir && target_dir.join(rel).exists();
 
-                let mut gen_pills = vec![
-                    label("Generated")
-                        .caption()
-                        .tertiary()
-                        .build()
-                        .with_style(|s| s.width(74.0).flex_shrink(0.0)),
+                let mut gen_file_pills = vec![
                     file_status_pill(
                         "src/ui.rs",
                         if exists("src/ui.rs") {
@@ -392,7 +387,7 @@ fn build_dialog(
                     ),
                 ];
                 if let Some((rel, _)) = &generated.theme_file {
-                    gen_pills.push(file_status_pill(
+                    gen_file_pills.push(file_status_pill(
                         rel,
                         if exists(rel) { "Overwrite" } else { "Create" },
                         false,
@@ -400,17 +395,61 @@ fn build_dialog(
                     ));
                 }
                 if let Some((rel, _)) = &generated.dark_theme_file {
-                    gen_pills.push(file_status_pill(
+                    gen_file_pills.push(file_status_pill(
                         rel,
                         if exists(rel) { "Overwrite" } else { "Create" },
                         false,
                         tc,
                     ));
                 }
-                let gen_row = hstack(gen_pills)
-                    .gap(Space::Sm)
-                    .build()
-                    .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
+                if let Some((rel, _)) = &generated.hc_theme_file {
+                    gen_file_pills.push(file_status_pill(
+                        rel,
+                        if exists(rel) { "Overwrite" } else { "Create" },
+                        false,
+                        tc,
+                    ));
+                }
+                if let Some((rel, _)) = &generated.hc_dark_theme_file {
+                    gen_file_pills.push(file_status_pill(
+                        rel,
+                        if exists(rel) { "Overwrite" } else { "Create" },
+                        false,
+                        tc,
+                    ));
+                }
+                let gen_pills_rows: View = if gen_file_pills.len() <= 3 {
+                    hstack(gen_file_pills)
+                        .gap(Space::Sm)
+                        .build()
+                        .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+                } else {
+                    let mut rows = Vec::new();
+                    let mut iter = gen_file_pills.into_iter();
+                    loop {
+                        let chunk: Vec<View> = iter.by_ref().take(3).collect();
+                        if chunk.is_empty() {
+                            break;
+                        }
+                        rows.push(hstack(chunk).gap(Space::Sm).build());
+                    }
+                    vstack(rows)
+                        .gap(Space::Xs)
+                        .build()
+                        .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+                };
+                let gen_row = hstack(vec![
+                    label("Generated")
+                        .caption()
+                        .tertiary()
+                        .build()
+                        .with_style(|s| s.width(74.0).flex_shrink(0.0)),
+                    gen_pills_rows,
+                ])
+                .gap(Space::Sm)
+                .align(lumina::AlignItems::Start)
+                .build()
+                .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
 
                 let mut owned_pills = vec![
                     label("User-owned")
@@ -966,6 +1005,12 @@ fn build_code_preview(
     if let Some((rel, content)) = &generated.dark_theme_file {
         files.push((rel.as_str(), content.as_str()));
     }
+    if let Some((rel, content)) = &generated.hc_theme_file {
+        files.push((rel.as_str(), content.as_str()));
+    }
+    if let Some((rel, content)) = &generated.hc_dark_theme_file {
+        files.push((rel.as_str(), content.as_str()));
+    }
     files.extend([
         ("Cargo.toml", generated.cargo_toml.as_str()),
         ("index.html", generated.index_html.as_str()),
@@ -1045,17 +1090,19 @@ fn build_code_preview(
             .build()
             .with_style(|s| s.flex_grow(1.0).min_width(0.0).overflow(Overflow::Hidden))
     } else {
-        let split = tab_buttons.len().div_ceil(2);
+        let mut rows = Vec::new();
         let mut iter = tab_buttons.into_iter();
-        let row1: Vec<View> = iter.by_ref().take(split).collect();
-        let row2: Vec<View> = iter.collect();
-        vstack(vec![
-            hstack(row1).gap(Space::Xs).build(),
-            hstack(row2).gap(Space::Xs).build(),
-        ])
-        .gap(Space::Xs)
-        .build()
-        .with_style(|s| s.flex_grow(1.0).min_width(0.0).overflow(Overflow::Hidden))
+        loop {
+            let chunk: Vec<View> = iter.by_ref().take(5).collect();
+            if chunk.is_empty() {
+                break;
+            }
+            rows.push(hstack(chunk).gap(Space::Xs).build());
+        }
+        vstack(rows)
+            .gap(Space::Xs)
+            .build()
+            .with_style(|s| s.flex_grow(1.0).min_width(0.0).overflow(Overflow::Hidden))
     };
 
     let tab_bar = hstack(vec![tabs_rows, lines_lbl, copy_btn])
@@ -1438,6 +1485,56 @@ mod tests {
         assert!(
             preview.y + preview.height <= footer.y + 0.5,
             "preview overlapped footer: preview={preview:?}, footer={footer:?}"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn export_dialog_with_paired_standard_and_custom_hc_themes_keeps_preview_spacious() {
+        use crate::description::{
+            AppTheme, AppearanceMode, HighContrastMode, ProjectCustomTheme, ThemeFileFormat,
+        };
+
+        let state = ExportDialogState::new();
+        state.open(Some("/tmp/lumina-export-hc-all-4"));
+
+        let mut project = Project::new("HighContrastDemo");
+        project.appearance_mode = AppearanceMode::Adaptive;
+        project.app_theme = AppTheme::Custom;
+        project.custom_theme = Some(ProjectCustomTheme {
+            name: "Brand".to_string(),
+            format: ThemeFileFormat::Toml,
+            source: "name = \"Brand\"\nbase = \"frosted\"\n".to_string(),
+            dark_source: Some("name = \"Brand\"\nbase = \"obsidian\"\n".to_string()),
+        });
+        project.high_contrast_mode = HighContrastMode::Custom;
+        project.high_contrast_theme = Some(ProjectCustomTheme {
+            name: "Brand HC".to_string(),
+            format: ThemeFileFormat::Toml,
+            source: "name = \"Brand HC\"\nbase = \"high_contrast\"\n".to_string(),
+            dark_source: Some("name = \"Brand HC\"\nbase = \"high_contrast_dark\"\n".to_string()),
+        });
+
+        let mut tree = ViewTree::new(build_dialog(
+            &state,
+            &project,
+            None,
+            Rc::new(|_, _| None),
+            Rc::new(|_| {}),
+        ))
+        .expect("dialog with 4 theme files");
+        tree.compute_layout(1400.0, 900.0).expect("layout");
+        let (_, footer) = tree.view_by_key("dialog-shell-footer").expect("footer");
+        let (_, preview) = tree
+            .view_by_key("export-preview-scroll-viewport")
+            .expect("preview scroller");
+        assert!(
+            preview.height >= 150.0,
+            "code preview viewport got crushed with 4 bundled theme files: {preview:?}"
+        );
+        assert!(
+            preview.y + preview.height <= footer.y + 0.5,
+            "preview overlapped footer with 4 theme files: preview={preview:?}, footer={footer:?}"
         );
     }
 }

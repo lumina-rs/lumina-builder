@@ -23,12 +23,12 @@ use crate::a11y_audit::{
 };
 use crate::description::{
     AccessibleRole, AppearanceMode, BadgeVariant, ButtonVariant, ColorValue, ConfirmationGuard,
-    DEVICE_PRESETS, DeviceCategory, Edges, FontWeight, GuardVariant, Project, RepeaterBinding,
-    Screen, TextTier as DescTextTier, TooltipConfig, TooltipPlacement, ValidationRule,
-    ValidationType, Widget, WidgetNode, resolve_binding_value,
+    DEVICE_PRESETS, DeviceCategory, Edges, FontWeight, GuardVariant, HighContrastMode, Project,
+    RepeaterBinding, Screen, TextTier as DescTextTier, TooltipConfig, TooltipPlacement,
+    ValidationRule, ValidationType, Widget, WidgetNode, resolve_binding_value,
 };
 use crate::focus_overlay::{analyze_screen_focus, is_reading_order_backtrack};
-use crate::theme_editor::{ContrastAudit, ThemeDocument, ThemePole};
+use crate::theme_editor::{ContrastAudit, ThemeDocument, ThemeLayer, ThemePole};
 
 // =============================================================================
 // Core Lint Types
@@ -179,9 +179,10 @@ pub enum LintTarget {
         screen_idx: usize,
         screen_name: String,
     },
-    /// A failing contrast pair in the project's custom theme.
+    /// A failing contrast pair in the project's custom theme (standard or high contrast).
     Theme {
         pole: ThemePole,
+        layer: ThemeLayer,
         check_idx: usize,
         pair_label: String,
     },
@@ -204,13 +205,21 @@ impl LintTarget {
             },
             Self::Screen { screen_name, .. } => format!("Screen: {screen_name}"),
             Self::Theme {
-                pole, pair_label, ..
+                pole,
+                layer,
+                pair_label,
+                ..
             } => {
                 let pole_str = match pole {
                     ThemePole::Light => "Light",
                     ThemePole::Dark => "Dark",
                 };
-                format!("Theme ({pole_str}) \u{203A} {pair_label}")
+                match layer {
+                    ThemeLayer::Standard => format!("Theme ({pole_str}) \u{203A} {pair_label}"),
+                    ThemeLayer::HighContrast => {
+                        format!("High Contrast ({pole_str}) \u{203A} {pair_label}")
+                    }
+                }
             }
             Self::Event { event } => format!("Event `{event}`"),
         }
@@ -242,8 +251,12 @@ pub enum LintFix {
     },
     /// Clear explicit `node.style.text_color` so the widget inherits the theme default.
     ClearTextColor { screen_idx: usize, node_id: String },
-    /// Run `ContrastAudit::auto_fix` on the specified custom theme pole and check.
-    AutoFixThemeContrast { pole: ThemePole, check_idx: usize },
+    /// Run `ContrastAudit::auto_fix` on the specified custom theme pole, layer, and check.
+    AutoFixThemeContrast {
+        pole: ThemePole,
+        layer: ThemeLayer,
+        check_idx: usize,
+    },
     /// Ensure explicit min width/height meets the artboard's minimum touch target.
     EnsureMinTouchTarget {
         screen_idx: usize,
@@ -380,20 +393,29 @@ impl LintFix {
                 }
                 false
             }
-            Self::AutoFixThemeContrast { pole, check_idx } => {
-                let (mut doc, is_custom, _) = ThemeDocument::from_project_pole(project, *pole);
+            Self::AutoFixThemeContrast {
+                pole,
+                layer,
+                check_idx,
+            } => {
+                let (mut doc, is_custom, _) =
+                    ThemeDocument::from_project_slot(project, *pole, *layer);
                 if !is_custom {
                     return false;
                 }
                 let Ok(resolved) = doc.resolve() else {
                     return false;
                 };
-                let audit = ContrastAudit::evaluate(&resolved);
+                let audit = ContrastAudit::evaluate_for_layer(&resolved, *layer);
                 if !audit.auto_fix(&mut doc, *check_idx) {
                     return false;
                 }
+                let target_slot = match layer {
+                    ThemeLayer::Standard => project.custom_theme.as_mut(),
+                    ThemeLayer::HighContrast => project.high_contrast_theme.as_mut(),
+                };
                 if let Ok(serialized) = doc.to_source()
-                    && let Some(ct) = project.custom_theme.as_mut()
+                    && let Some(ct) = target_slot
                 {
                     match pole {
                         ThemePole::Light => ct.source = serialized,
@@ -1168,51 +1190,97 @@ fn evaluate_theme_health(
     issues: &mut Vec<LintIssue>,
 ) {
     let (_, is_custom, _) = ThemeDocument::from_project_pole(project, ThemePole::Light);
-    if !is_custom {
-        return;
+    if is_custom {
+        for (pole, cfg) in poles {
+            push_theme_contrast_issues(project, *pole, ThemeLayer::Standard, cfg, issues);
+        }
     }
-    for (pole, cfg) in poles {
-        let audit = ContrastAudit::evaluate(cfg);
-        for (check_idx, check) in audit.checks.iter().enumerate() {
-            if check.passes {
-                continue;
-            }
-            let severity = if check.target >= 4.5 && check.ratio < 2.0 {
-                LintSeverity::Error
-            } else {
-                LintSeverity::Warning
-            };
-            let pole_tag = match pole {
-                ThemePole::Light => "light",
-                ThemePole::Dark => "dark",
-            };
-            let pole_label = match pole {
-                ThemePole::Light => "Light",
-                ThemePole::Dark => "Dark",
-            };
-            push_issue(
+    if project.high_contrast_mode == HighContrastMode::Custom
+        && project.high_contrast_theme.is_some()
+    {
+        let (hc_light, _, is_adaptive) =
+            ThemeDocument::from_project_slot(project, ThemePole::Light, ThemeLayer::HighContrast);
+        if let Ok(cfg) = hc_light.resolve() {
+            push_theme_contrast_issues(
                 project,
+                ThemePole::Light,
+                ThemeLayer::HighContrast,
+                &cfg,
                 issues,
-                LintRuleId::ThemeContrast,
-                severity,
-                LintCategory::Contrast,
-                LintTarget::Theme {
-                    pole: *pole,
-                    check_idx,
-                    pair_label: check.label.to_string(),
-                },
-                format!("theme::{pole_tag}::{check_idx}"),
-                format!("{} fails contrast ({:.2}:1)", check.label, check.ratio),
-                format!(
-                    "{pole_label} theme pair \"{}\" measures {:.2}:1 (minimum target {:.1}:1).",
-                    check.label, check.ratio, check.target
-                ),
-                Some(LintFix::AutoFixThemeContrast {
-                    pole: *pole,
-                    check_idx,
-                }),
             );
         }
+        if is_adaptive {
+            let (hc_dark, _, _) = ThemeDocument::from_project_slot(
+                project,
+                ThemePole::Dark,
+                ThemeLayer::HighContrast,
+            );
+            if let Ok(cfg) = hc_dark.resolve() {
+                push_theme_contrast_issues(
+                    project,
+                    ThemePole::Dark,
+                    ThemeLayer::HighContrast,
+                    &cfg,
+                    issues,
+                );
+            }
+        }
+    }
+}
+
+fn push_theme_contrast_issues(
+    project: &Project,
+    pole: ThemePole,
+    layer: ThemeLayer,
+    cfg: &ThemeConfig,
+    issues: &mut Vec<LintIssue>,
+) {
+    let audit = ContrastAudit::evaluate_for_layer(cfg, layer);
+    let pole_tag = match pole {
+        ThemePole::Light => "light",
+        ThemePole::Dark => "dark",
+    };
+    let pole_label = match pole {
+        ThemePole::Light => "Light",
+        ThemePole::Dark => "Dark",
+    };
+    let (id_prefix, scope_label) = match layer {
+        ThemeLayer::Standard => ("theme", format!("{pole_label} theme")),
+        ThemeLayer::HighContrast => ("theme-hc", format!("High Contrast {pole_label} theme")),
+    };
+    for (check_idx, check) in audit.checks.iter().enumerate() {
+        if check.passes {
+            continue;
+        }
+        let severity = if check.target >= 4.5 && check.ratio < 2.0 {
+            LintSeverity::Error
+        } else {
+            LintSeverity::Warning
+        };
+        push_issue(
+            project,
+            issues,
+            LintRuleId::ThemeContrast,
+            severity,
+            LintCategory::Contrast,
+            LintTarget::Theme {
+                pole,
+                layer,
+                check_idx,
+                pair_label: check.label.to_string(),
+            },
+            format!("{id_prefix}::{pole_tag}::{check_idx}"),
+            format!("{} fails contrast ({:.2}:1)", check.label, check.ratio),
+            format!(
+                "{scope_label} pair \"{}\" measures {:.2}:1 (minimum target {:.1}:1).",
+                check.label, check.ratio, check.target
+            ),
+            Some(LintFix::AutoFixThemeContrast {
+                pole,
+                layer,
+                check_idx,
+            }),
+        );
     }
 }
 
@@ -1250,6 +1318,7 @@ fn evaluate_tooltip_contrast(
                 LintCategory::Contrast,
                 LintTarget::Theme {
                     pole: *pole,
+                    layer: ThemeLayer::Standard,
                     check_idx: 0,
                     pair_label: "Tooltip Text / Background".to_string(),
                 },
@@ -1295,6 +1364,7 @@ fn evaluate_validation_error_contrast(
                 LintCategory::Contrast,
                 LintTarget::Theme {
                     pole: *pole,
+                    layer: ThemeLayer::Standard,
                     check_idx: 0,
                     pair_label: "Validation Error / Surface".to_string(),
                 },

@@ -26,8 +26,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::description::{
-    AppTheme, EventAction, GuardVariant, NavMode, NavTransitionKind, Project, ScreenPresentation,
-    ThemeFileFormat, ToastVariant, WidgetNode,
+    AppTheme, EventAction, GuardVariant, HighContrastMode, NavMode, NavTransitionKind, Project,
+    ScreenPresentation, ThemeFileFormat, ToastVariant, WidgetNode,
 };
 
 use super::ExportError;
@@ -52,6 +52,8 @@ pub(super) struct RenderedFiles {
     pub(super) main_rs: String,
     pub(super) theme_file: Option<(String, String)>,
     pub(super) dark_theme_file: Option<(String, String)>,
+    pub(super) hc_theme_file: Option<(String, String)>,
+    pub(super) hc_dark_theme_file: Option<(String, String)>,
     /// Deduplicated embedded asset files (`("assets/...", bytes)`).
     pub(super) assets: Vec<(String, Vec<u8>)>,
     /// Sorted `lumina-ui` features required by the emitted crate (used both to
@@ -94,6 +96,27 @@ pub(super) fn render(
     } else {
         (None, None)
     };
+    let (hc_theme_file, hc_dark_theme_file) =
+        if project.high_contrast_mode == HighContrastMode::Custom {
+            match project.high_contrast_theme.as_ref() {
+                Some(hc) => (
+                    Some((
+                        hc.format.hc_export_rel_path().to_string(),
+                        hc.source.clone(),
+                    )),
+                    if project.is_adaptive() {
+                        hc.dark_source
+                            .as_ref()
+                            .map(|ds| (hc.format.hc_dark_export_rel_path().to_string(), ds.clone()))
+                    } else {
+                        None
+                    },
+                ),
+                None => (None, None),
+            }
+        } else {
+            (None, None)
+        };
     let has_ui_state = !resolved.ui_fields.is_empty();
     let ui_rs_src = ui_rs(&resolved);
     let assets: Vec<(String, Vec<u8>)> = resolved
@@ -101,8 +124,12 @@ pub(super) fn render(
         .iter()
         .map(|a| (a.rel_path.clone(), a.bytes.clone()))
         .collect();
-    let required_ui_features =
-        required_ui_features(&resolved, &ui_rs_src, &assets, theme_file.is_some());
+    let required_ui_features = required_ui_features(
+        &resolved,
+        &ui_rs_src,
+        &assets,
+        theme_file.is_some() || hc_theme_file.is_some(),
+    );
     let node_state_fields = resolved.node_state_fields;
     let has_slots = !idents.slots().is_empty();
     let slots_rs_src = has_slots.then(|| slots_rs(idents));
@@ -122,6 +149,8 @@ pub(super) fn render(
         main_rs: main_rs(project, &resolved.shortcuts, has_slots),
         theme_file,
         dark_theme_file,
+        hc_theme_file,
+        hc_dark_theme_file,
         assets,
         required_ui_features,
         has_ui_state,
@@ -2179,7 +2208,7 @@ fn main_rs(project: &Project, shortcuts: &[ResolvedShortcut], has_slots: bool) -
     out.push_str("fn main() {\n");
     // The design's tiers and spacing steps are names; they only resolve to the
     // sizes the canvas showed once the designed theme is the ambient one.
-    if project.app_theme == AppTheme::Custom
+    let ctx_new_expr = if project.app_theme == AppTheme::Custom
         && let Some(ref ct) = project.custom_theme
     {
         let loader = match ct.format {
@@ -2197,24 +2226,104 @@ fn main_rs(project: &Project, shortcuts: &[ResolvedShortcut], has_slots: bool) -
                 out,
                 "    let dark =\n        CustomTheme::{loader}(include_str!(\"{dark_filename}\")).expect(\"valid bundled dark theme\");"
             );
-            out.push_str("    ThemeContext::set_current(ThemeContext::new(light, dark));\n");
+            "ThemeContext::new(light, dark)"
         } else {
             let _ = writeln!(
                 out,
                 "    let theme = CustomTheme::{loader}(include_str!(\"{filename}\")).expect(\"valid bundled theme\");"
             );
-            out.push_str(
-                "    ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));\n",
-            );
+            "ThemeContext::new(theme.clone(), theme)"
         }
     } else if is_adaptive_builtin {
         let dark_ctor = theme_constructor(&project.effective_dark_app_theme());
         let _ = writeln!(out, "    let light = {theme_ctor};");
         let _ = writeln!(out, "    let dark = {dark_ctor};");
-        out.push_str("    ThemeContext::set_current(ThemeContext::new(light, dark));\n");
+        "ThemeContext::new(light, dark)"
     } else {
         let _ = writeln!(out, "    let theme = {theme_ctor};");
-        out.push_str("    ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));\n");
+        "ThemeContext::new(theme.clone(), theme)"
+    };
+
+    match project.high_contrast_mode {
+        HighContrastMode::Off => {
+            let _ = writeln!(out, "    ThemeContext::set_current({ctx_new_expr});");
+        }
+        HighContrastMode::BuiltIn => {
+            if project.is_primary_builtin_high_contrast() {
+                let _ = writeln!(out, "    ThemeContext::set_current({ctx_new_expr});");
+            } else if is_locked_single {
+                let hc_ctor = match project.active_color_scheme() {
+                    lumina::ColorScheme::Dark => "HighContrastTheme::dark()",
+                    lumina::ColorScheme::Light => "HighContrastTheme::new()",
+                };
+                let _ = writeln!(out, "    let hc = {hc_ctor};");
+                let _ = writeln!(
+                    out,
+                    "    let ctx = {ctx_new_expr}.with_high_contrast(hc.clone(), hc);"
+                );
+                out.push_str("    ThemeContext::set_current(ctx);\n");
+            } else {
+                let _ = writeln!(out, "    let ctx = {ctx_new_expr}");
+                out.push_str(
+                    "        .with_high_contrast(HighContrastTheme::new(), HighContrastTheme::dark());\n",
+                );
+                out.push_str("    ThemeContext::set_current(ctx);\n");
+            }
+        }
+        HighContrastMode::Custom => {
+            if let Some(ref hc) = project.high_contrast_theme {
+                let hc_loader = match hc.format {
+                    ThemeFileFormat::Toml => "from_toml",
+                    ThemeFileFormat::Json => "from_json",
+                };
+                let hc_filename = hc.format.hc_include_filename();
+                if !is_locked_single && hc.dark_source.is_some() {
+                    let hc_dark_filename = hc.format.hc_dark_include_filename();
+                    let _ = writeln!(
+                        out,
+                        "    let hc_light = CustomTheme::{hc_loader}(include_str!(\"{hc_filename}\"))\n        .expect(\"valid bundled high-contrast light theme\");"
+                    );
+                    let _ = writeln!(
+                        out,
+                        "    let hc_dark = CustomTheme::{hc_loader}(include_str!(\"{hc_dark_filename}\"))\n        .expect(\"valid bundled high-contrast dark theme\");"
+                    );
+                    let _ = writeln!(
+                        out,
+                        "    let ctx = {ctx_new_expr}.with_high_contrast(hc_light, hc_dark);"
+                    );
+                    out.push_str("    ThemeContext::set_current(ctx);\n");
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "    let hc = CustomTheme::{hc_loader}(include_str!(\"{hc_filename}\"))\n        .expect(\"valid bundled high-contrast theme\");"
+                    );
+                    let _ = writeln!(
+                        out,
+                        "    let ctx = {ctx_new_expr}.with_high_contrast(hc.clone(), hc);"
+                    );
+                    out.push_str("    ThemeContext::set_current(ctx);\n");
+                }
+            } else if project.is_primary_builtin_high_contrast() {
+                let _ = writeln!(out, "    ThemeContext::set_current({ctx_new_expr});");
+            } else if is_locked_single {
+                let hc_ctor = match project.active_color_scheme() {
+                    lumina::ColorScheme::Dark => "HighContrastTheme::dark()",
+                    lumina::ColorScheme::Light => "HighContrastTheme::new()",
+                };
+                let _ = writeln!(out, "    let hc = {hc_ctor};");
+                let _ = writeln!(
+                    out,
+                    "    let ctx = {ctx_new_expr}.with_high_contrast(hc.clone(), hc);"
+                );
+                out.push_str("    ThemeContext::set_current(ctx);\n");
+            } else {
+                let _ = writeln!(out, "    let ctx = {ctx_new_expr}");
+                out.push_str(
+                    "        .with_high_contrast(HighContrastTheme::new(), HighContrastTheme::dark());\n",
+                );
+                out.push_str("    ThemeContext::set_current(ctx);\n");
+            }
+        }
     }
     if is_locked_single {
         let scheme = match project.active_color_scheme() {
@@ -2600,15 +2709,10 @@ fn index_html(project: &Project, fallback_title: &str) -> String {
         if project.app_theme == AppTheme::Custom
             && let Some(ref ct) = project.custom_theme
             && let Some(ref dark_src) = ct.dark_source
-            && let Ok(dark_theme) =
-                lumina_ui::CustomTheme::from_str_auto(dark_src, Some(ct.format.ext()))
+            && let Some(hex) = custom_source_bg_hex(dark_src, ct.format)
         {
-            let s = dark_theme.config().colors.background.to_srgba();
-            let r = (s[0].clamp(0.0, 1.0) * 255.0).round() as u8;
-            let g = (s[1].clamp(0.0, 1.0) * 255.0).round() as u8;
-            let b = (s[2].clamp(0.0, 1.0) * 255.0).round() as u8;
             format!(
-                "\n        @media (prefers-color-scheme: dark) {{ html, body {{ background: #{r:02x}{g:02x}{b:02x}; }} }}"
+                "\n        @media (prefers-color-scheme: dark) {{ html, body {{ background: {hex}; }} }}"
             )
         } else if project.app_theme != AppTheme::Custom {
             let dark_hex = app_theme_bg_hex(&project.effective_dark_app_theme());
@@ -2621,6 +2725,49 @@ fn index_html(project: &Project, fallback_title: &str) -> String {
     } else {
         String::new()
     };
+    let hc_bg_rules: String = match project.high_contrast_mode {
+        HighContrastMode::Off => String::new(),
+        HighContrastMode::BuiltIn => {
+            if project.is_primary_builtin_high_contrast() {
+                String::new()
+            } else if project.is_adaptive() {
+                "\n        @media (prefers-contrast: more) { html, body { background: #ffffff; } }\
+                 \n        @media (prefers-contrast: more) and (prefers-color-scheme: dark) { html, body { background: #000000; } }"
+                    .to_string()
+            } else {
+                let hc_hex = match project.active_color_scheme() {
+                    lumina::ColorScheme::Dark => "#000000",
+                    lumina::ColorScheme::Light => "#ffffff",
+                };
+                format!(
+                    "\n        @media (prefers-contrast: more) {{ html, body {{ background: {hc_hex}; }} }}"
+                )
+            }
+        }
+        HighContrastMode::Custom => {
+            if let Some(ref hc) = project.high_contrast_theme {
+                let mut rules = String::new();
+                if let Some(hex) = custom_source_bg_hex(&hc.source, hc.format) {
+                    let _ = write!(
+                        rules,
+                        "\n        @media (prefers-contrast: more) {{ html, body {{ background: {hex}; }} }}"
+                    );
+                }
+                if project.is_adaptive()
+                    && let Some(ref dark_src) = hc.dark_source
+                    && let Some(hex) = custom_source_bg_hex(dark_src, hc.format)
+                {
+                    let _ = write!(
+                        rules,
+                        "\n        @media (prefers-contrast: more) and (prefers-color-scheme: dark) {{ html, body {{ background: {hex}; }} }}"
+                    );
+                }
+                rules
+            } else {
+                String::new()
+            }
+        }
+    };
     format!(
         "<!DOCTYPE html>\n\
          <html lang=\"en\">\n\
@@ -2630,7 +2777,7 @@ fn index_html(project: &Project, fallback_title: &str) -> String {
          \x20   <title>{title}</title>\n\
          \x20   <style>\n\
          \x20       * {{ margin: 0; padding: 0; box-sizing: border-box; }}\n\
-         \x20       html, body {{ width: 100%; height: 100%; overflow: hidden; background: {bg}; }}{dark_bg_rule}\n\
+         \x20       html, body {{ width: 100%; height: 100%; overflow: hidden; background: {bg}; }}{dark_bg_rule}{hc_bg_rules}\n\
          \x20   </style>\n\
          </head>\n\
          <body>\n\
@@ -2638,6 +2785,15 @@ fn index_html(project: &Project, fallback_title: &str) -> String {
          </body>\n\
          </html>\n"
     )
+}
+
+fn custom_source_bg_hex(src: &str, format: ThemeFileFormat) -> Option<String> {
+    let theme = lumina_ui::CustomTheme::from_str_auto(src, Some(format.ext())).ok()?;
+    let s = theme.config().colors.background.to_srgba();
+    let r = (s[0].clamp(0.0, 1.0) * 255.0).round() as u8;
+    let g = (s[1].clamp(0.0, 1.0) * 255.0).round() as u8;
+    let b = (s[2].clamp(0.0, 1.0) * 255.0).round() as u8;
+    Some(format!("#{r:02x}{g:02x}{b:02x}"))
 }
 
 /// Emits `.gitignore` for the exported crate.

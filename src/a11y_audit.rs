@@ -20,7 +20,7 @@ use std::rc::Rc;
 use serde::{Deserialize, Serialize};
 
 use lumina::{Color, ColorMatrix, Filter, FilterChain};
-use lumina_ui::theme::{HighContrastTheme, Theme, ThemeConfig, contrast_ratio};
+use lumina_ui::theme::{Theme, ThemeConfig, contrast_ratio};
 
 use crate::description::{
     AccessibleRole, NodeStyle, Project, ResponsiveSizeClass, Screen, ScreenPresentation,
@@ -250,16 +250,7 @@ pub fn resolve_simulated_theme(
     sim: &AccessibilitySimulation,
 ) -> Rc<dyn Theme> {
     let base: Rc<dyn Theme> = if sim.high_contrast {
-        let use_dark = if project.is_adaptive() {
-            dark
-        } else {
-            project.active_color_scheme() == lumina::ColorScheme::Dark
-        };
-        if use_dark {
-            Rc::new(HighContrastTheme::dark())
-        } else {
-            Rc::new(HighContrastTheme::new())
-        }
+        crate::canvas::resolve_project_high_contrast_theme(project, dark)
     } else {
         crate::canvas::resolve_project_theme_for_pole(project, dark)
     };

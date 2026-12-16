@@ -1474,6 +1474,7 @@ mod tests {
             app_theme: AppTheme::Obsidian,
             appearance_mode: AppearanceMode::Single,
             dark_app_theme: None,
+            high_contrast_mode: crate::description::HighContrastMode::BuiltIn,
             canvas_width: 1280.0,
             canvas_height: 800.0,
         });

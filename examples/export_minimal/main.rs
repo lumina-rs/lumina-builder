@@ -16,7 +16,9 @@ use crate::ui::view;
 fn main() {
     let light = FrostedTheme::new();
     let dark = ObsidianTheme::new();
-    ThemeContext::set_current(ThemeContext::new(light, dark));
+    let ctx = ThemeContext::new(light, dark)
+        .with_high_contrast(HighContrastTheme::new(), HighContrastTheme::dark());
+    ThemeContext::set_current(ctx);
     let state = AppState::new();
     lumina_ui::app("Minimal")
         .size(480, 720)

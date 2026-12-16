@@ -74,6 +74,31 @@ pub enum AppearanceMode {
     Adaptive,
 }
 
+/// How the exported app responds when the user enables OS Increased / High Contrast.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HighContrastMode {
+    /// Automatically switches to `lumina_ui`'s built-in WCAG AAA
+    /// `HighContrastTheme` (light/dark matching the app's appearance mode) via
+    /// `ThemeContext::with_high_contrast`.
+    #[default]
+    BuiltIn,
+    /// Uses custom authored high-contrast theme(s) stored on
+    /// [`Project::high_contrast_theme`] via `ThemeContext::with_high_contrast`.
+    Custom,
+    /// Keeps the app's regular theme under OS Increased Contrast (emits bare
+    /// `ThemeContext::new(...)` without a high-contrast override).
+    Off,
+}
+
+impl HighContrastMode {
+    /// Returns `true` when set to the default ([`Self::BuiltIn`]) so clean
+    /// project files omit `high_contrast_mode`.
+    pub const fn is_default(&self) -> bool {
+        matches!(self, Self::BuiltIn)
+    }
+}
+
 /// Serialization format of a custom theme file embedded in a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -123,6 +148,38 @@ impl ThemeFileFormat {
         match self {
             Self::Toml => "theme_dark.toml",
             Self::Json => "theme_dark.json",
+        }
+    }
+
+    /// Relative path for a custom high-contrast theme (`src/theme_hc.*`).
+    pub const fn hc_export_rel_path(self) -> &'static str {
+        match self {
+            Self::Toml => "src/theme_hc.toml",
+            Self::Json => "src/theme_hc.json",
+        }
+    }
+
+    /// Relative path for a paired dark high-contrast companion (`src/theme_hc_dark.*`).
+    pub const fn hc_dark_export_rel_path(self) -> &'static str {
+        match self {
+            Self::Toml => "src/theme_hc_dark.toml",
+            Self::Json => "src/theme_hc_dark.json",
+        }
+    }
+
+    /// High-contrast file name included from `src/main.rs` via `include_str!(...)`.
+    pub const fn hc_include_filename(self) -> &'static str {
+        match self {
+            Self::Toml => "theme_hc.toml",
+            Self::Json => "theme_hc.json",
+        }
+    }
+
+    /// Paired dark high-contrast file name included from `src/main.rs` via `include_str!(...)`.
+    pub const fn hc_dark_include_filename(self) -> &'static str {
+        match self {
+            Self::Toml => "theme_hc_dark.toml",
+            Self::Json => "theme_hc_dark.json",
         }
     }
 
@@ -330,6 +387,20 @@ pub struct Project {
     /// project. Active when [`app_theme`](Self::app_theme) is [`AppTheme::Custom`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_theme: Option<ProjectCustomTheme>,
+
+    /// How the exported app responds when the user enables OS Increased / High Contrast.
+    ///
+    /// Defaults to [`HighContrastMode::BuiltIn`], wiring `lumina_ui`'s built-in
+    /// WCAG AAA `HighContrastTheme` via `ThemeContext::with_high_contrast`.
+    #[serde(default, skip_serializing_if = "HighContrastMode::is_default")]
+    pub high_contrast_mode: HighContrastMode,
+
+    /// Optional custom high-contrast `.theme.toml` / `.theme.json` theme pair
+    /// bundled when [`high_contrast_mode`](Self::high_contrast_mode) is
+    /// [`HighContrastMode::Custom`]. Works independently of whether the primary
+    /// theme is built-in or custom.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub high_contrast_theme: Option<ProjectCustomTheme>,
 
     /// Remembered export settings (output crate directory).
     #[serde(default, skip_serializing_if = "ExportSettings::is_empty")]
@@ -560,6 +631,8 @@ impl Project {
             appearance_mode: AppearanceMode::Adaptive,
             dark_app_theme: Some(AppTheme::Obsidian),
             custom_theme: None,
+            high_contrast_mode: HighContrastMode::BuiltIn,
+            high_contrast_theme: None,
             export: ExportSettings::default(),
             ship: ShipSettings::default(),
             materials: BTreeMap::new(),
@@ -712,6 +785,21 @@ impl Project {
     /// Returns `true` when the exported app adapts to OS light/dark appearance.
     pub fn is_adaptive(&self) -> bool {
         self.appearance_mode == AppearanceMode::Adaptive
+    }
+
+    /// Returns `true` when the primary theme is already the built-in WCAG AAA
+    /// high-contrast theme for every active pole, making a redundant
+    /// `.with_high_contrast(HighContrastTheme::...)` call unnecessary.
+    pub fn is_primary_builtin_high_contrast(&self) -> bool {
+        if self.is_adaptive() {
+            self.app_theme == AppTheme::HighContrast
+                && self.effective_dark_app_theme() == AppTheme::HighContrastDark
+        } else {
+            matches!(
+                self.app_theme,
+                AppTheme::HighContrast | AppTheme::HighContrastDark
+            )
+        }
     }
 
     /// Returns the effective built-in dark theme for [`AppearanceMode::Adaptive`]

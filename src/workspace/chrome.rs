@@ -18,9 +18,9 @@ use lumina_ui::widgets::{
 };
 
 use crate::canvas::{AlignAction, ToolMode};
-use crate::description::AppTheme;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::description::Project;
+use crate::description::{AppTheme, HighContrastMode};
 use crate::edit;
 use crate::icons::ToolbarIcons;
 use crate::keybindings;
@@ -1405,11 +1405,12 @@ impl Workspace {
             .trap_focus(true)
             .trigger(trigger)
             .content(clone!(
-                [self.canvas.a11y_simulation => sim_sig, actions => actions_for_pop],
+                [self.canvas.a11y_simulation => sim_sig, self.project => proj_sig, actions => actions_for_pop],
                 move || {
                     let theme = ThemeContext::current_theme();
                     let density = theme.density().scale;
                     let cur = sim_sig.get();
+                    let hc_mode = proj_sig.get().high_contrast_mode;
                     let _ = actions_for_pop.revision().get();
 
                     let mut header_items = vec![
@@ -1480,7 +1481,12 @@ impl Workspace {
                         .build()
                         .fill_width();
 
-                    let hc_toggle = widgets::checkbox(cur.high_contrast, "High Contrast")
+                    let hc_label = match hc_mode {
+                        HighContrastMode::BuiltIn => "High Contrast",
+                        HighContrastMode::Custom => "High Contrast (Custom)",
+                        HighContrastMode::Off => "High Contrast (Off in Theme)",
+                    };
+                    let hc_toggle = widgets::checkbox(cur.high_contrast, hc_label)
                         .build()
                         .key("a11y-sim-popover-hc")
                         .on_click(clone!([sim_sig], move || {

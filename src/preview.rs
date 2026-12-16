@@ -1525,7 +1525,11 @@ impl PreviewState {
             ),
             make_chip(
                 "preview-sim-high-contrast",
-                "High Contrast",
+                match self.project.get().high_contrast_mode {
+                    crate::description::HighContrastMode::BuiltIn => "High Contrast",
+                    crate::description::HighContrastMode::Custom => "High Contrast (Custom)",
+                    crate::description::HighContrastMode::Off => "High Contrast (Off)",
+                },
                 sim.high_contrast,
                 Box::new(clone!([self => st], move || {
                     let mut next = st.simulation.get_untracked();

@@ -276,7 +276,7 @@ fn content_for(mode: WorkspaceMode, actions: &lumina_ui::ActionRegistry) -> View
             zones: &[
                 ZoneItem {
                     area: "Left",
-                    detail: "Built-in themes, Single vs. Follow OS light/dark appearance, and custom files.",
+                    detail: "Built-in themes, Single vs. Follow OS light/dark, High Contrast (Built-in/Custom/Off), and custom files.",
                 },
                 ZoneItem {
                     area: "Center",

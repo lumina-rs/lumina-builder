@@ -19,8 +19,8 @@ use lumina_ui::{
 
 use crate::description::{Project, ThemeFileFormat};
 use crate::theme_editor::{
-    ContrastAudit, ThemeDocument, ThemePole, WidgetFieldKind, WidgetSection, format_color_hex,
-    widget_section_specs,
+    ContrastAudit, ThemeDocument, ThemeLayer, ThemePole, WidgetFieldKind, WidgetSection,
+    format_color_hex, widget_section_specs,
 };
 use crate::validation::{Bounds, NON_NEGATIVE, SPRING_BOUNCE};
 
@@ -35,6 +35,7 @@ use super::{ThemeCtxTarget, ThemeViewState};
 impl ThemeViewState {
     // ── Right Pane: Contrast Header + Provenance + DNA / Tokens / Widgets ───
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn build_right_pane(
         &self,
         project: &Project,
@@ -43,12 +44,22 @@ impl ThemeViewState {
         audit: &ContrastAudit,
         is_adaptive: bool,
         active_pole: ThemePole,
+        active_layer: ThemeLayer,
     ) -> View {
         with_control_size(ControlSize::Small, || {
-            self.build_right_pane_inner(project, doc, resolved, audit, is_adaptive, active_pole)
+            self.build_right_pane_inner(
+                project,
+                doc,
+                resolved,
+                audit,
+                is_adaptive,
+                active_pole,
+                active_layer,
+            )
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_right_pane_inner(
         &self,
         project: &Project,
@@ -57,12 +68,13 @@ impl ThemeViewState {
         audit: &ContrastAudit,
         is_adaptive: bool,
         active_pole: ThemePole,
+        active_layer: ThemeLayer,
     ) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
         let caption = theme.text_style(TextTier::Caption);
 
-        let contrast_header = self.build_contrast_header(audit);
+        let contrast_header = self.build_contrast_header(audit, active_layer);
         let provenance_banner = self.build_provenance_banner();
 
         let tab_bar = tabs(&["DNA", "Tokens", "Widgets"], &self.right_tab)
@@ -205,7 +217,7 @@ impl ThemeViewState {
         )
     }
 
-    fn build_contrast_header(&self, audit: &ContrastAudit) -> View {
+    fn build_contrast_header(&self, audit: &ContrastAudit, active_layer: ThemeLayer) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
         let caption = theme.text_style(TextTier::Caption);
@@ -215,12 +227,16 @@ impl ThemeViewState {
         let total = audit.total_count();
         let all_ok = audit.all_pass();
         let dot_color = if all_ok { tc.success } else { tc.warning };
+        let standard_tag = match active_layer {
+            ThemeLayer::Standard => "AA",
+            ThemeLayer::HighContrast => "AAA",
+        };
         let summary_text = if all_ok {
-            format!("Contrast {passing}/{total} AA \u{2713}")
+            format!("Contrast {passing}/{total} {standard_tag} \u{2713}")
         } else {
             let fails = total - passing;
             format!(
-                "Contrast {passing}/{total} \u{00B7} {fails} warning{}",
+                "Contrast {passing}/{total} {standard_tag} \u{00B7} {fails} warning{}",
                 if fails == 1 { "" } else { "s" }
             )
         };

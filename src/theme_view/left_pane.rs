@@ -9,10 +9,10 @@ use lumina_ui::widgets::{
 };
 use lumina_ui::{BUILTIN_THEME_NAMES, best_ink};
 
-use crate::description::{AppearanceMode, Project, ThemeFileFormat};
+use crate::description::{AppearanceMode, HighContrastMode, Project, ThemeFileFormat};
 use crate::theme_editor::{
-    ThemeDocument, ThemePole, WidgetSection, base_name_to_app_theme, builtin_display_name,
-    builtin_preview_swatches, format_color_hex,
+    ThemeDocument, ThemeLayer, ThemePole, WidgetSection, base_name_to_app_theme,
+    builtin_display_name, builtin_preview_swatches, format_color_hex,
 };
 
 use super::{ThemeCtxTarget, ThemeViewState};
@@ -27,9 +27,17 @@ impl ThemeViewState {
         is_custom: bool,
         is_paired: bool,
         active_pole: ThemePole,
+        active_layer: ThemeLayer,
     ) -> View {
         with_control_size(ControlSize::Small, || {
-            self.build_left_pane_inner(project, doc, is_custom, is_paired, active_pole)
+            self.build_left_pane_inner(
+                project,
+                doc,
+                is_custom,
+                is_paired,
+                active_pole,
+                active_layer,
+            )
         })
     }
 
@@ -40,6 +48,7 @@ impl ThemeViewState {
         is_custom: bool,
         is_paired: bool,
         active_pole: ThemePole,
+        active_layer: ThemeLayer,
     ) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
@@ -146,12 +155,12 @@ impl ThemeViewState {
                 .build()
                 .with_style(|s| s.flex_grow(1.0).center())
             };
-            let light_lbl = if is_custom {
+            let light_lbl = if is_custom || active_layer == ThemeLayer::HighContrast {
                 "Light".to_string()
             } else {
                 format!("Light: {}", project.app_theme.name())
             };
-            let dark_lbl = if is_custom {
+            let dark_lbl = if is_custom || active_layer == ThemeLayer::HighContrast {
                 "Dark".to_string()
             } else {
                 format!("Dark: {}", project.effective_dark_app_theme().name())
@@ -181,22 +190,128 @@ impl ThemeViewState {
                 .children(appearance_rows),
         );
 
+        // High Contrast Card (Built-in WCAG AAA / Custom / Off)
+        let hc_mode_pill = |key: &'static str, lbl: &str, mode: HighContrastMode| -> View {
+            let on = project.high_contrast_mode == mode;
+            interactive_surface(
+                label(lbl)
+                    .caption()
+                    .weight(if on {
+                        FontWeight::SemiBold
+                    } else {
+                        FontWeight::Normal
+                    })
+                    .color(if on {
+                        best_ink(tc.primary)
+                    } else {
+                        tc.text_secondary
+                    })
+                    .build(),
+            )
+            .active(on)
+            .padding_vh(Space::Xs, Space::Xs)
+            .background(if on { tc.primary } else { tc.surface })
+            .border(1.0, if on { tc.primary } else { tc.border })
+            .label(format!("High contrast mode: {lbl}"))
+            .on_click(clone!([self => st], move || st.set_high_contrast_mode(mode)))
+            .build()
+            .key(key)
+            .with_style(|s| s.flex_grow(1.0).center())
+        };
+
+        let hc_caption = match project.high_contrast_mode {
+            HighContrastMode::BuiltIn => "Switches to WCAG AAA theme on OS High Contrast.",
+            HighContrastMode::Custom => "Uses your custom theme on OS High Contrast.",
+            HighContrastMode::Off => "Keeps standard theme on OS High Contrast.",
+        };
+
+        let mut hc_rows: Vec<View> = vec![
+            label("HIGH CONTRAST").caption().build(),
+            hstack([
+                hc_mode_pill("theme-hc-builtin", "Built-in", HighContrastMode::BuiltIn),
+                hc_mode_pill("theme-hc-custom", "Custom", HighContrastMode::Custom),
+                hc_mode_pill("theme-hc-off", "Off", HighContrastMode::Off),
+            ])
+            .gap(Space::Xs)
+            .build(),
+            label(hc_caption).caption().build(),
+        ];
+
+        if project.high_contrast_mode == HighContrastMode::Custom {
+            let layer_pill = |key: &'static str, lbl: &str, layer: ThemeLayer| -> View {
+                let on = active_layer == layer;
+                interactive_surface(
+                    label(lbl)
+                        .caption()
+                        .weight(if on {
+                            FontWeight::SemiBold
+                        } else {
+                            FontWeight::Normal
+                        })
+                        .color(if on { tc.text } else { tc.text_secondary })
+                        .build(),
+                )
+                .active(on)
+                .padding_vh(Space::Xs, Space::Sm)
+                .background(if on { tc.selection } else { tc.surface })
+                .border(1.0, if on { tc.primary } else { tc.border })
+                .label(format!("Edit {lbl} theme"))
+                .on_click(clone!([self => st], move || {
+                    st.active_layer.set(layer);
+                    st.refresh_chrome_preview();
+                }))
+                .build()
+                .key(key)
+                .with_style(|s| s.flex_grow(1.0).center())
+            };
+            hc_rows.push(
+                hstack([
+                    layer_pill("theme-layer-standard", "Standard", ThemeLayer::Standard),
+                    layer_pill("theme-layer-hc", "High Contrast", ThemeLayer::HighContrast),
+                ])
+                .gap(Space::Xs)
+                .build(),
+            );
+        }
+
+        items.push(
+            View::new()
+                .key("theme-hc-card")
+                .style(
+                    Style::new()
+                        .column()
+                        .gap(Space::Xs)
+                        .padding(Space::Sm)
+                        .margin_edges(0.0, 8.0, 8.0, 8.0)
+                        .background(tc.surface_elevated)
+                        .border(1.0, tc.border)
+                        .corner_radius(Radius::Md),
+                )
+                .children(hc_rows),
+        );
+
         // Active Theme Card
         let override_count = doc.override_count();
-        let mut active_rows: Vec<View> = vec![
-            label(if is_custom {
-                "PROJECT CUSTOM THEME"
-            } else if is_paired {
+        let active_heading = if active_layer == ThemeLayer::HighContrast {
+            if is_paired {
                 match active_pole {
-                    ThemePole::Light => "LIGHT SLOT (BUILT-IN)",
-                    ThemePole::Dark => "DARK SLOT (BUILT-IN)",
+                    ThemePole::Light => "HIGH CONTRAST \u{00B7} LIGHT",
+                    ThemePole::Dark => "HIGH CONTRAST \u{00B7} DARK",
                 }
             } else {
-                "ACTIVE BUILT-IN THEME"
-            })
-            .caption()
-            .build(),
-        ];
+                "HIGH CONTRAST THEME"
+            }
+        } else if is_custom {
+            "PROJECT CUSTOM THEME"
+        } else if is_paired {
+            match active_pole {
+                ThemePole::Light => "LIGHT SLOT (BUILT-IN)",
+                ThemePole::Dark => "DARK SLOT (BUILT-IN)",
+            }
+        } else {
+            "ACTIVE BUILT-IN THEME"
+        };
+        let mut active_rows: Vec<View> = vec![label(active_heading).caption().build()];
 
         if is_custom {
             let theme_name = self.controls.text("theme_name", &doc.name);
@@ -281,7 +396,7 @@ impl ThemeViewState {
                         .column()
                         .gap(Space::Xs)
                         .padding(Space::Sm)
-                        .margin(8.0)
+                        .margin_edges(0.0, 8.0, 8.0, 8.0)
                         .background(tc.surface_elevated)
                         .border(1.0, tc.border)
                         .corner_radius(Radius::Md),
@@ -290,7 +405,9 @@ impl ThemeViewState {
         );
 
         // Built-in Bases Browser
-        let bases_heading = if is_paired && !is_custom {
+        let bases_heading = if active_layer == ThemeLayer::HighContrast {
+            "BUILT-IN BASES (HC BASE)"
+        } else if is_paired && !is_custom {
             match active_pole {
                 ThemePole::Light => "BUILT-IN BASES (LIGHT SLOT)",
                 ThemePole::Dark => "BUILT-IN BASES (DARK SLOT)",

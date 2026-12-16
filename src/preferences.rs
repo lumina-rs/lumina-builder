@@ -11,7 +11,7 @@ use lumina::{Color, ColorScheme, Signal};
 use lumina_ui::CustomTheme;
 use serde::{Deserialize, Serialize};
 
-use crate::description::{AppTheme, AppearanceMode, ColorValue, Project};
+use crate::description::{AppTheme, AppearanceMode, ColorValue, HighContrastMode, Project};
 use crate::materials_view::WorkspaceMode;
 use crate::theme::{Scheme, SizePreset};
 
@@ -517,6 +517,10 @@ pub struct ProjectTemplateDefaults {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dark_app_theme: Option<AppTheme>,
 
+    /// High-contrast policy (`BuiltIn` or `Off`; project-specific `Custom` maps to `BuiltIn`).
+    #[serde(default, skip_serializing_if = "HighContrastMode::is_default")]
+    pub high_contrast_mode: HighContrastMode,
+
     /// Default initial screen width in logical pixels.
     pub canvas_width: f32,
 
@@ -548,10 +552,15 @@ impl ProjectTemplateDefaults {
             .dark_app_theme
             .clone()
             .filter(|t| *t != AppTheme::Custom);
+        let high_contrast_mode = match project.high_contrast_mode {
+            HighContrastMode::Off => HighContrastMode::Off,
+            HighContrastMode::BuiltIn | HighContrastMode::Custom => HighContrastMode::BuiltIn,
+        };
         Self {
             app_theme,
             appearance_mode: project.appearance_mode,
             dark_app_theme,
+            high_contrast_mode,
             canvas_width: width,
             canvas_height: height,
         }
@@ -570,6 +579,10 @@ impl ProjectTemplateDefaults {
                 .filter(|t| *t != AppTheme::Custom)
                 .or(Some(AppTheme::Obsidian)),
             AppearanceMode::Single => None,
+        };
+        project.high_contrast_mode = match self.high_contrast_mode {
+            HighContrastMode::Off => HighContrastMode::Off,
+            HighContrastMode::BuiltIn | HighContrastMode::Custom => HighContrastMode::BuiltIn,
         };
         let w = self.canvas_width.clamp(160.0, 4096.0).round();
         let h = self.canvas_height.clamp(160.0, 4096.0).round();

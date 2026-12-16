@@ -884,6 +884,22 @@ pub fn write_to_dir(
         };
         generated_files.push((rel_static, content.as_str()));
     }
+    if let Some((rel, content)) = &generated.hc_theme_file {
+        let rel_static = if rel == "src/theme_hc.json" {
+            "src/theme_hc.json"
+        } else {
+            "src/theme_hc.toml"
+        };
+        generated_files.push((rel_static, content.as_str()));
+    }
+    if let Some((rel, content)) = &generated.hc_dark_theme_file {
+        let rel_static = if rel == "src/theme_hc_dark.json" {
+            "src/theme_hc_dark.json"
+        } else {
+            "src/theme_hc_dark.toml"
+        };
+        generated_files.push((rel_static, content.as_str()));
+    }
     let mut user_owned_files: Vec<(&'static str, &str)> = vec![
         ("src/app.rs", &generated.app_rs),
         ("Cargo.toml", &resolved_cargo_toml),
@@ -995,6 +1011,12 @@ pub struct GeneratedProject {
     /// Optional paired dark companion theme file (`("src/theme_dark.toml", ...)`
     /// or `("src/theme_dark.json", ...)`), overwritten on every export when present.
     pub dark_theme_file: Option<(String, String)>,
+    /// Optional bundled custom high-contrast theme file (`("src/theme_hc.toml", ...)`
+    /// or `("src/theme_hc.json", ...)`), overwritten on every export when present.
+    pub hc_theme_file: Option<(String, String)>,
+    /// Optional paired dark custom high-contrast companion file
+    /// (`("src/theme_hc_dark.toml", ...)` or `("src/theme_hc_dark.json", ...)`).
+    pub hc_dark_theme_file: Option<(String, String)>,
     /// Deduplicated embedded asset files (`("assets/...", bytes)`), written to
     /// `<export_dir>/assets/` alongside the generated crate (§2.3).
     pub assets: Vec<(String, Vec<u8>)>,
@@ -1185,6 +1207,8 @@ pub fn generate_with_custom_widgets(
         main_rs: files.main_rs,
         theme_file: files.theme_file,
         dark_theme_file: files.dark_theme_file,
+        hc_theme_file: files.hc_theme_file,
+        hc_dark_theme_file: files.hc_dark_theme_file,
         assets: files.assets,
         required_ui_features: files.required_ui_features,
         manifest,
@@ -2710,9 +2734,14 @@ mod tests {
                 .contains("include_str!(\"theme_dark.toml\")")
         );
         assert!(
+            generated.main_rs.contains(
+                "let ctx = ThemeContext::new(light, dark)\n        .with_high_contrast(HighContrastTheme::new(), HighContrastTheme::dark());"
+            )
+        );
+        assert!(
             generated
                 .main_rs
-                .contains("ThemeContext::set_current(ThemeContext::new(light, dark));")
+                .contains("ThemeContext::set_current(ctx);")
         );
         assert!(generated.index_html.contains("background: #f7f7fa;"));
         assert!(
@@ -2772,9 +2801,14 @@ mod tests {
                 .contains("let dark = lumina_ui::theme::BreezeTheme::dark();")
         );
         assert!(
+            generated.main_rs.contains(
+                "let ctx = ThemeContext::new(light, dark)\n        .with_high_contrast(HighContrastTheme::new(), HighContrastTheme::dark());"
+            )
+        );
+        assert!(
             generated
                 .main_rs
-                .contains("ThemeContext::set_current(ThemeContext::new(light, dark));")
+                .contains("ThemeContext::set_current(ctx);")
         );
         assert!(!generated.main_rs.contains("set_preference_overrides"));
         assert!(generated.index_html.contains("background: #eff0f1;"));
@@ -2819,7 +2853,15 @@ mod tests {
         assert!(
             generated
                 .main_rs
-                .contains("ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));")
+                .contains("let hc = HighContrastTheme::new();")
+        );
+        assert!(generated.main_rs.contains(
+            "let ctx = ThemeContext::new(theme.clone(), theme).with_high_contrast(hc.clone(), hc);"
+        ));
+        assert!(
+            generated
+                .main_rs
+                .contains("ThemeContext::set_current(ctx);")
         );
         assert!(
             generated
@@ -2836,6 +2878,170 @@ mod tests {
             assert_eq!(
                 generated.main_rs, formatted,
                 "single-mode main.rs must be rustfmt-clean"
+            );
+        }
+    }
+
+    #[test]
+    fn high_contrast_modes_export_matrix_and_rustfmt_clean() {
+        use crate::description::{
+            AppTheme, AppearanceMode, HighContrastMode, ProjectCustomTheme, ThemeFileFormat,
+        };
+
+        let hc_light_toml = "name = \"Brand HC\"\nbase = \"high_contrast\"\n[colors]\nbackground = \"#FFFFFF\"\nprimary = \"#0000AA\"\n";
+        let hc_dark_toml = "name = \"Brand HC\"\nbase = \"high_contrast_dark\"\n[colors]\nbackground = \"#000000\"\nprimary = \"#AADDFF\"\n";
+
+        // 1. Built-in primary + Custom paired HC (Adaptive): bundles both HC files & enables `serde`.
+        let mut custom_hc_proj = minimal_project();
+        custom_hc_proj.appearance_mode = AppearanceMode::Adaptive;
+        custom_hc_proj.app_theme = AppTheme::Frosted;
+        custom_hc_proj.dark_app_theme = Some(AppTheme::Obsidian);
+        custom_hc_proj.high_contrast_mode = HighContrastMode::Custom;
+        custom_hc_proj.high_contrast_theme = Some(ProjectCustomTheme {
+            name: "Brand HC".to_string(),
+            format: ThemeFileFormat::Toml,
+            source: hc_light_toml.to_string(),
+            dark_source: Some(hc_dark_toml.to_string()),
+        });
+        let gen_custom = generate(&custom_hc_proj).expect("custom HC export succeeds");
+        assert!(gen_custom.theme_file.is_none());
+        assert_eq!(
+            gen_custom.hc_theme_file,
+            Some(("src/theme_hc.toml".to_string(), hc_light_toml.to_string()))
+        );
+        assert_eq!(
+            gen_custom.hc_dark_theme_file,
+            Some((
+                "src/theme_hc_dark.toml".to_string(),
+                hc_dark_toml.to_string()
+            ))
+        );
+        assert!(
+            gen_custom.required_ui_features.contains(&"serde"),
+            "custom HC theme with built-in primary must still enable serde feature"
+        );
+        assert!(
+            gen_custom
+                .main_rs
+                .contains("include_str!(\"theme_hc.toml\")")
+        );
+        assert!(
+            gen_custom
+                .main_rs
+                .contains("include_str!(\"theme_hc_dark.toml\")")
+        );
+        assert!(
+            gen_custom
+                .main_rs
+                .contains("ThemeContext::new(light, dark).with_high_contrast(hc_light, hc_dark);")
+        );
+        assert!(
+            gen_custom
+                .index_html
+                .contains("@media (prefers-contrast: more)")
+        );
+        assert!(
+            gen_custom
+                .index_html
+                .contains("@media (prefers-contrast: more) and (prefers-color-scheme: dark)")
+        );
+        if let Some(formatted) = rustfmt(&gen_custom.main_rs) {
+            assert_eq!(
+                gen_custom.main_rs, formatted,
+                "custom paired HC main.rs must be rustfmt-clean"
+            );
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let dir = std::env::temp_dir()
+                .join(format!("lumina-builder-hc-theme-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            write_to_dir(&dir, &gen_custom).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(dir.join("src/theme_hc.toml")).unwrap(),
+                hc_light_toml
+            );
+            assert_eq!(
+                std::fs::read_to_string(dir.join("src/theme_hc_dark.toml")).unwrap(),
+                hc_dark_toml
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        // 2. Single mode + Custom HC: suppresses cached dark_source and passes single HC to both slots.
+        let mut single_hc_proj = custom_hc_proj.clone();
+        single_hc_proj.appearance_mode = AppearanceMode::Single;
+        single_hc_proj.app_theme = AppTheme::Obsidian;
+        let gen_single_hc = generate(&single_hc_proj).expect("single custom HC succeeds");
+        assert!(gen_single_hc.hc_theme_file.is_some());
+        assert!(gen_single_hc.hc_dark_theme_file.is_none());
+        assert!(gen_single_hc.main_rs.contains(
+            "ThemeContext::new(theme.clone(), theme).with_high_contrast(hc.clone(), hc);"
+        ));
+        if let Some(formatted) = rustfmt(&gen_single_hc.main_rs) {
+            assert_eq!(
+                gen_single_hc.main_rs, formatted,
+                "single custom HC main.rs must be rustfmt-clean"
+            );
+        }
+
+        // 3. Off mode: emits bare ThemeContext::new(...) with no HC override or files.
+        let mut off_proj = custom_hc_proj.clone();
+        off_proj.high_contrast_mode = HighContrastMode::Off;
+        let gen_off = generate(&off_proj).expect("off HC export succeeds");
+        assert!(gen_off.hc_theme_file.is_none());
+        assert!(gen_off.hc_dark_theme_file.is_none());
+        assert!(!gen_off.main_rs.contains("with_high_contrast"));
+        assert!(!gen_off.index_html.contains("prefers-contrast: more"));
+        assert!(
+            gen_off
+                .main_rs
+                .contains("ThemeContext::set_current(ThemeContext::new(light, dark));")
+        );
+        if let Some(formatted) = rustfmt(&gen_off.main_rs) {
+            assert_eq!(
+                gen_off.main_rs, formatted,
+                "off HC main.rs must be rustfmt-clean"
+            );
+        }
+
+        // 4. Primary theme is already HighContrast / HighContrastDark + BuiltIn: no redundant .with_high_contrast.
+        let mut primary_hc_proj = minimal_project();
+        primary_hc_proj.appearance_mode = AppearanceMode::Adaptive;
+        primary_hc_proj.app_theme = AppTheme::HighContrast;
+        primary_hc_proj.dark_app_theme = Some(AppTheme::HighContrastDark);
+        primary_hc_proj.high_contrast_mode = HighContrastMode::BuiltIn;
+        let gen_primary_hc = generate(&primary_hc_proj).expect("primary HC export succeeds");
+        assert!(!gen_primary_hc.main_rs.contains("with_high_contrast"));
+        assert!(!gen_primary_hc.index_html.contains("prefers-contrast: more"));
+        if let Some(formatted) = rustfmt(&gen_primary_hc.main_rs) {
+            assert_eq!(
+                gen_primary_hc.main_rs, formatted,
+                "primary HC main.rs must be rustfmt-clean"
+            );
+        }
+
+        // 5. Single dark built-in + BuiltIn HC: wires HighContrastTheme::dark() for both slots.
+        let mut dark_single = minimal_project();
+        dark_single.appearance_mode = AppearanceMode::Single;
+        dark_single.app_theme = AppTheme::Obsidian;
+        dark_single.high_contrast_mode = HighContrastMode::BuiltIn;
+        let gen_dark_single = generate(&dark_single).expect("dark single built-in HC succeeds");
+        assert!(
+            gen_dark_single
+                .main_rs
+                .contains("let hc = HighContrastTheme::dark();")
+        );
+        assert!(
+            gen_dark_single.index_html.contains(
+                "@media (prefers-contrast: more) { html, body { background: #000000; } }"
+            )
+        );
+        if let Some(formatted) = rustfmt(&gen_dark_single.main_rs) {
+            assert_eq!(
+                gen_dark_single.main_rs, formatted,
+                "single dark built-in HC main.rs must be rustfmt-clean"
             );
         }
     }

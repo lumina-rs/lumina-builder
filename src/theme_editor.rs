@@ -14,7 +14,9 @@ use lumina_ui::{
     ThemeSeed, best_ink, composite_over, contrast_ratio, nudge_for_contrast, resolve_builtin_theme,
 };
 
-use crate::description::{AppTheme, MaterialDef, Project, ProjectCustomTheme, ThemeFileFormat};
+use crate::description::{
+    AppTheme, HighContrastMode, MaterialDef, Project, ProjectCustomTheme, ThemeFileFormat,
+};
 use crate::validation::{Bounds, NON_NEGATIVE, UNIT};
 
 // =============================================================================
@@ -145,6 +147,16 @@ pub enum ThemePole {
     Dark,
 }
 
+/// Which contrast layer of a project's theme is currently targeted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeLayer {
+    /// Primary app theme (built-in or `Project::custom_theme`).
+    #[default]
+    Standard,
+    /// High-contrast companion theme (`Project::high_contrast_theme` or built-in `HighContrastTheme`).
+    HighContrast,
+}
+
 /// Maps a light built-in base slug to its natural dark companion slug.
 pub fn companion_dark_base(slug: &str) -> &'static str {
     match slug {
@@ -190,27 +202,46 @@ pub fn companion_light_base(slug: &str) -> &'static str {
     }
 }
 
-/// Evaluates the active project theme (and its paired dark companion, when
-/// present) and returns the total number of failing WCAG contrast checks.
+/// Evaluates the active project theme (its paired dark companion when present,
+/// and any custom high-contrast themes when [`HighContrastMode::Custom`] is
+/// active) and returns the total number of failing WCAG contrast checks.
 #[cfg(test)]
 pub fn project_contrast_warnings(project: &Project) -> usize {
+    let mut warnings = 0usize;
     let (light_doc, is_custom, is_paired) =
         ThemeDocument::from_project_pole(project, ThemePole::Light);
-    if !is_custom {
-        // Built-in themes are pre-calibrated; only flag authored custom themes
-        // in the status bar so built-in defaults stay quiet.
-        return 0;
-    }
-    let mut warnings = 0usize;
-    if let Ok(cfg) = light_doc.resolve() {
-        let audit = ContrastAudit::evaluate(&cfg);
-        warnings += audit.total_count().saturating_sub(audit.passing_count());
-    }
-    if is_paired {
-        let (dark_doc, _, _) = ThemeDocument::from_project_pole(project, ThemePole::Dark);
-        if let Ok(cfg) = dark_doc.resolve() {
+    if is_custom {
+        if let Ok(cfg) = light_doc.resolve() {
             let audit = ContrastAudit::evaluate(&cfg);
             warnings += audit.total_count().saturating_sub(audit.passing_count());
+        }
+        if is_paired {
+            let (dark_doc, _, _) = ThemeDocument::from_project_pole(project, ThemePole::Dark);
+            if let Ok(cfg) = dark_doc.resolve() {
+                let audit = ContrastAudit::evaluate(&cfg);
+                warnings += audit.total_count().saturating_sub(audit.passing_count());
+            }
+        }
+    }
+    if project.high_contrast_mode == HighContrastMode::Custom
+        && project.high_contrast_theme.is_some()
+    {
+        let (hc_light, _, hc_paired) =
+            ThemeDocument::from_project_slot(project, ThemePole::Light, ThemeLayer::HighContrast);
+        if let Ok(cfg) = hc_light.resolve() {
+            let audit = ContrastAudit::evaluate_high_contrast(&cfg);
+            warnings += audit.total_count().saturating_sub(audit.passing_count());
+        }
+        if hc_paired {
+            let (hc_dark, _, _) = ThemeDocument::from_project_slot(
+                project,
+                ThemePole::Dark,
+                ThemeLayer::HighContrast,
+            );
+            if let Ok(cfg) = hc_dark.resolve() {
+                let audit = ContrastAudit::evaluate_high_contrast(&cfg);
+                warnings += audit.total_count().saturating_sub(audit.passing_count());
+            }
         }
     }
     warnings
@@ -236,44 +267,113 @@ impl ThemeDocument {
         }
     }
 
-    /// Loads the active theme document from `project` for `pole`.
-    ///
-    /// Returns `(doc, is_custom, is_adaptive)`. When `project.is_adaptive()`:
-    /// - For Custom themes, `ThemePole::Dark` loads `dark_source` (falling back
-    ///   to `source`) and `ThemePole::Light` loads `source`.
-    /// - For built-in themes, `ThemePole::Dark` loads
-    ///   `project.effective_dark_app_theme()` and `ThemePole::Light` loads
-    ///   `project.app_theme`.
+    /// Loads the active standard theme document from `project` for `pole`.
     pub fn from_project_pole(project: &Project, pole: ThemePole) -> (Self, bool, bool) {
+        Self::from_project_slot(project, pole, ThemeLayer::Standard)
+    }
+
+    /// Loads the active theme document from `project` for `(pole, layer)`.
+    ///
+    /// Returns `(doc, is_custom, is_adaptive)`.
+    /// - For [`ThemeLayer::Standard`]: loads `custom_theme` (when `AppTheme::Custom`)
+    ///   or the active built-in light/dark slot.
+    /// - For [`ThemeLayer::HighContrast`]: loads `high_contrast_theme` (when
+    ///   [`HighContrastMode::Custom`]) or the built-in `high_contrast` /
+    ///   `high_contrast_dark` base matching the effective polarity.
+    pub fn from_project_slot(
+        project: &Project,
+        pole: ThemePole,
+        layer: ThemeLayer,
+    ) -> (Self, bool, bool) {
         let is_adaptive = project.is_adaptive();
-        if project.app_theme == AppTheme::Custom
-            && let Some(ref ct) = project.custom_theme
-        {
-            let raw_src = match (is_adaptive, pole) {
-                (true, ThemePole::Dark) => ct.dark_source.as_deref().unwrap_or(&ct.source),
-                _ => &ct.source,
-            };
-            if let Ok(doc) = Self::from_source(&ct.name, ct.format, raw_src) {
-                return (doc, true, is_adaptive);
+        match layer {
+            ThemeLayer::Standard => {
+                if project.app_theme == AppTheme::Custom
+                    && let Some(ref ct) = project.custom_theme
+                {
+                    let raw_src = match (is_adaptive, pole) {
+                        (true, ThemePole::Dark) => ct.dark_source.as_deref().unwrap_or(&ct.source),
+                        _ => &ct.source,
+                    };
+                    if let Ok(doc) = Self::from_source(&ct.name, ct.format, raw_src) {
+                        return (doc, true, is_adaptive);
+                    }
+                    let mut doc = Self::from_builtin(if is_adaptive && pole == ThemePole::Dark {
+                        "obsidian"
+                    } else {
+                        "frosted"
+                    });
+                    doc.name = ct.name.clone();
+                    doc.format = ct.format;
+                    return (doc, true, is_adaptive);
+                }
+                let app_theme = if is_adaptive && pole == ThemePole::Dark {
+                    project.effective_dark_app_theme()
+                } else {
+                    project.app_theme.clone()
+                };
+                let slug = app_theme_to_base_name(&app_theme);
+                let mut doc = Self::from_builtin(slug);
+                doc.name = builtin_display_name(slug).to_string();
+                (doc, false, is_adaptive)
             }
-            let mut doc = Self::from_builtin(if is_adaptive && pole == ThemePole::Dark {
-                "obsidian"
-            } else {
-                "frosted"
-            });
-            doc.name = ct.name.clone();
-            doc.format = ct.format;
-            return (doc, true, is_adaptive);
+            ThemeLayer::HighContrast => {
+                if project.high_contrast_mode == HighContrastMode::Custom
+                    && let Some(ref hc) = project.high_contrast_theme
+                {
+                    let raw_src = match (is_adaptive, pole) {
+                        (true, ThemePole::Dark) => hc.dark_source.as_deref().unwrap_or(&hc.source),
+                        _ => &hc.source,
+                    };
+                    if let Ok(doc) = Self::from_source(&hc.name, hc.format, raw_src) {
+                        return (doc, true, is_adaptive);
+                    }
+                    let fallback_slug = if is_adaptive && pole == ThemePole::Dark {
+                        "high_contrast_dark"
+                    } else {
+                        "high_contrast"
+                    };
+                    let mut doc = Self::from_builtin(fallback_slug);
+                    doc.name = hc.name.clone();
+                    doc.format = hc.format;
+                    return (doc, true, is_adaptive);
+                }
+                let use_dark = if is_adaptive {
+                    pole == ThemePole::Dark
+                } else {
+                    project.active_color_scheme() == lumina::ColorScheme::Dark
+                };
+                let slug = if use_dark {
+                    "high_contrast_dark"
+                } else {
+                    "high_contrast"
+                };
+                let mut doc = Self::from_builtin(slug);
+                doc.name = builtin_display_name(slug).to_string();
+                (doc, false, is_adaptive)
+            }
         }
-        let app_theme = if is_adaptive && pole == ThemePole::Dark {
-            project.effective_dark_app_theme()
+    }
+
+    /// Creates a clean sparse WCAG AAA high-contrast starter [`ThemeDocument`]
+    /// inheriting from `"high_contrast"` (light) or `"high_contrast_dark"` (dark),
+    /// preserving any project font family and serialization format.
+    pub fn starter_high_contrast(
+        name: &str,
+        format: ThemeFileFormat,
+        font_family: Option<String>,
+        dark: bool,
+    ) -> Self {
+        let base = if dark {
+            "high_contrast_dark"
         } else {
-            project.app_theme.clone()
+            "high_contrast"
         };
-        let slug = app_theme_to_base_name(&app_theme);
-        let mut doc = Self::from_builtin(slug);
-        doc.name = builtin_display_name(slug).to_string();
-        (doc, false, is_adaptive)
+        let mut doc = Self::from_builtin(base);
+        doc.name = name.to_string();
+        doc.format = format;
+        doc.font_family = font_family;
+        doc
     }
 
     /// Synthesizes a harmonious Dark companion [`ThemeDocument`] from `self`,
@@ -1961,8 +2061,33 @@ pub struct ContrastAudit {
 }
 
 impl ContrastAudit {
-    /// Evaluates the 8 canonical UI contrast pairs on `cfg`.
+    /// Evaluates the 8 canonical UI contrast pairs on `cfg` using standard WCAG AA targets.
     pub fn evaluate(cfg: &ThemeConfig) -> Self {
+        Self::evaluate_with_targets(cfg, 4.5, 3.0, 1.12, 3.0)
+    }
+
+    /// Evaluates the 8 canonical UI contrast pairs on `cfg` using stricter WCAG AAA
+    /// high-contrast targets (7:1 for body/secondary/control ink, 4.5:1 for tertiary
+    /// text and focus rings, 3:1 for borders).
+    pub fn evaluate_high_contrast(cfg: &ThemeConfig) -> Self {
+        Self::evaluate_with_targets(cfg, 7.0, 4.5, 3.0, 4.5)
+    }
+
+    /// Evaluates the 8 canonical UI contrast pairs for the given [`ThemeLayer`].
+    pub fn evaluate_for_layer(cfg: &ThemeConfig, layer: ThemeLayer) -> Self {
+        match layer {
+            ThemeLayer::Standard => Self::evaluate(cfg),
+            ThemeLayer::HighContrast => Self::evaluate_high_contrast(cfg),
+        }
+    }
+
+    fn evaluate_with_targets(
+        cfg: &ThemeConfig,
+        text_target: f32,
+        tertiary_target: f32,
+        border_target: f32,
+        focus_target: f32,
+    ) -> Self {
         let c = &cfg.colors;
         let btn_surface_bg = if cfg.button.primary_background.is_none() {
             cfg.button
@@ -2035,7 +2160,7 @@ impl ContrastAudit {
                     Some(ThemeColorRole::Text),
                     c.text,
                     c.background,
-                    4.5,
+                    text_target,
                     ContrastFixTarget::ForegroundRole(ThemeColorRole::Text),
                 ),
                 make(
@@ -2043,7 +2168,7 @@ impl ContrastAudit {
                     Some(ThemeColorRole::Text),
                     c.text,
                     c.surface,
-                    4.5,
+                    text_target,
                     ContrastFixTarget::ForegroundRole(ThemeColorRole::Text),
                 ),
                 make(
@@ -2051,7 +2176,7 @@ impl ContrastAudit {
                     Some(ThemeColorRole::TextSecondary),
                     c.text_secondary,
                     c.surface,
-                    4.5,
+                    text_target,
                     ContrastFixTarget::ForegroundRole(ThemeColorRole::TextSecondary),
                 ),
                 make(
@@ -2059,11 +2184,25 @@ impl ContrastAudit {
                     Some(ThemeColorRole::TextTertiary),
                     c.text_tertiary,
                     c.surface,
-                    3.0,
+                    tertiary_target,
                     ContrastFixTarget::ForegroundRole(ThemeColorRole::TextTertiary),
                 ),
-                make("Primary Button Ink", None, btn_fg, btn_bg, 4.5, btn_fix),
-                make("Selected List Ink", None, sel_fg, sel_bg, 4.5, sel_fix),
+                make(
+                    "Primary Button Ink",
+                    None,
+                    btn_fg,
+                    btn_bg,
+                    text_target,
+                    btn_fix,
+                ),
+                make(
+                    "Selected List Ink",
+                    None,
+                    sel_fg,
+                    sel_bg,
+                    text_target,
+                    sel_fix,
+                ),
                 // Decorative card/panel hairlines are exempt from WCAG 1.4.11's
                 // 3:1 control-boundary rule, and light-mode hairlines in linear
                 // blending naturally sit around 1.13–1.25:1; 1.12:1 catches
@@ -2073,7 +2212,7 @@ impl ContrastAudit {
                     Some(ThemeColorRole::Border),
                     c.border,
                     c.surface,
-                    1.12,
+                    border_target,
                     ContrastFixTarget::ForegroundRole(ThemeColorRole::Border),
                 ),
                 make(
@@ -2081,7 +2220,7 @@ impl ContrastAudit {
                     Some(ThemeColorRole::FocusRing),
                     cfg.focus_ring.color,
                     c.surface,
-                    3.0,
+                    focus_target,
                     ContrastFixTarget::ForegroundRole(ThemeColorRole::FocusRing),
                 ),
             ],

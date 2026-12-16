@@ -14,8 +14,9 @@ use lumina_ui::theme::Theme;
 use lumina_ui::widgets::ToastHost;
 
 use crate::description::{
-    AppTheme, Artboard, DrawerEdgeKind, NodeStyle, Project, QUICK_SCREEN_PRESETS, RepeaterBinding,
-    ResponsiveSizeClass, Screen, Widget, WidgetNode, state_variant_name, validate_state_name,
+    AppTheme, Artboard, DrawerEdgeKind, HighContrastMode, NodeStyle, Project, QUICK_SCREEN_PRESETS,
+    RepeaterBinding, ResponsiveSizeClass, Screen, Widget, WidgetNode, state_variant_name,
+    validate_state_name,
 };
 use crate::edit;
 use crate::preferences::{CanvasBackground, LiveAppearance};
@@ -136,6 +137,48 @@ pub(crate) fn resolve_project_theme_for_pole(project: &Project, dark: bool) -> R
         return resolve_app_theme(&project.effective_dark_app_theme());
     }
     resolve_app_theme(&project.app_theme)
+}
+
+/// Resolves the active theme for `project` when OS Increased / High Contrast is
+/// active, honoring [`Project::high_contrast_mode`]:
+/// - [`HighContrastMode::Off`]: keeps the regular theme.
+/// - [`HighContrastMode::Custom`]: loads `Project::high_contrast_theme` (respecting
+///   Light/Dark poles when adaptive), falling back to built-in `HighContrastTheme`.
+/// - [`HighContrastMode::BuiltIn`]: uses `lumina_ui::theme::HighContrastTheme`
+///   matching the effective Light/Dark polarity.
+pub(crate) fn resolve_project_high_contrast_theme(project: &Project, dark: bool) -> Rc<dyn Theme> {
+    match project.high_contrast_mode {
+        HighContrastMode::Off => resolve_project_theme_for_pole(project, dark),
+        HighContrastMode::Custom => {
+            if let Some(ref hc) = project.high_contrast_theme {
+                let use_dark = project.is_adaptive() && dark;
+                let src = if use_dark {
+                    hc.dark_source.as_deref().unwrap_or(&hc.source)
+                } else {
+                    &hc.source
+                };
+                if let Ok(theme) = lumina_ui::CustomTheme::from_str_auto(src, Some(hc.format.ext()))
+                {
+                    return Rc::new(theme);
+                }
+            }
+            resolve_builtin_high_contrast(project, dark)
+        }
+        HighContrastMode::BuiltIn => resolve_builtin_high_contrast(project, dark),
+    }
+}
+
+fn resolve_builtin_high_contrast(project: &Project, dark: bool) -> Rc<dyn Theme> {
+    let use_dark = if project.is_adaptive() {
+        dark
+    } else {
+        project.active_color_scheme() == lumina::ColorScheme::Dark
+    };
+    if use_dark {
+        Rc::new(lumina_ui::theme::HighContrastTheme::dark())
+    } else {
+        Rc::new(lumina_ui::theme::HighContrastTheme::new())
+    }
 }
 
 /// Active tool mode for the canvas.

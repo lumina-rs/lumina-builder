@@ -36,8 +36,9 @@ pub use events::{
 pub use node::{Screen, WidgetNode, state_variant_name, validate_state_name};
 #[allow(unused_imports)]
 pub use project::{
-    AppTheme, AppearanceMode, BrokenNavRef, ExportSettings, NavEdge, OverlayRef, Project,
-    ProjectCustomTheme, ProjectMetadata, SCHEMA_VERSION, SearchHit, ShipSettings, ThemeFileFormat,
+    AppTheme, AppearanceMode, BrokenNavRef, ExportSettings, HighContrastMode, NavEdge, OverlayRef,
+    Project, ProjectCustomTheme, ProjectMetadata, SCHEMA_VERSION, SearchHit, ShipSettings,
+    ThemeFileFormat,
 };
 #[allow(unused_imports)]
 pub use reactions::{

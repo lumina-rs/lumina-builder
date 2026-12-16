@@ -624,8 +624,8 @@ impl Workspace {
                         mode.set(WorkspaceMode::Screens);
                     }
                 }
-                crate::design_lint::LintTarget::Theme { .. } => {
-                    theme_view.open_contrast_audit();
+                crate::design_lint::LintTarget::Theme { pole, layer, .. } => {
+                    theme_view.open_contrast_audit_for(*pole, *layer);
                     mode.set(WorkspaceMode::Theme);
                 }
                 crate::design_lint::LintTarget::Event { .. } => {
