@@ -62,9 +62,7 @@ impl CanvasState {
             app_theme,
             true,
             self.project
-                .get_untracked()
-                .breakpoints
-                .classify(screen_width),
+                .with_untracked(|p| p.breakpoints.classify(screen_width)),
             0,
             true,
         );

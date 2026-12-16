@@ -64,6 +64,9 @@ pub struct LintPanelState {
     on_toggle_badges: Option<Rc<dyn Fn()>>,
     /// Callback invoked when the user clicks the header `Audit Report` button (§4.4).
     on_open_audit_report: Option<Rc<dyn Fn()>>,
+    /// Memoized live lint report keyed by `(project_version, active_screen, layout_bounds_revision)`
+    /// so toolbar and drawer rebuilds share one evaluation without cloning `Project`.
+    cached_report: Rc<RefCell<Option<((u64, usize, u64), LintReport)>>>,
 }
 
 impl LintPanelState {
@@ -94,6 +97,7 @@ impl LintPanelState {
             actions: crate::keybindings::default_registry(),
             on_toggle_badges: None,
             on_open_audit_report: None,
+            cached_report: Rc::new(RefCell::new(None)),
         }
     }
 
@@ -160,19 +164,31 @@ impl LintPanelState {
     }
 
     /// Evaluates the current project reactively (subscribing to `project`,
-    /// `active_screen`, and `layout_bounds_revision`).
+    /// `active_screen`, and `layout_bounds_revision`), memoized per
+    /// `(project_version, active_screen, layout_bounds_revision)`.
     pub fn evaluate_live(&self) -> LintReport {
-        let proj = self.project.get();
+        // Subscribe to reactive dependencies without cloning the entire Project.
+        let proj_ver = self.project.with(|_| self.project.version());
         let screen_idx = self.active_screen.get();
-        let _ = self.layout_bounds_revision.get();
-        let bounds = self.design_bounds.borrow();
-        evaluate_project(
-            &proj,
-            Some(LayoutGeometry {
-                active_screen: screen_idx,
-                design_bounds: &bounds,
-            }),
-        )
+        let bounds_rev = self.layout_bounds_revision.get();
+        let cache_key = (proj_ver, screen_idx, bounds_rev);
+        if let Some((cached_key, cached_report)) = self.cached_report.borrow().as_ref()
+            && *cached_key == cache_key
+        {
+            return cached_report.clone();
+        }
+        let report = self.project.with_untracked(|proj| {
+            let bounds = self.design_bounds.borrow();
+            evaluate_project(
+                proj,
+                Some(LayoutGeometry {
+                    active_screen: screen_idx,
+                    design_bounds: &bounds,
+                }),
+            )
+        });
+        *self.cached_report.borrow_mut() = Some((cache_key, report.clone()));
+        report
     }
 
     /// Builds the collapsible Design Lint panel UI.

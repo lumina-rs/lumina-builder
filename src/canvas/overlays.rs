@@ -101,8 +101,8 @@ impl CanvasState {
                                 height: b.height,
                             };
                             let logical = Rect {
-                                x: local.x / zoom,
-                                y: local.y / zoom,
+                                x: (local.x - pan_x) / zoom,
+                                y: (local.y - pan_y) / zoom,
                                 width: local.width / zoom,
                                 height: local.height / zoom,
                             };

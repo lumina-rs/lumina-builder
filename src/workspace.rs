@@ -1563,7 +1563,12 @@ impl Workspace {
 
         let lint_drawer = component(
             "lint_panel",
-            clone!([self.lint_panel => lp], move || lp.build()),
+            clone!([self.lint_panel => lp], move || {
+                if !lp.open.get() {
+                    return View::new().key("lint-panel-closed");
+                }
+                lp.build()
+            }),
         );
         let lint_open = !live_active && self.lint_panel.open.get();
         children.push(
